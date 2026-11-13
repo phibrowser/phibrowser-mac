@@ -53,6 +53,13 @@ this branch builds the client and does not run it.
 - Legacy store and sync code stays only as the import source and as a test
   reference. A direct writer that remains after a family has moved is a defect.
 
+## Call sites
+
+[The call-site list](phi-data-core-call-sites.md) names the legacy store's callers by
+family, what replaces each of them, the operations that the core has no message
+for yet, and the flows without an answer (cold start, guest mode, backup, Time
+Machine).
+
 ## Open points
 
 - How the binary reaches CI and the release builder (the library is about 48 MB and
@@ -63,11 +70,12 @@ this branch builds the client and does not run it.
 - New source files under `Sources/` need project-file entries; register them with
   the `xcodeproj` gem (1.27.0).
 
-## State (2026-11-12)
+## State (2026-11-13)
 
 | Item | State |
 | --- | --- |
-| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package. The app's debug library holds the fourteen `phi_core_*` calls and has minimum macOS 14.0 |
+| Core | Pinned `232f93c`: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings |
+| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the fourteen `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | One call site: `AppController` logs the linked core versions after launch. The call is stateless and opens no store |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
 | Data | Every Phi-owned family is still read and written by the legacy store and engine |

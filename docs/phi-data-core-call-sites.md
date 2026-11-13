@@ -1,0 +1,135 @@
+# Phi data core: legacy store call sites
+
+Status: **working list of the integration branch** `integration/phi-data-core`. It
+says what the adapter must replace and what the core cannot replace yet. Read
+[the integration page](phi-data-core.md) first.
+
+Source: a search of `Sources/` at the branch base `574c20c4` on 2026-11-13. The
+store owner, the twelve `getAllSpaces` calls of `SpaceManager`, the declarations of
+`LocalStore+Space.swift`, the ten `pinnedTabScope()` callers, the last-seen callers
+and the theme keys were checked again by hand; the other entries were not. Line
+numbers are of that revision. Code under `Tests/` (120 files name the store) is not
+listed. The list is a guide, not the gate: the gate is that the branch compiles
+after the legacy store type is gone.
+
+## How the legacy store is used
+
+| Fact | Where |
+| --- | --- |
+| One owner: `Account.localStorage`, created lazily on first use | `Sources/AccountController/Account.swift:72` |
+| File: `users/<id>/localDB/LocalStore.sqlite`, format version 14 | `Sources/LocalStorage/LocalStore.swift:44-48`, `:90-91`, `:134` |
+| First touch in a normal launch | `SpaceManager.bind(to:)`, `Sources/States/Space/SpaceManager.swift:8308-8315` |
+| Guest mode uses the store of a default account | `Account.swift:122-139`, `:441` |
+| No close on logout or account switch; the account object is dropped | `Account.swift:322-345` |
+| The only close in production is the guest snapshot | `Sources/LocalStorage/GuestDataMigration.swift:1118` |
+| Reads are synchronous on the main context; UI publishers fetch on subscribe and after every save | `LocalStore.swift:79`, the four `*Publisher` methods |
+| Writes are queued (fire and forget), awaited, or awaited and throwing | `LocalStore.swift:630-671` |
+
+The core is different in each of these: the app opens an `AccountSession`, reads
+snapshots that it caches, sends commands and awaits their answers, and closes the
+session.
+
+## Call sites by family
+
+Counts are call sites outside `Sources/LocalStorage`.
+
+| Family | Legacy methods | Call sites | Synchronous reads | Files with the most |
+| --- | --- | --- | --- | --- |
+| Profiles | 6 | 7 | 2 | `ProfileManager` (3), `PhiChromiumCoordinator` (2) |
+| Spaces | 19 | 39 | 22 | `SpaceManager` (23), `PhiSpaceLocalAccess` (8), `PhiChromiumCoordinator` (5) |
+| Bookmarks | 40 | 62 | 11 | `BookmarkModel` (14), `BrowserState` (10), `AgentSpaceRouter+Management` (10) |
+| Pinned tabs, scope, split, transfer | 48 | 70 | 23 | `BrowserState` (17), `LibrarySpaceManagementView` (11), `BrowserState+Split` (9) |
+| URL rules | 30 | 15 | 7 | `PhiURLRuleLocalAccess` (9), `SpaceManager` (4) |
+| Generic rows (`getTab`, favicon, last seen) | 14 | 19 | 10 | `AgentSpaceRouter+Management` (5), `BrowserState` (4) |
+| Pairing reset across families | 2 | 2 | 1 | `PhiChromiumCoordinator` |
+| Guest migration (inside `Sources/LocalStorage`) | 6 | about 10 | 0 | `GuestDataMigration` |
+
+Other uses of the store's types:
+
+| Use | Where |
+| --- | --- |
+| The model container handed to SwiftUI for a `@Query` over bookmark folders | `Sources/UserInterface/Common/EditPinnedTabView.swift:957`, container passed at `BookmarkModel+Sidebar.swift:473`, `SpaceSessionController+Actions.swift:362`, `BookmarkManagerViewController.swift:1214`, `LibrarySpaceManagementView.swift:819` |
+| A second container opened by the backup import, with direct model writes | `Sources/Application/AppController+UserDataBackup.swift:956-990`, `:1173-1230` |
+| A synchronous write on the main context | `LocalStore.upsertProfileDisplayNames`, `LocalStore.swift:1265-1287` |
+| The pure helper `normalizedURL(from:)`, 23 calls | It needs a home outside the store type |
+| Store identity (`identifier`, `===`) and the will-close notification | `SpaceManager.swift:260-296`, `:657`, `:1061`; `BookmarkModel.swift:364`; `LibrarySpaceContents.swift:48` |
+
+## What replaces each family
+
+"Family" is a snapshot family of the core; a command is a message of the host
+schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
+
+| Legacy | Core | State |
+| --- | --- | --- |
+| `getAllSpaces`, `spacesPublisher`, `spaceCount` | The Spaces family: the visible strip in order, and the Space with the default role | Ready. Hidden Spaces are not listed |
+| `createSpace*` | `CreateSpace`; the answer names the Space and its bookmark root | Ready |
+| `updateSpace*` | `EditSpace` | Ready |
+| `changeSpaceProfile*` | `RebindSpace` | Ready |
+| `reorderSpaces*` | `ReorderSpaces` with the complete strip | Ready |
+| Space theme, opacity, saturation, slider and palette in the account preference file | `SetSpaceTheme`, `EditSpaceOpacity`, `SetSpacePresentation`; the appearance is part of the Spaces family | Ready |
+| The default-Space role in the account preference file and its device-wide mirror | `SetDefaultSpace`; the Spaces family names the holder | Ready |
+| `ensureDefaultSpace`, the lazy Profile and root writers | `InitializeAccount`, once, for an empty account. It also takes the app's current value of the ten synced settings | Ready |
+| `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | Space deletion of the core | **Not in the host schema** |
+| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount` | **No message for a later name change or a new native Profile** |
+| `deleteProfileRowCascadeThrowing` | Profile deletion of the core | **Not in the host schema** |
+| `fetchBookmark*`, `bookmarksPublisher`, `getTab(by:)` | The Bookmarks family: every visible tree, parents first | Ready. Images are not listed |
+| `createBookmark*`, `createDirectory*` | `CreateBookmark`, `CreateFolder` | Ready |
+| `moveBookmark*`, `moveBookmarks*`, `moveSelectedBookmarks` | `MoveBookmarks`, `MoveBookmarkSelection` | Ready |
+| `updateBookmark*`, `updateBookmarkSplitLayout` | `RenameBookmark`, `EditBookmark` | Ready |
+| `deleteBookmark*` | `DeleteBookmarks` | Ready |
+| `createDirectoryWithBookmark(s)`, `cloneBookmarks` | A sequence of commands | **One transaction today, several commands in the core** |
+| `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark` | A sequence of commands | **No single command** |
+| Browser import: `saveArcBookmarksToLocalStore`, `saveChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders` | A sequence of commands | **No bulk command** |
+| `updateLastSeen` | None | **No command** |
+| `updateTabFavicon`, `updateTabFaviconsThrowing` | The image members of `CreateBookmark` and `EditBookmark` | **Images are not in the read model** |
+| `updatePinnedTabFavicon` | None | **The Pin commands have no image member** |
+| `getAllPinnedTabs`, `pinnedTabsPublisher`, `isPinnedTabInActiveScope` | The Pins family: the Pins of the actual scope by owner and index | Ready |
+| `pinnedTabScope`, `pinScopeGeneration` | The Pins family: scope, generation, pending request | Ready |
+| `changePinnedTabScope` | `ChangePinScope`, `ApplyPinScope`, `CancelPinScope` | Ready |
+| `createPinnedTab*`, `createPinnedTabsForCrossWindowDrop` | `CreatePins` | Ready |
+| `moveOrCreatePinnedTab*`, `transferPinnedTab` | `TransferPin`, `CreatePins` | To check: a move inside one owner |
+| `removePinnedTab*`, `removeActivePinnedTab*`, `removePinnedTabUnit` | `DeletePin` | Ready |
+| `updatePinnedTab`, `updateActivePinnedTab*` | `EditPin` | Ready |
+| `updatePinnedSplit`, `clearPinnedSplit`, `updatePinnedSplitLayout`, `updateTabSplitPartner*` | `SetPinSplit` | Ready |
+| `healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing` | Pin identity repair of the core | **Repair cases are not in the read model, and the two repair commands are not in the schema** |
+| `getAllURLRules`, `readableURLRules`, `urlRulesPublisher` | The Rules family, by target | Ready |
+| `applyURLRuleEditsThrowing` | `EditRules` | Ready |
+| The synced preferences in the preference domain with their sidecars (`SyncableSettings`) | The Settings family and `EditSetting` for the ten ordinary settings of the core's registry | Ready in the core. The app still has to apply a value that arrives, and the registries were not compared key by key |
+| Every `apply*SyncBatch`, cursor, mapping and marker writer under `Sources/Sync` | The core's own sync | **No driver and no effects yet** |
+| Pairing reset: `wipePhiOwnedItemsForPairingReset`, `phiDataCounts`, `recreate`/`rebindDefaultSpaceForPairingResetThrowing`, `deleteProfileRowsForPairingResetThrowing` | The reset flows of the core | **Not in the host schema** |
+
+## What stays in the app
+
+| Item | Where | Why |
+| --- | --- | --- |
+| `activeSpaceId`, `slotsRestoreSnapshot`, `migratedBrowserSources` | Account preference file | Device state of the window, not account data |
+| `PhiLastBoundAccountUserID` | Preference domain | Device state |
+| Open tabs and sessions | Chromium | Never part of the legacy store's synced data |
+
+## Flows without an answer yet
+
+Each needs a decision or core work before the legacy store type can go.
+
+| Flow | Today | Open |
+| --- | --- | --- |
+| Cold start | `SpaceManager.bind(to:)` fetches the Spaces synchronously on the main thread before Chromium starts, because the restored windows paint before a queued task would run (`SpaceManager.swift:8308` and the comment below it) | A session mounts on a background thread and its first snapshot is awaited. The bind needs either a bounded wait for the mount and the Spaces family at that point, or another source for the first paint |
+| Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | Whether a guest uses the core, and what replaces the import |
+| Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it |
+| Time Machine | The snapshot copies the data directory; a helper restores it | The same question as the backup import |
+| Clear data and account deletion | Remove the directory and the key items | The core's control files and the session must be closed first |
+| Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Until then an account with legacy data does not run on this branch |
+| Tests | 120 files under `Tests/` name the store | Not surveyed |
+
+## Order of work
+
+1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
+   and closed on unbind, logout and before directory removal.
+2. Profiles and Spaces: `SpaceManager` reads the Spaces family and sends the Space
+   commands; the appearance keys and the role leave the account preference file.
+3. URL rules, then settings.
+4. Bookmarks, then Pins with the scope.
+5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
+   what is left.
+
+Steps 2 to 4 need the items marked in bold above from the core first where a
+family depends on them (Space deletion for step 2).

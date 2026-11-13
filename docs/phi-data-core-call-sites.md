@@ -69,7 +69,7 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | Space theme, opacity, saturation, slider and palette in the account preference file | `SetSpaceTheme`, `EditSpaceOpacity`, `SetSpacePresentation`; the appearance is part of the Spaces family | Ready |
 | The default-Space role in the account preference file and its device-wide mirror | `SetDefaultSpace`; the Spaces family names the holder | Ready |
 | `ensureDefaultSpace`, the lazy Profile and root writers | `InitializeAccount`, once, for an empty account. It also takes the app's current value of the ten synced settings | Ready |
-| `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | Space deletion of the core | **Not in the host schema** |
+| `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | `AccountSession.deleteSpace`. The core asks the app to observe the Space and to take every window off it (two effects, `onEffect`) and deletes the rows after the app answered that the windows left | Ready in the core. The app has no effect handler yet |
 | `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount` | **No message for a later name change or a new native Profile** |
 | `deleteProfileRowCascadeThrowing` | Profile deletion of the core | **Not in the host schema** |
 | `fetchBookmark*`, `bookmarksPublisher`, `getTab(by:)` | The Bookmarks family: every visible tree, parents first | Ready. Images are not listed |
@@ -134,4 +134,6 @@ Each needs a decision or core work before the legacy store type can go.
    what is left.
 
 Steps 2 to 4 need the items marked in bold above from the core first where a
-family depends on them (Space deletion for step 2).
+family depends on them. Step 2 has what it needs since core `2fbd97f` (Space
+deletion through effects), except the cold-start read and the sync of Spaces,
+which needs the core's driver.

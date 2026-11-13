@@ -100,8 +100,8 @@ Machine).
 
 | Item | State |
 | --- | --- |
-| Core | Pinned `464cc43`, ABI 1.2: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create |
-| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the fifteen `phi_core_*` calls and has minimum macOS 14.0 |
+| Core | Pinned `2fbd97f`, ABI 1.3: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create. The deletion of a Space asks the app for two pieces of work (effects): to observe the Space and to take every window off it |
+| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the sixteen `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind, sends the first rows of an empty account and closes at unbind |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data also gets a core store with its first rows, which nothing reads yet |
+| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data also gets a core store with its first rows, which nothing reads yet. No code answers an effect: the session declines each one, so a deletion through the core would fail without writing |

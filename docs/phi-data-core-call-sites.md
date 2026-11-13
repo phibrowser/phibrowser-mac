@@ -113,6 +113,7 @@ Each needs a decision or core work before the legacy store type can go.
 | Flow | Today | Open |
 | --- | --- | --- |
 | Cold start | `SpaceManager.bind(to:)` fetches the Spaces synchronously on the main thread before Chromium starts, because the restored windows paint before a queued task would run (`SpaceManager.swift:8308` and the comment below it) | A session mounts on a background thread and its first snapshot is awaited. The bind needs either a bounded wait for the mount and the Spaces family at that point, or another source for the first paint |
+| IDs of new objects | The app mints the ID of a new Space (`SpaceManager.createSpace` returns it and shows the Space at once) and a Pin row takes the GUID of its live tab (`LocalStore.createPinnedTab(guid:)`) | The core mints IDs. `AccountSession.plannedIDs` answers them before the command is sent, so a new Space can be shown under its real ID and removed on a rejection. Open: a Pin's live tab takes the planned ID, or the adapter keeps a map |
 | Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | Whether a guest uses the core, and what replaces the import |
 | Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it |
 | Time Machine | The snapshot copies the data directory; a helper restores it | The same question as the backup import |
@@ -123,7 +124,8 @@ Each needs a decision or core work before the legacy store type can go.
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
-   and closed on unbind, logout and before directory removal.
+   and closed on unbind, logout and before directory removal. **Done except the
+   close before directory removal and at termination** (`AccountDataCore`).
 2. Profiles and Spaces: `SpaceManager` reads the Spaces family and sends the Space
    commands; the appearance keys and the role leave the account preference file.
 3. URL rules, then settings.

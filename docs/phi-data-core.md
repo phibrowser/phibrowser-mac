@@ -53,6 +53,30 @@ this branch builds the client and does not run it.
 - Legacy store and sync code stays only as the import source and as a test
   reference. A direct writer that remains after a family has moved is a defect.
 
+## The account's core
+
+`AccountDataCore` (`Sources/DataCore/`) owns the mount of one account.
+`Account.dataCore` returns the one object of the account's ID, so every `Account`
+object of one user shares one mount.
+
+| Concern | Rule |
+| --- | --- |
+| Files | `users/<id>/core/store/` is the core's control directory, with `data.sqlite` in it. `users/<id>/core/claim.json` is the app's durable record that it found no legacy data when it first gave the account to the core |
+| Admission | Decided at the first `open` of a run. A claimed account is mounted. An account without a claim is claimed when its directory has no `localDB`, no `LocalStore.sqlite` and no `sync` entry; otherwise it does not use the core (`legacyData`), because the core has no import yet. The guest account never uses it |
+| Backend | The store is bound to `KeyEnvelopeAPIClient.syncBackendIdentity`: `production` or `staging`. It names the environment of the build, not the host, so a store survives a change of the host name |
+| Open and close | `SpaceManager.bind(to:)` opens before it touches the legacy store. `unbind` and a bind to another user close. A new mount waits for the close before it, and a failed mount is tried again by the next `open` |
+| First rows | When the bound account, the owner of the default Space and the complete native Profile list are known, `SpaceManager` sends `InitializeAccount` with the app's current value of the ten synced settings (`DataCoreSettings.capture`). It runs with the legacy default-Space bootstrap and when the Profile list changes. The core accepts the rows only for a store without rows, so a repeated call changes nothing |
+
+Taken by the implementer and open to change: the directory layout, the three
+directory entries as the whole discovery (the sync keys of the account preference
+file are not read), and the two backend names.
+
+Limits of this step: the legacy store and the native sync engine still run and
+still read and write every family; nothing reads a snapshot of the core yet. A
+code path that creates the legacy store before the first bind makes a new account
+look like one with legacy data. The mount is not closed when the app terminates;
+the core then verifies the store at the next mount. None of this was run.
+
 ## Call sites
 
 [The call-site list](phi-data-core-call-sites.md) names the legacy store's callers by
@@ -67,15 +91,17 @@ Machine).
 - Intel builds: the core script builds arm64 only.
 - The open-source build (`PHI_OSS_BUILD`) cannot use the private core. The one call
   site is compiled out there; the package dependency itself is not yet.
-- New source files under `Sources/` need project-file entries; register them with
-  the `xcodeproj` gem (1.27.0).
+- New source files under `Sources/` need project-file entries. The `xcodeproj` gem
+  (1.27.0) rewrites about 190 unrelated lines of the project file on a plain open
+  and save, so new entries are inserted as text with fixed identifiers, as the
+  project's other hand-made entries are, and the gem only checks them.
 
 ## State (2026-11-13)
 
 | Item | State |
 | --- | --- |
-| Core | Pinned `232f93c`: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings |
-| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the fourteen `phi_core_*` calls and has minimum macOS 14.0 |
-| Use | One call site: `AppController` logs the linked core versions after launch. The call is stateless and opens no store |
+| Core | Pinned `464cc43`, ABI 1.2: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create |
+| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the fifteen `phi_core_*` calls and has minimum macOS 14.0 |
+| Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind, sends the first rows of an empty account and closes at unbind |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | Every Phi-owned family is still read and written by the legacy store and engine |
+| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data also gets a core store with its first rows, which nothing reads yet |

@@ -728,6 +728,8 @@
 		FBD200012FD0000000000001 /* FeedbackOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD200012FD0000000000002 /* FeedbackOutbox.swift */; };
 		FBD200012FD0000000000003 /* FeedbackV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD200012FD0000000000004 /* FeedbackV2.swift */; };
 		FDBA75FD3062F5A52D24B871 /* encryption.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40BAF44C72CFEA80E580CDF7 /* encryption.pb.swift */; };
+		DC0A00000000000000000011 /* AccountDataCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000001 /* AccountDataCore.swift */; };
+		DC0A00000000000000000012 /* DataCoreSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000002 /* DataCoreSettings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1595,6 +1597,8 @@
 		FBD200012FD0000000000002 /* FeedbackOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackOutbox.swift; sourceTree = "<group>"; };
 		FBD200012FD0000000000004 /* FeedbackV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackV2.swift; sourceTree = "<group>"; };
 		FED7DED52045A7D29820DB3B /* SyncableSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncableSettings.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000001 /* AccountDataCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDataCore.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000002 /* DataCoreSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -2558,6 +2562,7 @@
 				B0F370CE2E4326EB000B51F9 /* Application */,
 				B02586F92E42FDA9001B08FC /* ChromiumBridge */,
 				37C1B0D62ED6D49D00DD4496 /* CommandDispatcher */,
+				DC0A000000000000000000F0 /* DataCore */,
 				CC2708A42E7A65E500B65AB8 /* LocalStorage */,
 				376CE4112F2897D30093D937 /* Networking */,
 				376CE3FF2F2891670093D937 /* Notifications */,
@@ -3362,6 +3367,15 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		DC0A000000000000000000F0 /* DataCore */ = {
+			isa = PBXGroup;
+			children = (
+				DC0A00000000000000000001 /* AccountDataCore.swift */,
+				DC0A00000000000000000002 /* DataCoreSettings.swift */,
+			);
+			path = DataCore;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -4100,6 +4114,8 @@
 				CC98F89C2E8BC71800DAD237 /* Settings.swift in Sources */,
 				376CE4092F28917C0093D937 /* NotificationMessageCardView.swift in Sources */,
 				CC2708A92E7A675C00B65AB8 /* Account.swift in Sources */,
+				DC0A00000000000000000011 /* AccountDataCore.swift in Sources */,
+				DC0A00000000000000000012 /* DataCoreSettings.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,

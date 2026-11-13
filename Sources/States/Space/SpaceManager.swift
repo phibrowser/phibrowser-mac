@@ -1062,6 +1062,16 @@ final class SpaceManager: ObservableObject {
                                                name: LocalStore.willCloseNotification, object: nil)
         guard observeAccountChanges else { return }
 
+        #if !PHI_OSS_BUILD
+        // The first rows of the data core need the native Profile list, which
+        // exists only after Chromium has started.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleProfileListChangedForDataCore),
+            name: ProfileManager.listDidChange,
+            object: nil
+        )
+        #endif
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleLoginCompleted),
@@ -4364,7 +4374,47 @@ final class SpaceManager: ObservableObject {
         MainActor.assumeIsolated {
             account.localStorage.ensureDefaultSpace(profileId: profileId)
         }
+        #if !PHI_OSS_BUILD
+        ensureDataCoreFirstRowsIfReady()
+        #endif
     }
+
+    #if !PHI_OSS_BUILD
+    @objc private func handleProfileListChangedForDataCore() {
+        ensureDataCoreFirstRowsIfReady()
+    }
+
+    /// Gives an empty account its first rows in the data core
+    /// (docs/phi-data-core.md). It needs what the legacy default-Space
+    /// bootstrap needs and the complete native Profile list as well, so it
+    /// also runs when that list changes. The core accepts the rows only for a
+    /// store without rows, so a repeated call changes nothing.
+    private func ensureDataCoreFirstRowsIfReady() {
+        guard let account = boundAccount,
+              account.userID != Account.defaultUid,
+              AccountController.shared.localDataAccount === account,
+              let owner = Self.profileIdForDefaultSpaceCreation(
+                  isGuest: ApplicationState.shared.isGuest,
+                  isGuestAccountPromotionInProgress: ApplicationState
+                      .shared.isGuestAccountPromotionInProgress,
+                  isBoundToDefaultAccount:
+                      account === AccountController.defaultAccount,
+                  observedNormalWindowProfileId:
+                      observedNormalWindowProfileId
+              ),
+              // An incomplete Profile list or capture is not sent.
+              let profiles = ProfileManager.readProfiles(),
+              let preferences = DataCoreSettings.capture() else { return }
+        account.dataCore.ensureFirstRows(
+            owner: owner,
+            profiles: profiles.map { .init(id: $0.profileId, name: $0.displayName) },
+            rootTitle: NSLocalizedString("localData.bookmarks.rootFolderTitle",
+                                         value: "Bookmarks",
+                                         comment: "Default root bookmarks folder title"),
+            preferences: preferences
+        )
+    }
+    #endif
 
     /// The Space a tab-restored window ("Reopen Closed Window") should come
     /// back on, or nil when the Space Chromium reported is unusable and the
@@ -8307,8 +8357,19 @@ final class SpaceManager: ObservableObject {
 
     func bind(to account: Account) {
         guard boundAccount !== account || isStoreBindingSuspended else { return }
+        #if !PHI_OSS_BUILD
+        // The data core decides whether it may take this account before the
+        // legacy store creates its files (docs/phi-data-core.md).
+        account.dataCore.open()
+        #endif
         guard MainActor.assumeIsolated({ !account.localStorage.isClosedForAccountDirectoryRemoval }) else { return }
         let rebindsSameAccount = boundAccount === account
+        #if !PHI_OSS_BUILD
+        // Another user's mount ends here. Two objects of one user share one.
+        if let previous = boundAccount, previous.userID != account.userID {
+            previous.dataCore.close()
+        }
+        #endif
         suspendStoreBinding()
         pendingDeletionSpaceIds.removeAll()
         boundAccount = account
@@ -8563,6 +8624,9 @@ final class SpaceManager: ObservableObject {
         storeIdentifier = nil
         pendingDeletionSpaceIds.removeAll()
         let hadBoundAccount = boundAccount != nil
+        #if !PHI_OSS_BUILD
+        boundAccount?.dataCore.close()
+        #endif
         boundAccount = nil
         if hadBoundAccount {
             observedNormalWindowProfileId = nil

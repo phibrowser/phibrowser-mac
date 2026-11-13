@@ -39,6 +39,12 @@ yet.
 
 ## Rules for code on this branch
 
+Owner decision (2026-11-13): on this branch the core replaces the legacy store and
+the native sync engine outright. There is no runtime switch and no per-family
+switch. An account that has legacy data cannot run on this branch before the
+legacy import of the core (its milestone M6) exists. The development machine of
+this branch builds the client and does not run it.
+
 - The app reads Phi-owned data only from snapshots of `AccountSession` and writes it
   only through commands. It never opens the core's database.
 - A command has one operation ID for its whole life. After an interruption the app
@@ -54,8 +60,8 @@ yet.
 - Intel builds: the core script builds arm64 only.
 - The open-source build (`PHI_OSS_BUILD`) cannot use the private core. The one call
   site is compiled out there; the package dependency itself is not yet.
-- New source files under `Sources/` need project-file entries. The `xcodeproj` gem
-  is not installed on the machine where this branch started.
+- New source files under `Sources/` need project-file entries; register them with
+  the `xcodeproj` gem (1.27.0).
 
 ## State (2026-11-12)
 

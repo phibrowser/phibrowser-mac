@@ -95,7 +95,7 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | `getAllURLRules`, `readableURLRules`, `urlRulesPublisher` | The Rules family, by target | Ready |
 | `applyURLRuleEditsThrowing` | `EditRules` | Ready |
 | The synced preferences in the preference domain with their sidecars (`SyncableSettings`) | The Settings family and `EditSetting` for the ten ordinary settings of the core's registry | Ready in the core. The app still has to apply a value that arrives, and the registries were not compared key by key |
-| Every `apply*SyncBatch`, cursor, mapping and marker writer under `Sources/Sync` | The core's own sync | **No driver and no effects yet** |
+| Every `apply*SyncBatch`, cursor, mapping and marker writer under `Sources/Sync` | The core's own sync | **Not usable yet.** Since core `09fb95c` the driver has its first part: the unlock up to the domain key. For it the app must read the device private key from the Keychain (`completeEffect(_:deviceKey:)`) and send the core's key service requests with the account's token (`httpResponse`, `httpNoResponse`). Profile resolution, rounds and first-time setup are not in the core |
 | Pairing reset: `wipePhiOwnedItemsForPairingReset`, `phiDataCounts`, `recreate`/`rebindDefaultSpaceForPairingResetThrowing`, `deleteProfileRowsForPairingResetThrowing` | The reset flows of the core | **Not in the host schema** |
 
 ## What stays in the app

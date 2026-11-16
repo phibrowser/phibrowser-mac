@@ -96,12 +96,12 @@ Machine).
   and save, so new entries are inserted as text with fixed identifiers, as the
   project's other hand-made entries are, and the gem only checks them.
 
-## State (2026-11-13)
+## State (2026-11-15)
 
 | Item | State |
 | --- | --- |
-| Core | Pinned `2fbd97f`, ABI 1.3: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create. The deletion of a Space asks the app for two pieces of work (effects): to observe the Space and to take every window off it |
-| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the sixteen `phi_core_*` calls and has minimum macOS 14.0 |
+| Core | Pinned `09fb95c`, ABI 1.4: 26 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create. The deletion of a Space asks the app for two pieces of work (effects): to observe the Space and to take every window off it. The unlock of sync (`AccountSession.unlockSync`) asks the app for the device private key and for requests to the sync service, and reports where it stands (`onSyncStatus`). It stops once the device and the domain key are unlocked: the core does not resolve Profiles or run a round yet, so nothing syncs through it |
+| Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the seventeen `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind, sends the first rows of an empty account and closes at unbind |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data also gets a core store with its first rows, which nothing reads yet. No code answers an effect: the session declines each one, so a deletion through the core would fail without writing |
+| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data also gets a core store with its first rows, which nothing reads yet. No code answers an effect: the session declines each one, so a deletion through the core would fail without writing and an unlock would end with the status that the device key is missing. No code calls `unlockSync`, reads the device key for the core or sends a request for it; the legacy engine still does all sync |

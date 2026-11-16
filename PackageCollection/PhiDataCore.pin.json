@@ -1,7 +1,7 @@
 {
   "abi_major": 1,
-  "abi_minor": 12,
-  "core_revision": "ac60953af46bc71a2bdd774b02f7856a0c454da1",
+  "abi_minor": 13,
+  "core_revision": "147b7fdb158949bf2ba2805ef08ae13427e07fe1",
   "data_schema": 10,
   "host_schema": 1
 }

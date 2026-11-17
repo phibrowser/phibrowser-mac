@@ -1,0 +1,91 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+#if !PHI_OSS_BUILD
+import Foundation
+
+/// The app's native Profiles for the Profile executors (`DataCoreProfiles`):
+/// `ProfileManager` and the Chromium bridge, as the legacy code uses them.
+/// It holds no rule of its own; the executors hold them and are tested
+/// without the app.
+struct DataCoreChromiumProfiles: DataCoreProfileBridge {
+    /// The account of the mount: `importing` reads the Spaces of its legacy
+    /// store, as the legacy engine does for a Profile that another device
+    /// deleted.
+    let accountID: String
+
+    /// Chromium's user data directory. It holds the native Profiles' own
+    /// directories, `Local State` and the app's `Phi/` subtree; clear-data,
+    /// account deletion and a restore treat it as one unit.
+    private static var userDataDirectory: URL {
+        URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true)
+    }
+
+    /// The record of this device: one owner for every account's mount.
+    static let record = DataCoreProfileRecord(
+        fileURL: userDataDirectory.appendingPathComponent(DataCoreProfileRecord.fileName),
+        log: { AppLogError("[PhiDataCore] \($0)") })
+
+    func profiles() async -> [DataCoreNativeProfile]? {
+        await MainActor.run {
+            ProfileManager.readProfiles()?.map { DataCoreNativeProfile(id: $0.profileId, name: $0.displayName) }
+        }
+    }
+
+    /// Reads the identity of the Profile's directory under Chromium's user
+    /// data directory (AGENTS.md, "Phi data core"). Nothing is written there.
+    func identity(of basename: String) async -> DataCoreDirectoryIdentity? {
+        guard !basename.isEmpty, !basename.contains("/"), basename != ".", basename != ".." else {
+            return nil
+        }
+        return DataCoreDirectoryIdentity.read(
+            Self.userDataDirectory.appendingPathComponent(basename, isDirectory: true))
+    }
+
+    func importing(_ basename: String) async -> Bool? {
+        let accountID = accountID
+        return await MainActor.run { () -> Bool? in
+            guard let account = AccountController.shared.localDataAccount,
+                  account.userID == accountID else { return nil }
+            return account.localStorage.getAllSpaces().contains {
+                $0.profileId == basename
+                    && !SpaceManager.isIncognitoSpaceId($0.spaceId)
+                    && ImportTargetLock.shared.isImporting(into: $0.spaceId)
+            }
+        }
+    }
+
+    func create(name: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                ProfileManager.shared.createProfile(displayName: name) { continuation.resume(returning: $0) }
+            }
+        }
+    }
+
+    func rename(_ basename: String, to name: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                ProfileManager.shared.renameProfile(basename, to: name) { success, _ in
+                    continuation.resume(returning: success)
+                }
+            }
+        }
+    }
+
+    /// The legacy engine's deletion of a Profile that another device
+    /// deleted, with its reason, so that what the app removes with the
+    /// Profile is unchanged (open point 37 of the core's M5 plan).
+    func delete(_ basename: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            Task { @MainActor in
+                ProfileManager.shared.deleteProfile(basename, sync: .remoteTombstone) { success, _ in
+                    continuation.resume(returning: success)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -153,6 +153,15 @@ Clear separation between these layers is critical.
 - Acts as boundary adapter between UI and Chromium
 - Must remain isolated from presentation logic
 
+On the integration branch `integration/phi-data-core` only, the data core's record
+of native Profiles reaches past the bridge in two ways
+(`Sources/DataCore/DataCoreProfileRecord.swift`, `DataCoreChromiumProfiles.swift`):
+it reads the file identity (file number and birth time) of each Profile's directory
+in Chromium's user data directory, to tell physical Profiles apart, and it keeps one
+file of its own there, `Phi Native Profiles.json`, beside `Local State`. It writes
+nothing else in that directory and reads no Chromium file
+(`docs/phi-data-core.md`, "The native Profile record").
+
 Do not blur these boundaries.
 
 ---

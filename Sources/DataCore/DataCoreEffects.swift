@@ -23,27 +23,31 @@ extension AccountSession: DataCoreEffectAnswers {}
 
 /// Answers the effects of one mounted session (docs/phi-data-core.md).
 ///
-/// It answers the requests to the sync service, the device key and the
-/// invalidation stream. Every other effect (the native Profiles, the windows
-/// of a Space) is declined until the app has an executor for it. It never
-/// blocks the thread that hands it an effect: each answer runs in a task of
-/// its own. It reads no account data and logs no token, body or key.
+/// It answers the requests to the sync service, the device key, the
+/// invalidation stream and the native Profiles (`DataCoreProfiles`). Every
+/// other effect (the windows of a Space) is declined until the app has an
+/// executor for it. It never blocks the thread that hands it an effect: each
+/// answer runs in a task of its own. It logs no token, body or key.
 final class DataCoreEffects: @unchecked Sendable {
     private weak var answers: DataCoreEffectAnswers?
     private let endpoint: DataCoreEndpoint
     private let transport: DataCoreHTTPTransport
     private let deviceKeys: DataCoreDeviceKeySource
     private let streams: DataCoreStreams
+    private let profiles: DataCoreProfiles?
 
+    /// Without `profiles` the Profile effects are declined.
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
          deviceKeys: DataCoreDeviceKeySource,
-         streamTransport: DataCoreStreamTransport) {
+         streamTransport: DataCoreStreamTransport,
+         profiles: DataCoreProfiles? = nil) {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
         self.deviceKeys = deviceKeys
+        self.profiles = profiles
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
 
@@ -65,6 +69,15 @@ final class DataCoreEffects: @unchecked Sendable {
             }
         case .openInvalidationStream?:
             streams.open(effect)
+        case _ where DataCoreProfiles.handles(effect):
+            guard let profiles else {
+                try? answers.completeEffect(effect.declined())
+                return
+            }
+            Task.detached {
+                let completion = await profiles.answer(effect)
+                try? answers.completeEffect(completion)
+            }
         default:
             // No executor yet: the work that asked fails without waiting.
             try? answers.completeEffect(effect.declined())

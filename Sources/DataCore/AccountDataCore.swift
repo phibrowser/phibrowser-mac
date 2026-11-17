@@ -134,14 +134,19 @@ final class AccountDataCore: @unchecked Sendable {
                 let session = try await AccountSession.open(request)
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 // The app answers the requests to the sync service, the device
-                // key and the invalidation stream; it declines every other
-                // effect. Nothing on this branch starts the core's sync yet,
-                // so the core asks none of them (docs/phi-data-core.md).
+                // key, the invalidation stream and the native Profiles; it
+                // declines the Space effects. Nothing on this branch starts the
+                // core's sync or submits a Profile work yet, so the core asks
+                // none of them (docs/phi-data-core.md).
+                let profiles = DataCoreProfiles(record: DataCoreChromiumProfiles.record,
+                                                bridge: DataCoreChromiumProfiles(accountID: accountID),
+                                                store: session.mounted.store)
                 let effects = DataCoreEffects(answers: session,
                                               endpoint: Self.endpoint(accountID: accountID),
                                               transport: DataCoreURLSessionTransport(),
                                               deviceKeys: DataCoreKeychainDeviceKeys(accountID: accountID),
-                                              streamTransport: DataCoreURLSessionStreams())
+                                              streamTransport: DataCoreURLSessionStreams(),
+                                              profiles: profiles)
                 session.onEffect { effects.handle($0) }
                 session.onStreamClosed { effects.streamClosed($0) }
                 let current = lock.withLock { () -> Bool in

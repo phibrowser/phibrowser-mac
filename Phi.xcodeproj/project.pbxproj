@@ -734,6 +734,9 @@
 		DC0A00000000000000000014 /* DataCoreHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000004 /* DataCoreHTTP.swift */; };
 		DC0A00000000000000000015 /* DataCoreStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000005 /* DataCoreStream.swift */; };
 		DC0A00000000000000000016 /* DataCoreDeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000006 /* DataCoreDeviceKey.swift */; };
+		DC0A00000000000000000017 /* DataCoreProfileRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000007 /* DataCoreProfileRecord.swift */; };
+		DC0A00000000000000000018 /* DataCoreProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000008 /* DataCoreProfiles.swift */; };
+		DC0A00000000000000000019 /* DataCoreChromiumProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000009 /* DataCoreChromiumProfiles.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1607,6 +1610,9 @@
 		DC0A00000000000000000004 /* DataCoreHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreHTTP.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000005 /* DataCoreStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreStream.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000006 /* DataCoreDeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreDeviceKey.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000007 /* DataCoreProfileRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfileRecord.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000008 /* DataCoreProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfiles.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000009 /* DataCoreChromiumProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreChromiumProfiles.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -3384,6 +3390,9 @@
 				DC0A00000000000000000004 /* DataCoreHTTP.swift */,
 				DC0A00000000000000000005 /* DataCoreStream.swift */,
 				DC0A00000000000000000006 /* DataCoreDeviceKey.swift */,
+				DC0A00000000000000000007 /* DataCoreProfileRecord.swift */,
+				DC0A00000000000000000008 /* DataCoreProfiles.swift */,
+				DC0A00000000000000000009 /* DataCoreChromiumProfiles.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4132,6 +4141,9 @@
 				DC0A00000000000000000014 /* DataCoreHTTP.swift in Sources */,
 				DC0A00000000000000000015 /* DataCoreStream.swift in Sources */,
 				DC0A00000000000000000016 /* DataCoreDeviceKey.swift in Sources */,
+				DC0A00000000000000000017 /* DataCoreProfileRecord.swift in Sources */,
+				DC0A00000000000000000018 /* DataCoreProfiles.swift in Sources */,
+				DC0A00000000000000000019 /* DataCoreChromiumProfiles.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,

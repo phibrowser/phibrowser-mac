@@ -77,6 +77,11 @@ final class AccountDataCore: @unchecked Sendable {
     private var sendsFirstRows = false
     /// The effect executors of the mount (`DataCoreEffects`).
     private var effects: DataCoreEffects?
+    /// The hints of the mount for Chromium's own sync.
+    private var hints: DataCoreChromiumHintForwarder?
+    /// The read model of the mount (`DataCoreReadModel`), created with it and
+    /// ended with it.
+    private var mountedReadModel: DataCoreReadModel?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -134,10 +139,11 @@ final class AccountDataCore: @unchecked Sendable {
                 let session = try await AccountSession.open(request)
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 // The app answers the requests to the sync service, the device
-                // key, the invalidation stream and the native Profiles; it
-                // declines the Space effects. Nothing on this branch starts the
-                // core's sync or submits a Profile work yet, so the core asks
-                // none of them (docs/phi-data-core.md).
+                // key, the invalidation stream, the native Profiles and the
+                // windows of a Space, and passes the hints for Chromium on.
+                // Nothing on this branch starts the core's sync, submits a
+                // Profile work or deletes a Space through the core yet, so the
+                // core asks none of them (docs/phi-data-core.md).
                 let profiles = DataCoreProfiles(record: DataCoreChromiumProfiles.record,
                                                 bridge: DataCoreChromiumProfiles(accountID: accountID),
                                                 store: session.mounted.store)
@@ -146,16 +152,29 @@ final class AccountDataCore: @unchecked Sendable {
                                               transport: DataCoreURLSessionTransport(),
                                               deviceKeys: DataCoreKeychainDeviceKeys(accountID: accountID),
                                               streamTransport: DataCoreURLSessionStreams(),
-                                              profiles: profiles)
+                                              profiles: profiles,
+                                              spaces: DataCoreSpaceEffects(
+                                                  windows: DataCoreAppSpaceWindows(accountID: accountID)))
                 session.onEffect { effects.handle($0) }
                 session.onStreamClosed { effects.streamClosed($0) }
+                let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
+                session.onChromiumInvalidation { hints.take($0) }
+                let readModel = await MainActor.run { () -> DataCoreReadModel in
+                    let model = DataCoreReadModel(session: session)
+                    model.start()
+                    return model
+                }
                 let current = lock.withLock { () -> Bool in
                     guard mountNumber == number else { return false }
                     self.effects = effects
+                    self.hints = hints
+                    self.mountedReadModel = readModel
                     return true
                 }
                 if !current {
                     effects.closeStreams()
+                    hints.finish()
+                    await MainActor.run { readModel.end() }
                 }
                 return session
             } catch {
@@ -171,6 +190,12 @@ final class AccountDataCore: @unchecked Sendable {
         }
         opening = task
         return task
+    }
+
+    /// The read model of the current mount, or nil before it is mounted and
+    /// after it closed. No reader of the app uses it yet.
+    var readModel: DataCoreReadModel? {
+        lock.withLock { mountedReadModel }
     }
 
     /// The mounted session. It throws `Unavailable` when the account has none.
@@ -245,10 +270,18 @@ final class AccountDataCore: @unchecked Sendable {
         opening = nil
         let mountEffects = effects
         effects = nil
+        let mountHints = hints
+        hints = nil
+        let readModel = mountedReadModel
+        mountedReadModel = nil
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {
             await previousClose?.value
+            // The read model publishes nothing of a mount that closes, and
+            // no further hint goes to Chromium.
+            await MainActor.run { readModel?.end() }
+            mountHints?.finish()
             guard let mount, let session = try? await mount.value else { return }
             // The stream's connection ends before the session.
             mountEffects?.closeStreams()

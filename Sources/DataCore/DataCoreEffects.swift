@@ -24,10 +24,10 @@ extension AccountSession: DataCoreEffectAnswers {}
 /// Answers the effects of one mounted session (docs/phi-data-core.md).
 ///
 /// It answers the requests to the sync service, the device key, the
-/// invalidation stream and the native Profiles (`DataCoreProfiles`). Every
-/// other effect (the windows of a Space) is declined until the app has an
-/// executor for it. It never blocks the thread that hands it an effect: each
-/// answer runs in a task of its own. It logs no token, body or key.
+/// invalidation stream, the native Profiles (`DataCoreProfiles`) and the
+/// windows of a Space (`DataCoreSpaceEffects`). An effect without an
+/// executor is declined. It never blocks the thread that hands it an effect:
+/// each answer runs in a task of its own. It logs no token, body or key.
 final class DataCoreEffects: @unchecked Sendable {
     private weak var answers: DataCoreEffectAnswers?
     private let endpoint: DataCoreEndpoint
@@ -35,19 +35,23 @@ final class DataCoreEffects: @unchecked Sendable {
     private let deviceKeys: DataCoreDeviceKeySource
     private let streams: DataCoreStreams
     private let profiles: DataCoreProfiles?
+    private let spaces: DataCoreSpaceEffects?
 
-    /// Without `profiles` the Profile effects are declined.
+    /// Without `profiles` the Profile effects are declined, and without
+    /// `spaces` the Space effects.
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
          deviceKeys: DataCoreDeviceKeySource,
          streamTransport: DataCoreStreamTransport,
-         profiles: DataCoreProfiles? = nil) {
+         profiles: DataCoreProfiles? = nil,
+         spaces: DataCoreSpaceEffects? = nil) {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
         self.deviceKeys = deviceKeys
         self.profiles = profiles
+        self.spaces = spaces
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
 
@@ -76,6 +80,15 @@ final class DataCoreEffects: @unchecked Sendable {
             }
             Task.detached {
                 let completion = await profiles.answer(effect)
+                try? answers.completeEffect(completion)
+            }
+        case _ where DataCoreSpaceEffects.handles(effect):
+            guard let spaces else {
+                try? answers.completeEffect(effect.declined())
+                return
+            }
+            Task.detached {
+                let completion = await spaces.answer(effect)
                 try? answers.completeEffect(completion)
             }
         default:

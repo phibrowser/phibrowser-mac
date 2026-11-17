@@ -14986,3 +14986,41 @@ final class PairingResetResumeOnce<Value> {
         continuation.resume(returning: value)
     }
 }
+
+#if !PHI_OSS_BUILD
+/// What the data core's Space effects need of the windows
+/// (`DataCoreAppSpaceWindows`, docs/phi-data-core.md). They take windows
+/// off a Space and remove no row of the legacy store.
+extension SpaceManager {
+    /// Whether this manager is bound to the account with this ID.
+    func isBound(toAccountID accountID: String) -> Bool {
+        boundAccount?.userID == accountID
+    }
+
+    /// Whether a window shows the Space or can return to it: a window of a
+    /// slot, or a parked window.
+    func hasWindows(forSpaceId spaceId: String) -> Bool {
+        slots.contains {
+            $0.activeSpaceId == spaceId || $0.visibleController?.spaceId == spaceId
+                || $0.windowsBySpaceId[spaceId] != nil
+        } || parkedGhostSpaceIdsByWindowId.values.contains(spaceId)
+    }
+
+    /// Takes every window off the Space as a deletion does
+    /// (`closeSpaceWindows`) and drops its parked windows. Whether every
+    /// retreat succeeded.
+    func takeWindowsOff(spaceId: String, completion: @escaping (Bool) -> Void) {
+        closeSpaceWindows(spaceId: spaceId) { [weak self] done in
+            guard let self else {
+                completion(false)
+                return
+            }
+            if done {
+                dropParkedGhosts(parkedGhostSpaceIdsByWindowId.filter { $0.value == spaceId },
+                                 reason: "data core hide")
+            }
+            completion(done)
+        }
+    }
+}
+#endif

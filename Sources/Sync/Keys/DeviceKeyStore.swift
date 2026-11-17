@@ -39,6 +39,16 @@ final class DeviceKeyStore {
         return query
     }
 
+    /// The key that `loadOrCreatePrivateKey` would return, without writing
+    /// anything: nil when neither this account's item nor the pre-M3-2 item
+    /// holds a key. The pre-M3-2 item is answered as it is and not copied.
+    /// The data core's `readDeviceKey` reads with it (docs/phi-data-core.md).
+    func loadPrivateKey() throws -> Curve25519.KeyAgreement.PrivateKey? {
+        if let existing = try load(baseQuery) { return existing }
+        if account != Self.legacyAccount { return try load(legacyQuery) }
+        return nil
+    }
+
     func loadOrCreatePrivateKey() throws -> Curve25519.KeyAgreement.PrivateKey {
         if let existing = try load(baseQuery) { return existing }
         // COPY the legacy key rather than minting a new one: device_key_id is the

@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 #if !PHI_OSS_BUILD
+import CryptoKit
 import Foundation
 import PhiDataCore
 
@@ -74,6 +75,8 @@ final class AccountDataCore: @unchecked Sendable {
     /// A refusal that cannot change while the app runs.
     private var refusal: Unavailable?
     private var sendsFirstRows = false
+    /// The effect executors of the mount (`DataCoreEffects`).
+    private var effects: DataCoreEffects?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -130,6 +133,25 @@ final class AccountDataCore: @unchecked Sendable {
             do {
                 let session = try await AccountSession.open(request)
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
+                // The app answers the requests to the sync service, the device
+                // key and the invalidation stream; it declines every other
+                // effect. Nothing on this branch starts the core's sync yet,
+                // so the core asks none of them (docs/phi-data-core.md).
+                let effects = DataCoreEffects(answers: session,
+                                              endpoint: Self.endpoint(accountID: accountID),
+                                              transport: DataCoreURLSessionTransport(),
+                                              deviceKeys: DataCoreKeychainDeviceKeys(accountID: accountID),
+                                              streamTransport: DataCoreURLSessionStreams())
+                session.onEffect { effects.handle($0) }
+                session.onStreamClosed { effects.streamClosed($0) }
+                let current = lock.withLock { () -> Bool in
+                    guard mountNumber == number else { return false }
+                    self.effects = effects
+                    return true
+                }
+                if !current {
+                    effects.closeStreams()
+                }
                 return session
             } catch {
                 AppLogError("[PhiDataCore] mount of account \(accountID) failed: \(error)")
@@ -216,11 +238,15 @@ final class AccountDataCore: @unchecked Sendable {
         defer { lock.unlock() }
         let mount = opening
         opening = nil
+        let mountEffects = effects
+        effects = nil
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {
             await previousClose?.value
             guard let mount, let session = try? await mount.value else { return }
+            // The stream's connection ends before the session.
+            mountEffects?.closeStreams()
             do {
                 let report = try await session.close()
                 AppLogInfo("[PhiDataCore] closed account \(accountID): \(report)")
@@ -230,6 +256,45 @@ final class AccountDataCore: @unchecked Sendable {
         }
         closing = task
         return task
+    }
+
+    /// Closes the mount of every account and waits at most `timeout` for the
+    /// closes. Returns whether they ended in time; a close that did not goes
+    /// on in the background. Called before the app moves its data directory
+    /// aside (`AccountDeletionLocalDataRemoval.removeAll`).
+    static func closeAll(within timeout: Duration) async -> Bool {
+        let cores = registryLock.withLock { Array(registry.values) }
+        let closes = cores.map { $0.close() }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for close in closes {
+                    await close.value
+                }
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// The sync host and the bearer token of this account. The token is the
+    /// signed-in account's only while that account is this one
+    /// (`SyncKeyStack.boundToken`, the legacy key client's rule): a request of
+    /// a mount whose account is no longer signed in gets no token and is not
+    /// sent.
+    private static func endpoint(accountID: String) -> DataCoreEndpoint {
+        DataCoreEndpoint(baseURL: KeyEnvelopeAPIClient.syncBaseURL, token: {
+            await MainActor.run {
+                SyncKeyStack.boundToken(stackAccountId: accountID,
+                                        currentAccountId: AccountController.shared.account?.userID,
+                                        token: AuthManager.shared.getAccessTokenSyncly())
+            }
+        })
     }
 
     /// Decides whether the core may mount this account and builds the request.
@@ -260,6 +325,16 @@ final class AccountDataCore: @unchecked Sendable {
         // The claim is the durable form of the discovery result.
         request.noLegacySource = true
         return request
+    }
+}
+
+/// The device key of an account in the Keychain (`DeviceKeyStore`).
+struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeySource {
+    let accountID: String
+
+    func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        let store = DeviceKeyStore(accountId: accountID)
+        return create ? try store.loadOrCreatePrivateKey() : try store.loadPrivateKey()
     }
 }
 

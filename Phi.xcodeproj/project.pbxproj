@@ -730,6 +730,10 @@
 		FDBA75FD3062F5A52D24B871 /* encryption.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40BAF44C72CFEA80E580CDF7 /* encryption.pb.swift */; };
 		DC0A00000000000000000011 /* AccountDataCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000001 /* AccountDataCore.swift */; };
 		DC0A00000000000000000012 /* DataCoreSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000002 /* DataCoreSettings.swift */; };
+		DC0A00000000000000000013 /* DataCoreEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000003 /* DataCoreEffects.swift */; };
+		DC0A00000000000000000014 /* DataCoreHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000004 /* DataCoreHTTP.swift */; };
+		DC0A00000000000000000015 /* DataCoreStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000005 /* DataCoreStream.swift */; };
+		DC0A00000000000000000016 /* DataCoreDeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000006 /* DataCoreDeviceKey.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1599,6 +1603,10 @@
 		FED7DED52045A7D29820DB3B /* SyncableSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncableSettings.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000001 /* AccountDataCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDataCore.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000002 /* DataCoreSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSettings.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000003 /* DataCoreEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreEffects.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000004 /* DataCoreHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreHTTP.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000005 /* DataCoreStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreStream.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000006 /* DataCoreDeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreDeviceKey.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -3372,6 +3380,10 @@
 			children = (
 				DC0A00000000000000000001 /* AccountDataCore.swift */,
 				DC0A00000000000000000002 /* DataCoreSettings.swift */,
+				DC0A00000000000000000003 /* DataCoreEffects.swift */,
+				DC0A00000000000000000004 /* DataCoreHTTP.swift */,
+				DC0A00000000000000000005 /* DataCoreStream.swift */,
+				DC0A00000000000000000006 /* DataCoreDeviceKey.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4116,6 +4128,10 @@
 				CC2708A92E7A675C00B65AB8 /* Account.swift in Sources */,
 				DC0A00000000000000000011 /* AccountDataCore.swift in Sources */,
 				DC0A00000000000000000012 /* DataCoreSettings.swift in Sources */,
+				DC0A00000000000000000013 /* DataCoreEffects.swift in Sources */,
+				DC0A00000000000000000014 /* DataCoreHTTP.swift in Sources */,
+				DC0A00000000000000000015 /* DataCoreStream.swift in Sources */,
+				DC0A00000000000000000016 /* DataCoreDeviceKey.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,

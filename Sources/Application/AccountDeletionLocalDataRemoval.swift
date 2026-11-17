@@ -81,6 +81,15 @@ import WebKit
 enum AccountDeletionLocalDataRemoval {
     static func removeAll(auth0Sub: String?) async {
         let targets = UserDataRemoval.Targets.currentProductIncludingTimeMachine
+        #if !PHI_OSS_BUILD
+        // The data core's mounts end before their directories move aside
+        // (docs/phi-data-core.md). A close that takes longer goes on in the
+        // background; what it still writes lands in the moved-aside
+        // directory, which the cleaner deletes after the app exits.
+        if await !AccountDataCore.closeAll(within: .seconds(5)) {
+            AppLogWarn("[PhiDataCore] a mount did not close within 5 seconds before the data removal")
+        }
+        #endif
         UserDataRemoval.beginRemoval(of: targets)
         await removeWebsiteData()
         // Intentionally not called: the Safe Storage key is shared across Phi

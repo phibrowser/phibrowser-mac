@@ -208,6 +208,13 @@ the shared `Response<T>` envelope handling. Authentication stays centralized in
 introduced for them: the exception is per BACKEND, not per endpoint, and the
 bearer token still comes from `AuthManager`.
 
+On the integration branch `integration/phi-data-core` only, the data core's
+effect transport (`Sources/DataCore/DataCoreHTTP.swift`, `DataCoreStream.swift`)
+sends the requests that the core names to the same sync backend, with the token
+from `AuthManager` through `SyncKeyStack.boundToken`. It is the core's client
+that replaces `KeyEnvelopeAPIClient` and `PhiSyncHTTPClient` when the legacy
+engine is removed (`docs/phi-data-core.md`).
+
 ---
 
 # Architectural Stability Rules

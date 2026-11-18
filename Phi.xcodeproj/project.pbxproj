@@ -743,6 +743,7 @@
 		DC0A0000000000000000001D /* DataCoreAppBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000000D /* DataCoreAppBridges.swift */; };
 		DC0A0000000000000000001E /* DataCoreMountOwner.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000000E /* DataCoreMountOwner.swift */; };
 		DC0A0000000000000000001F /* DataCoreColdStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000000F /* DataCoreColdStart.swift */; };
+		DC0A00000000000000000020 /* DataCoreSpaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000010 /* DataCoreSpaces.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1625,6 +1626,7 @@
 		DC0A0000000000000000000D /* DataCoreAppBridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreAppBridges.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000000E /* DataCoreMountOwner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreMountOwner.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000000F /* DataCoreColdStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreColdStart.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000010 /* DataCoreSpaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSpaces.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -3411,6 +3413,7 @@
 				DC0A0000000000000000000D /* DataCoreAppBridges.swift */,
 				DC0A0000000000000000000E /* DataCoreMountOwner.swift */,
 				DC0A0000000000000000000F /* DataCoreColdStart.swift */,
+				DC0A00000000000000000010 /* DataCoreSpaces.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4168,6 +4171,7 @@
 				DC0A0000000000000000001D /* DataCoreAppBridges.swift in Sources */,
 				DC0A0000000000000000001E /* DataCoreMountOwner.swift in Sources */,
 				DC0A0000000000000000001F /* DataCoreColdStart.swift in Sources */,
+				DC0A00000000000000000020 /* DataCoreSpaces.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,

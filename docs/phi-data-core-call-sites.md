@@ -122,6 +122,39 @@ Each needs a decision or core work before the legacy store type can go.
 | Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Until then an account with legacy data does not run on this branch |
 | Tests | 120 files under `Tests/` name the store | Not surveyed |
 
+## Spaces inventory (2026-11-17)
+
+At the Mac branch `0f8842cb`. Readers of `SpaceManager.spaces` and of its API (the
+strip, the switcher, Search, scripting, the settings, Library, Kiosk, onboarding,
+window restoration) do not touch the store: they follow `SpaceManager`, so the switch
+is at the store's call sites below. "Part" refers to the cut in
+[the integration page](phi-data-core.md#the-spaces-family-in-progress).
+
+| Call site | Reads or writes | Replaced by | Part |
+| --- | --- | --- | --- |
+| `SpaceManager.bind` seed, `getAllSpaces` (`SpaceManager.swift:8417`) | The list at bind, synchronously | Read model, loaded by the bounded wait; not loaded on a timeout (no Spaces until the snapshot) | 2 |
+| `SpaceManager.bind`, `spacesPublisher` (`:8449`) and the orphan sweep of agent Spaces (`:8443`) | Every list change | The read model's `published` for `.spaces`, mapped by `DataCoreSpaceRows` | 2 |
+| `isProfileInUse` (`:1268`), `performColdStartRepair` (`:3921`), `boundProfileId(forSpaceId:)` (`:4266`), `spaceId(boundTo:preferring:)` (`:4337`), `restoredSpaceTarget` (`:4439`), `handleLoginCompleted` (`:8298`) | Synchronous reads of the list | `DataCoreSpaceRows.spaces` of the model; nil while not loaded | 2 |
+| `ensureDefaultSpaceForCurrentAccountIfReady`, `ensureDefaultSpace` (`:4375`) | Creates the default Space | First rows (`ensureDataCoreFirstRowsIfReady`), already sent | 2 (removal) |
+| `createSpace` (`:5693`), its callers `CreateSpacePanel`, `BrowserMigrationRunner:282`, `AgentSpaceManager:714`, `AgentSpaceRouter+Management:134` | Create | `DataCoreSpaceWriter.create` (planned ID, optimistic value) | 1 done, 2 wiring |
+| `AgentSpaceManager:713-720`, `claimPrewarmedAgentContent` | Names the new Space's ID before it exists | No equivalent: the core mints the ID (open point 46) | Open |
+| `renameSpace`, colour, icon, `updateSpace` (`:6418`, `:6423`, `:6437`) | Edit | `DataCoreSpaceWriter.edit` (`EditSpace`) | 1 done, 2 wiring |
+| `changeProfile`, `changeSpaceProfile` (`:6952`) | Rebind; the legacy body also retags the Space's bookmarks and, under the Space Pin scope, its Pins (`LocalStore+Space.swift:225-251`) | `DataCoreSpaceWriter.rebind` (`RebindSpace`); the retag of the legacy bookmarks and Pins stays a legacy write without the Space row | 1 done, 2 wiring |
+| `reorder`, `reorderSpaces` (`:7183`) | Reorder | `DataCoreSpaceWriter.reorder` (`ReorderSpaces`, the complete strip) | 1 done, 2 wiring |
+| Default role (`currentDefaultSpaceId` and its mirror, `:1151-1200`) | Derived from the order and mirrored with the legacy engine | The snapshot's `defaultSpace`; `SetDefaultSpace` through `DataCoreSpaceWriter.setDefault` | 1 done, 2 wiring; the mirror is part 3 |
+| `finishDeletingSpace`, `deleteSpaceCascadeThrowing` (`:6563`, `:6580`), callers `SpacesStripView:1760`, `SpacesSettingsView:788`, `AppController+Menu:2861`, `AgentSpaceManager:768`, `:1435`, `AgentSpaceRouter+Management:291` | Delete; the legacy body also deletes the Space's bookmarks and Pins and marks its URL rules deleted (`LocalStore+Space.swift:461-497`) | `AccountSession.deleteSpace` with the Space effects (S3a); the legacy rows of the other families go in the legacy store without the Space row | 2 |
+| `applyRemoteRebind` (`:6985`), `deleteSpaceForPairingReset` (`:6656`), `rebindDefaultSpaceForPairingReset` (`:6741-6753`) | The legacy engine's writes | The core's sync (a later slice) | 3, open point 45 |
+| `PhiChromiumCoordinator:612-653` (counts, `profileRowIds`, `recreateDefaultSpace`, `wipePhiOwnedItems`, `removeProfileRows`), `:1382` (`spacesPublisher` drives the legacy push) | The legacy engine's pairing reset and push | The core's `previewReplace`, `replaceLocalData` and sync | 3, open point 45 |
+| `ProfileManager:375`, `:429`, `LocalStore.deleteProfileRowCascadeThrowing` (`LocalStore.swift:1236-1242`) | A Profile's deletion removes its Spaces | No Space command for it while Profiles stay legacy (open point 47) | Open |
+| `Sources/Sync/Phi` (`PhiSyncEngine`, `PhiSpaceLocalAccess`, `SyncableSpaces`, `PhiSpaceSyncState`, `PhiLocalDataReset`) | Pull and publish of Spaces | The core's sync | 3, open point 45 |
+| `BrowserMigrationWizard:458`, `spaceCount` | The count of Spaces | The model's strip count | 2 |
+| `GuestDataMigration` | Guest import | Not called since the guest's store; the M6 reference | None |
+| Space themes (`setTheme`, `spaceThemeDidChange`) | The account's defaults, not the legacy store | Stay app state in this slice; the core's appearance commands are unused (open point 48) | Open |
+
+What has no replacement yet: a creation under an ID that the app chose (the agent
+prewarm), a deletion of the Spaces of a Profile while Profiles stay legacy, and the
+legacy engine's Space paths until the core's sync starts.
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind

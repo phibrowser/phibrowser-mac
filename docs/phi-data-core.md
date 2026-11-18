@@ -173,6 +173,31 @@ later steps will send a command:
 
 No writer of the app uses it yet.
 
+## The Spaces family (in progress)
+
+The Spaces family moves to the core whole: its readers and writers together, with no
+dual write, and afterwards nothing in the app reads or writes a Space in the legacy
+store. The inventory is in [the call-site list](phi-data-core-call-sites.md#spaces-inventory-2026-11-17).
+The move is cut in parts because of its size; **part 1 is done and nothing in the app
+uses it yet**:
+
+| Part | What | State |
+| --- | --- | --- |
+| 1 | `DataCoreSpaces.swift`: the app's `Space` values from the read model (`DataCoreSpaceRows`), the core's Space commands (`DataCoreSpaceCommands`) and the writer (`DataCoreSpaceWriter`) | Done, hostless witnesses (`SpacesTests.swift`); not wired |
+| 2 | The switch: `SpaceManager` takes its Spaces from the read model and its writers send the commands; the legacy seed and `spacesPublisher` at bind go; `isProfileInUse`, the cold-start repair, `boundProfileId`, `spaceId(boundTo:)`, `restoredSpaceTarget`, `handleLoginCompleted`, the migration wizard's count and the orphan sweep of agent Spaces read the model; the user's deletion goes through `DeleteSpace` with its effects, and the legacy rows of the other families that a deletion or a rebind touched are removed or retagged in the legacy store without the Space row | Proposed; needs answers to the open points below |
+| 3 | The legacy engine's Space paths (pull, publish, the default-role mirror, the pairing reset, the Profile deletion's Spaces) | Proposed; open point 45 of the core's M5 plan |
+
+| Concern | Rule (part 1) |
+| --- | --- |
+| Values | One `Space` per row of the strip, in the core's order; `sortOrder` is the place in the strip; `storeIdentifier` is the mount's; the core keeps no dates for the app, so both dates are a fixed value, which changes nothing because the app's dates only break ties of equal sort orders. The default Space is the snapshot's role, which can name a Space that the strip does not hold yet |
+| Not loaded | Nil, not an empty list: before the first snapshot (a missed cold-start deadline) the reader knows that nothing was read. Part 2 shows no Spaces until the snapshot, today's behaviour on a timeout; no last-known strip is added |
+| Create | Planned before it is sent: the caller gets the new Space's ID at once and shows its value under it; one operation without an expected revision (a creation does not depend on the model, and a retry under a new operation would name another Space than the caller holds); a rejection or a failure to send reports the ID as withdrawn. The anchor (`after`) places it, an anchor that cannot take part appends |
+| Edit, rebind, default role, reorder | Through the read model's write path (`STALE_REVISION` decided again). A write that changes nothing, or names a Space that the model does not hold, is not sent. A reorder names the complete strip and gives up when the strip no longer holds exactly those Spaces |
+| Not in part 1 | Deletion (`AccountSession.deleteSpace` with the Space effects of S3a), the theme and appearance commands (`SetSpaceTheme`, `EditSpaceOpacity`, `SetSpacePresentation`; the themes stay app state in the account's defaults, open point 48) |
+
+Limits: nothing reads or writes Spaces through the core in the app yet; every
+reader and writer of the inventory still uses the legacy store.
+
 ## The native Profile record
 
 The core's contract obliges the app to keep, for every native Profile, 32 bytes of

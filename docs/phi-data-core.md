@@ -85,8 +85,8 @@ A mounted session hands its effects to `DataCoreEffects`
 so the session's event thread never waits. Nothing on this branch calls
 `unlockSync` or a step of the setup, submits a Profile work (`addProfile`,
 `renameLocalProfile`) or deletes a Space through the core (`deleteSpace`), so the core
-asks none of these effects in the app yet: the legacy engine and the legacy key layer
-keep running unchanged.
+asks none of these effects in the app yet. The legacy key layer keeps running; the
+legacy engine is not started ("The legacy sync engine is not started").
 
 | Effect | What the app does | Where |
 | --- | --- | --- |
@@ -130,9 +130,9 @@ the signed-in account is the mount's.
 The legacy coordinator and this path must never both tell Chromium for one account:
 Chromium would be told twice, and the two would disagree about catch-ups (the legacy
 coordinator sends one at each poll, the core does not). It cannot happen on this
-branch yet: the core sends hints only while its sync is ready, and nothing here
-starts the core's sync. The step that starts it must stop the legacy coordinator for
-that account.
+branch: the legacy coordinator is built only with the legacy engine, which is not
+started ("The legacy sync engine is not started"), and the core sends hints only while
+its sync is ready, which nothing here starts.
 
 ## The read model
 
@@ -173,6 +173,42 @@ later steps will send a command:
 
 No writer of the app uses it yet.
 
+## The legacy sync engine is not started
+
+Coordinator's decision of 2026-11-17 on open point 45 of the core's M5 plan (an
+integration-branch choice, not the owner's): from the Spaces switch on, the legacy sync
+engine is not started on this branch, and nothing syncs Phi data here until the core's
+sync starts. It is done first, as step 2a of the Spaces move, so that no step has a
+Space read from one store and written to the other.
+
+The change: `PhiChromiumCoordinator.buildSyncKeyControllerIfNeeded` no longer calls
+`buildPhiSyncEngine` (the only call; `PhiChromiumCoordinator.swift:529-536`). The engine
+and everything that only it reaches stay in the tree as the M6 reference. Every use of
+`phiSyncEngine` in the coordinator handles nil (optional chains and `guard let`). The
+key layer (`SyncKeyController`, `SyncKeyStack`, `ProfilePairingGate`) is still built at
+sign-in; the core's device-key effect reads the Keychain through its own source and does
+not need it.
+
+| What depended on the engine | What it does now |
+| --- | --- |
+| Pull and publish of every Phi family (Spaces, Profiles' entities, Pins, bookmarks, URL rules, settings), the retention sweeps, the account resets | Nothing runs: no Phi data syncs on the branch |
+| The local-change subscriptions (`handleLocalSpacesChange`, `handleLocalProfilesChange`, `handleLocalDefaultsChange`, `handleLocalOwnedChange`) and the foreground and wake catch-ups | Not installed: they live in `startPhiSyncIfReady`, which returns at once without an engine |
+| The legacy invalidation coordinator (`PhiSyncInvalidationCoordinator`), with its hints and catch-ups for Chromium's own sync (`notifyPhiSyncInvalidation`) | Not built: Chromium's own sync gets no Phi hints or catch-ups from the app (it keeps its own schedule); the core's hints come when its sync starts |
+| The Space gate and the default-role mirror (`refreshSpaceSyncGate`, `activatePairedSync`; `SpaceManager.currentDefaultSpaceId` and its mirror, `SpaceManager.swift:1151-1200`) | The gate and activation return at once; the mirror gets no account order, so `currentDefaultSpaceId` falls back to the local order as for an unpaired account. Removed together with the legacy Space reads in step 2b |
+| `PhiSpaceSyncState.intentSink` (local Space deletions recorded for publication, retention) | Not installed; the facade's no-engine fallback applies |
+| The Pin scope follower with retries | Not built: a scope change in Settings follows once through the temporary follower (`followPinnedTabScopeNow`), without retries; `pinScopeFollowerHasWork` is false |
+| Devices pane: status report and "Sync now" (`syncHelper`) | `syncHelper` is nil: the status report and "Sync now" answer nil (the view model's no-report state); the reconfiguration flag comes from the key layer only |
+| Pairing wizard: the account's Spaces (`previewAccountSpaces`) | Answers `engineUnavailable`, the wizard's ordinary error page: the legacy pairing cannot complete on the branch (the core's pairing replaces it, not started yet) |
+| The legacy enrollment check (`legacyEnrollmentAttempt`, `verifyPendingLegacyEnrollment`) | Never set: answers not legacy / false |
+| The Profile mapping pause and the Profile loader (`profileMappingPauseInputs`, `syncProfileLoader`) | Prerequisites are never met: no pause; the loader is not built |
+| Feedback diagnostics (`FeedbackOutbox`, the helper's state) | Skipped: no helper |
+| Sign-out and account switch (`invalidateSyncKeyController`, `stopPhiSync`) | Run as before; the engine's part is a no-op |
+| Account deletion and data export (`AccountDeletionController`, `AccountDataExportController`) | Unchanged: they do not use the engine |
+| Telemetry (`SyncLaunchAnalytics`) | The key layer's records (paired, account Profiles, default flag) still fire; nothing records engine rounds |
+| The key layer (silent unlock, Profile keys, the Chromium sync passphrase of each Profile) | Unchanged and still talks to the key service; the account's Profile entities that its auto-create follows come from the engine's drain, so that follow-up does not run |
+
+Not run. What the screens show was read from the code, not seen.
+
 ## The Spaces family (in progress)
 
 The Spaces family moves to the core whole: its readers and writers together, with no
@@ -184,8 +220,8 @@ uses it yet**:
 | Part | What | State |
 | --- | --- | --- |
 | 1 | `DataCoreSpaces.swift`: the app's `Space` values from the read model (`DataCoreSpaceRows`), the core's Space commands (`DataCoreSpaceCommands`) and the writer (`DataCoreSpaceWriter`) | Done, hostless witnesses (`SpacesTests.swift`); not wired |
-| 2 | The switch: `SpaceManager` takes its Spaces from the read model and its writers send the commands; the legacy seed and `spacesPublisher` at bind go; `isProfileInUse`, the cold-start repair, `boundProfileId`, `spaceId(boundTo:)`, `restoredSpaceTarget`, `handleLoginCompleted`, the migration wizard's count and the orphan sweep of agent Spaces read the model; the user's deletion goes through `DeleteSpace` with its effects, and the legacy rows of the other families that a deletion or a rebind touched are removed or retagged in the legacy store without the Space row | Proposed; needs answers to the open points below |
-| 3 | The legacy engine's Space paths (pull, publish, the default-role mirror, the pairing reset, the Profile deletion's Spaces) | Proposed; open point 45 of the core's M5 plan |
+| 2a | The legacy sync engine is not started (open point 45), see the section above; it makes the engine's Space paths unreachable | Done |
+| 2b | The switch: `SpaceManager` takes its Spaces from the read model and its writers send the commands; the legacy seed and `spacesPublisher` at bind go; `isProfileInUse`, the cold-start repair, `boundProfileId`, `spaceId(boundTo:)`, `restoredSpaceTarget`, `handleLoginCompleted`, the migration wizard's count and the orphan sweep of agent Spaces read the model; the user's deletion goes through `DeleteSpace` with its effects, and the legacy rows of the other families that a deletion or a rebind touched are removed or retagged in the legacy store without the Space row; the agent prewarm plans its ID under a reserved operation (open point 46, ABI 1.33); a Profile's deletion first deletes its Spaces (open point 47, interim); the themes stay in the account's defaults (open point 48) | Next |
 
 | Concern | Rule (part 1) |
 | --- | --- |
@@ -362,4 +398,4 @@ Machine).
 | Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the twenty `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data, and a guest without legacy data, also gets a core store with its first rows, which nothing reads yet. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet; the legacy engine still does all sync |
+| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data, and a guest without legacy data, also gets a core store with its first rows, which nothing reads yet. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer still runs |

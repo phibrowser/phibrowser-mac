@@ -526,11 +526,14 @@ import SwiftUI
                     }
                 }
             }
-        buildPhiSyncEngine(stack: stack, accountId: account.userID,
-                           account: account, spaceStateStore: spaceStateStore,
-                           bookmarkAccess: bookmarkAccess, bookmarkStore: bookmarkStore,
-                           pinStore: pinStore, urlRuleStore: urlRuleStore,
-                           markerStore: markerStore)
+        // Data core integration branch (docs/phi-data-core.md, "The legacy
+        // sync engine is not started"): the core replaces the legacy store
+        // and sync engine outright, so the legacy engine is never built here
+        // and nothing syncs Phi data on this branch until the core's sync
+        // starts. `buildPhiSyncEngine` and everything that only an engine
+        // reaches stay as the M6 reference; every use of `phiSyncEngine`
+        // below and elsewhere in this file already handles nil. The key
+        // layer above (`SyncKeyController`) is still built.
         // Legacy completion requires independent server evidence. The read-only preview is
         // allowed before enrollment; no ordinary schedule runs while this check is in flight.
         let gate = ProfilePairingGate.shared

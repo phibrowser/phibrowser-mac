@@ -4391,7 +4391,6 @@ final class SpaceManager: ObservableObject {
     /// store without rows, so a repeated call changes nothing.
     private func ensureDataCoreFirstRowsIfReady() {
         guard let account = boundAccount,
-              account.userID != Account.defaultUid,
               AccountController.shared.localDataAccount === account,
               let owner = Self.profileIdForDefaultSpaceCreation(
                   isGuest: ApplicationState.shared.isGuest,

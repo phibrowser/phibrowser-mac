@@ -824,43 +824,23 @@ class LoginController {
             return .completed
         }
 
-        let sourceAccount = AccountController.defaultAccount
+        // On the data core's integration branch the guest's data stays where
+        // it is at sign-in: the guest uses its own core store, which is left
+        // behind, and nothing of it is imported into the account (owner
+        // decision 2026-11-17, docs/phi-data-core.md, "The guest's store").
+        // The legacy guest import (`GuestDataMigrationCoordinator.migrate`
+        // and its source cleanup) is not called; it stays in the tree as the
+        // reference of the M6 import. The windows move to the account with
+        // their Profiles and Spaces as they are.
         let windowManager = SpaceSessionControllersManager.shared
         windowManager.setGuestTransitionInteractionBlocked(true)
         AIChatSidebarStateStore.shared.beginGuestAccountTransition()
 
-        let receipt: GuestDataMigrationReceipt
-        do {
-            receipt = try await GuestDataMigrationCoordinator.migrate(
-                sourceAccount: sourceAccount,
-                targetAccount: pendingAccount
-            )
-        } catch {
-            if (error as? GuestDataMigrationError)?
-                .requiresTargetRecovery == true {
-                // The destination contains a complete or partial import, so
-                // Guest can no longer be reopened safely. Keep the source
-                // sealed, retain the staged identity, and require retry
-                // against this journal-bound target.
-                return .guestMigrationRequiresTargetRecovery(error)
-            }
-
-            // Migration takes a terminal FIFO snapshot of the Guest store.
-            // The coordinator has proven that none of the planned target IDs
-            // were imported, retired the prepared journal, and installed a
-            // fresh writable default account over the intact source directory.
-            let refreshedGuestAccount = AccountController.defaultAccount
-            SpaceManager.shared
-                .refreshGuestAccountBindingAfterMigrationRollback()
-            windowManager.rebindWindowControllers(to: refreshedGuestAccount)
+        guard ApplicationState.shared.beginGuestAccountPromotion() else {
             AIChatSidebarStateStore.shared.endGuestAccountTransition()
             windowManager.setGuestTransitionInteractionBlocked(false)
-            return .guestMigrationFailed(error)
-        }
-
-        guard ApplicationState.shared.beginGuestAccountPromotion() else {
-            return .guestMigrationRequiresTargetRecovery(
-                GuestDataMigrationError.targetImportRequiresRecovery(
+            return .guestMigrationFailed(
+                GuestDataMigrationError.targetStateConflict(
                     "Guest access changed before account publication"
                 )
             )
@@ -868,9 +848,9 @@ class LoginController {
 
         // The account is published only as a Native local-data owner while the
         // promotion fence keeps identity APIs, telemetry, and network prefetch
-        // unavailable. Releasing a launch-recovery gate binds SpaceManager to
-        // the target store; the window manager deliberately leaves recovery
-        // windows dangling until the receipt-aware rebind below.
+        // unavailable. Resuming access binds SpaceManager to the account's
+        // store; the window manager then rebuilds the guest's controllers for
+        // the account.
         AccountController.shared.account = pendingAccount
         guard ApplicationState.shared
             .resumeBrowserAccessForGuestAccountPromotion() else {
@@ -880,30 +860,7 @@ class LoginController {
                 )
             )
         }
-        windowManager.rebindWindowControllers(
-            to: pendingAccount,
-            migrationReceipt: receipt
-        )
-
-        do {
-            try await GuestDataMigrationCoordinator.finalizeSourceDirectoryCleanup(
-                receipt: receipt,
-                sourceAccount: sourceAccount,
-                targetAccount: pendingAccount
-            )
-        } catch {
-            // Target import and controller rebinding are already durable. The
-            // identity-bound journal keeps cleanup retryable, so complete the
-            // account transition and report the deferred filesystem cleanup
-            // instead of attempting an unsafe rollback to Guest.
-            pendingAuthenticatedAccount = nil
-            ApplicationState.shared.markSignedIn()
-            AccountController.shared.activateAuthenticatedAccountIfNeeded()
-            await auth0Manager.activateAuthenticatedSessionAfterAccountCommit()
-            AIChatSidebarStateStore.shared.endGuestAccountTransition()
-            windowManager.setGuestTransitionInteractionBlocked(false)
-            return .completedWithDeferredGuestCleanup(error)
-        }
+        windowManager.rebindWindowControllers(to: pendingAccount)
 
         pendingAuthenticatedAccount = nil
         ApplicationState.shared.markSignedIn()

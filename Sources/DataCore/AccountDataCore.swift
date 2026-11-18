@@ -14,15 +14,14 @@ import PhiDataCore
 /// It decides once whether the account may use the core, mounts the account's
 /// store, gives an empty account its first rows and closes the mount. It keeps
 /// no account data: readers use the snapshots of the session, and every write
-/// is a command of the session.
+/// is a command of the session. The guest (Guest Mode) has one too: its store
+/// never syncs (`DataCoreMountOwner`).
 ///
 /// One object exists for each account ID, so every `Account` object of one
 /// user shares one mount. The members are thread-safe.
 final class AccountDataCore: @unchecked Sendable {
     /// Why an account has no mounted core.
     enum Unavailable: Error, Equatable {
-        /// Guest data stays outside the core until that is decided.
-        case guest
         /// Files of the legacy store or of the legacy sync engine exist, and
         /// the account was never claimed for the core. The core has no import
         /// yet, so such an account does not use the core on this branch.
@@ -41,13 +40,13 @@ final class AccountDataCore: @unchecked Sendable {
 
     /// The directory of the core inside the account directory. It holds the
     /// claim and the store directory.
-    static let directoryName = "core"
+    static let directoryName = DataCoreAdmission.directoryName
     /// The control directory that the core is mounted on.
-    static let storeDirectoryName = "store"
-    static let dataFileName = "data.sqlite"
+    static let storeDirectoryName = DataCoreAdmission.storeDirectoryName
+    static let dataFileName = DataCoreAdmission.dataFileName
     /// The app's durable record that its discovery found no legacy data when
     /// it first gave this account to the core.
-    static let claimFileName = "claim.json"
+    static let claimFileName = DataCoreAdmission.claimFileName
 
     private static let registryLock = NSLock()
     private static var registry: [String: AccountDataCore] = [:]
@@ -88,18 +87,20 @@ final class AccountDataCore: @unchecked Sendable {
         self.accountDirectory = accountDirectory
     }
 
-    private var coreDirectory: URL {
-        accountDirectory.appendingPathComponent(Self.directoryName, isDirectory: true)
+    /// Whose store this is: the guest's never syncs. An account's backend is
+    /// read at each admission, as before.
+    private var owner: DataCoreMountOwner {
+        // The hostless package names the guest without the app's types.
+        assert(DataCoreMountOwner.guestStorageID == Account.defaultUid)
+        return DataCoreMountOwner(accountID: accountID,
+                                  accountBackend: KeyEnvelopeAPIClient.syncBackendIdentity)
     }
 
     /// What only the legacy store and the legacy sync engine write in an
-    /// account directory: the store directory, the store file at its older
-    /// place and the directory of the sync cursors.
+    /// account directory (`DataCoreAdmission.legacySources`).
     static func legacySources(in accountDirectory: URL,
                               fileManager: FileManager = .default) -> [URL] {
-        ["localDB", "LocalStore.sqlite", "sync"]
-            .map { accountDirectory.appendingPathComponent($0) }
-            .filter { fileManager.fileExists(atPath: $0.path) }
+        DataCoreAdmission.legacySources(in: accountDirectory, fileManager: fileManager)
     }
 
     /// Starts the mount unless one runs, and returns it.
@@ -118,12 +119,13 @@ final class AccountDataCore: @unchecked Sendable {
         if let refusal {
             return Task<AccountSession, Error> { throw refusal }
         }
+        let owner = self.owner
         let request: Phi_Host_V1_OpenRequest
         do {
-            request = try admit()
+            request = try admit(owner)
         } catch {
             AppLogError("[PhiDataCore] account \(accountID) does not use the core: \(error)")
-            if let stable = error as? Unavailable, stable == .guest || stable == .legacyData {
+            if let stable = error as? Unavailable, stable == .legacyData {
                 refusal = stable
             }
             return Task<AccountSession, Error> { throw error }
@@ -143,14 +145,18 @@ final class AccountDataCore: @unchecked Sendable {
                 // windows of a Space, and passes the hints for Chromium on.
                 // Nothing on this branch starts the core's sync, submits a
                 // Profile work or deletes a Space through the core yet, so the
-                // core asks none of them (docs/phi-data-core.md).
+                // core asks none of them (docs/phi-data-core.md). The guest's
+                // store never syncs: its endpoint has no token and asks the
+                // app for none, and it has no device key.
                 let profiles = DataCoreProfiles(record: DataCoreChromiumProfiles.record,
                                                 bridge: DataCoreChromiumProfiles(accountID: accountID),
                                                 store: session.mounted.store)
                 let effects = DataCoreEffects(answers: session,
-                                              endpoint: Self.endpoint(accountID: accountID),
+                                              endpoint: owner.endpoint { Self.endpoint(accountID: accountID) },
                                               transport: DataCoreURLSessionTransport(),
-                                              deviceKeys: DataCoreKeychainDeviceKeys(accountID: accountID),
+                                              deviceKeys: owner.deviceKeys {
+                                                  DataCoreKeychainDeviceKeys(accountID: accountID)
+                                              },
                                               streamTransport: DataCoreURLSessionStreams(),
                                               profiles: profiles,
                                               spaces: DataCoreSpaceEffects(
@@ -335,34 +341,16 @@ final class AccountDataCore: @unchecked Sendable {
         })
     }
 
-    /// Decides whether the core may mount this account and builds the request.
-    private func admit() throws -> Phi_Host_V1_OpenRequest {
-        guard accountID != Account.defaultUid else {
-            throw Unavailable.guest
-        }
-        let fileManager = FileManager.default
-        let store = coreDirectory.appendingPathComponent(Self.storeDirectoryName, isDirectory: true)
-        let claim = coreDirectory.appendingPathComponent(Self.claimFileName)
-        if !fileManager.fileExists(atPath: claim.path),
-           !Self.legacySources(in: accountDirectory, fileManager: fileManager).isEmpty {
-            throw Unavailable.legacyData
-        }
-        var request = Phi_Host_V1_OpenRequest()
+    /// Decides whether the core may mount this account's or the guest's
+    /// store and builds the request (`DataCoreAdmission`).
+    private func admit(_ owner: DataCoreMountOwner) throws -> Phi_Host_V1_OpenRequest {
         do {
-            try fileManager.createDirectory(at: store, withIntermediateDirectories: true)
-            if !fileManager.fileExists(atPath: claim.path) {
-                try Data("{\"no_legacy_source\":true}\n".utf8).write(to: claim, options: .atomic)
-            }
-            request.controlDirectory = try CoreClient.resolvedPath(store)
-        } catch {
-            throw Unavailable.directory(String(describing: error))
+            return try DataCoreAdmission.request(owner: owner, accountDirectory: accountDirectory)
+        } catch DataCoreAdmission.Refusal.legacyData {
+            throw Unavailable.legacyData
+        } catch DataCoreAdmission.Refusal.directory(let reason) {
+            throw Unavailable.directory(reason)
         }
-        request.backendIdentity = KeyEnvelopeAPIClient.syncBackendIdentity
-        request.accountStorageID = accountID
-        request.dataFile = Self.dataFileName
-        // The claim is the durable form of the discovery result.
-        request.noLegacySource = true
-        return request
     }
 }
 

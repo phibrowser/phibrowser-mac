@@ -13,6 +13,8 @@ import PhiDataCore
 struct DataCoreSpaceUpdate {
     let spaces: [Space]
     let defaultSpace: String
+    /// Each Space's theme (`DataCoreSpaceTheme`).
+    var themes: [String: DataCoreSpaceTheme] = [:]
 }
 
 /// The app's Space values from the read model (docs/phi-data-core.md, "The
@@ -53,7 +55,8 @@ enum DataCoreSpaceRows {
     @MainActor
     static func update(of model: DataCoreReadModel, store: UUID) -> DataCoreSpaceUpdate? {
         guard let strip = model.spaces, let spaces = spaces(strip, store: store) else { return nil }
-        return DataCoreSpaceUpdate(spaces: spaces, defaultSpace: strip.defaultSpace)
+        return DataCoreSpaceUpdate(spaces: spaces, defaultSpace: strip.defaultSpace,
+                                   themes: themes(strip) ?? [:])
     }
 
     /// Every loaded strip of the mount's current read model: the strip that
@@ -259,6 +262,7 @@ struct DataCoreSpaceWriter {
     func create(profile: String, name: String, colorHex: String, iconName: String,
                 rootTitle: String, after: String?,
                 reservation: DataCoreSpaceReservation? = nil,
+                creations: DataCoreSpaceCreations? = nil,
                 optimistic: (String) -> Void,
                 finished: @escaping @MainActor (Created) -> Void = { _ in }) -> String? {
         guard !model.isEnded else { return nil }
@@ -270,12 +274,20 @@ struct DataCoreSpaceWriter {
               reservation == nil || reservation?.spaceId == space.id else { return nil }
         optimistic(space.id)
         let session = session
-        Task { @MainActor in
+        let creation = Task { @MainActor in
             let outcome = try? await session.execute(operation: operation, fill)
             if case .spaceCreated(let created)? = outcome?.kind, created.id == space.id {
                 finished(.created(space.id))
             } else {
                 finished(.withdrawn(space.id))
+            }
+        }
+        // A write that names the new Space (its theme) goes after it.
+        if let creations {
+            creations.started(space.id, creation)
+            Task { @MainActor in
+                await creation.value
+                creations.finished(space.id)
             }
         }
         return space.id

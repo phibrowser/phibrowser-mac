@@ -167,6 +167,24 @@ that only the core holds is missing for it.
 | Pin scope owners (`LocalStore+PinnedTabScope.swift:613`, `:656`) | The owners of Space-scoped Pins when the scope changes | A new Space has no Pins after a change to the Space scope |
 | `PhiBookmarkLocalAccess` and the batch landing (`LocalStore+Bookmark.swift:2522`) | The legacy engine's bookmark landing | Unreachable since step 2a |
 
+### Space themes inventory (2026-11-18)
+
+Readers and writers of a Space's theme, opacity and presentation, and their state after
+the theme slice (docs/phi-data-core.md, "The Space themes"). Line numbers of
+`SpaceManager.swift` at the slice.
+
+| Call site | Reads or writes | Now |
+| --- | --- | --- |
+| `themeId(forSpaceId:)`, `resolvedThemeId`, `themePalette`, `overlaySaturation`, `effectiveOverlaySaturation`, `pureThemeSliderValue`, `effectivePureThemeSliderValue`, `hasThemeCustomization`, `applyingSaturation`, `applyingPureThemeBrightness`, `resolvedTheme` | Reads the defaults maps | Read `coreSpaceThemes` (`:209`) |
+| `setTheme` (`:7480`), callers the theme picker, `CreateSpacePanel`, `BrowserMigrationRunner` | Writes `spaceThemeIds`, drops the palette, recolours the Space | `SetSpaceTheme` with the resolved colour |
+| `setThemePalette` (`:7428`), `previewThemePalette` (UI only) | Writes `spaceThemePalettes` | `SetSpacePresentation.theme_palette`; the preview is unchanged |
+| `setOverlaySaturation` (`:7593`) | Writes `spaceThemeSaturations` | `SetSpacePresentation.overlay_*_saturation`, or the palette path as before |
+| `setPureThemeSliderValue` (`:7681`) | Writes `spacePureThemeSliderValues` | `SetSpacePresentation.pure_theme_slider`, or the palette path as before |
+| `migrateLegacyFollowGlobalPinsIfNeeded` (`:549`) | Pins unpinned Spaces to the global theme | `setTheme` for each, through the core |
+| `clearThemeRecords` (`:7789`) | Removes every map's entry | Drops the cached theme only |
+| `applyRemoteThemeState` | The legacy engine's landing | Unreachable (engine not started), unchanged |
+| `AccountUserDefaults` guest-theme copy (`:242`, `:286`) | The legacy guest import | Not called |
+
 ### State after step 2b (2026-11-18)
 
 Built, not run. Every row above, by its call site:

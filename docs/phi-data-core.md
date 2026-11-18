@@ -173,6 +173,69 @@ later steps will send a command:
 
 No writer of the app uses it yet.
 
+## Refused writes
+
+What the app shows when the core refuses a Space write, does not take it (`unchanged`,
+not sent, `STALE_REVISION` decided again until the write gives up), or the mount closes
+before the answer. "Republish" is `SpaceManager.republishCoreSpaces`: the strip and the
+themes as the read model holds them.
+
+| Write | Before the answer | Not taken | Mount closed |
+| --- | --- | --- | --- |
+| Create (and the prewarm's) | The optimistic row under the planned ID | The row goes (republish) | As not taken |
+| Rename, colour, icon | The old value (no optimistic value) | Republish, so an editor that shows its draft returns to the core's value | As not taken |
+| Reorder | Whatever the strip view shows of the drag | Republish: the core's order comes back | As not taken |
+| Change of Profile | The windows stay; nothing closes | The Space and its windows stay on the old Profile; the pending respawn is dropped | As not taken |
+| Change of Profile, taken | | The other slots' windows close and the visible one is respawned under the new Profile when the strip shows it, as with the legacy store; the legacy bookmarks and Pins are retagged | |
+| Deletion | The windows already retreated (the app's order) | The Space stays in the strip (republish) | As not taken |
+| Default role | No writer in the app: the core hands the role on at a deletion | | |
+| Theme, saturation, Pure slider, palette | The optimistic value, computed by the core's rules (`DataCoreSpaceTheme.pinning`, `presenting`) | Republish: the windows take the core's theme again | As not taken |
+
+The pure decision (`DataCoreSpaceWrites.taken`: only `changed` is taken) is hostless;
+the window handling is witnessed by nothing.
+
+## The Space themes
+
+Coordinator's decision of 2026-11-17 on open point 48 (a slice of its own; not the
+owner's). A Space's theme lives in the core's Space row (`SpaceAppearance`) on this
+branch, read through the read model and written with `SetSpaceTheme` and
+`SetSpacePresentation` through the one write path. The open-source build keeps the
+account's defaults under its guards.
+
+| App field (account's defaults, legacy) | Core member | Written by |
+| --- | --- | --- |
+| `spaceThemeIds[space]` (pinned theme; absent follows the global theme) | `appearance.theme` | `SetSpaceTheme.pinned.theme`, with `resolved_color_hex` = the colour that `syncColorHexWithTheme` wrote; absent `pinned` follows the global theme. It also drops the palette, as `setTheme` does |
+| `spaceThemeSaturations[space]["overlayLight"]` | `overlay_light_saturation` | `SetSpacePresentation.overlay_light_saturation` (clamped 0.1...0.9) |
+| `spaceThemeSaturations[space]["overlayDark"]`, `["windowBackgroundDark"]` | `overlay_dark_saturation`, `window_background_dark_saturation` | `SetSpacePresentation.overlay_dark_saturation` writes both, as the app wrote both |
+| `spacePureThemeSliderValues[space]` | `pure_theme_slider` | `SetSpacePresentation.pure_theme_slider` (clamped 0...100) |
+| `spaceThemePalettes[space]` (hue, saturation, brightness, harmony) | `palette` | `SetSpacePresentation.theme_palette`; with a palette the slider and the saturations edit it, as the app's `setPureThemeSliderValue` and `setOverlaySaturation` do |
+| `spaceOverlayOpacities[space]` (legacy, cleanup only) | `opacity_light`, `opacity_dark` | Not read and not written by the app (`EditSpaceOpacity` unused) |
+
+- **Readers:** `themeId`, `themePalette`, `overlaySaturation`, `pureThemeSliderValue`,
+  `hasThemeCustomization`, `applyingSaturation` read `coreSpaceThemes`, the themes of
+  the last delivery (`DataCoreSpaceUpdate.themes`) with a write's optimistic value
+  until its answer. A delivery reapplies the theme of every Space whose theme changed.
+- **Incognito Spaces:** they have no row in the core and live only in the app, so their
+  theme (which stays user-changeable) is kept in the app with the Space and is not sent;
+  a delivery keeps it (`keepingRuntimeThemes`). With the legacy store it was written to
+  the defaults under a runtime ID that never comes back.
+- **Not loaded:** no theme is known, so the windows show the global theme until the
+  first snapshot, then switch; no last-known theme is kept.
+- **Defaults of a new Space:** as today. The create panel and the browser migration
+  set the theme right after the creation; the write waits for the creation in flight
+  (`DataCoreSpaceCreations`). The default Space of the first rows has no pinned theme,
+  and `migrateLegacyFollowGlobalPinsIfNeeded` pins every Space without one (agent
+  Spaces skipped) to the global theme at the first delivery of a launch, now with
+  `SetSpaceTheme`.
+- **The defaults records:** `clearThemeRecords` writes nothing on this branch (the core
+  drops a Space's appearance with the Space), and nothing reads or writes the records;
+  they stay as the M6 reference. A relaunch finds whatever an earlier build left there
+  and does not read it.
+- **Difference kept:** the core keeps a palette's harmony where the app's palette edit
+  of a saturation or the slider rebuilds it through `colorCount` (`analogous` becomes
+  `complementary`; documented difference 4 of the core). The app's own palette path
+  still sends the rebuilt palette, so what it shows is today's.
+
 ## The legacy sync engine is not started
 
 Coordinator's decision of 2026-11-17 on open point 45 of the core's M5 plan (an

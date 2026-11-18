@@ -6,6 +6,9 @@
 import Cocoa
 import Combine
 import Foundation
+#if !PHI_OSS_BUILD
+import PhiDataCore
+#endif
 import PostHog
 import SwiftUI
 
@@ -203,6 +206,12 @@ final class SpaceManager: ObservableObject {
     /// The Space that holds the default role in the core's last delivered
     /// strip (`DataCoreSpaceUpdate.defaultSpace`), nil before the first one.
     private var coreDefaultSpaceRole: String?
+    /// Each Space's theme as the core keeps it, from the last delivery, with
+    /// a theme write's value until its answer (docs/phi-data-core.md, "The
+    /// Space themes"). Empty before the first delivery: the global theme.
+    private var coreSpaceThemes: [String: DataCoreSpaceTheme] = [:]
+    /// The bound account's Space creations in flight.
+    private var coreSpaceCreations = DataCoreSpaceCreations()
     #endif
 
     func scheduleSpacePrewarm() {
@@ -544,6 +553,19 @@ final class SpaceManager: ObservableObject {
         guard !hasMigratedLegacyThemePins, !storeSpaces.isEmpty,
               let account = boundAccount else { return }
         hasMigratedLegacyThemePins = true
+        #if !PHI_OSS_BUILD
+        // The core's Spaces without a pinned theme (the default Space of the
+        // first rows, among others) are pinned to the global theme, as with
+        // the legacy store; agent Spaces are skipped.
+        _ = account
+        let agentSpaces = Set(storeSpaces.filter(\.isAgentSpace).map(\.spaceId))
+        let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
+        for spaceId in DataCoreSpaceRows.unpinned(storeSpaces.map(\.spaceId), themes: coreSpaceThemes,
+                                                  skips: { agentSpaces.contains($0) }) {
+            setTheme(forSpaceId: spaceId, themeId: globalThemeId)
+        }
+        return
+        #else
         var map = account.userDefaults.spaceThemeIds()
         let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
         var migratedIds: [String] = []
@@ -559,6 +581,7 @@ final class SpaceManager: ObservableObject {
         for spaceId in migratedIds {
             reapplyResolvedTheme(forSpaceId: spaceId)
         }
+        #endif
     }
 
     /// Whether an AUTOMATIC switch (deletion retreat, slot reconciliation,
@@ -5765,6 +5788,7 @@ final class SpaceManager: ObservableObject {
             guard let writer = coreSpaceWriter() else { return nil }
             return writer.create(profile: profileId, name: name, colorHex: colorHex, iconName: iconName,
                                  rootTitle: rootTitle, after: afterSpaceId, reservation: reservation,
+                                 creations: coreSpaceCreations,
                                  optimistic: { _ in },
                                  finished: { [weak self] result in
                                      // A creation that the core refused leaves the strip as the core holds it.
@@ -7095,14 +7119,27 @@ final class SpaceManager: ObservableObject {
         guard let respawnSlot = prepareProfileChange(spaceId: spaceId, toProfileId: newProfileId,
                                                      showAlerts: true) else { return }
         #if !PHI_OSS_BUILD
-        rebindCoreSpace(spaceId, toProfileId: newProfileId)
+        // The windows of other slots close only once the core took the
+        // rebind; a refusal, an answer that is not taken and a mount that
+        // closed meanwhile leave the Space and its windows on the old Profile
+        // and drop the pending respawn (docs/phi-data-core.md, "Refused
+        // writes").
+        let storeAtRequest = storeIdentifier
+        rebindCoreSpace(spaceId, toProfileId: newProfileId) { [weak self] taken in
+            guard let self, self.storeIdentifier == storeAtRequest else { return }
+            if taken {
+                self.finishProfileChange(spaceId: spaceId, respawnSlot: respawnSlot)
+            } else {
+                self.pendingProfileChangeReopens.removeValue(forKey: spaceId)
+            }
+        }
         #else
         boundAccount?.localStorage.changeSpaceProfile(
             spaceId: spaceId,
             toProfileId: newProfileId
         )
-        #endif
         finishProfileChange(spaceId: spaceId, respawnSlot: respawnSlot)
+        #endif
     }
 
     /// The sync layer's rebind entry point (§6.3). Same preparation and same
@@ -7344,8 +7381,34 @@ final class SpaceManager: ObservableObject {
 
     // MARK: - Per-Space theme
 
+    #if !PHI_OSS_BUILD
+    static func themeHarmony(_ harmony: Phi_Host_V1_PaletteHarmony) -> ThemePalette.Harmony {
+        switch harmony {
+        case .analogous: return .analogous
+        case .complementary: return .complementary
+        case .splitComplementary: return .splitComplementary
+        default: return .single
+        }
+    }
+
+    static func coreHarmony(_ harmony: ThemePalette.Harmony) -> Phi_Host_V1_PaletteHarmony {
+        switch harmony {
+        case .single: return .single
+        case .analogous: return .analogous
+        case .complementary: return .complementary
+        case .splitComplementary: return .splitComplementary
+        }
+    }
+    #endif
+
     func themePalette(forSpaceId spaceId: String) -> ThemePalette? {
+        #if !PHI_OSS_BUILD
+        guard let palette = coreSpaceThemes[spaceId]?.palette else { return nil }
+        return ThemePalette(hue: palette.hue, saturation: palette.saturation, brightness: palette.brightness,
+                            harmony: Self.themeHarmony(palette.harmony))
+        #else
         boundAccount?.userDefaults.spaceThemePalettes()[spaceId]
+        #endif
     }
 
     /// Previews a pointer edit in the Space's windows without writing account
@@ -7366,6 +7429,17 @@ final class SpaceManager: ObservableObject {
     /// Persists one linked palette and broadcasts through the existing
     /// per-Space theme path, including every window presenting that Space.
     func setThemePalette(_ palette: ThemePalette, forSpaceId spaceId: String, expectedStoreIdentifier: UUID? = nil) {
+        #if !PHI_OSS_BUILD
+        guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
+        let value = DataCoreSpacePresentation.palette(.init(hue: palette.hue, saturation: palette.saturation,
+                                                            brightness: palette.brightness,
+                                                            harmony: Self.coreHarmony(palette.harmony)))
+        let current = coreSpaceThemes[spaceId] ?? .none
+        guard current.presenting(value) != current else { return }
+        sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
+            try await writer.setPresentation(space: spaceId, value, creations: creations)
+        }
+        #else
         guard acceptsStoreAction(from: expectedStoreIdentifier),
               let account = boundAccount else { return }
         var palettes = account.userDefaults.spaceThemePalettes()
@@ -7375,13 +7449,18 @@ final class SpaceManager: ObservableObject {
         publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
         reapplyResolvedTheme(forSpaceId: spaceId)
         postSpaceThemeDidChange(spaceId: spaceId)
+        #endif
     }
 
     /// Returns the pinned theme id stored for `spaceId`, or nil when the
     /// Space has no entry yet (legacy "Follow Global" Spaces awaiting the
     /// one-shot migration, and runtime-only Spaces that were never themed).
     func themeId(forSpaceId spaceId: String) -> String? {
+        #if !PHI_OSS_BUILD
+        coreSpaceThemes[spaceId]?.themeId
+        #else
         boundAccount?.userDefaults.spaceThemeIds()[spaceId]
+        #endif
     }
 
     /// The theme id a Space's UI shows and edits. Every Space owns a theme;
@@ -7403,6 +7482,24 @@ final class SpaceManager: ObservableObject {
     /// simultaneously, so we iterate.
     func setTheme(forSpaceId spaceId: String, themeId: String?, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
+        #if !PHI_OSS_BUILD
+        // One command pins the theme, drops the palette and sets the Space's
+        // colour to the one that the pinned theme resolves to, which is what
+        // `syncColorHexWithTheme` writes with the legacy store.
+        let optimistic = (coreSpaceThemes[spaceId] ?? .none).pinning(themeId)
+        let previous = coreSpaceThemes[spaceId]
+        coreSpaceThemes[spaceId] = optimistic
+        let hex = MainActor.assumeIsolated {
+            resolvedTheme(forSpaceId: spaceId)
+                .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
+                .hexRGBString
+        }
+        coreSpaceThemes[spaceId] = previous
+        sendCoreThemeWrite(spaceId, optimistic: optimistic) { writer, creations in
+            try await writer.setTheme(space: spaceId, themeId: themeId, resolvedColorHex: hex,
+                                      creations: creations)
+        }
+        #else
         guard let account = boundAccount else { return }
         var map = account.userDefaults.spaceThemeIds()
         var palettes = account.userDefaults.spaceThemePalettes()
@@ -7421,6 +7518,7 @@ final class SpaceManager: ObservableObject {
         publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
         reapplyResolvedTheme(forSpaceId: spaceId)
         postSpaceThemeDidChange(spaceId: spaceId)
+        #endif
     }
 
     /// Lands a remote Space's theme state. Deliberately NOT `setTheme`: that one
@@ -7457,11 +7555,19 @@ final class SpaceManager: ObservableObject {
     /// The Space's custom overlay saturation for `appearance`, or nil when
     /// it uses its theme's own saturation.
     func overlaySaturation(forSpaceId spaceId: String, appearance: Appearance) -> CGFloat? {
+        #if !PHI_OSS_BUILD
+        let theme = coreSpaceThemes[spaceId]
+        guard let value = appearance.isDark ? theme?.overlayDarkSaturation : theme?.overlayLightSaturation else {
+            return nil
+        }
+        return CGFloat(value)
+        #else
         guard let value = boundAccount?.userDefaults
             .spaceThemeSaturations()[spaceId]?[Self.overlaySaturationKey(for: appearance)] else {
             return nil
         }
         return CGFloat(value)
+        #endif
     }
 
     /// The overlay saturation the Space's slider should display: the custom
@@ -7496,6 +7602,14 @@ final class SpaceManager: ObservableObject {
             ), forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
+        #if !PHI_OSS_BUILD
+        let value: DataCoreSpacePresentation = appearance.isDark
+            ? .overlayDarkSaturation(Double(saturation)) : .overlayLightSaturation(Double(saturation))
+        let current = coreSpaceThemes[spaceId] ?? .none
+        sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
+            try await writer.setPresentation(space: spaceId, value, creations: creations)
+        }
+        #else
         guard let account = boundAccount else { return }
         let clampedSaturation = min(max(saturation, 0.1), 0.9)
         var map = account.userDefaults.spaceThemeSaturations()
@@ -7509,6 +7623,7 @@ final class SpaceManager: ObservableObject {
         publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
         reapplyResolvedTheme(forSpaceId: spaceId)
         postSpaceThemeDidChange(spaceId: spaceId)
+        #endif
 
         let appliedTheme = resolvedTheme(forSpaceId: spaceId)
         Self.logAppliedThemeComponent(
@@ -7536,7 +7651,11 @@ final class SpaceManager: ObservableObject {
     /// The Pure theme's custom slider position for the Space, or nil when
     /// the built-in theme value should be used.
     func pureThemeSliderValue(forSpaceId spaceId: String) -> Double? {
+        #if !PHI_OSS_BUILD
+        coreSpaceThemes[spaceId]?.pureThemeSlider
+        #else
         boundAccount?.userDefaults.spacePureThemeSliderValues()[spaceId]
+        #endif
     }
 
     /// The position the Pure-theme slider should display.
@@ -7568,6 +7687,13 @@ final class SpaceManager: ObservableObject {
                             forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
+        #if !PHI_OSS_BUILD
+        let value = DataCoreSpacePresentation.pureThemeSlider(sliderValue)
+        let current = coreSpaceThemes[spaceId] ?? .none
+        sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
+            try await writer.setPresentation(space: spaceId, value, creations: creations)
+        }
+        #else
         guard let account = boundAccount else { return }
         let clampedSliderValue = min(max(sliderValue, 0), 100)
         var map = account.userDefaults.spacePureThemeSliderValues()
@@ -7576,6 +7702,7 @@ final class SpaceManager: ObservableObject {
         publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
         reapplyResolvedTheme(forSpaceId: spaceId)
         postSpaceThemeDidChange(spaceId: spaceId)
+        #endif
 
         let appliedTheme = resolvedTheme(forSpaceId: spaceId)
         Self.logAppliedThemeComponent(
@@ -7644,6 +7771,9 @@ final class SpaceManager: ObservableObject {
     /// its windows must pin. Legacy opacity records are deliberately ignored
     /// because ThemeSnapshot V2 uses the standard overlay alpha.
     fileprivate func hasThemeCustomization(forSpaceId spaceId: String) -> Bool {
+        #if !PHI_OSS_BUILD
+        return coreSpaceThemes[spaceId]?.isCustomized == true
+        #else
         if themePalette(forSpaceId: spaceId) != nil { return true }
         if themeId(forSpaceId: spaceId) != nil {
             return true
@@ -7652,12 +7782,19 @@ final class SpaceManager: ObservableObject {
             return true
         }
         return boundAccount?.userDefaults.spacePureThemeSliderValues()[spaceId] != nil
+        #endif
     }
 
     /// Removes all per-Space theme maps' entries for a Space id that is
     /// going away for good; nothing else prunes them and the id never
     /// comes back.
     func clearThemeRecords(forSpaceId spaceId: String) {
+        #if !PHI_OSS_BUILD
+        // The core removes a Space's appearance with the Space; the account's
+        // defaults records are not written on this branch.
+        if coreSpaceThemes.removeValue(forKey: spaceId) != nil { postSpaceThemeDidChange(spaceId: spaceId) }
+        return
+        #else
         guard let account = boundAccount else { return }
         var palettes = account.userDefaults.spaceThemePalettes()
         var changed = false
@@ -7685,6 +7822,7 @@ final class SpaceManager: ObservableObject {
             changed = true
         }
         if changed { postSpaceThemeDidChange(spaceId: spaceId) }
+        #endif
     }
 
     /// Re-derives the Space's persisted `colorHex` (the sidebar tint
@@ -8293,10 +8431,17 @@ final class SpaceManager: ObservableObject {
     /// `base` copied with the Space's stored overlay and dark-window
     /// saturation applied under the fixed V2 alpha contract.
     fileprivate func applyingSaturation(forSpaceId spaceId: String, to base: Theme) -> Theme {
+        #if !PHI_OSS_BUILD
+        let theme = coreSpaceThemes[spaceId]
+        let overlayLight = theme?.overlayLightSaturation.map { CGFloat($0) }
+        let overlayDark = theme?.overlayDarkSaturation.map { CGFloat($0) }
+        let windowBackgroundDark = theme?.windowBackgroundDarkSaturation.map { CGFloat($0) }
+        #else
         let entry = boundAccount?.userDefaults.spaceThemeSaturations()[spaceId] ?? [:]
         let overlayLight = entry[Self.overlaySaturationKey(for: .light)].map { CGFloat($0) }
         let overlayDark = entry[Self.overlaySaturationKey(for: .dark)].map { CGFloat($0) }
         let windowBackgroundDark = entry[Self.windowBackgroundDarkSaturationKey].map { CGFloat($0) }
+        #endif
         return ThemeColorAdjustment.applyingSaturation(
             light: overlayLight,
             dark: overlayDark,
@@ -8574,7 +8719,13 @@ final class SpaceManager: ObservableObject {
         coreDefaultSpaceRole = MainActor.assumeIsolated {
             DataCoreSpaceRows.defaultSpace(account.dataCore.readModel?.spaces)
         }
-        if !rebindsSameAccount { coreSpaceDeletions = DataCoreSpaceDeletions() }
+        coreSpaceThemes = MainActor.assumeIsolated {
+            DataCoreSpaceRows.themes(account.dataCore.readModel?.spaces) ?? [:]
+        }
+        if !rebindsSameAccount {
+            coreSpaceDeletions = DataCoreSpaceDeletions()
+            coreSpaceCreations = DataCoreSpaceCreations()
+        }
         #endif
         lastStoreSpaces = Space.reconcile(seededSpaces, with: spaces)
         spaces = lastStoreSpaces
@@ -8615,7 +8766,12 @@ final class SpaceManager: ObservableObject {
                           self.storeBindingGeneration == generation,
                           !self.isStoreBindingSuspended else { return }
                     self.coreDefaultSpaceRole = update.defaultSpace
+                    let themes = DataCoreSpaceRows.keepingRuntimeThemes(update.themes, from: self.coreSpaceThemes,
+                                                                        isRuntime: Self.isIncognitoSpaceId)
+                    let changedThemes = DataCoreSpaceRows.themeChanges(self.coreSpaceThemes, themes)
+                    self.coreSpaceThemes = themes
                     self.handleSpacesUpdate(update.spaces)
+                    for spaceId in changedThemes { self.themeDidChange(spaceId) }
                     if !sweptOrphanedAgentSpaces {
                         sweptOrphanedAgentSpaces = true
                         self.deleteOrphanedAgentSpaces(from: update.spaces)
@@ -15277,12 +15433,11 @@ extension SpaceManager {
                        iconName: String? = nil) {
         MainActor.assumeIsolated {
             guard let writer = coreSpaceWriter() else { return }
-            Task { @MainActor in
-                do {
-                    _ = try await writer.edit(space: spaceId, name: name, colorHex: colorHex, iconName: iconName)
-                } catch {
-                    AppLogError("[SpaceManager] edit of Space \(spaceId) not sent: \(error)")
-                }
+            Task { @MainActor [weak self] in
+                let outcome = try? await writer.edit(space: spaceId, name: name, colorHex: colorHex, iconName: iconName)
+                guard !DataCoreSpaceWrites.taken(outcome) else { return }
+                AppLogWarn("[SpaceManager] edit of Space \(spaceId) not taken: \(String(describing: outcome))")
+                self?.republishCoreSpaces()
             }
         }
     }
@@ -15292,12 +15447,12 @@ extension SpaceManager {
     func reorderCoreSpaces(_ requested: [String]) {
         MainActor.assumeIsolated {
             guard let writer = coreSpaceWriter() else { return }
-            Task { @MainActor in
-                do {
-                    _ = try await writer.reorder(requesting: requested)
-                } catch {
-                    AppLogError("[SpaceManager] reorder not sent: \(error)")
-                }
+            Task { @MainActor [weak self] in
+                let outcome = try? await writer.reorder(requesting: requested)
+                guard !DataCoreSpaceWrites.taken(outcome) else { return }
+                AppLogWarn("[SpaceManager] reorder not taken: \(String(describing: outcome))")
+                // The strip may show the dragged order; the core's comes back.
+                self?.republishCoreSpaces()
             }
         }
     }
@@ -15306,22 +15461,80 @@ extension SpaceManager {
     /// the other families that the legacy change retagged (the Space's
     /// bookmarks and, under the Space Pin scope, its Pins) are retagged after
     /// the core accepted it, without the Space row.
-    func rebindCoreSpace(_ spaceId: String, toProfileId newProfileId: String) {
-        guard let account = boundAccount else { return }
+    func rebindCoreSpace(_ spaceId: String, toProfileId newProfileId: String,
+                         completion: @escaping @MainActor (_ taken: Bool) -> Void) {
+        guard let account = boundAccount else {
+            MainActor.assumeIsolated { completion(false) }
+            return
+        }
         MainActor.assumeIsolated {
-            guard let writer = coreSpaceWriter() else { return }
+            guard let writer = coreSpaceWriter() else {
+                completion(false)
+                return
+            }
             Task { @MainActor in
+                let outcome = try? await writer.rebind(space: spaceId, profile: newProfileId)
+                guard DataCoreSpaceWrites.taken(outcome) else {
+                    AppLogWarn("[SpaceManager] rebind of Space \(spaceId) not taken: \(String(describing: outcome))")
+                    completion(false)
+                    return
+                }
+                completion(true)
                 do {
-                    let outcome = try await writer.rebind(space: spaceId, profile: newProfileId)
-                    guard case .changed? = outcome?.kind else {
-                        AppLogWarn("[SpaceManager] rebind of Space \(spaceId) not taken: \(String(describing: outcome))")
-                        return
-                    }
                     try await account.localStorage.retagSpaceRowsThrowing(spaceId: spaceId,
                                                                         toProfileId: newProfileId)
                 } catch {
-                    AppLogError("[SpaceManager] rebind of Space \(spaceId) failed: \(error)")
+                    AppLogError("[SpaceManager] legacy rows of Space \(spaceId) not retagged: \(error)")
                 }
+            }
+        }
+    }
+
+    /// Puts the strip back to what the core holds after a write that was not
+    /// taken, which no delivery will follow.
+    @MainActor
+    func republishCoreSpaces() {
+        guard let account = boundAccount else { return }
+        if let delivered = DataCoreSpaceRows.themes(account.dataCore.readModel?.spaces) {
+            let themes = DataCoreSpaceRows.keepingRuntimeThemes(delivered, from: coreSpaceThemes,
+                                                                isRuntime: Self.isIncognitoSpaceId)
+            let changed = DataCoreSpaceRows.themeChanges(coreSpaceThemes, themes)
+            coreSpaceThemes = themes
+            for spaceId in changed { themeDidChange(spaceId) }
+        }
+        handleSpacesUpdate(storeSpaces(of: account))
+    }
+
+    /// Applies a Space's changed theme to its windows and to the app chrome.
+    func themeDidChange(_ spaceId: String) {
+        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
+        reapplyResolvedTheme(forSpaceId: spaceId)
+        postSpaceThemeDidChange(spaceId: spaceId)
+    }
+
+    /// Sends a theme write with its value shown at once (`optimistic`), as the
+    /// legacy write showed it; a write that is not taken puts the core's
+    /// themes back.
+    func sendCoreThemeWrite(_ spaceId: String, optimistic: DataCoreSpaceTheme,
+                            _ send: @escaping @MainActor (DataCoreSpaceWriter, DataCoreSpaceCreations) async throws
+                                -> Phi_Host_V1_Outcome?) {
+        MainActor.assumeIsolated {
+            // An Incognito Space has no row in the core: its theme lives in
+            // the app with the Space, and nothing is sent.
+            if Self.isIncognitoSpaceId(spaceId) {
+                coreSpaceThemes[spaceId] = optimistic
+                themeDidChange(spaceId)
+                return
+            }
+            guard let writer = coreSpaceWriter() else { return }
+            coreSpaceThemes[spaceId] = optimistic
+            themeDidChange(spaceId)
+            let creations = coreSpaceCreations
+            Task { @MainActor [weak self] in
+                let outcome = try? await send(writer, creations)
+                guard !DataCoreSpaceWrites.taken(outcome) else { return }
+                AppLogWarn("[SpaceManager] theme of Space \(spaceId) not taken: \(String(describing: outcome))")
+                self?.republishCoreSpaces()
             }
         }
     }

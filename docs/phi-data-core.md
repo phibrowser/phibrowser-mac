@@ -173,6 +173,42 @@ later steps will send a command:
 
 No writer of the app uses it yet.
 
+## The URL rules
+
+The URL rules family is the core's on this branch (2026-11-18): its readers read the
+read model and its one writer sends `EditRules` through the write path. No legacy
+URL-rule row is read or written on the branch's reachable paths; the open-source build
+keeps the legacy store under its guards.
+
+| App (`SpaceRoutingRule`, `URLRuleDraft`) | Core (`RuleRow`, `EditRules`) |
+| --- | --- |
+| `id` | `id` (the core mints a new rule's ID; the app's editors read the IDs back from the rules) |
+| `spaceId`: a Space ID, `default-space`, `__phi_kiosk__`, `space.incognito` | `target`: `space`, `default_space`, `kiosk`, `incognito` (`DataCoreRuleTargets`) |
+| `host`, `pathPrefix`, `askBeforeRouting` | `host`, `path_prefix`, `ask` (`RuleContent`) |
+| `sortOrder`, the order inside the target | The place inside the target's group, which the snapshot lists in order; `index` of `RuleEdit` and `RuleCreate` |
+| `createdDate`, `syncId`, `deletedDate`, `pendingLocalEdit`, `mergePartnerSyncId` | None: no reader decides by the date; the others are the legacy engine's. A rule's ID is its routing tie-break ID (`syncId ?? id`) |
+| An upsert of a rule that exists / of a new ID | `RuleEdit` / `RuleCreate`; a deletion of an unknown ID is dropped; a new rule without content or target is refused before sending |
+
+- **Readers:** the routing cache (seeded at `bind` from the bounded wait's first data,
+  then every rules snapshot through `DataCoreRuleRows.updates`), `reloadURLRulesFromStore`,
+  and the agent API's listing read `storeURLRules(of:)`. Settings, the router, the
+  Chromium routing table and scripting read the cache as before.
+- **Not loaded:** as when the legacy read fails today: the cache keeps the bound
+  account's previous rules (another account's become empty), the "loaded" flag is
+  raised so held external opens are released, and no rule routes until the first
+  snapshot replaces the cache.
+- **Writes:** `applyRuleEdits` sends one batch; a batch that is not taken throws
+  (`targetNotWritable`, so the editors and the agent API report a failed write) and the
+  cache is read again from the core.
+- **A deleted Space:** the core deletes the Space's rules with it, so they leave the
+  routing table and the editors as the legacy soft deletion made them leave;
+  `deleteSpaceOwnedRowsThrowing` no longer touches legacy rule rows.
+- **Difference, unreachable:** creations without a place in one batch are ordered by
+  the IDs that the core mints, not by the batch's order; both editors give every new
+  rule its place.
+- **Remaining legacy rule rows:** the guest import (not called), the backup flows
+  (open point 17) and the legacy store's schema migration of an older store.
+
 ## Refused writes
 
 What the app shows when the core refuses a Space write, does not take it (`unchanged`,

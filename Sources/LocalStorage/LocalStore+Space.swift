@@ -494,7 +494,10 @@ extension LocalStore {
     /// core deleted the Space, which owns the Space row.
     func deleteSpaceOwnedRowsThrowing(spaceId: String) async throws {
         try await performBackgroundWriteAndWaitThrowing { context in
-            try self.deleteSpaceOwnedRowsBody(spaceId: spaceId, origin: .userIntent, in: context)
+            // The URL rules are the core's: the core deleted the Space's rules
+            // with it, and no legacy rule row is written.
+            try self.deleteSpaceOwnedRowsBody(spaceId: spaceId, origin: .userIntent, includingRules: false,
+                                              in: context)
         }
     }
 
@@ -502,6 +505,7 @@ extension LocalStore {
     /// and its URL rules go (a purge) or are marked deleted (the user's).
     private func deleteSpaceOwnedRowsBody(spaceId: String,
                                           origin: SpaceCascadeOrigin,
+                                          includingRules: Bool = true,
                                           in context: ModelContext) throws {
         // All rule rows in this cascade share one `now` stamp.
         let now = Date()
@@ -512,7 +516,7 @@ extension LocalStore {
         }
         for rule in try context.fetch(FetchDescriptor<SpaceURLRule>(
             predicate: #Predicate { $0.spaceId == spaceId }
-        )) {
+        )) where includingRules {
             switch origin {
             case .retentionPurge:
                 context.delete(rule)

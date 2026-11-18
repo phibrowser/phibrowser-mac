@@ -7910,9 +7910,38 @@ final class SpaceManager: ObservableObject {
                         expectedStoreIdentifier: UUID? = nil) async throws {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { throw LocalStoreWriteError.storeUnavailable }
         guard let account = boundAccount else { throw LocalStoreWriteError.storeUnavailable }
+        #if !PHI_OSS_BUILD
+        // One `EditRules` batch through the write path. A batch that the core
+        // does not take throws, and the routing table is read again from the
+        // core, so it never shows an edit that the core does not hold.
+        _ = account
+        let writer = MainActor.assumeIsolated { coreSpaceWriter() }
+        guard let writer else { throw LocalStoreWriteError.storeUnavailable }
+        let edits = upserts.map { draft in
+            DataCoreRuleUpsert(id: draft.id,
+                               content: draft.content.map {
+                                   .init(host: $0.host, pathPrefix: $0.pathPrefix, ask: $0.askBeforeRouting)
+                               },
+                               target: draft.spaceId, sortOrder: draft.sortOrder)
+        }
+        let outcome: Phi_Host_V1_Outcome?
+        do {
+            outcome = try await writer.editRules(upserts: edits, deletes: deletedIds, targets: Self.coreRuleTargets)
+        } catch {
+            reloadURLRulesFromStore()
+            throw error
+        }
+        reloadURLRulesFromStore()
+        // Nothing to send is not a failure.
+        guard outcome == nil || DataCoreSpaceWrites.rulesTaken(outcome) else {
+            AppLogWarn("[SpaceManager] URL rule edits not taken: \(String(describing: outcome))")
+            throw LocalStoreWriteError.targetNotWritable
+        }
+        #else
         try await account.localStorage.applyURLRuleEditsThrowing(
             upserts: upserts, deletedIds: deletedIds)
         reloadURLRulesFromStore()
+        #endif
     }
 
     /// Read-only test surface: how many times `reloadURLRulesFromStore()` ran.
@@ -8734,7 +8763,7 @@ final class SpaceManager: ObservableObject {
         // account's rules must not route here, so they are cleared (after an unbind they already are).
         // The flag is still raised so held external opens are released; the rules publisher below reads
         // again on subscription and after every save, and its first readable snapshot replaces the cache.
-        if let rules = MainActor.assumeIsolated({ account.localStorage.readableURLRules() }) {
+        if let rules = MainActor.assumeIsolated({ self.storeURLRules(of: account) }) {
             cachedURLRules = rules
         } else {
             AppLogError("[SpaceManager] URL rule read failed at bind; waiting for the rules publisher")
@@ -8799,6 +8828,20 @@ final class SpaceManager: ObservableObject {
                     self.handleSpacesUpdate(spaces)
                 }
             #endif
+            #if !PHI_OSS_BUILD
+            // The URL rules are the core's (docs/phi-data-core.md, "The URL
+            // rules"): every rules snapshot of the mount's read model.
+            self.rulesCancellable = DataCoreRuleRows
+                .updates(models: account.dataCore.readModels.eraseToAnyPublisher(),
+                         targets: Self.coreRuleTargets)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] rules in
+                    guard let self, self.boundAccount === account,
+                          self.storeBindingGeneration == generation,
+                          !self.isStoreBindingSuspended else { return }
+                    self.handleURLRulesUpdate(rules)
+                }
+            #else
             self.rulesCancellable = account.localStorage
                 .urlRulesPublisher()
                 .receive(on: DispatchQueue.main)
@@ -8808,6 +8851,7 @@ final class SpaceManager: ObservableObject {
                           !self.isStoreBindingSuspended else { return }
                     self.handleURLRulesUpdate(rules)
                 }
+            #endif
             self.ensureDefaultSpaceForCurrentAccountIfReady()
             self.scheduleSpacePrewarm()
         }
@@ -9066,7 +9110,7 @@ final class SpaceManager: ObservableObject {
     @MainActor
     func reloadURLRulesFromStore() {
         guard let account = boundAccount else { return }
-        guard let rules = account.localStorage.readableURLRules() else {
+        guard let rules = MainActor.assumeIsolated({ storeURLRules(of: account) }) else {
             AppLogError("[SpaceManager] URL rule reload failed; keeping the previous routing table")
             return
         }
@@ -15412,6 +15456,26 @@ extension SpaceManager {
         #endif
         return spaceId
     }
+
+    /// The account's URL rules as its store holds them: on this branch the
+    /// core's read model, nil while it is not loaded; in the open-source build
+    /// the legacy store, nil when its read fails.
+    @MainActor
+    func storeURLRules(of account: Account) -> [SpaceRoutingRule]? {
+        #if !PHI_OSS_BUILD
+        guard let model = account.dataCore.readModel else { return nil }
+        return DataCoreRuleRows.rules(model.rules, targets: Self.coreRuleTargets)
+        #else
+        return account.localStorage.readableURLRules()
+        #endif
+    }
+
+    #if !PHI_OSS_BUILD
+    /// The app's names of the rule targets that are not a Space.
+    static let coreRuleTargets = DataCoreRuleTargets(defaultSpace: LocalStore.defaultSpaceId,
+                                                     kiosk: LocalStore.kioskURLRuleTargetId,
+                                                     incognito: incognitoRuleTargetId)
+    #endif
 
     /// `storeSpacesIfLoaded`, empty while not loaded.
     @MainActor

@@ -620,7 +620,8 @@ extension AgentSpaceRouter {
     /// a client made moments earlier; the store fetch is authoritative.
     @MainActor
     private static func storedRules() -> [SpaceRoutingRule] {
-        AccountController.shared.localDataAccount?.localStorage.getAllURLRules() ?? []
+        // The store's rules (the core's on this branch); none while not loaded.
+        AccountController.shared.localDataAccount.flatMap { SpaceManager.shared.storeURLRules(of: $0) } ?? []
     }
 
     /// A rule may target any existing normal Space, or the Incognito rule

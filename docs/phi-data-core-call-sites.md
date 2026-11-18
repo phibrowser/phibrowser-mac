@@ -167,6 +167,21 @@ that only the core holds is missing for it.
 | Pin scope owners (`LocalStore+PinnedTabScope.swift:613`, `:656`) | The owners of Space-scoped Pins when the scope changes | A new Space has no Pins after a change to the Space scope |
 | `PhiBookmarkLocalAccess` and the batch landing (`LocalStore+Bookmark.swift:2522`) | The legacy engine's bookmark landing | Unreachable since step 2a |
 
+### URL rules inventory (2026-11-18)
+
+| Call site | Reads or writes | Now |
+| --- | --- | --- |
+| `SpaceManager.bind` seed (`readableURLRules`) and the `urlRulesPublisher` subscription | The routing cache | `storeURLRules(of:)` and `DataCoreRuleRows.updates` |
+| `reloadURLRulesFromStore` (after edits, deletions, the editors, the reset paths) | The routing cache | `storeURLRules(of:)`; nil keeps the previous cache |
+| `URLRouter`, `pushRoutingTableToChromium`, `rules(forSpaceId:)`, `allRules`, the external-open hold (`hasLoadedURLRules`), the editors' display | The cache | Unchanged |
+| `URLRulesEditor` (`SpaceURLRulesEditor.swift`), `AgentSpaceRouter+Management` add, update, delete | `SpaceManager.applyRuleEdits` | One `EditRules` batch |
+| `AgentSpaceRouter+Management.storedRules` (`:622`) | `getAllURLRules` | `storeURLRules(of:)` |
+| `LocalStore.deleteSpaceOwnedRowsThrowing` (step 2b) | Soft-deleted the Space's rules | No longer touches rules: the core's `DeleteSpace` removes them |
+| `PhiURLRuleLocalAccess`, the coordinator's `urlRuleChangesPublisher` (`:1434`), the pairing reset counts and wipe | The legacy engine | Unreachable (engine not started), unchanged |
+| `GuestDataMigration`, `AppController+UserDataBackup`, `TabDataModel` schema migration | The guest import, the backup flows, an older store's upgrade | Unchanged (not called; open point 17; legacy data only) |
+
+No legacy code of the families that stay on the legacy store reads URL-rule rows.
+
 ### Space themes inventory (2026-11-18)
 
 Readers and writers of a Space's theme, opacity and presentation, and their state after

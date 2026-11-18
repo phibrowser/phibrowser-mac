@@ -68,8 +68,13 @@ final class AccountDataCore: @unchecked Sendable {
     private let accountDirectory: URL
     private let lock = NSLock()
     private var opening: Task<AccountSession, Error>?
+    /// The hand-over of the running mount's first data (`DataCoreColdStart`).
+    private var handoff: DataCoreMountHandoff<DataCoreFirstData>?
     /// Counts the mounts, so that a failed one clears only itself.
     private var mountNumber = 0
+    /// The number of the mount that runs, nil after its close: only its first
+    /// data becomes the read model.
+    private var liveMount: Int?
     private var closing: Task<Void, Never>?
     /// A refusal that cannot change while the app runs.
     private var refusal: Unavailable?
@@ -111,13 +116,31 @@ final class AccountDataCore: @unchecked Sendable {
     /// mounted again without a new discovery.
     @discardableResult
     func open() -> Task<AccountSession, Error> {
+        start().task
+    }
+
+    /// Opens as `open` does and waits on the main thread at most `timeout`
+    /// for the mount's first data, which then is the read model's when this
+    /// returns `.loaded` (docs/phi-data-core.md, "The bounded wait"). A
+    /// refused store returns at once. On a timeout the read model takes the
+    /// data when it comes.
+    @MainActor
+    func openWithinDeadline(_ timeout: DispatchTimeInterval = DataCoreColdStart.deadline) -> DataCoreFirstWait {
+        let started = DispatchTime.now()
+        let outcome = start().mount.waitForFirstData(timeout)
+        let elapsed = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+        AppLogInfo("[PhiDataCore] first data of account \(accountID) at bind: \(outcome) after \(elapsed) ms")
+        return outcome
+    }
+
+    private func start() -> (task: Task<AccountSession, Error>, mount: DataCoreMountStart<DataCoreFirstData>) {
         lock.lock()
         defer { lock.unlock() }
-        if let opening {
-            return opening
+        if let opening, let handoff {
+            return (opening, .mounting(handoff))
         }
         if let refusal {
-            return Task<AccountSession, Error> { throw refusal }
+            return (Task<AccountSession, Error> { throw refusal }, .refused)
         }
         let owner = self.owner
         let request: Phi_Host_V1_OpenRequest
@@ -128,12 +151,20 @@ final class AccountDataCore: @unchecked Sendable {
             if let stable = error as? Unavailable, stable == .legacyData {
                 refusal = stable
             }
-            return Task<AccountSession, Error> { throw error }
+            return (Task<AccountSession, Error> { throw error }, .refused)
         }
         mountNumber += 1
         let number = mountNumber
+        liveMount = number
         let previousClose = closing
         let accountID = accountID
+        let handover = DataCoreMountHandoff<DataCoreFirstData> { [weak self] first in
+            self?.install(first, mount: number)
+        }
+        // The main thread can wait for this task in `openWithinDeadline`, so
+        // nothing in it waits for the main actor (`DataCoreColdStart`): the
+        // previous close, the mount, the wiring and the first reads run here,
+        // and the read model is built on the main actor from the result.
         let task = Task<AccountSession, Error>.detached { [self] in
             // The account lock is free only after the previous mount has ended.
             await previousClose?.value
@@ -165,23 +196,20 @@ final class AccountDataCore: @unchecked Sendable {
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
                 session.onChromiumInvalidation { hints.take($0) }
-                let readModel = await MainActor.run { () -> DataCoreReadModel in
-                    let model = DataCoreReadModel(session: session)
-                    model.start()
-                    return model
-                }
                 let current = lock.withLock { () -> Bool in
                     guard mountNumber == number else { return false }
                     self.effects = effects
                     self.hints = hints
-                    self.mountedReadModel = readModel
                     return true
                 }
                 if !current {
                     effects.closeStreams()
                     hints.finish()
-                    await MainActor.run { readModel.end() }
                 }
+                // The subscription to the changes comes before the first
+                // reads; the main thread builds the read model from them.
+                let first = await DataCoreFirstData.read(session)
+                handover.deliver(.success(first))
                 return session
             } catch {
                 AppLogError("[PhiDataCore] mount of account \(accountID) failed: \(error)")
@@ -189,13 +217,30 @@ final class AccountDataCore: @unchecked Sendable {
                 lock.withLock {
                     if mountNumber == number {
                         opening = nil
+                        self.handoff = nil
                     }
                 }
+                handover.deliver(.failure(error))
                 throw Unavailable.mount(String(describing: error))
             }
         }
         opening = task
-        return task
+        handoff = handover
+        return (task, .mounting(handover))
+    }
+
+    /// Makes a mount's first data its read model, once, on the main actor. A
+    /// mount that closed meanwhile gets none.
+    @MainActor
+    private func install(_ first: DataCoreFirstData, mount number: Int) {
+        let model = DataCoreReadModel(session: first.session)
+        let current = lock.withLock { () -> Bool in
+            guard liveMount == number else { return false }
+            mountedReadModel = model
+            return true
+        }
+        guard current else { return }
+        model.start(first: first)
     }
 
     /// The read model of the current mount, or nil before it is mounted and
@@ -274,19 +319,22 @@ final class AccountDataCore: @unchecked Sendable {
         defer { lock.unlock() }
         let mount = opening
         opening = nil
+        handoff = nil
+        liveMount = nil
         let mountEffects = effects
         effects = nil
         let mountHints = hints
         hints = nil
-        let readModel = mountedReadModel
+        // The read model publishes nothing of a mount that closes. Its end
+        // needs no main actor, so a close never holds a waiting bind
+        // (`DataCoreColdStart`).
+        mountedReadModel?.end()
         mountedReadModel = nil
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {
             await previousClose?.value
-            // The read model publishes nothing of a mount that closes, and
-            // no further hint goes to Chromium.
-            await MainActor.run { readModel?.end() }
+            // No further hint goes to Chromium.
             mountHints?.finish()
             guard let mount, let session = try? await mount.value else { return }
             // The stream's connection ends before the session.

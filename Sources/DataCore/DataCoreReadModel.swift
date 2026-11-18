@@ -47,6 +47,21 @@ struct DataCoreProfileList: Equatable, Sendable {
     let profiles: [DataCoreProfileValue]
 }
 
+/// Whether a read model ended. It is set from any thread, so that a close
+/// never waits for the main actor (the invariant of `DataCoreColdStart`).
+final class DataCoreEndFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ended = false
+
+    func end() {
+        lock.withLock { ended = true }
+    }
+
+    var isEnded: Bool {
+        lock.withLock { ended }
+    }
+}
+
 /// The read model of one mount (docs/phi-data-core.md, "The read model"):
 /// the last snapshot of each family, refreshed when a change names it and
 /// published on the main actor. A family is either not loaded yet (nil) or
@@ -60,7 +75,8 @@ final class DataCoreReadModel {
     static let families: [Family] = [.profiles, .spaces, .pins, .bookmarks, .rules, .settings]
 
     private let session: AccountSession
-    private var ended = false
+    private let endFlag = DataCoreEndFlag()
+    private var ended: Bool { endFlag.isEnded }
     private var loadedRevisions: [Family: Int64] = [:]
     private var inFlight: Set<Family> = []
     private var again: Set<Family> = []
@@ -91,18 +107,37 @@ final class DataCoreReadModel {
 
     /// Listens to the session's changes and loads every family once.
     func start() {
-        session.onChange { [weak self] families, revision in
+        start(first: DataCoreFirstData(session: session, feed: DataCoreChangeFeed(session: session),
+                                       snapshots: [:]))
+    }
+
+    /// Starts from a mount's first data (`DataCoreColdStart`): the families
+    /// that were read before are loaded at once, without a new read; the
+    /// changes that the feed kept since its subscription are applied after
+    /// them, and every later change as it comes; the other families load.
+    /// A kept change reads its families again, so a snapshot older than a
+    /// change never stays, and `apply` drops a read older than the one held.
+    func start(first: DataCoreFirstData) {
+        guard !ended else { return }
+        for family in Self.families {
+            if let snapshot = first.snapshots[family] { apply(snapshot, family) }
+        }
+        let kept = first.feed.attach { [weak self] families, revision in
             Task { @MainActor [weak self] in self?.changed(families, revision: revision) }
         }
-        for family in Self.families { load(family) }
+        for change in kept { changed(change.families, revision: change.revision) }
+        for family in Self.families where !isLoaded(family) && !inFlight.contains(family) {
+            load(family)
+        }
     }
 
-    /// The mount ends: nothing is published any more.
-    func end() {
-        ended = true
+    /// The mount ends: nothing is published any more. It can be called from
+    /// any thread.
+    nonisolated func end() {
+        endFlag.end()
     }
 
-    var isEnded: Bool { ended }
+    nonisolated var isEnded: Bool { endFlag.isEnded }
 
     func isLoaded(_ family: Family) -> Bool {
         loadedRevisions[family] != nil

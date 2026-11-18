@@ -8358,8 +8358,13 @@ final class SpaceManager: ObservableObject {
         guard boundAccount !== account || isStoreBindingSuspended else { return }
         #if !PHI_OSS_BUILD
         // The data core decides whether it may take this account before the
-        // legacy store creates its files (docs/phi-data-core.md).
-        account.dataCore.open()
+        // legacy store creates its files, and the bind waits at most half a
+        // second for the core's first data, so that its read model is loaded
+        // when the bind returns (docs/phi-data-core.md, "The bounded wait").
+        // On a timeout everything below runs as before.
+        MainActor.assumeIsolated {
+            _ = account.dataCore.openWithinDeadline()
+        }
         #endif
         guard MainActor.assumeIsolated({ !account.localStorage.isClosedForAccountDirectoryRemoval }) else { return }
         let rebindsSameAccount = boundAccount === account

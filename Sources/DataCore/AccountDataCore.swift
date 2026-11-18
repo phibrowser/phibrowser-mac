@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 #if !PHI_OSS_BUILD
+import Combine
 import CryptoKit
 import Foundation
 import PhiDataCore
@@ -86,10 +87,20 @@ final class AccountDataCore: @unchecked Sendable {
     /// The read model of the mount (`DataCoreReadModel`), created with it and
     /// ended with it.
     private var mountedReadModel: DataCoreReadModel?
+    /// The read model of the current mount as it changes: the model when it is
+    /// installed (on the main thread), nil when the mount closes. `SpaceManager`
+    /// takes its Spaces from it (`DataCoreSpaceRows.updates`).
+    let readModels = CurrentValueSubject<DataCoreReadModel?, Never>(nil)
+    /// INTERIM (docs/phi-data-core.md, "The interim Space lookup"): the Space
+    /// facts that the account's legacy bookmark and Pin code reads instead of
+    /// the legacy Space rows, following `readModels`.
+    let spaceFacts = LegacySpaceFactsSnapshot()
+    private var spaceFactsFollow: AnyCancellable?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
         self.accountDirectory = accountDirectory
+        spaceFactsFollow = spaceFacts.follow(readModels.eraseToAnyPublisher())
     }
 
     /// Whose store this is: the guest's never syncs. An account's backend is
@@ -241,6 +252,7 @@ final class AccountDataCore: @unchecked Sendable {
         }
         guard current else { return }
         model.start(first: first)
+        readModels.send(model)
     }
 
     /// The read model of the current mount, or nil before it is mounted and
@@ -330,6 +342,7 @@ final class AccountDataCore: @unchecked Sendable {
         // (`DataCoreColdStart`).
         mountedReadModel?.end()
         mountedReadModel = nil
+        readModels.send(nil)
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {

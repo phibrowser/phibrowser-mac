@@ -426,7 +426,8 @@ final class ProfileManager: ObservableObject {
     @MainActor
     static func removeLocalRows(ofDeletedProfile profileId: String, account: Account,
                                 alsoHiddenSyncUuids: Set<String>) async {
-        let bound = account.localStorage.getAllSpaces().filter { $0.profileId == profileId }.map(\.spaceId)
+        // The store's Spaces (the core's on this branch, which holds no hidden Space in its strip).
+        let bound = SpaceManager.shared.storeSpaces(of: account).filter { $0.profileId == profileId }.map(\.spaceId)
         let hidden = PhiSpaceSyncState.shared.remotelyDeletedSpaceIds(
             among: bound, alsoHiddenSyncUuids: alsoHiddenSyncUuids).sorted()
         do {

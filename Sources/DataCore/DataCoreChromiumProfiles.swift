@@ -49,7 +49,8 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
         return await MainActor.run { () -> Bool? in
             guard let account = AccountController.shared.localDataAccount,
                   account.userID == accountID else { return nil }
-            return account.localStorage.getAllSpaces().contains {
+            // The store's Spaces: the core's (docs/phi-data-core.md, "The Spaces family").
+            return SpaceManager.shared.storeSpaces(of: account).contains {
                 $0.profileId == basename
                     && !SpaceManager.isIncognitoSpaceId($0.spaceId)
                     && ImportTargetLock.shared.isImporting(into: $0.spaceId)

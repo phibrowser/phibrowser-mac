@@ -190,6 +190,20 @@ final class SpaceManager: ObservableObject {
     private(set) var prewarmedAgentContent: MainSplitViewController?
     private var claimedSpaceContent: [String: (content: MainSplitViewController, profileId: String)] = [:]
     private var spacePrewarmWorkItem: DispatchWorkItem?
+    #if !PHI_OSS_BUILD
+    /// The operation reserved for the prewarmed agent tree's Space, and for
+    /// each claimed tree by its Space ID (open point 46 of the core's M5 plan:
+    /// the core plans a creation's ID from the operation alone). In memory
+    /// only: a relaunch finds no reservation, and an unused one leaves nothing
+    /// in the core.
+    private var prewarmedAgentReservation: DataCoreSpaceReservation?
+    private var claimedSpaceReservations: [String: DataCoreSpaceReservation] = [:]
+    /// The deletions of the bound account's Spaces that the core left open.
+    private var coreSpaceDeletions = DataCoreSpaceDeletions()
+    /// The Space that holds the default role in the core's last delivered
+    /// strip (`DataCoreSpaceUpdate.defaultSpace`), nil before the first one.
+    private var coreDefaultSpaceRole: String?
+    #endif
 
     func scheduleSpacePrewarm() {
         guard spacePrewarmWorkItem == nil, !isTerminating, acceptsStoreAction() else { return }
@@ -204,7 +218,8 @@ final class SpaceManager: ObservableObject {
             guard let account = self.boundAccount,
                   let bridge = ChromiumLauncher.sharedInstance().bridge,
                   bridge.responds(to: #selector(PhiChromiumBridgeProtocol.reserveWindowId)) else { return }
-            guard self.prewarmedIncognitoContent == nil || self.prewarmedAgentContent == nil else { return }
+            guard self.prewarmedIncognitoContent == nil
+                    || (self.prewarmedAgentContent == nil && self.canPrewarmAgentContent) else { return }
             let reserved = Int(bridge.reserveWindowId())
             guard reserved > 0 else { return }
             let size = self.keySlot?.shell?.window.contentView?.bounds.size
@@ -232,10 +247,11 @@ final class SpaceManager: ObservableObject {
 
     @MainActor
     private func makePrewarmedContent(windowId: Int, localStore: LocalStore,
-                                     profileId: String, incognito: Bool, size: NSSize) -> MainSplitViewController {
+                                     profileId: String, incognito: Bool, size: NSSize,
+                                     spaceId: String? = nil) -> MainSplitViewController {
         let state = BrowserState(windowId: windowId, localStore: localStore,
             profileId: profileId,
-            spaceId: incognito ? "\(Self.incognitoSpaceIdPrefix).\(UUID().uuidString)" : UUID().uuidString,
+            spaceId: spaceId ?? (incognito ? "\(Self.incognitoSpaceIdPrefix).\(UUID().uuidString)" : UUID().uuidString),
             isIncognito: incognito, isIncognitoSpace: incognito, isAgentSpace: !incognito)
         let content = MainSplitViewController(state: state, hosted: true)
         content.loadViewIfNeeded()
@@ -262,12 +278,34 @@ final class SpaceManager: ObservableObject {
             profileId: Self.incognitoProfileId, incognito: true, size: size)
     }
 
+    /// Whether an agent tree can be prewarmed now: on this branch its Space ID
+    /// is planned by the core, which needs the mount (docs/phi-data-core.md,
+    /// "The Spaces family").
+    var canPrewarmAgentContent: Bool {
+        #if !PHI_OSS_BUILD
+        guard let model = boundAccount?.dataCore.readModel else { return false }
+        return !model.isEnded && DataCoreSpaceWriter.plansSpacesBeforeContent
+        #else
+        return true
+        #endif
+    }
+
     @MainActor
     func prewarmAgentContent(windowId: Int, localStore: LocalStore, size: NSSize) {
         guard prewarmedAgentContent == nil, windowId > 0,
               !isTerminating, acceptsStoreAction(), boundAccount?.localStorage === localStore else { return }
+        #if !PHI_OSS_BUILD
+        // The tree is keyed by the ID that the core will give its Space under
+        // a reserved operation; without a mount there is no agent tree.
+        guard let model = boundAccount?.dataCore.readModel, !model.isEnded,
+              let reservation = DataCoreSpaceWriter.reserveCreation(session: model.session) else { return }
+        prewarmedAgentReservation = reservation
+        prewarmedAgentContent = makePrewarmedContent(windowId: windowId, localStore: localStore,
+            profileId: "", incognito: false, size: size, spaceId: reservation.spaceId)
+        #else
         prewarmedAgentContent = makePrewarmedContent(windowId: windowId, localStore: localStore,
             profileId: "", incognito: false, size: size)
+        #endif
     }
 
     /// Records the requested profile without binding or accessing it yet.
@@ -279,12 +317,19 @@ final class SpaceManager: ObservableObject {
               let content = prewarmedAgentContent else { return nil }
         prewarmedAgentContent = nil
         claimedSpaceContent[content.state.spaceId] = (content, profileId)
+        #if !PHI_OSS_BUILD
+        claimedSpaceReservations[content.state.spaceId] = prewarmedAgentReservation
+        prewarmedAgentReservation = nil
+        #endif
         scheduleSpacePrewarm()
         return content.state.spaceId
     }
 
     func discardClaimedSpaceContent(spaceId: String) {
         claimedSpaceContent.removeValue(forKey: spaceId)
+        #if !PHI_OSS_BUILD
+        claimedSpaceReservations.removeValue(forKey: spaceId)
+        #endif
     }
 
     @MainActor
@@ -340,6 +385,10 @@ final class SpaceManager: ObservableObject {
         prewarmedIncognitoContent = nil
         prewarmedAgentContent = nil
         claimedSpaceContent.removeAll()
+        #if !PHI_OSS_BUILD
+        prewarmedAgentReservation = nil
+        claimedSpaceReservations.removeAll()
+        #endif
     }
 
     /// Builds the detached `Space` for one live Incognito Space,
@@ -1149,8 +1198,16 @@ final class SpaceManager: ObservableObject {
     /// and a register this device cannot resolve simply leaves the pointer
     /// alone, so it falls through to the steps below.
     var currentDefaultSpaceId: String {
+        #if !PHI_OSS_BUILD
+        // The role is the core's (docs/phi-data-core.md, "The Spaces family"):
+        // the holder that the last delivered strip names. The persisted
+        // pointer and its account mirror (C1) are not read on this branch;
+        // only the legacy engine, which is not started, writes them.
+        let persisted = coreDefaultSpaceRole
+        #else
         let persisted = boundAccount?.userDefaults
             .string(forKey: AccountUserDefaults.DefaultsKey.defaultSpaceId.rawValue)
+        #endif
         let known = userSpaces
         guard !known.isEmpty else { return persisted ?? LocalStore.defaultSpaceId }
         if let persisted, known.contains(where: { $0.spaceId == persisted }) {
@@ -1263,9 +1320,11 @@ final class SpaceManager: ObservableObject {
     func isProfileInUse(_ profileId: String) -> Bool {
         guard let account = boundAccount else { return true }
         return MainActor.assumeIsolated {
-            PhiSpaceSyncState.shared.hasLiveSpaceRow(
+            // Not loaded yet: in use, as with no account bound.
+            guard let rows = self.storeSpacesIfLoaded(of: account) else { return true }
+            return PhiSpaceSyncState.shared.hasLiveSpaceRow(
                 localProfileId: profileId,
-                rows: account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) })
+                rows: rows.map { ($0.spaceId, $0.profileId) })
         }
     }
 
@@ -3918,7 +3977,7 @@ final class SpaceManager: ObservableObject {
         var resolvedSpace = spaces.first(where: { $0.spaceId == activeId })
         if resolvedSpace == nil, let account = boundAccount {
             resolvedSpace = MainActor.assumeIsolated {
-                account.localStorage.getAllSpaces()
+                self.storeSpaces(of: account)
                     .first(where: { $0.spaceId == activeId })
             }
         }
@@ -4263,7 +4322,7 @@ final class SpaceManager: ObservableObject {
         }
         guard let account = boundAccount else { return nil }
         return MainActor.assumeIsolated {
-            account.localStorage.getAllSpaces().first(where: { $0.spaceId == spaceId })?.profileId
+            self.storeSpaces(of: account).first(where: { $0.spaceId == spaceId })?.profileId
         }
     }
 
@@ -4334,7 +4393,7 @@ final class SpaceManager: ObservableObject {
         var known = spaces
         if known.isEmpty, let account = boundAccount {
             known = MainActor.assumeIsolated {
-                account.localStorage.getAllSpaces()
+                self.storeSpaces(of: account)
             }
         }
         func boundProfileId(of spaceId: String?) -> String? {
@@ -4371,11 +4430,14 @@ final class SpaceManager: ObservableObject {
                   observedNormalWindowProfileId:
                       observedNormalWindowProfileId
               ) else { return }
+        #if !PHI_OSS_BUILD
+        // The default Space is part of the core's first rows.
+        _ = (account, profileId)
+        ensureDataCoreFirstRowsIfReady()
+        #else
         MainActor.assumeIsolated {
             account.localStorage.ensureDefaultSpace(profileId: profileId)
         }
-        #if !PHI_OSS_BUILD
-        ensureDataCoreFirstRowsIfReady()
         #endif
     }
 
@@ -4436,7 +4498,7 @@ final class SpaceManager: ObservableObject {
         var known = spaces
         if known.isEmpty, let account = boundAccount {
             known = MainActor.assumeIsolated {
-                account.localStorage.getAllSpaces()
+                self.storeSpaces(of: account)
             }
         }
         guard let model = known.first(where: { $0.spaceId == restoredSpaceId }),
@@ -5688,6 +5750,32 @@ final class SpaceManager: ObservableObject {
                      spaceId: String? = nil,
                      afterSpaceId: String? = nil) -> String? {
         guard acceptsStoreAction(), let account = boundAccount else { return nil }
+        #if !PHI_OSS_BUILD
+        // The core mints the ID (docs/phi-data-core.md, "The Spaces family"):
+        // planned before the command is sent, so the optimistic row below
+        // shows the Space under its real ID. A prewarmed agent tree's Space
+        // is created under the operation reserved for it, whose ID the tree
+        // already carries; an ID without a reservation is refused.
+        let reservation = spaceId.flatMap { claimedSpaceReservations.removeValue(forKey: $0) }
+        if spaceId != nil, reservation == nil { return nil }
+        let rootTitle = NSLocalizedString("localData.bookmarks.rootFolderTitle",
+                                          value: "Bookmarks",
+                                          comment: "Default root bookmarks folder title")
+        let planned: String? = MainActor.assumeIsolated {
+            guard let writer = coreSpaceWriter() else { return nil }
+            return writer.create(profile: profileId, name: name, colorHex: colorHex, iconName: iconName,
+                                 rootTitle: rootTitle, after: afterSpaceId, reservation: reservation,
+                                 optimistic: { _ in },
+                                 finished: { [weak self] result in
+                                     // A creation that the core refused leaves the strip as the core holds it.
+                                     guard case .withdrawn = result, let self,
+                                           self.boundAccount === account else { return }
+                                     self.handleSpacesUpdate(self.storeSpaces(of: account))
+                                 })
+        }
+        guard let newSpaceId = planned,
+              !spaces.contains(where: { $0.spaceId == newSpaceId }) else { return nil }
+        #else
         let newSpaceId = spaceId ?? UUID().uuidString
         guard !spaces.contains(where: { $0.spaceId == newSpaceId }) else { return nil }
         account.localStorage.createSpace(
@@ -5698,6 +5786,7 @@ final class SpaceManager: ObservableObject {
             spaceId: newSpaceId,
             afterSpaceId: afterSpaceId
         )
+        #endif
         // Optimistic in-memory insert so the new Space's pill renders this
         // runloop turn instead of waiting for the background write to commit
         // and round-trip back through `spacesPublisher` (serial write queue →
@@ -6415,12 +6504,20 @@ final class SpaceManager: ObservableObject {
 
     func renameSpace(spaceId: String, to name: String, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
+        #if !PHI_OSS_BUILD
+        editCoreSpace(spaceId, name: name)
+        #else
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, name: name)
+        #endif
     }
 
     func recolorSpace(spaceId: String, colorHex: String, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
+        #if !PHI_OSS_BUILD
+        editCoreSpace(spaceId, colorHex: colorHex)
+        #else
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, colorHex: colorHex)
+        #endif
     }
 
     func changeIcon(spaceId: String, iconName: String, expectedStoreIdentifier: UUID? = nil) {
@@ -6434,7 +6531,11 @@ final class SpaceManager: ObservableObject {
             refreshIncognitoSpacePresence()
             return
         }
+        #if !PHI_OSS_BUILD
+        editCoreSpace(spaceId, iconName: iconName)
+        #else
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
+        #endif
     }
 
     func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil) {
@@ -6515,6 +6616,49 @@ final class SpaceManager: ObservableObject {
         // A queued profile-change reopen for this Space is moot once the
         // Space itself goes away.
         pendingProfileChangeReopens.removeValue(forKey: spaceId)
+        #if !PHI_OSS_BUILD
+        // The core deletes the Space with what it owns there and hands the
+        // default role on itself (docs/phi-data-core.md, "The Spaces family");
+        // its Space effects find the windows already gone (the retreat above).
+        // The legacy rows of the other families that the legacy cascade
+        // removed (the Space's tagged bookmarks and Pins, its URL rules marked
+        // deleted) go after the core's deletion, without the Space row.
+        _ = remainingUserSpaces
+        guard let account = boundAccount,
+              let writer = MainActor.assumeIsolated({ coreSpaceWriter() }) else {
+            pendingDeletionSpaceIds.remove(spaceId)
+            completion?(false)
+            return
+        }
+        let deletionStoreIdentifier = storeIdentifier
+        let deletions = coreSpaceDeletions
+        Task { @MainActor [weak self] in
+            let result = await writer.delete(space: spaceId, deletions: deletions)
+            guard let self, self.storeIdentifier == deletionStoreIdentifier else {
+                completion?(false)
+                return
+            }
+            guard result == .deleted else {
+                AppLogWarn("[SpaceManager] the core kept Space \(spaceId): \(result)")
+                self.pendingDeletionSpaceIds.remove(spaceId)
+                self.handleSpacesUpdate(self.storeSpaces(of: account))
+                completion?(false)
+                return
+            }
+            do {
+                try await account.localStorage.deleteSpaceOwnedRowsThrowing(spaceId: spaceId)
+            } catch {
+                AppLogError("[SpaceManager] legacy rows of deleted Space \(spaceId) not removed: \(error)")
+            }
+            self.clearThemeRecords(forSpaceId: spaceId)
+            // Publish the list without the Space before revealing pips again,
+            // even if the read model has not read the deletion yet.
+            self.handleSpacesUpdate(self.storeSpaces(of: account).filter { $0.spaceId != spaceId })
+            self.pendingDeletionSpaceIds.remove(spaceId)
+            self.reloadURLRulesFromStore()
+            completion?(true)
+        }
+        #else
         // Deleting the current default Space hands the role to the first
         // remaining user Space, persisted so it survives relaunches. The
         // retreat has already landed; now publish the successor's role and
@@ -6591,6 +6735,7 @@ final class SpaceManager: ObservableObject {
                 completion?(false)
             }
         }
+        #endif
     }
 
     // MARK: - Pairing reset (docs/sync.md, "Replacing this Mac's data at pairing")
@@ -6949,10 +7094,14 @@ final class SpaceManager: ObservableObject {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         guard let respawnSlot = prepareProfileChange(spaceId: spaceId, toProfileId: newProfileId,
                                                      showAlerts: true) else { return }
+        #if !PHI_OSS_BUILD
+        rebindCoreSpace(spaceId, toProfileId: newProfileId)
+        #else
         boundAccount?.localStorage.changeSpaceProfile(
             spaceId: spaceId,
             toProfileId: newProfileId
         )
+        #endif
         finishProfileChange(spaceId: spaceId, respawnSlot: respawnSlot)
     }
 
@@ -7180,9 +7329,14 @@ final class SpaceManager: ObservableObject {
         }
         ordered.removeAll { Self.isIncognitoSpaceId($0) }
         let known = Set(spaces.map(\.spaceId))
+        #if !PHI_OSS_BUILD
+        _ = account
+        reorderCoreSpaces(ordered.filter { known.contains($0) })
+        #else
         account.localStorage.reorderSpaces(
             orderedSpaceIds: ordered.filter { known.contains($0) }
         )
+        #endif
         if ordered.count != spaceIds.count {
             refreshIncognitoSpacePresence()
         }
@@ -8295,7 +8449,7 @@ final class SpaceManager: ObservableObject {
                   !self.isStoreBindingSuspended else { return }
             // Read fresh from the bound account; `self.spaces` may still hold the
             // pre-login default-account emission (bind refreshes it async).
-            let spaces = self.boundAccount?.localStorage.getAllSpaces() ?? self.spaces
+            let spaces = self.boundAccount.map { self.storeSpaces(of: $0) } ?? self.spaces
             // A promotion can bind its target while default-Space creation is
             // fenced. Once login commits, retry the idempotent initialization;
             // its publisher emission will reconcile the populated store.
@@ -8414,8 +8568,14 @@ final class SpaceManager: ObservableObject {
         // the main thread (account notifications post there), matching this
         // file's other `assumeIsolated` entries.
         let seededSpaces = MainActor.assumeIsolated {
-            account.localStorage.getAllSpaces()
+            self.storeSpaces(of: account)
         }
+        #if !PHI_OSS_BUILD
+        coreDefaultSpaceRole = MainActor.assumeIsolated {
+            DataCoreSpaceRows.defaultSpace(account.dataCore.readModel?.spaces)
+        }
+        if !rebindsSameAccount { coreSpaceDeletions = DataCoreSpaceDeletions() }
+        #endif
         lastStoreSpaces = Space.reconcile(seededSpaces, with: spaces)
         spaces = lastStoreSpaces
         // A failed read must not replace this account's routing table with []. Rebinding the same
@@ -8436,6 +8596,34 @@ final class SpaceManager: ObservableObject {
             guard let self, self.boundAccount === account,
                   self.storeBindingGeneration == generation,
                   !self.isStoreBindingSuspended else { return }
+            #if !PHI_OSS_BUILD
+            // The Spaces are the core's (docs/phi-data-core.md, "The Spaces
+            // family"): every strip of the mount's read model, from the one it
+            // holds now (loaded by the bounded wait in the common case) or its
+            // first snapshot after a missed deadline. Agent Spaces are
+            // ephemeral — they should exist only while their (in-memory) task
+            // runs; any that outlived their task, e.g. across this relaunch,
+            // are swept at the first delivery so a stale "Agent" pip never
+            // lingers in the switcher.
+            var sweptOrphanedAgentSpaces = false
+            self.spacesCancellable = DataCoreSpaceRows
+                .updates(models: account.dataCore.readModels.eraseToAnyPublisher(),
+                         store: account.localStorage.identifier)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] update in
+                    guard let self, self.boundAccount === account,
+                          self.storeBindingGeneration == generation,
+                          !self.isStoreBindingSuspended else { return }
+                    self.coreDefaultSpaceRole = update.defaultSpace
+                    self.handleSpacesUpdate(update.spaces)
+                    if !sweptOrphanedAgentSpaces {
+                        sweptOrphanedAgentSpaces = true
+                        self.deleteOrphanedAgentSpaces(from: update.spaces)
+                        // An agent tree can be prewarmed once the mount plans IDs.
+                        self.scheduleSpacePrewarm()
+                    }
+                }
+            #else
             // Agent Spaces are ephemeral — they should exist only while their
             // (in-memory) task runs. Any that were persisted and outlived their
             // task, e.g. across this relaunch, are orphans with no live task;
@@ -8454,6 +8642,7 @@ final class SpaceManager: ObservableObject {
                           !self.isStoreBindingSuspended else { return }
                     self.handleSpacesUpdate(spaces)
                 }
+            #endif
             self.rulesCancellable = account.localStorage
                 .urlRulesPublisher()
                 .receive(on: DispatchQueue.main)
@@ -15028,3 +15217,113 @@ extension SpaceManager {
     }
 }
 #endif
+
+// MARK: - The Spaces family's store (docs/phi-data-core.md, "The Spaces family")
+
+extension SpaceManager {
+    /// The account's Spaces as its store holds them: on this branch the
+    /// core's read model, nil while it is not loaded (a missed cold-start
+    /// deadline: no Spaces until the first snapshot, no last-known strip); in
+    /// the open-source build the legacy store.
+    @MainActor
+    func storeSpacesIfLoaded(of account: Account) -> [Space]? {
+        #if !PHI_OSS_BUILD
+        guard let model = account.dataCore.readModel else { return nil }
+        return DataCoreSpaceRows.spaces(model.spaces, store: account.localStorage.identifier)
+        #else
+        return account.localStorage.getAllSpaces()
+        #endif
+    }
+
+    /// Creates a Space as `createSpace` does and returns its ID once the
+    /// legacy bookmark and Pin code can write into it: on this branch when the
+    /// core's Space has reached the interim lookup (at most five seconds),
+    /// nil when it did not. For a caller that fills the Space right away (the
+    /// browser migration).
+    @MainActor
+    func createSpaceReadyForContent(name: String, colorHex: String, iconName: String,
+                                    profileId: String, makeDefaultActive: Bool = true) async -> String? {
+        guard let spaceId = createSpace(name: name, colorHex: colorHex, iconName: iconName,
+                                        profileId: profileId, makeDefaultActive: makeDefaultActive) else {
+            return nil
+        }
+        #if !PHI_OSS_BUILD
+        guard let account = boundAccount,
+              await account.dataCore.spaceFacts.waitUntilKnown(spaceId) else {
+            AppLogWarn("[SpaceManager] Space \(spaceId) did not reach the bookmark store in time")
+            return nil
+        }
+        #endif
+        return spaceId
+    }
+
+    /// `storeSpacesIfLoaded`, empty while not loaded.
+    @MainActor
+    func storeSpaces(of account: Account) -> [Space] {
+        storeSpacesIfLoaded(of: account) ?? []
+    }
+
+    #if !PHI_OSS_BUILD
+    /// The writer of the bound account's Spaces, nil without a mount.
+    @MainActor
+    func coreSpaceWriter() -> DataCoreSpaceWriter? {
+        guard let model = boundAccount?.dataCore.readModel, !model.isEnded else { return nil }
+        return DataCoreSpaceWriter(model: model, session: model.session)
+    }
+
+    /// Edits a Space's name, colour or icon through the core; the strip
+    /// follows when the read model publishes it.
+    func editCoreSpace(_ spaceId: String, name: String? = nil, colorHex: String? = nil,
+                       iconName: String? = nil) {
+        MainActor.assumeIsolated {
+            guard let writer = coreSpaceWriter() else { return }
+            Task { @MainActor in
+                do {
+                    _ = try await writer.edit(space: spaceId, name: name, colorHex: colorHex, iconName: iconName)
+                } catch {
+                    AppLogError("[SpaceManager] edit of Space \(spaceId) not sent: \(error)")
+                }
+            }
+        }
+    }
+
+    /// Reorders the strip through the core: the requested order, completed
+    /// with the Spaces that it lacks (`DataCoreSpaceRows.completeOrder`).
+    func reorderCoreSpaces(_ requested: [String]) {
+        MainActor.assumeIsolated {
+            guard let writer = coreSpaceWriter() else { return }
+            Task { @MainActor in
+                do {
+                    _ = try await writer.reorder(requesting: requested)
+                } catch {
+                    AppLogError("[SpaceManager] reorder not sent: \(error)")
+                }
+            }
+        }
+    }
+
+    /// Binds a Space to another Profile through the core. The legacy rows of
+    /// the other families that the legacy change retagged (the Space's
+    /// bookmarks and, under the Space Pin scope, its Pins) are retagged after
+    /// the core accepted it, without the Space row.
+    func rebindCoreSpace(_ spaceId: String, toProfileId newProfileId: String) {
+        guard let account = boundAccount else { return }
+        MainActor.assumeIsolated {
+            guard let writer = coreSpaceWriter() else { return }
+            Task { @MainActor in
+                do {
+                    let outcome = try await writer.rebind(space: spaceId, profile: newProfileId)
+                    guard case .changed? = outcome?.kind else {
+                        AppLogWarn("[SpaceManager] rebind of Space \(spaceId) not taken: \(String(describing: outcome))")
+                        return
+                    }
+                    try await account.localStorage.retagSpaceRowsThrowing(spaceId: spaceId,
+                                                                        toProfileId: newProfileId)
+                } catch {
+                    AppLogError("[SpaceManager] rebind of Space \(spaceId) failed: \(error)")
+                }
+            }
+        }
+    }
+    #endif
+}

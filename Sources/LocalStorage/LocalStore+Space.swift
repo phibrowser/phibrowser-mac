@@ -241,6 +241,16 @@ extension LocalStore {
         // the heal-on-read path in `bookmarkRoot(profileId:spaceId:)`,
         // which would otherwise stay keyed to the old profile and
         // become unreachable.
+        try retagSpaceRowsBody(spaceId: spaceId, toProfile: newProfile, in: context)
+        space.profileId = newProfileId
+        space.updatedDate = Date()
+    }
+
+    /// The other families' part of a Space's change of Profile: its bookmarks
+    /// and, under the Space Pin scope, its Pins follow the Profile.
+    private func retagSpaceRowsBody(spaceId: String, toProfile newProfile: ProfileModel,
+                                    in context: ModelContext) throws {
+        let newProfileId = newProfile.profileId
         let rows = try context.fetch(FetchDescriptor<TabDataModel>(
             predicate: #Predicate { $0.spaceId == spaceId }
         ))
@@ -253,8 +263,18 @@ extension LocalStore {
             row.profileId = newProfileId
             row.profile = newProfile
         }
-        space.profileId = newProfileId
-        space.updatedDate = Date()
+    }
+
+    /// Data core branch (docs/phi-data-core.md, "The Spaces family"): the
+    /// retag of `retagSpaceRowsBody` alone, after the core bound the Space,
+    /// which owns the Space row.
+    func retagSpaceRowsThrowing(spaceId: String, toProfileId newProfileId: String) async throws {
+        try await performBackgroundWriteAndWaitThrowing { context in
+            guard let newProfile = try self.profile(with: newProfileId,
+                                                    in: context,
+                                                    createIfNeeded: true) else { return }
+            try self.retagSpaceRowsBody(spaceId: spaceId, toProfile: newProfile, in: context)
+        }
     }
 
     /// Deletes a space row. Tagged pinned tabs / bookmarks are NOT cascade-deleted
@@ -461,6 +481,28 @@ extension LocalStore {
     func deleteSpaceCascadeBody(spaceId: String,
                                         origin: SpaceCascadeOrigin,
                                         in context: ModelContext) throws {
+        try deleteSpaceOwnedRowsBody(spaceId: spaceId, origin: origin, in: context)
+        for space in try context.fetch(FetchDescriptor<SpaceModel>(
+            predicate: #Predicate { $0.spaceId == spaceId }
+        )) {
+            context.delete(space)
+        }
+    }
+
+    /// Data core branch (docs/phi-data-core.md, "The Spaces family"): what a
+    /// user's deletion of a Space removes of the other families, after the
+    /// core deleted the Space, which owns the Space row.
+    func deleteSpaceOwnedRowsThrowing(spaceId: String) async throws {
+        try await performBackgroundWriteAndWaitThrowing { context in
+            try self.deleteSpaceOwnedRowsBody(spaceId: spaceId, origin: .userIntent, in: context)
+        }
+    }
+
+    /// The other families' part of a Space's deletion: its tagged rows go,
+    /// and its URL rules go (a purge) or are marked deleted (the user's).
+    private func deleteSpaceOwnedRowsBody(spaceId: String,
+                                          origin: SpaceCascadeOrigin,
+                                          in context: ModelContext) throws {
         // All rule rows in this cascade share one `now` stamp.
         let now = Date()
         for row in try context.fetch(FetchDescriptor<TabDataModel>(
@@ -481,11 +523,6 @@ extension LocalStore {
                     rule.deletedDate = now
                 }
             }
-        }
-        for space in try context.fetch(FetchDescriptor<SpaceModel>(
-            predicate: #Predicate { $0.spaceId == spaceId }
-        )) {
-            context.delete(space)
         }
     }
 

@@ -1671,6 +1671,11 @@ extension LocalStore {
     /// `SpaceModel`: if it was deleted or re-profiled mid-import, writing would
     /// create an orphan root the UI never shows, so the import is dropped.
     func importTargetSpaceIsWritable(profileId: String, spaceId: String, in context: ModelContext) throws -> Bool {
+        if let spaceFacts {
+            // INTERIM: the core's Spaces (`LegacySpaceDecisions`).
+            return LegacySpaceDecisions.importTargetIsWritable(spaceFacts.spaceFacts(), profileId: profileId,
+                                                               spaceId: spaceId, defaultSpaceId: Self.defaultSpaceId)
+        }
         if spaceId == Self.defaultSpaceId { return true }
         let descriptor = FetchDescriptor<SpaceModel>(
             predicate: #Predicate { $0.spaceId == spaceId && $0.profileId == profileId }
@@ -1800,6 +1805,20 @@ extension LocalStore {
     func existingBookmarkRoot(profileId: String,
                               spaceId: String,
                               in context: ModelContext) throws -> TabDataModel? {
+        if let spaceFacts {
+            // INTERIM: a Space that only the core holds has no row to link its
+            // root; its root is the top-level folder tagged with it, which
+            // `bookmarkRoot(createIfNeeded: true)` makes. The default Space
+            // keeps the Profile's root.
+            if spaceId == Self.defaultSpaceId,
+               let profileRoot = try profile(with: profileId, in: context, createIfNeeded: false)?.bookmarkRoot {
+                return profileRoot
+            }
+            guard LegacySpaceDecisions.profileId(spaceFacts.spaceFacts(), spaceId: spaceId) == profileId else {
+                return nil
+            }
+            return try taggedSpaceRoot(profileId: profileId, spaceId: spaceId, in: context)
+        }
         let spaceDescriptor = FetchDescriptor<SpaceModel>(
             predicate: #Predicate<SpaceModel> { $0.spaceId == spaceId && $0.profileId == profileId }
         )
@@ -1830,8 +1849,18 @@ extension LocalStore {
     /// quadratic.
     func canonicalRootGuids(in context: ModelContext) throws -> Set<String> {
         var pairs: [(profileId: String, spaceId: String)] = []
-        for space in try context.fetch(FetchDescriptor<SpaceModel>()) {
-            pairs.append((space.profileId, space.spaceId))
+        if let spaceFacts {
+            // INTERIM: the core's Spaces. Not loaded: every top-level folder
+            // tagged with a Space counts as a root, so none is lost.
+            guard let facts = spaceFacts.spaceFacts() else {
+                return try Set(taggedTopLevelFolders(in: context).map(\.guid))
+                    .union(try context.fetch(FetchDescriptor<ProfileModel>()).compactMap { $0.bookmarkRoot?.guid })
+            }
+            pairs = facts.map { ($0.profileId, $0.spaceId) }
+        } else {
+            for space in try context.fetch(FetchDescriptor<SpaceModel>()) {
+                pairs.append((space.profileId, space.spaceId))
+            }
         }
         for profile in try context.fetch(FetchDescriptor<ProfileModel>()) {
             pairs.append((profile.profileId, Self.defaultSpaceId))
@@ -2310,6 +2339,10 @@ private extension LocalStore {
 
     /// A Space belongs to one Profile. Return nil if its local row is absent.
     func profileId(ofSpaceId spaceId: String, in context: ModelContext) throws -> String? {
+        if let spaceFacts {
+            // INTERIM: the core's Spaces.
+            return LegacySpaceDecisions.profileId(spaceFacts.spaceFacts(), spaceId: spaceId)
+        }
         let descriptor = FetchDescriptor<SpaceModel>(
             predicate: #Predicate<SpaceModel> { $0.spaceId == spaceId }
         )
@@ -2334,8 +2367,39 @@ private extension LocalStore {
         if try context.fetch(profileDescriptor).contains(where: { $0.bookmarkRoot?.guid == node.guid }) {
             return true
         }
+        if let spaceFacts {
+            // INTERIM: the root of a Space that only the core holds is its
+            // tagged top-level folder (`LegacySpaceDecisions.isSpaceRoot`).
+            return LegacySpaceDecisions.isSpaceRoot(
+                spaceFacts.spaceFacts(), spaceId: node.spaceId, profileId: node.profileId,
+                isTopLevel: node.parent == nil, isFolder: node.type == TabDataType.bookmarkFolder.rawValue,
+                isCreatedByChromium: node.isCreatedByChromium)
+        }
         let spaceDescriptor: FetchDescriptor<SpaceModel> = FetchDescriptor<SpaceModel>()
         return try context.fetch(spaceDescriptor).contains(where: { $0.bookmarkRoot?.guid == node.guid })
+    }
+
+    /// INTERIM: the top-level, non-Chromium bookmark folders tagged with a
+    /// Space, oldest first: the roots that `bookmarkRoot(createIfNeeded:)`
+    /// makes for a Space without a row (and any duplicates of them).
+    private func taggedTopLevelFolders(in context: ModelContext) throws -> [TabDataModel] {
+        let folderRaw = TabDataType.bookmarkFolder.rawValue
+        let descriptor = FetchDescriptor<TabDataModel>(
+            predicate: #Predicate<TabDataModel> { $0.type == folderRaw },
+            sortBy: [SortDescriptor(\.createdDate)]
+        )
+        return try context.fetch(descriptor).filter {
+            $0.parent == nil && $0.spaceId != nil && $0.isCreatedByChromium == false
+        }
+    }
+
+    /// INTERIM: the root of `(profileId, spaceId)` as `bookmarkRoot` finds a
+    /// root without a Space row, read-only: the oldest tagged top-level folder.
+    private func taggedSpaceRoot(profileId: String, spaceId: String,
+                                 in context: ModelContext) throws -> TabDataModel? {
+        try taggedTopLevelFolders(in: context).first {
+            $0.spaceId == spaceId && $0.profileId == profileId
+        }
     }
 
     static func importedBrowserSourceValue(

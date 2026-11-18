@@ -51,6 +51,12 @@ class LocalStore {
     let account: Account
     /// Unique per open store, including a reopened account after rollback.
     let identifier = UUID()
+    /// INTERIM (docs/phi-data-core.md, "The interim Space lookup"; open point
+    /// 49 of the core's M5 plan): on the data core's integration branch the
+    /// Spaces are the core's, and the bookmark and Pin code below reads its
+    /// Space facts here instead of the Space rows. Set once when the account
+    /// creates the store; nil in the open-source build, which reads its rows.
+    var spaceFacts: (any LegacySpaceFacts)?
     private let userStorageURL: URL
     private var cancellable: AnyCancellable?
     private var writeActor: LocalStoreActor?

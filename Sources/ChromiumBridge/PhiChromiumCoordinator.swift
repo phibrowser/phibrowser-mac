@@ -499,7 +499,9 @@ import SwiftUI
             return self?.syncKeyController?.syncUuid(forSpaceId: spaceId)
         }
         PhiSpaceSyncState.shared.localSpaceProfileIds = {
-            account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) }
+            // The Spaces are the store's (the core's on this branch); the facade reads on the main thread.
+            MainActor.assumeIsolated { SpaceManager.shared.storeSpaces(of: account) }
+                .map { ($0.spaceId, $0.profileId) }
         }
         PhiSpaceSyncState.shared.refreshCaches(from: spaceStateStore.load())
         ProfilePairingGate.shared.modalHost = AppModalPairingHost()

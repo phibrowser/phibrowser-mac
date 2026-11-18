@@ -279,7 +279,9 @@ final class BrowserMigrationRunner: ObservableObject {
         }
         // Not made active: a run started in the background must not move the
         // user's current window. The report's button is how they switch.
-        guard let spaceID = SpaceManager.shared.createSpace(
+        // Its Bookmarks and Pins are written right after, so it waits until
+        // the bookmark store can write into the new Space.
+        guard let spaceID = await SpaceManager.shared.createSpaceReadyForContent(
             name: planned.name,
             colorHex: planned.colorHex,
             iconName: planned.iconName,

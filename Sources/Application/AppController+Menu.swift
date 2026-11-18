@@ -1702,7 +1702,8 @@ extension AppController {
 
         // Menu actions are dispatched on the main thread.
         let spaceName = MainActor.assumeIsolated {
-            state.localStore.getAllSpaces()
+            // The store's Spaces (the core's on this branch).
+            SpaceManager.shared.storeSpaces(of: state.localStore.account)
                 .first { $0.spaceId == state.spaceId }?.name ?? "Default"
         }
 

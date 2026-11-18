@@ -74,7 +74,7 @@ final class DataCoreReadModel {
 
     static let families: [Family] = [.profiles, .spaces, .pins, .bookmarks, .rules, .settings]
 
-    private let session: AccountSession
+    let session: AccountSession
     private let endFlag = DataCoreEndFlag()
     private var ended: Bool { endFlag.isEnded }
     private var loadedRevisions: [Family: Int64] = [:]

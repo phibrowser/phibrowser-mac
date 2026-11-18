@@ -128,7 +128,7 @@ At the Mac branch `0f8842cb`. Readers of `SpaceManager.spaces` and of its API (t
 strip, the switcher, Search, scripting, the settings, Library, Kiosk, onboarding,
 window restoration) do not touch the store: they follow `SpaceManager`, so the switch
 is at the store's call sites below. "Part" refers to the cut in
-[the integration page](phi-data-core.md#the-spaces-family-in-progress).
+[the integration page](phi-data-core.md#the-spaces-family).
 
 | Call site | Reads or writes | Replaced by | Part |
 | --- | --- | --- | --- |
@@ -154,6 +154,43 @@ is at the store's call sites below. "Part" refers to the cut in
 What has no replacement yet: a creation under an ID that the app chose (the agent
 prewarm), a deletion of the Spaces of a Profile while Profiles stay legacy, and the
 legacy engine's Space paths until the core's sync starts.
+
+Found in step 2b (2026-11-18), open point 49 of the core's M5 plan: the legacy code of
+the families that stay legacy reads the legacy Space rows (`SpaceModel`), so a Space
+that only the core holds is missing for it.
+
+| Legacy reader of Space rows | What it decides | Without a legacy row |
+| --- | --- | --- |
+| `LocalStore.importTargetSpaceIsWritable` (`LocalStore+Bookmark.swift:1673`; callers `:550`, `:673`, `:1096`, `:1221`) | Whether bookmarks may be imported, cloned or moved into a non-default Space | Refused: the browser import, a clone and a move into a new Space are dropped |
+| `isBookmarkRoot`, `canonicalRootGuids`, `existingBookmarkRoot` (`:2332`, `:1830`, `:1793`) | Which folder is a Space's root, so that it cannot be moved or deleted | A new Space's root is an ordinary folder for them |
+| `profileId(ofSpaceId:)` (`:2312`) | The Profile of a Space for bookmark writes | Nil |
+| Pin scope owners (`LocalStore+PinnedTabScope.swift:613`, `:656`) | The owners of Space-scoped Pins when the scope changes | A new Space has no Pins after a change to the Space scope |
+| `PhiBookmarkLocalAccess` and the batch landing (`LocalStore+Bookmark.swift:2522`) | The legacy engine's bookmark landing | Unreachable since step 2a |
+
+### State after step 2b (2026-11-18)
+
+Built, not run. Every row above, by its call site:
+
+| Call site | Now |
+| --- | --- |
+| `bind` seed | `storeSpaces(of:)`: the read model's strip, loaded by the bounded wait in the common case; no Spaces while not loaded |
+| `bind` subscription and the agent orphan sweep | `DataCoreSpaceRows.updates` from `AccountDataCore.readModels`; the sweep runs at the first delivery |
+| `isProfileInUse`, cold-start repair, `boundProfileId`, `spaceId(boundTo:)`, `restoredSpaceTarget`, `handleLoginCompleted` | `storeSpaces(of:)`; `isProfileInUse` answers "in use" while not loaded |
+| `ensureDefaultSpace` | Not called: the default Space is part of the first rows |
+| `createSpace` and its callers | `DataCoreSpaceWriter.create` with the planned ID and the optimistic row; a refusal republishes the core's strip. The browser migration waits for the new Space to reach the interim lookup (`createSpaceReadyForContent`) before it writes its Bookmarks and Pins |
+| Agent prewarm | The tree is made only with a mount and keyed by the ID planned under a reserved operation (ABI 1.33); `createSpace(spaceId:)` refuses an ID without its reservation |
+| Rename, colour, icon | `DataCoreSpaceWriter.edit` |
+| Change of Profile | `DataCoreSpaceWriter.rebind`, then `LocalStore.retagSpaceRowsThrowing` on the legacy bookmarks and Pins |
+| Reorder | `DataCoreSpaceWriter.reorder(requesting:)`, completed with the strip |
+| Default role | The snapshot's `defaultSpace`; the persisted pointer and its mirror are not read |
+| Deletion and its callers | `DataCoreSpaceWriter.delete` with the Space effects, then `LocalStore.deleteSpaceOwnedRowsThrowing` |
+| Remote rebind, pairing-reset deletion and rebind; coordinator `:606-653`, `:1387`; `Sources/Sync/Phi` | Unchanged legacy code, unreachable: the engine is not started (2a), and the pairing reset runs only after a legacy pairing preview, which needs the engine |
+| `ProfileManager.removeLocalRows` | `storeSpaces(of:)`; open point 47 needs no code while Profiles stay legacy: the reachable Profile deletion refuses a Profile with Spaces |
+| Migration wizard count, bookmark export's Space name (`AppController+Menu.swift:1705`), the Profile executor's import check (`DataCoreChromiumProfiles.swift:52`), the facade's `localSpaceProfileIds` | `storeSpaces(of:)` |
+| `GuestDataMigration`, backup export and import (`AppController+UserDataBackup.swift:937`, `:1178`, open point 17) | Unchanged: the guest import is not called; the backup flows read the Space rows of an imported backup's legacy store and stay undecided |
+| Space themes | Unchanged, the account's defaults (open point 48) |
+| The five legacy readers of Space rows | The interim lookup (`LocalStore.spaceFacts`), see the integration page; the engine's landing (`:2522`) is untouched and unreachable |
+
 
 ## Order of work
 

@@ -455,7 +455,8 @@ final class BrowserMigrationWizardModel: ObservableObject {
     /// Counted rather than fetched: this is read once per render of the
     /// preview, and only its size is ever wanted.
     private var currentSpaceCount: Int {
-        AccountController.shared.localDataAccount?.localStorage.spaceCount() ?? 0
+        // The store's Spaces (the core's read model on this branch).
+        AccountController.shared.localDataAccount.map { SpaceManager.shared.storeSpaces(of: $0).count } ?? 0
     }
 
     /// Hands the plan to the process-level runner and follows it. The run

@@ -69,7 +69,15 @@ class Account {
     let userInfo: User?
     // FileSystemUtils isolates the whole account directory for test launches,
     // keeping the database and account defaults (including restore IDs) together.
-    lazy var localStorage: LocalStore = LocalStore(account: self)
+    lazy var localStorage: LocalStore = {
+        let store = LocalStore(account: self)
+        #if !PHI_OSS_BUILD
+        // INTERIM (docs/phi-data-core.md, "The interim Space lookup"): the
+        // legacy bookmark and Pin code reads the core's Spaces.
+        store.spaceFacts = self.dataCore.spaceFacts
+        #endif
+        return store
+    }()
     private(set) lazy var userDefaults: AccountUserDefaults = {
         AccountUserDefaults(account: self)
     }()

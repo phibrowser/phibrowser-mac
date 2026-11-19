@@ -143,6 +143,12 @@ final class DataCoreReadModel {
         loadedRevisions[family] != nil
     }
 
+    /// The view revision of the family's value, nil while it is not loaded.
+    /// It can be lower than `revision`, which is the highest of every family.
+    func loadedRevision(_ family: Family) -> Int64? {
+        loadedRevisions[family]
+    }
+
     /// A change of the session: the families that it names are read again.
     /// A change that names none only moves the revision.
     func changed(_ families: Set<Family>, revision: Int64) {
@@ -245,9 +251,14 @@ final class DataCoreReadModel {
     /// After `STALE_REVISION` the model reads its loaded families again and
     /// the caller decides again, up to `attempts` times; then the rejection
     /// is the answer. An accepted command keeps the optimistic value until
-    /// the next snapshot of its family replaces it.
+    /// the next snapshot of its family replaces it. With `checkedAgainst`
+    /// the command is checked against that family's revision instead: a
+    /// caller that decides from one family alone is then refused as stale
+    /// whenever that family's value is older than the store, also when
+    /// another family was read later (the bookmark adapter).
     func write(
         attempts: Int = DataCoreReadModel.writeAttempts,
+        checkedAgainst family: Family? = nil,
         decide: () -> ((inout Phi_Host_V1_Command) -> Void)?,
         optimistic: (UUID, Phi_Host_V1_PlannedIds) -> Void = { _, _ in },
         withdraw: (UUID) -> Void = { _ in }
@@ -260,7 +271,8 @@ final class DataCoreReadModel {
             optimistic(operation, planned)
             let outcome: Phi_Host_V1_Outcome
             do {
-                outcome = try await session.execute(operation: operation, expectedRevision: revision, fill)
+                let expected = family.flatMap { loadedRevisions[$0] } ?? revision
+                outcome = try await session.execute(operation: operation, expectedRevision: expected, fill)
             } catch {
                 withdraw(operation)
                 throw error

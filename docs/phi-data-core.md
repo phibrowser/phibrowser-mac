@@ -593,7 +593,7 @@ Decisions that concern Bookmarks (the coordinator's, 2026-11-18, unless marked):
 
 | | Decision | State |
 | --- | --- | --- |
-| A | (Owner) the core supports splits of two to four panes before Pins and Bookmarks move | The facade's values carry every pane (`extraPanes`); the core's rows do not yet |
+| A | (Owner) the core supports splits of two to four panes before Pins and Bookmarks move | The facade's values carry every pane (`extraPanes`); the core's rows do not yet, and the B1 adapter drops panes 3 and 4 in one place (`DataCoreBookmarkExtraPanes`) |
 | C | A creation is sent under one fixed operation without an expected revision, so its planned ID never changes and is bound at once; a revision-checked write binds to the accepted answer | The ticket's IDs; the legacy store mints them |
 | D | Imports and conversions are chunked by the app; a copy of more than 1,000 rows is refused with an alert | B2. F1 has the refusal (`tooManyRows`) and the core's row list (`cloneRows`); the legacy copy stays unbounded. **Owner question:** the refusal is a difference |
 | E | Open | The values keep the created and updated dates (the HTML export writes them); the core's rows have none. **Owner question** |
@@ -640,6 +640,132 @@ pre-order rule, the chunks and the import driver against a recording store; twel
 mutations, each caught. The legacy implementation, the manager's mapping, the import rows
 of a source tree and every routed call site are app-only and witnessed by nothing. The
 client builds (`** BUILD SUCCEEDED **`, 2026-11-18) and was never run.
+
+## The core's bookmark adapter (step B1, not wired)
+
+Step B1 of the cut: the facade's second implementation, over the core.
+`DataCoreBookmarkStore` (`Sources/DataCore/DataCoreBookmarkStore.swift`) follows the
+mount's read model; its pure half (owners, rows to trees, the command of each write, the
+answers, the imported-folder rule, the extra-pane seam) is `Sources/DataCore/DataCoreBookmarks.swift`.
+**Nothing in the app uses it**: `LocalStore.bookmarkStore` still answers
+`LegacyBookmarkStore`. Step B2 makes it
+`DataCoreBookmarkStore(models: account.dataCore.readModels, configuration:)` with
+`LocalStore.defaultSpaceId`, the legacy store's localized landing titles ("Imported From
+Arc", "Imported From Dia"), `canonicalFaviconURLString` and `AppLogWarn`.
+
+| Read | Over the core |
+| --- | --- |
+| `tree(of:)`, `treeUpdates(of:)` | The read model's `BookmarksSnapshot`, grouped by `BookmarkRow.owner` (`SpaceRef.default_space` is the facade's `default-space`), each row's place among its siblings taken from the snapshot's order, built with `BookmarkTree.build` as the legacy rows are. A tree is delivered on subscription once the family is loaded, then after each change of that owner's tree; an equal tree is not delivered again. No light path: a mark of the last seen delivers the tree |
+| `record(id:)` | The rows of every owner by ID; the root with `isRoot` |
+| Members of `BookmarkRecord` | Title, override title, URL, icon, the second page with its title, the layout, the last seen (`last_seen_ms`), the image (below). Empty optional strings are none, as the legacy rows store them. Panes 3 and 4: none (decision A, below). `createdDate` and `updatedDate`: nil, because the core's rows carry no date (open question E); the row's `revision` is an image tag, not a date |
+| The root placeholder | `.folder` of a placeholder ID (`BookmarkParent.makeSyntheticRootId`) is `use_root`; the owner's root ID is the root too |
+| `images(of:)` | `ReadRowImages` in batches of 100, asking again for the rest of a prefix; bookmarks only |
+
+**Images.** The cells read `BookmarkRecord.favicon` synchronously, so a tree is delivered
+when its images are there. The adapter keeps one cache per mount: the primary pane's bytes
+of each bookmark under the row's `revision`, its image tag. On every snapshot it reads the
+images of the rows whose revision is not cached (`image_primary` false needs no read),
+drops the rows that left, builds the trees and delivers them; a snapshot that comes during
+the read is taken after it. Cost: the first delivery reads every image of the family once
+(1,000 bookmarks with 4 KiB images took about 50 ms in a debug test build; at most 100 rows
+and 8 MiB per read); afterwards a change reads only the rows whose revision moved: any edit
+of a row moves it, so a rename or a mark of the last seen reads that one image again before
+the tree is delivered (one `ReadRowImages` of one row on top of the family read). All
+images of the trees stay in memory, as the legacy rows held them. What differs from today:
+an image over 1 MiB, and a BGRA image, are delivered as none; a failed read delivers the
+row's older image, or none, and is read again with the next snapshot.
+
+**Writes.** Every write is queued at submission and the queue runs one write at a time in
+the order of submission: each after the answer of the one before. A write decided from the
+tree first waits until the model's Bookmarks family shows the change that the last write
+made (at most two seconds), then goes through the read model's write path, checked against
+the Bookmarks family's revision (`checkedAgainst: .bookmarks`; the model's own revision is
+the highest of every family and could pass a decision taken from an older tree), decided
+again after `STALE_REVISION`, at most three attempts. A creation is planned at submission
+under one operation and sent without an expected revision (decision C), so its ticket
+names the IDs at once; it is sent only to the store that planned it, so a mount that changes
+before it runs answers `storeUnavailable`.
+
+| Write | Core command or work | Answer |
+| --- | --- | --- |
+| `createFolder` | `CreateFolder` | The planned ID at submission; taken, or refused |
+| `createBookmark` | `CreateBookmark`: `UrlInput.user_text`, `USE_URL` for an empty title, the second page with its title and layout (a layout without a second URL is dropped, as before), the favicon as the primary asset | As above; an invalid URL is `invalidURL` after the queue instead of at once |
+| `createFolderWithBookmarks` | `CreateFolderWithBookmarks` | The folder's and each bookmark's planned ID |
+| `edit` | `RenameBookmark` when only a non-empty title is left; otherwise `EditBookmark` (URL, second URL set or cleared, its title, the layout only for a row with a second URL after the edit, the icon); nothing left: nothing sent, taken | Taken; a row of another owner or gone is `notFound`, an unreadable URL `invalidURL` |
+| `move` | `MoveBookmarks` of one row, its index translated (`BookmarkMoveIndex.beforeRemoval`: the app counts after the row left, the core before) | `notFound` for a missing folder (the legacy store fell back to the root), `root` for the root |
+| `moveSelection` | `MoveBookmarkSelection(SELECTION)`, a negative index as 0 | `notFound` for a missing folder (the core would fall back to the root; the adapter refuses as for every write) |
+| `moveToSpace` | `MoveBookmarkSelection(SPACE_BATCH)` with the source Space | `notFound` for a missing folder or a destination without a root |
+| `delete` | `DeleteBookmarks` of the rows that are of the owner, there, not a root, once each | Nothing left: `notFound` without sending, as before |
+| `clone` | `CloneBookmarks` of `BookmarkTree.cloneRows` to the end of the target's root | More than 1,000 rows: `tooManyRows(limit: 1000)` before sending (decision D); no IDs on the ticket, as before |
+| `importBookmarks` (one chunk) | `ImportBookmarks` | One planned ID per row, skipped or not; `skipped` from the rows that the answer marks skipped; a second page dropped by the core is not reported (the facade has no member for it) |
+| `reorderImportedFolders` | One `MoveBookmarks` of the root's folders, in the legacy order, to index 0 (`DataCoreImportedFolders`, below); nothing when the order holds | Taken |
+| `markSeen` | Work `MarkRowSeen` | `marked` and `unchanged` taken; a folder or a row that is not a bookmark `notFound` without sending |
+| `setImage` | Work `SetRowImages`, pane 0. With `expectedURL` the app's canonical match (`canonicalFaviconURLString`) is decided first, as the legacy guard did, and the row's exact URL as the adapter read it goes as `expected_url` | `changed` taken; `unchanged` and `url_mismatch` `notFound`, as the legacy writer answered an image it held or another page; over 256 KiB `failed("invalidAsset")` (the legacy live path had no cap) |
+
+Rejections: `NOT_FOUND`, `WRONG_OWNER` and `INVALID_PARENT` are `notFound`;
+`PROTECTED_ROOT` is `root`; `INVALID_URL` is `invalidURL`; `UNAVAILABLE_OWNER` (an
+unavailable Profile, a hidden or deleted Space) is `targetNotWritable`; `STALE_REVISION`
+after the last attempt, `INVALID_STATE`, `WOULD_CYCLE`, `INVALID_ASSET` and the Pin repair
+gates are `failed` with the code's name; an ended mount is `storeUnavailable`.
+
+**Panes 3 and 4 (decision A).** The pinned core (ABI 1.33) has no member for them, so the
+adapter delivers none and drops them from a creation and an edit, with a note
+(`Configuration.note`). They are read and written in one place,
+`DataCoreBookmarkExtraPanes`, and `testExtraPanesRoundTrip` is ready and skipped while
+`carried` is false. B2 needs from the core first: the repeated pane member of
+`BookmarkRow`, the `extra` member of the second pane in `CreateBookmark`,
+`CreateFolderWithBookmarks` (and `ImportBookmarks` if an import ever carries them), and the
+`extra_panes` patch of `EditBookmark` (branch `m5-wide-splits`, a later ABI minor), with
+`CloneBookmarks` copying them; then `carried` turns true and the three functions read and
+write those members.
+
+**Imported folders.** The core has no command for the legacy import's last step; the
+adapter computes it: at the root, the folders that are not an import's, then the imported
+browsers' folders by browser (Chrome, Arc, Dia, Safari by title, Arc also by source 3;
+equal ranks keep their order), then the bookmarks, sent as one `MoveBookmarks` of the
+folders to index 0 (the core keeps the request's order). The core's rows do not carry
+`source`, so the adapter keeps the sources of the rows that its own imports wrote. Difference:
+a top-level Arc folder that an earlier session imported and whose title is not the landing
+title is not ranked; the importer's own Arc rows land under the landing folder, so only the
+browser migration's Arc rows (at a Space's root) are affected, and only when a later import
+reorders that root. B2 can close it with `source` on `BookmarkRow` (not required).
+
+**Not loaded.** Bookmarks are not in the bounded wait (decision G). Until the family and
+its images are read, `tree(of:)` answers an empty tree without a root, `record(id:)` nil and
+`treeUpdates` delivers nothing, so the sidebar's manager keeps `didApplyFirstStoreDelivery`
+false and its restore gate waits for the first tree; a write decided from the tree is
+refused with `storeUnavailable`, a creation is planned and runs. The readers then show: the
+sidebar, the bar and the manager page nothing until the first tree; the editors' folder
+picker only the root placeholder; the agent API, scripting, the favicon backfill and the
+importer's backfill walk an empty tree. No model (before the mount, after its close): the
+same, and every write answers `storeUnavailable`.
+
+**The interim Space lookup after B2.** Its bookmark readers go with the legacy bookmark
+code: `importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`, `isBookmarkRoot` and
+`isSpaceRoot`, `canonicalRootGuids`, `existingBookmarkRoot` and the roots that the legacy
+store made for a Space only the core holds. Only Pins still need a fact until P2: the Space
+owners of the Pin scope (`spaceScopeOwners`, both sites in `LocalStore+PinnedTabScope.swift`:
+the change from the Profile to the Space scope and the owners at the Space scope). The
+browser migration's `waitUntilKnown` waited for the legacy root of a new Space; with the
+bookmarks in the core, B2 should wait for the Space creation's answer instead.
+
+**Other differences when B2 wires it.** A creation into a missing folder is refused
+instead of landing at the root (decision C, F1 point 3); a last seen never goes back to an
+earlier time; an owner without a root in the core has an empty tree and refuses writes
+(the legacy store made the root at the first subscription); a selection that moves nothing
+is taken instead of `notFound`.
+
+`DataCoreReadModel` gained `loadedRevision(_:)` and the `checkedAgainst` parameter of
+`write`, whose default keeps every existing caller as it was.
+
+Tests: `BookmarkAdapterTests` on real sessions in temporary directories (every write's
+round trip against the read model, the order of writes in flight, planned IDs before the
+answer, an import in two chunks with a folder of the first as the second's parent and a
+skipped row, a chunk that names an earlier chunk's folder before its answer, the image
+cache across a delivery, an edit and a new image, the first delivery's reads, refusals
+including `STALE_REVISION` exhausted, a mount that changes under a planned creation) and
+`BookmarkAdapterRuleTests` for the pure rules; thirteen mutations, each caught. Built with
+the client, never run.
 
 ## The Pin facade
 

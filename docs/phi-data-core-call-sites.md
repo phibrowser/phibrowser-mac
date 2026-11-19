@@ -350,6 +350,26 @@ Unit or row, per caller (what legacy did, and what the facade names):
 | Library Pin to bookmark | `convertPinnedTabToBookmark` (the unit) | `convertPinToBookmark` | The unit, as before |
 | Agent API remove | `removeActivePinnedTab`, one exact row | `deletePanes([id], at: nil)` | One row, as before; the rest of its split is relinked instead of keeping a dangling link (renders the same) |
 
+### Bookmarks after step B1 (2026-11-18)
+
+Step B1 adds the core's implementation of the bookmark facade, `DataCoreBookmarkStore`
+([the integration page](phi-data-core.md#the-cores-bookmark-adapter-step-b1-not-wired)),
+and changes no call site: every site of the F1 inventory above still reaches the legacy
+implementation through `LocalStore.bookmarkStore`. What B2 changes per site, from the
+adapter's answers:
+
+| Site (F1 inventory) | In B2 |
+| --- | --- |
+| `BookmarkManager` reads, the sidebar's restore gate | The first tree comes when the Bookmarks family and its images are read (not in the bounded wait, decision G); nothing is delivered before |
+| Creations that bind the ticket's IDs (manager, `BrowserState`, editors, agent API) | Unchanged: the IDs are the core's planned IDs, known at submission |
+| Writes into a folder that a flow just created (`whenFolderExists`) | Unchanged; the adapter also runs every write after the answer of the one before |
+| Writes that name a missing folder | Refused (`notFound`) instead of the legacy root fallback, `moveSelection` included |
+| `commitBookmarkSpaceClone` | A copy of more than 1,000 rows is refused (`tooManyRows`); the alert is B2's (decision D) |
+| Favicon backfill, live favicon (`setImage`) | The page guard is the app's canonical match, then the core's exact URL; an image over 256 KiB is refused |
+| Browser importer, `reorderImportedFolders` | Computed by the adapter as one `MoveBookmarks`; the sources it knows are those of its own imports |
+| Split bookmarks of three or four panes | Panes 3 and 4 are dropped until the core carries them (decision A); B2 waits for it |
+| The interim Space lookup (`LegacySpaceFacts`) | Its bookmark readers go; only the Pin scope's Space owners stay until P2 |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
@@ -362,7 +382,8 @@ Unit or row, per caller (what legacy did, and what the facade names):
 4. Bookmarks, then Pins with the scope. Bookmarks: step F1 (the facade over the legacy
    store) is done for every bookmark reader and writer of the app; step F2 (the Pin
    facade) is done for every Pin reader and writer and takes the Library's two
-   bookmark-and-Pin conversions; then the switches (B1, B2, P1, P2).
+   bookmark-and-Pin conversions; step B1 (the core's bookmark adapter, hostless and
+   not wired) is done; then the switches (B2, P1, P2).
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

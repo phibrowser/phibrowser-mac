@@ -26,7 +26,10 @@ final class Bookmark {
     }
     func consume(_ rows: [TabDataModel]) {
         let old = rows.map { bookmarkIndex[$0.guid]?.lastSeen }
-        applyLastSeenUpdates(from: rows)
+        // The bookmark facade hands the manager the visit times by row ID (LegacyBookmarkStore.treeUpdates).
+        var dates: [String: Date?] = [:]
+        for row in rows { dates[row.guid] = .some(row.lastSeen) }
+        applyLastSeenUpdates(dates)
         changedDates += zip(rows, old).filter { bookmarkIndex[$0.0.guid]?.lastSeen != $0.1 }.count
     }
     /* PRODUCTION_VISIT_PROJECTION */

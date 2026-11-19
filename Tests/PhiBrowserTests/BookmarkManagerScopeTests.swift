@@ -41,11 +41,10 @@ final class BookmarkManagerScopeTests: XCTestCase {
         )
     }
 
-    func testAddFolderAcceptsCallerSuppliedGuid() throws {
+    func testAddFolderAnswersTheFolderIdAtOnce() throws {
         let state = try makeState()
-        let folderGuid = "manager-created-folder"
 
-        state.bookmarkManager.addFolder(title: "Managed Folder", guid: folderGuid)
+        let folderGuid = try XCTUnwrap(state.bookmarkManager.addFolder(title: "Managed Folder")?.ids.first)
 
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: folderGuid)?.title == "Managed Folder"
@@ -54,32 +53,26 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testAddFolderInsertsAtRequestedChildIndex() throws {
         let state = try makeState()
-        let parentGuid = "parent-folder"
-        let existingGuid = "existing-child"
-        let insertedGuid = "inserted-child"
-
-        state.bookmarkManager.addFolder(title: "Parent", guid: parentGuid)
+        let parentGuid = try XCTUnwrap(state.bookmarkManager.addFolder(title: "Parent")?.ids.first)
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: parentGuid) != nil
         })
 
         var parent = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: parentGuid))
-        state.bookmarkManager.addFolder(
+        let existingGuid = try XCTUnwrap(state.bookmarkManager.addFolder(
             title: "Existing",
-            to: parent,
-            guid: existingGuid
-        )
+            to: parent
+        )?.ids.first)
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: existingGuid) != nil
         })
 
         parent = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: parentGuid))
-        state.bookmarkManager.addFolder(
+        let insertedGuid = try XCTUnwrap(state.bookmarkManager.addFolder(
             title: "Inserted",
             to: parent,
-            guid: insertedGuid,
             targetIndex: 0
-        )
+        )?.ids.first)
 
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: parentGuid)?.children.map(\.guid)
@@ -112,9 +105,9 @@ final class BookmarkManagerScopeTests: XCTestCase {
     func testSidebarReordersLastBookmarkInsideFolderWithoutChangingDropRules() throws {
         let state = try makeState()
         let manager = state.bookmarkManager
-        manager.addFolder(title: "Drag Test", guid: "drag-folder")
-        XCTAssertTrue(waitUntil { manager.bookmark(withGuid: "drag-folder") != nil })
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "drag-folder"))
+        let folderGuid = try XCTUnwrap(manager.addFolder(title: "Drag Test")?.ids.first)
+        XCTAssertTrue(waitUntil { manager.bookmark(withGuid: folderGuid) != nil })
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: folderGuid))
         for title in ["A", "B", "C"] {
             manager.addBookmark(title: title, url: "https://\(title.lowercased()).example", to: folder)
         }

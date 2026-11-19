@@ -1162,16 +1162,26 @@ class BrowserDataImporter {
             return false
         }
 
-        await store.saveChromiumBookmarksToLocalStore(
-            bookmarks, profileId: targetProfileId, spaceId: targetSpaceId)
-
-        if let arcSpaceRoot {
-            await store.saveArcBookmarksToLocalStore(
-                arcSpaceRoot, profileId: targetProfileId, spaceId: targetSpaceId)
+        // Through the bookmark facade, in chunks of at most 1,000 rows: the
+        // Chromium bar's children at the front of the Space's root, then the
+        // Arc Space under its landing folders at the end, then the imported
+        // browsers' folders sorted, as the legacy writers did.
+        let bookmarkStore = store.bookmarkStore
+        let owner = BookmarkOwner(profileId: targetProfileId, spaceId: targetSpaceId)
+        let root = BookmarkDestination(owner: owner, parent: .root)
+        if let rows = LocalStore.chromiumImportRows(bookmarks),
+           await bookmarkStore.importBookmarks(rows, at: root, index: 0) == nil {
+            AppLogError("Chromium bookmark import into \(targetSpaceId) did not complete")
         }
 
-        await store.reorderImportedBrowserFolders(
-            profileId: targetProfileId, spaceId: targetSpaceId)
+        if let arcSpaceRoot {
+            let rows = LocalStore.arcImportRows(arcSpaceRoot, landingFolder: true)
+            if !rows.isEmpty, await bookmarkStore.importBookmarks(rows, at: root, index: nil) == nil {
+                AppLogError("Arc bookmark import into \(targetSpaceId) did not complete")
+            }
+        }
+
+        _ = await bookmarkStore.perform(.reorderImportedFolders(owner: owner))
         return true
     }
 
@@ -1186,7 +1196,7 @@ class BrowserDataImporter {
     private func backfillFavicons(profileId: String, spaceId: String) {
         guard let store = localDataStoreProvider() else { return }
         let guids = FaviconBackfill.bookmarkGUIDs(
-            under: store.fetchBookmarks(parentId: nil, profileId: profileId, spaceId: spaceId),
+            in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileId, spaceId: spaceId)),
             where: { $0.favicon == nil })
         FaviconBackfill.shared.enqueue(profileId: profileId, guids: guids)
     }

@@ -333,7 +333,7 @@ final class FaviconBackfillTests: XCTestCase {
         let store = try await makeStoreWithWalkedTree()
 
         let guids = FaviconBackfill.bookmarkGUIDs(
-            under: store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID))
+            in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)))
 
         XCTAssertEqual(guids.map { store.getTab(by: $0)?.title }, ["First", "Nested", "Last"])
     }
@@ -349,7 +349,7 @@ final class FaviconBackfillTests: XCTestCase {
         try XCTUnwrap(store.getMainContext()).save()
 
         let guids = FaviconBackfill.bookmarkGUIDs(
-            under: store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID),
+            in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)),
             where: { $0.favicon == nil })
 
         XCTAssertEqual(guids.map { store.getTab(by: $0)?.title }, ["Nested", "Last"])

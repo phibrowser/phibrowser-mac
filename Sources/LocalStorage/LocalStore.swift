@@ -640,6 +640,25 @@ extension LocalStore {
         }
     }
 
+    /// Enqueues `block` on the FIFO writer at once, as `performBackgroundWrite` does, and hands its
+    /// result to `completion` on the writer once it ran. A throw rolls the transaction back, as
+    /// `performBackgroundWriteAndWaitThrowing` does. The bookmark facade submits through it, so the
+    /// order of submission is the order of the writes.
+    func enqueueBackgroundWrite<Result: Sendable>(_ block: @escaping (ModelContext) throws -> Result,
+                                                  completion: @escaping (Swift.Result<Result, Error>) -> Void) {
+        guard let writeActor, let writeJobContinuation else {
+            completion(.failure(LocalStoreWriteError.storeUnavailable))
+            return
+        }
+        writeJobContinuation.yield {
+            do {
+                completion(.success(try await writeActor.performThrowing(block)))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
+
     func performBackgroundWriteAndWait(_ block: @escaping (ModelContext) -> Void) async {
         guard let writeActor, let writeJobContinuation else { return }
         // Enqueue through the same FIFO stream so ordering relative to async

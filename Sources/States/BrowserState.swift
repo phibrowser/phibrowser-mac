@@ -2323,11 +2323,12 @@ class BrowserState {
             detachBookmarkTabsForComfortableLayout(bookmarkGuids: plan.detachedBookmarkGuids)
         }
         if !plan.bookmarkGuids.isEmpty {
-            localStore.moveBookmarks(plan.bookmarkGuids,
-                                     sourceProfileId: profileId,
-                                     toSpaceId: targetSpace.spaceId,
-                                     targetProfileId: targetSpace.profileId, sourceSpaceId: spaceId,
-                                     targetParentId: targetParentId, destinationIndex: destinationIndex)
+            let target = BookmarkOwner(profileId: targetSpace.profileId, spaceId: targetSpace.spaceId)
+            localStore.bookmarkStore.submit(.moveToSpace(
+                ids: plan.bookmarkGuids, from: bookmarkOwner,
+                to: BookmarkDestination(owner: target,
+                                        parent: BookmarkParent.resolve(targetParentId, storeRootId: nil)),
+                index: destinationIndex))
         }
     }
 
@@ -2335,10 +2336,9 @@ class BrowserState {
     private func commitBookmarkSpaceClone(_ plan: MultiSelectionSpaceTransferPlan,
                                           to targetSpace: Space) {
         guard !plan.bookmarkGuids.isEmpty else { return }
-        localStore.cloneBookmarks(plan.bookmarkGuids,
-                                  sourceProfileId: profileId,
-                                  toSpaceId: targetSpace.spaceId,
-                                  targetProfileId: targetSpace.profileId)
+        localStore.bookmarkStore.submit(.clone(
+            ids: plan.bookmarkGuids, from: bookmarkOwner,
+            to: BookmarkOwner(profileId: targetSpace.profileId, spaceId: targetSpace.spaceId)))
     }
 
     @MainActor
@@ -2649,7 +2649,6 @@ class BrowserState {
     private struct BookmarkCreationDraft {
         let title: String?
         let url: String
-        let guid: String
         let secondaryUrl: String?
         let secondaryTitle: String?
         var splitExtraPanes: [SplitBookmarkExtraPane] = []
@@ -2735,10 +2734,9 @@ class BrowserState {
         }
         let guids = uniqueBookmarks(for: bookmarkGuids).map(\.guid)
         guard !guids.isEmpty else { return false }
-        localStore.moveSelectedBookmarks(guids,
-                                         profileId: profileId,
-                                         to: folder?.guid,
-                                         newIndex: index)
+        localStore.bookmarkStore.submit(.moveSelection(ids: guids, owner: bookmarkOwner,
+                                                       to: bookmarkManager.parent(forGuid: folder?.guid),
+                                                       index: index))
         return true
     }
 
@@ -2756,17 +2754,18 @@ class BrowserState {
         let bookmarks = orderedMultiSelectedBookmarkRoots
         guard !bookmarks.isEmpty else { return false }
 
-        var didDelete = false
         clearMultiSelection()
+        var deletedGuids: [String] = []
         for bookmark in bookmarks {
             guard let liveBookmark = bookmarkManager.bookmark(withGuid: bookmark.guid) else {
                 continue
             }
             closeOpenTabsForRemovedBookmark(liveBookmark)
-            localStore.deleteBookmark(liveBookmark.guid, profileId: profileId)
-            didDelete = true
+            deletedGuids.append(liveBookmark.guid)
         }
-        return didDelete
+        guard !deletedGuids.isEmpty else { return false }
+        localStore.bookmarkStore.submit(.delete(ids: deletedGuids, owner: bookmarkOwner))
+        return true
     }
 
     /// Bookmarks a pre-captured tab snapshot into a newly created folder.
@@ -2788,30 +2787,23 @@ class BrowserState {
         let bookmarkMoveGuids = uniqueBookmarks(for: bookmarkGuids).map(\.guid)
         clearMultiSelection()
         guard !drafts.isEmpty || !bookmarkMoveGuids.isEmpty else { return }
-        let folderGuid = UUID().uuidString
-        localStore.createDirectoryWithBookmarks(
-            folderTitle: name,
-            folderGuid: folderGuid,
-            profileId: profileId,
-            parentId: nil,
+        let store = localStore.bookmarkStore
+        let owner = bookmarkOwner
+        let ticket = store.submit(.createFolderWithBookmarks(
+            title: name,
+            at: BookmarkDestination(owner: owner, parent: .root),
             index: nil,
-            spaceId: spaceId,
             bookmarks: drafts.map {
-                (title: $0.title,
-                 url: $0.url,
-                 guid: $0.guid,
-                 secondaryUrl: $0.secondaryUrl,
-                 secondaryTitle: $0.secondaryTitle,
-                 splitExtraPanes: $0.splitExtraPanes,
-                 layout: $0.layout?.rawValue,
-                 favicon: $0.favicon)
+                BookmarkContent(url: $0.url, title: $0.title, secondaryUrl: $0.secondaryUrl,
+                                secondaryTitle: $0.secondaryTitle, extraPanes: $0.splitExtraPanes,
+                                layout: $0.layout?.rawValue, favicon: $0.favicon)
             }
-        )
-        if !bookmarkMoveGuids.isEmpty {
-            localStore.moveSelectedBookmarks(bookmarkMoveGuids,
-                                             profileId: profileId,
-                                             to: folderGuid,
-                                             newIndex: Int.max)
+        ))
+        // The selected bookmarks move into the new folder once its creation was taken.
+        guard !bookmarkMoveGuids.isEmpty, let folderGuid = ticket.ids.first else { return }
+        Task { @MainActor in
+            guard await ticket.answer().isTaken else { return }
+            store.submit(.moveSelection(ids: bookmarkMoveGuids, owner: owner, to: .folder(folderGuid), index: nil))
         }
     }
 
@@ -2833,7 +2825,6 @@ class BrowserState {
                 guard let tabURL = tab.url, !tabURL.isEmpty else { return nil }
                 return BookmarkCreationDraft(title: tab.title,
                                              url: URLProcessor.processUserInput(tabURL),
-                                             guid: UUID().uuidString,
                                              secondaryUrl: nil,
                                              secondaryTitle: nil,
                                              favicon: tab.liveFaviconData ?? tab.cachedFaviconData,
@@ -2856,7 +2847,6 @@ class BrowserState {
         }
         return BookmarkCreationDraft(title: fields.title,
                                      url: fields.url,
-                                     guid: UUID().uuidString,
                                      secondaryUrl: fields.secondaryUrl,
                                      secondaryTitle: fields.secondaryTitle,
                                      splitExtraPanes: fields.extraPanes,
@@ -8485,17 +8475,12 @@ class BrowserState {
               let url = tab.url, !url.isEmpty else {
             return false
         }
-        let newBookmarkGuid = UUID().uuidString
+        // The tab binds the ID the store answers, in the same turn as the submission.
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            BookmarkContent(url: url, title: tab.title, favicon: tab.liveFaviconData ?? tab.cachedFaviconData),
+            at: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return false }
         prepareNormalTabForBookmark(tab, bookmarkGuid: newBookmarkGuid)
-
-        localStore.createBookmark(url: url,
-                                  title: tab.title,
-                                  profileId: profileId,
-                                  parentId: parentGuid,
-                                  index: index,
-                                  guid: newBookmarkGuid,
-                                  spaceId: spaceId,
-                                  favicon: tab.liveFaviconData ?? tab.cachedFaviconData)
 
         updateNormalTabs()
         return true
@@ -8577,17 +8562,16 @@ class BrowserState {
                 comment: "Tab Groups - Fallback bookmark folder title when converting a tab group")
         let memberGuids = members.map { $0.guid }
         let startIndex = index ?? 0
-        let folderGuid = UUID().uuidString
         AppLogDebug(
             "[TAB_GROUPS] convertGroupToBookmarks token=\(token) " +
             "members=\(memberGuids) parent=\(parentFolder?.guid ?? "<root>") " +
-            "startIndex=\(startIndex) folderGuid=\(folderGuid)"
+            "startIndex=\(startIndex)"
         )
 
         // A split in the group is saved as one split-view bookmark, bound to
         // the live split as dragging a split onto bookmarks does; any other
         // member is saved as a bookmark of its own.
-        var bookmarkDrafts: [(tab: Tab, title: String?, url: String, guid: String,
+        var bookmarkDrafts: [(tab: Tab, title: String?, url: String,
                               split: (group: SplitGroup, panes: [Tab], fields: SplitBookmarkFields)?)] = []
         for unit in normalTabTransferUnits(tabIds: memberGuids) {
             if let group = splitGroup(forTabId: unit.guid), !group.isPinned {
@@ -8601,7 +8585,7 @@ class BrowserState {
                     return
                 }
                 bookmarkDrafts.append((tab: panes[0], title: fields.title, url: fields.url,
-                                       guid: UUID().uuidString, split: (group, panes, fields)))
+                                       split: (group, panes, fields)))
                 continue
             }
             guard let url = unit.url, !url.isEmpty else {
@@ -8611,41 +8595,44 @@ class BrowserState {
                 )
                 return
             }
-            bookmarkDrafts.append((tab: unit, title: unit.title, url: url,
-                                   guid: UUID().uuidString, split: nil))
+            bookmarkDrafts.append((tab: unit, title: unit.title, url: url, split: nil))
         }
 
-        for draft in bookmarkDrafts {
+        // The members bind the IDs the store answers, in the same turn as the
+        // submission and before any delivery of the new rows.
+        let ticket = localStore.bookmarkStore.submit(.createFolderWithBookmarks(
+            title: folderTitle,
+            at: bookmarkDestination(forParentGuid: parentFolder?.guid),
+            index: startIndex,
+            bookmarks: bookmarkDrafts.map {
+                BookmarkContent(url: $0.url, title: $0.title,
+                                secondaryUrl: $0.split?.fields.secondaryUrl,
+                                secondaryTitle: $0.split?.fields.secondaryTitle,
+                                extraPanes: $0.split?.fields.extraPanes ?? [],
+                                layout: $0.split?.group.layout.rawValue,
+                                favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData)
+            }
+        ))
+        guard ticket.ids.count == bookmarkDrafts.count + 1 else {
+            AppLogError("[TAB_GROUPS] convertGroupToBookmarks: the bookmark store answered no IDs; skipping conversion")
+            return
+        }
+        let folderGuid = ticket.ids[0]
+        let bookmarkGuids = Array(ticket.ids.dropFirst())
+        AppLogDebug("[TAB_GROUPS] convertGroupToBookmarks token=\(token) folderGuid=\(folderGuid)")
+
+        for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
             if let split = draft.split {
                 detachSplitFromGroupForBookmark(split.panes)
             } else {
-                prepareNormalTabForBookmark(draft.tab, bookmarkGuid: draft.guid)
+                prepareNormalTabForBookmark(draft.tab, bookmarkGuid: bookmarkGuid)
             }
         }
-
-        localStore.createDirectoryWithBookmarks(
-            folderTitle: folderTitle,
-            folderGuid: folderGuid,
-            profileId: profileId,
-            parentId: parentFolder?.guid,
-            index: startIndex,
-            spaceId: spaceId,
-            bookmarks: bookmarkDrafts.map {
-                (title: $0.title,
-                 url: $0.url,
-                 guid: $0.guid,
-                 secondaryUrl: $0.split?.fields.secondaryUrl,
-                 secondaryTitle: $0.split?.fields.secondaryTitle,
-                 splitExtraPanes: $0.split?.fields.extraPanes ?? [],
-                 layout: $0.split?.group.layout.rawValue,
-                 favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData)
-            }
-        )
         // The live split becomes the bookmark's opened state, so its panes
         // hide behind the bookmark cell instead of listing as separate tabs.
-        for draft in bookmarkDrafts {
+        for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
             if let split = draft.split {
-                splitBookmarkBindings[draft.guid] = split.group.id
+                splitBookmarkBindings[bookmarkGuid] = split.group.id
             }
         }
         updateNormalTabs()
@@ -8690,19 +8677,16 @@ class BrowserState {
             }
         }
 
-        let newBookmarkGuid = UUID().uuidString
-
         // Prefer the persisted title over the KVO-driven display title.
         let titleForBookmark = pinnedTab.storedTitle ?? pinnedTab.title
 
-        localStore.createBookmark(url: url,
-                                  title: titleForBookmark,
-                                  profileId: profileId,
-                                  parentId: parentGuid,
-                                  index: index,
-                                  guid: newBookmarkGuid,
-                                  spaceId: spaceId,
-                                  favicon: pinnedTab.liveFaviconData ?? pinnedTab.cachedFaviconData)
+        // The bookmark half goes through the bookmark facade; the Pin half
+        // stays a legacy write of its own, as it was (step F2 takes it).
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            BookmarkContent(url: url, title: titleForBookmark,
+                            favicon: pinnedTab.liveFaviconData ?? pinnedTab.cachedFaviconData),
+            at: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return }
 
         if pinnedTab.isOpenned, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) {
             migrateAIChatTab(for: chromiumTab, toNewIdentifier: newBookmarkGuid)
@@ -8763,23 +8747,15 @@ class BrowserState {
             return
         }
 
-        let newBookmarkGuid = UUID().uuidString
-        // Use `localStore.createBookmark` directly so we control the guid
-        // and can bind the live split to the bookmark in the same tick.
-        localStore.createBookmark(
-            url: fields.url,
-            title: fields.title,
-            profileId: profileId,
-            parentId: parentGuid,
-            index: index,
-            guid: newBookmarkGuid,
-            spaceId: spaceId,
-            secondaryUrl: fields.secondaryUrl,
-            secondaryTitle: fields.secondaryTitle,
-            splitExtraPanes: fields.extraPanes,
-            layout: splitLayout.rawValue,
-            favicon: ordered[0].liveFaviconData ?? ordered[0].cachedFaviconData
-        )
+        // The store answers the bookmark's ID at once, so the live split binds
+        // to it in the same tick.
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
+                            secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
+                            layout: splitLayout.rawValue,
+                            favicon: ordered[0].liveFaviconData ?? ordered[0].cachedFaviconData),
+            at: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return }
 
         // If every pane is live, unpin them and register the bookmark→split
         // binding so the live split becomes the bookmark's opened state.

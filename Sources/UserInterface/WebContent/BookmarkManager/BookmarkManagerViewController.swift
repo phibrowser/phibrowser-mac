@@ -656,19 +656,18 @@ final class BookmarkManagerViewController: NSViewController {
             searchField.stringValue = ""
             rebuildProjection(animated: true)
         }
-        let guid = UUID().uuidString
-        pendingEditGuid = guid
         parent?.isExpanded = true
-        manager.addFolder(
+        // The store answers the folder's ID at once; the inline edit starts
+        // when the folder shows up in the tree.
+        pendingEditGuid = manager.addFolder(
             title: NSLocalizedString(
                 "sidebar.bookmarkFolder.defaultName",
                 value: "Untitled",
                 comment: "Default name for new bookmark folder"
             ),
             to: parent,
-            guid: guid,
             targetIndex: targetIndex
-        )
+        )?.ids.first
         analyticsSession.markEdited()
     }
 
@@ -1211,21 +1210,13 @@ final class BookmarkManagerViewController: NSViewController {
             secondaryUrlString: originalSecondaryURL,
             secondaryTitleString: bookmark.secondaryTitle,
             extraPanes: originalExtraPanes,
-            modelContainer: browserState.localStore.container,
+            folderSource: manager.editorFolderSource(),
             profileId: scope.profileId,
             spaceId: scope.spaceId,
             initialFolderGuid: originalParentGuid,
             from: view.window,
             onCreateFolder: { [weak self] folderName in
-                guard let self else { return nil }
-                let guid = UUID().uuidString
-                self.browserState.localStore.createDirectory(
-                    title: folderName,
-                    profileId: self.scope.profileId,
-                    parentId: nil,
-                    guid: guid,
-                    spaceId: self.scope.spaceId
-                )
+                guard let self, let guid = self.manager.addFolder(title: folderName)?.ids.first else { return nil }
                 self.analyticsSession.markEdited()
                 return guid
             },
@@ -1286,12 +1277,8 @@ final class BookmarkManagerViewController: NSViewController {
                         self.analyticsSession.markEdited()
                     }
                 } else {
-                    self.browserState.localStore.moveBookmark(
-                        bookmarkGuid,
-                        profileId: self.scope.profileId,
-                        to: targetGuid,
-                        newIndex: Int.max
-                    )
+                    // A folder the editor just created, or the store's root.
+                    self.manager.moveBookmark(guid: bookmarkGuid, toFolderGuid: targetGuid)
                     self.analyticsSession.markEdited()
                 }
                 return

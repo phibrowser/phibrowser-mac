@@ -49,6 +49,14 @@ final class FaviconBackfill {
         let store: LocalStore
     }
 
+    /// A queued row as its turn reads it: a bookmark through the bookmark
+    /// facade, a pinned tab from the legacy store (the Pins move later).
+    private struct Row {
+        let isBookmark: Bool
+        let url: URL?
+        let secondaryURL: URL?
+    }
+
     private let fetcher: any ProfileScopedFaviconFetching
     private let resolveStore: () -> LocalStore?
     private let requestDeadline: TimeInterval
@@ -88,41 +96,40 @@ final class FaviconBackfill {
         pump()
     }
 
-    /// The Bookmarks under `rows` that `included` accepts — every one by
-    /// default — folders walked in place, in the order the sidebar lists
+    /// The Bookmarks of a Space's tree that `included` accepts — every one
+    /// by default — folders walked in place, in the order the sidebar lists
     /// them: what a trigger hands `enqueue` for a Space's tree read back
-    /// from the store. Only the walk is decided here; whether a row is
-    /// asked is settled at its turn.
+    /// through the bookmark facade. Only the walk is decided here; whether a
+    /// row is asked is settled at its turn.
     static func bookmarkGUIDs(
-        under rows: [TabDataModel],
-        where included: (TabDataModel) -> Bool = { _ in true }
+        in tree: BookmarkTree,
+        where included: (BookmarkRecord) -> Bool = { _ in true }
     ) -> [String] {
-        rows.flatMap { row -> [String] in
-            switch row.dataType {
-            case .bookmark:
-                return included(row) ? [row.guid] : []
-            case .bookmarkFolder:
-                return bookmarkGUIDs(
-                    under: row.children.sorted { $0.index < $1.index }, where: included)
-            case .tab, .pinnedTab:
-                return []
-            }
+        tree.rows.filter { !$0.isFolder && included($0) }.map(\.id)
+    }
+
+    /// The row a job names when it holds no icon yet; nil otherwise.
+    private static func rowWithoutIcon(_ job: Job) -> Row? {
+        if let record = job.store.bookmarkStore.record(id: job.guid) {
+            guard !record.isFolder, record.favicon == nil else { return nil }
+            return Row(isBookmark: true, url: URL(string: record.url),
+                       secondaryURL: record.secondaryUrl.flatMap(URL.init(string:)))
         }
+        guard let pin = job.store.getTab(by: job.guid), pin.dataType == .pinnedTab, pin.favicon == nil else {
+            return nil
+        }
+        return Row(isBookmark: false, url: pin.url, secondaryURL: pin.secondaryUrl)
     }
 
     private func pump() {
         while inFlight < Self.maxInFlight, !queue.isEmpty {
             let job = queue.removeFirst()
-            guard let row = job.store.getTab(by: job.guid),
-                  row.dataType == .bookmark || row.dataType == .pinnedTab,
-                  row.favicon == nil else {
-                continue
-            }
-            let first = Self.asksFor(row.url) ? row.url : nil
-            let second = row.secondaryUrl.flatMap { Self.asksFor($0) ? $0 : nil }
+            guard let row = Self.rowWithoutIcon(job) else { continue }
+            let first = row.url.flatMap { Self.asksFor($0) ? $0 : nil }
+            let second = row.secondaryURL.flatMap { Self.asksFor($0) ? $0 : nil }
             guard first != nil || second != nil else { continue }
             inFlight += 1
-            askSecond(second, thenFirst: first, for: job)
+            askSecond(second, thenFirst: first, for: job, isBookmark: row.isBookmark)
         }
     }
 
@@ -130,9 +137,9 @@ final class FaviconBackfill {
         !FaviconConfiguration.shouldUseDefaultFavicon(for: pageURL)
     }
 
-    private func askSecond(_ second: URL?, thenFirst first: URL?, for job: Job) {
+    private func askSecond(_ second: URL?, thenFirst first: URL?, for job: Job, isBookmark: Bool) {
         guard let second else {
-            askFirstAndWrite(first, for: job)
+            askFirstAndWrite(first, for: job, isBookmark: isBookmark)
             return
         }
         fetch(second, profileId: job.profileId, answered: { [repository] data in
@@ -141,11 +148,11 @@ final class FaviconBackfill {
             guard let data else { return }
             repository.store(data, profileId: job.profileId, pageURLString: second.absoluteString)
         }, settled: { [weak self] in
-            self?.askFirstAndWrite(first, for: job)
+            self?.askFirstAndWrite(first, for: job, isBookmark: isBookmark)
         })
     }
 
-    private func askFirstAndWrite(_ first: URL?, for job: Job) {
+    private func askFirstAndWrite(_ first: URL?, for job: Job, isBookmark: Bool) {
         guard let first else {
             releaseSlot()
             return
@@ -157,7 +164,10 @@ final class FaviconBackfill {
             // or queued the write that will — and a fetched icon never
             // replaces it; an edit may have pointed the row elsewhere, and
             // this page's icon does not belong there.
-            if let data {
+            if let data, isBookmark {
+                job.store.bookmarkStore.submit(.setImage(id: job.guid, image: data,
+                                                         expectedURL: first.absoluteString, onlyIfMissing: true))
+            } else if let data {
                 job.store.updateTabFavicon(
                     job.guid, favicon: data,
                     sourceURLString: first.absoluteString, onlyIfMissing: true)

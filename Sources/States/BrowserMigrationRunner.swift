@@ -324,7 +324,7 @@ final class BrowserMigrationRunner: ObservableObject {
         var guids = pinnedGUIDs
         if let store = AccountController.shared.localDataAccount?.localStorage {
             guids += FaviconBackfill.bookmarkGUIDs(
-                under: store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID))
+                in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)))
         }
         FaviconBackfill.shared.enqueue(profileId: profileID, guids: guids)
     }
@@ -348,13 +348,19 @@ final class BrowserMigrationRunner: ObservableObject {
             AppLogWarn("[BrowserMigration] no local store for \(planned.name)'s Bookmarks")
             return
         }
-        guard let count = await store.saveArcBookmarksToLocalStore(
-            bookmarkRoot, profileId: profileID, spaceId: spaceID, landingFolder: false
-        ) else {
+        // Through the bookmark facade, in chunks: the tree at the front of the
+        // new Space's root, with no landing folder.
+        let rows = LocalStore.arcImportRows(bookmarkRoot, landingFolder: false)
+        guard !rows.isEmpty else {
+            outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = 0
+            return
+        }
+        let root = BookmarkDestination(owner: BookmarkOwner(profileId: profileID, spaceId: spaceID), parent: .root)
+        guard let outcome = await store.bookmarkStore.importBookmarks(rows, at: root, index: 0) else {
             AppLogWarn("[BrowserMigration] couldn't save \(planned.name)'s Bookmarks")
             return
         }
-        outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = count
+        outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = outcome.bookmarksWritten
     }
 
     /// Writes the pinned entries the plan gave this Space's owner — every one

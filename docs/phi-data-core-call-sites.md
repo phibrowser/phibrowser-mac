@@ -77,17 +77,17 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | `moveBookmark*`, `moveBookmarks*`, `moveSelectedBookmarks` | `MoveBookmarks`, `MoveBookmarkSelection` | Ready |
 | `updateBookmark*`, `updateBookmarkSplitLayout` | `RenameBookmark`, `EditBookmark` | Ready |
 | `deleteBookmark*` | `DeleteBookmarks` | Ready |
-| `createDirectoryWithBookmark(s)`, `cloneBookmarks` | A sequence of commands | **One transaction today, several commands in the core** |
-| `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark` | A sequence of commands | **No single command** |
-| Browser import: `saveArcBookmarksToLocalStore`, `saveChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders` | A sequence of commands | **No bulk command** |
-| `updateLastSeen` | None | **No command** |
-| `updateTabFavicon`, `updateTabFaviconsThrowing` | The image members of `CreateBookmark` and `EditBookmark` | **Images are not in the read model** |
-| `updatePinnedTabFavicon` | None | **The Pin commands have no image member** |
+| `createDirectoryWithBookmark(s)`, `cloneBookmarks` | `CreateFolderWithBookmarks` (ABI 1.27), `CloneBookmarks` (ABI 1.29), each one transaction of at most 1,000 rows | Ready. The core refuses a missing parent and the whole copy where legacy skips a row |
+| `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark` | `ConvertBookmarksToPins`, `ConvertPinToBookmark` (ABI 1.28) | Ready in the core; usable when the Pins family moves too |
+| Browser import: `saveArcBookmarksToLocalStore`, `saveChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders` | `ImportBookmarks` in chunks of at most 1,000 rows (ABI 1.31) | Ready. No counterpart of `reorderImportedBrowserFolders` |
+| `updateLastSeen` | The work `MarkRowSeen` (ABI 1.26) | Ready. Every mark that changes a row re-reads the family |
+| `updateTabFavicon`, `updateTabFaviconsThrowing` | The works `SetRowImages` and `ReadRowImages` (ABI 1.30); the rows carry presence and the revision as the image tag | Ready. URLs compare as exact strings |
+| `updatePinnedTabFavicon` | The work `SetRowImages` (a Pin has one image) | Ready |
 | `getAllPinnedTabs`, `pinnedTabsPublisher`, `isPinnedTabInActiveScope` | The Pins family: the Pins of the actual scope by owner and index | Ready |
 | `pinnedTabScope`, `pinScopeGeneration` | The Pins family: scope, generation, pending request | Ready |
 | `changePinnedTabScope` | `ChangePinScope`, `ApplyPinScope`, `CancelPinScope` | Ready |
 | `createPinnedTab*`, `createPinnedTabsForCrossWindowDrop` | `CreatePins` | Ready |
-| `moveOrCreatePinnedTab*`, `transferPinnedTab` | `TransferPin`, `CreatePins` | To check: a move inside one owner |
+| `moveOrCreatePinnedTab*`, `transferPinnedTab` | `TransferPin`, `CreatePins` | Ready. A move inside one owner keeps the IDs (`Changed` or `Unchanged`); a move to another owner allocates new IDs (core `docs/local-transactions.md`, "Stable-scope pin transfer") |
 | `removePinnedTab*`, `removeActivePinnedTab*`, `removePinnedTabUnit` | `DeletePin` | Ready |
 | `updatePinnedTab`, `updateActivePinnedTab*` | `EditPin` | Ready |
 | `updatePinnedSplit`, `clearPinnedSplit`, `updatePinnedSplitLayout`, `updateTabSplitPartner*` | `SetPinSplit` | Ready |
@@ -268,6 +268,30 @@ links, `spacesFeatureEnabled`, Peek View and auto Peek View, the all-Spaces tab 
 (`activeSpaceId`, the slots). The Pin scope moves with the Pins; the default-Space role is
 the Spaces family's.
 
+### Bookmarks inventory after step F1 (2026-11-18)
+
+The survey of 2026-11-18 (67 direct store calls in 12 files, the `@Query` picker, four
+model-container hand-offs) and the state of each site after step F1
+([the integration page](phi-data-core.md#the-bookmark-facade)). "Facade" means the
+site reads or writes only through `BookmarkStore`; line numbers are those of the survey.
+
+| Site | Before F1 | After F1 |
+| --- | --- | --- |
+| `BookmarkManager` (`BookmarkModel.swift`): root creation `:339`, publisher `:342`, `mappedModels` `:851-918`, `Bookmark(TabDataModel)` `:948-991`, last-seen path `:436` | `createDefaultRootDir`, `bookmarksPublisher` with `TabDataModel` rows | Facade: `treeUpdates` delivers `BookmarkTree` values; `mappedBookmarks`, `Bookmark(BookmarkRecord)`; the legacy root is made inside the legacy `treeUpdates` |
+| `BookmarkManager` writes: `addBookmark`, `addSplitBookmark`, `addFolder`, `addFolderWithEditing`, `addFolderFromTabStrip`, `updateFolderIcon`, `updateSplitLayout`, `updateSplitPanes`, `updateBookmark`, `removeBookmark`, `moveBookmark`, `moveBookmarks(plan)`, the live favicon `:869` (W1-W7, W9, W11, W13, W31) | Fire-and-forget `LocalStore` calls; app-minted folder GUIDs | Facade. `addFolder` answers its ticket (the folder's ID), `addFolderFromTabStrip` is one `createFolderWithBookmarks`, the root placeholder resolves to the root |
+| `BrowserState.swift`: Space move `:2326`, copy `:2338`, selection move `:2738`, multi-delete `:2766`, bookmark into a new folder `:2792`/`:2811`, tab to bookmark `:8491`, group to folder `:8626`, Pin to bookmark `:8698`, Pin split to bookmark `:8769` (W10, W14-W21) | Direct calls; nine app-minted GUIDs | Facade; every GUID is the store's answer; the selection moves into the new folder after its answer. The Pin halves of W20, W21 and W22 stay legacy writes (F2), as they were separate writes before |
+| `BrowserState+Bookmark.swift`: `createDirectory` `:118`, `addBookmark` `:122`, split bookmark `:169`, `:208`, last seen `:239`, `:447`, saved URL `:510` (W8, W24, W25, W30) | Direct calls | Facade (`createFolder`, `createBookmark`, `markSeen`, `edit`); `addSplitBookmarkInNewFolder` for the menu's "New Folder…" of a split (`Tab+Sidebar.swift`) |
+| Editors: `BookmarkModel+Sidebar.swift:473-512`, `SpaceSessionController+Actions.swift:362-401`, `BookmarkManagerViewController.swift:659`, `:1214-1296`, `LibrarySpaceManagementView.swift:819-855` (W12, W26, R11 hand-offs) | The model container for `@Query`; `createDirectory(guid:)` with a minted GUID; `moveBookmark` behind it relying on FIFO | Facade: `BookmarkFolderSource` (a tree and its deliveries) replaces the container; "New Folder" answers the store's ID; the move waits for the folder (`moveBookmark(guid:toFolderGuid:)`) |
+| `EditPinnedTabView.swift:951-1010` folder picker (R11) | `@Query` over `TabDataModel`, `node.children` | Facade values (`BookmarkTree.folderOutline`); `import SwiftData` dropped from the file |
+| Library: drag checks `:204`, `:664`, `:801`, Space move `:643` (R9, W15) | `getTab(by:)`, `moveBookmarks` | Facade (`record(id:)`, `moveToSpace`) |
+| Library conversions `:546`, `:567` (W27, W28) | `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark`, one transaction with the Pins | **Unchanged: step F2.** Routing the bookmark half alone would split the transaction |
+| Agent API `AgentSpaceRouter+Management.swift:1327-1486` (R5-R7, W29) | `fetchBookmarks`, `fetchBookmark`, `getTab`, writes with minted GUIDs | Facade (part 2): the tree, `record(id:)`, and the writes; the agent gets the IDs the store answered |
+| Scripting `PhiScriptingService.swift:739` (R8) | `fetchBookmarkTabs` | Facade (part 2): the trees of the Spaces, sorted by last seen |
+| Favicon backfill `FaviconBackfill.swift:116`, `:161` (R10, W32) | `getTab`, `updateTabFavicon` for bookmarks and Pins | Facade for bookmarks (part 2: `record(id:)`, `setImage`); Pins stay legacy (F2) |
+| `BrowserMigrationRunner.swift:327`, `:351`; `BrowserDataImporter.swift:1165-1189` (R3, R4, W33-W35) | Row walks, `saveArcBookmarksToLocalStore`, `saveChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders` | Facade (part 2): the tree for the backfill's walk; imports in chunks of at most 1,000 rows (`importBookmarks`), then `reorderImportedFolders` |
+| Engine and reset readers `LocalStore.swift:887-1080`, `phiDataCounts` (R15, R16) | | Unreachable on the branch, unchanged |
+| Space interim `SpaceManager.swift:6673`, `:15548` (W36); guest and backup (W37) | | Unchanged (Space family, M6, open point 17) |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
@@ -277,7 +301,10 @@ the Spaces family's.
 2. Profiles and Spaces: `SpaceManager` reads the Spaces family and sends the Space
    commands; the appearance keys and the role leave the account preference file.
 3. URL rules, then settings. **Done (2026-11-18), built by nobody yet.**
-4. Bookmarks, then Pins with the scope.
+4. Bookmarks, then Pins with the scope. Bookmarks: step F1 (the facade over the legacy
+   store) is done for every bookmark reader and writer of the app except the Library's
+   two bookmark-and-Pin conversions, which wait for the Pin facade (F2); then the switch
+   (B1, B2).
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

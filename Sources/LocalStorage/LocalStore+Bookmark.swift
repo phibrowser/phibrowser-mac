@@ -228,7 +228,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func createBookmarkBody(url: URL,
+    func createBookmarkBody(url: URL,
                                     title: String?,
                                     profileId: String,
                                     parentId: String?,
@@ -327,7 +327,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func createDirectoryBody(title: String,
+    func createDirectoryBody(title: String,
                                      profileId: String,
                                      parentId: String?,
                                      index: Int?,
@@ -760,41 +760,46 @@ extension LocalStore {
         await performBackgroundWriteAndWait { [weak self] context in
             guard let self else { return }
             do {
-                guard let root = try self.bookmarkRoot(profileId: profileId, spaceId: spaceId, in: context, createIfNeeded: false) else { return }
-                let rootChildren = try self.children(of: root, in: context)
-
-                let rankedImportFolders = rootChildren.enumerated().compactMap { offset, child -> (Int, Int, TabDataModel)? in
-                    guard let rank = Self.importedBrowserFolderRank(for: child.title, source: child.source),
-                          child.dataType == .bookmarkFolder else {
-                        return nil
-                    }
-                    return (rank, offset, child)
-                }
-
-                guard !rankedImportFolders.isEmpty else { return }
-
-                let importFolderGuids = Set(rankedImportFolders.map { $0.2.guid })
-                let orderedImportFolders = rankedImportFolders
-                    .sorted { lhs, rhs in
-                        if lhs.0 != rhs.0 {
-                            return lhs.0 < rhs.0
-                        }
-                        return lhs.1 < rhs.1
-                    }
-                    .map(\.2)
-
-                let otherFolders = rootChildren.filter {
-                    $0.dataType == .bookmarkFolder && !importFolderGuids.contains($0.guid)
-                }
-                let nonFolders = rootChildren.filter { $0.dataType != .bookmarkFolder }
-
-                self.normalizeIndexes(for: otherFolders + orderedImportFolders + nonFolders)
+                try self.reorderImportedBrowserFoldersBody(profileId: profileId, spaceId: spaceId, in: context)
             } catch {
                 AppLogError("Failed to reorder imported browser folders: \(error)")
             }
         }
     }
-    
+
+    /// The body of `reorderImportedBrowserFolders`, shared with the bookmark facade.
+    func reorderImportedBrowserFoldersBody(profileId: String, spaceId: String, in context: ModelContext) throws {
+        guard let root = try bookmarkRoot(profileId: profileId, spaceId: spaceId, in: context, createIfNeeded: false) else { return }
+        let rootChildren = try children(of: root, in: context)
+
+        let rankedImportFolders = rootChildren.enumerated().compactMap { offset, child -> (Int, Int, TabDataModel)? in
+            guard let rank = Self.importedBrowserFolderRank(for: child.title, source: child.source),
+                  child.dataType == .bookmarkFolder else {
+                return nil
+            }
+            return (rank, offset, child)
+        }
+
+        guard !rankedImportFolders.isEmpty else { return }
+
+        let importFolderGuids = Set(rankedImportFolders.map { $0.2.guid })
+        let orderedImportFolders = rankedImportFolders
+            .sorted { lhs, rhs in
+                if lhs.0 != rhs.0 {
+                    return lhs.0 < rhs.0
+                }
+                return lhs.1 < rhs.1
+            }
+            .map(\.2)
+
+        let otherFolders = rootChildren.filter {
+            $0.dataType == .bookmarkFolder && !importFolderGuids.contains($0.guid)
+        }
+        let nonFolders = rootChildren.filter { $0.dataType != .bookmarkFolder }
+
+        normalizeIndexes(for: otherFolders + orderedImportFolders + nonFolders)
+    }
+
     /// Moves a bookmark or folder to a new parent and sibling index.
     func moveBookmark(_ guid: String, profileId: String, to parentId: String?, newIndex: Int) {
         performBackgroundWrite { [weak self] context in
@@ -849,7 +854,7 @@ extension LocalStore {
     ///
     /// `recordsLocationEdit` is true only for a local user gesture: it stamps `locationUpdatedDate`, which
     /// `BookmarkKind.stamp` publishes as the location group's edit time (§4.3 / C2).
-    private func moveBookmarkBody(_ guid: String,
+    func moveBookmarkBody(_ guid: String,
                                   profileId: String,
                                   toParentGuid parentId: String?,
                                   toSpaceId requestedSpaceId: String?,
@@ -925,98 +930,9 @@ extension LocalStore {
         performBackgroundWrite { [weak self] context in
             guard let self else { return }
             do {
-                var uniqueGuids: [String] = []
-                var seenGuids = Set<String>()
-                for guid in guids where seenGuids.insert(guid).inserted {
-                    uniqueGuids.append(guid)
-                }
-                guard !uniqueGuids.isEmpty else { return }
-
-                var nodes: [TabDataModel] = []
-                for guid in uniqueGuids {
-                    guard let node = try self.bookmarkNode(with: guid, in: context),
-                          expectedSpaceId == nil || (node.spaceId == expectedSpaceId && node.profileId == profileId),
-                          try !self.isBookmarkRoot(node, in: context) else {
-                        continue
-                    }
-                    nodes.append(node)
-                }
-                guard !nodes.isEmpty else { return }
-
-                let resolveSpaceId = nodes.first?.spaceId ?? Self.defaultSpaceId
-                guard let targetParent = try self.resolveParent(for: parentId,
-                                                                profileId: profileId,
-                                                                spaceId: resolveSpaceId,
-                                                                in: context) else {
-                    AppLogError("Target parent not found for selected bookmark move")
-                    return
-                }
-
-                let selectedGuids = Set(nodes.map(\.guid))
-                guard !selectedGuids.contains(targetParent.guid) else {
-                    AppLogError("Attempted to move selected bookmarks into selected folder")
-                    return
-                }
-
-                for node in nodes where node.dataType == .bookmarkFolder {
-                    if targetParent.guid == node.guid ||
-                        self.hasAncestor(of: targetParent, in: [node.guid]) {
-                        AppLogError("Attempted to move selected bookmark folder into itself")
-                        return
-                    }
-                }
-
-                let rootNodes = nodes.filter { !self.hasAncestor(of: $0, in: selectedGuids) }
-                guard !rootNodes.isEmpty else { return }
-
-                let rootGuids = Set(rootNodes.map(\.guid))
-                let originalTargetChildren = try self.children(of: targetParent, in: context)
-                let adjustedIndex: Int? = {
-                    guard var index = newIndex else { return nil }
-                    let upperBound = min(index, originalTargetChildren.count)
-                    let movingBeforeIndex = originalTargetChildren
-                        .prefix(upperBound)
-                        .filter { rootGuids.contains($0.guid) }
-                        .count
-                    index -= movingBeforeIndex
-                    return index
-                }()
-
-                var sourceParentsByGuid: [String: TabDataModel] = [:]
-                for node in rootNodes {
-                    if let originalParent = node.parent {
-                        sourceParentsByGuid[originalParent.guid] = originalParent
-                    }
-                    let movedOut = node.parent?.guid != targetParent.guid
-                    node.parent = targetParent
-                    node.updatedDate = Date()
-                    // A selection dropped back into its own parent is a reorder, not a move (§4.3).
-                    if movedOut { node.locationUpdatedDate = node.updatedDate }
-                }
-
-                for parent in sourceParentsByGuid.values where parent.guid != targetParent.guid {
-                    self.normalizeIndexes(for: try self.children(of: parent, in: context))
-                }
-
-                var targetSiblings = try self.children(of: targetParent, in: context)
-                    .filter { !rootGuids.contains($0.guid) }
-                let targetIndex = Self.clamp(index: adjustedIndex ?? Int.max,
-                                             upperBound: targetSiblings.count)
-                targetSiblings.insert(contentsOf: rootNodes, at: targetIndex)
-                self.normalizeIndexes(for: targetSiblings)
-
-                let now = Date()
-                for node in rootNodes where node.dataType == .bookmarkFolder {
-                    if try self.hasSelectedDescendant(of: node,
-                                                      selectedGuids: selectedGuids,
-                                                      in: context) {
-                        try self.liftUnselectedChildren(from: node,
-                                                        selectedGuids: selectedGuids,
-                                                        updatedDate: now,
-                                                        recordsLocationEdit: true,
-                                                        in: context)
-                    }
-                }
+                _ = try self.moveSelectedBookmarksBody(guids, profileId: profileId, to: parentId,
+                                                       newIndex: newIndex, expectedSpaceId: expectedSpaceId,
+                                                       in: context)
             } catch {
                 AppLogError("Failed to move selected bookmarks: \(error)")
             }
@@ -1075,7 +991,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func moveBookmarksBody(_ guids: [String],
+    func moveBookmarksBody(_ guids: [String],
                                    sourceProfileId: String,
                                    toSpaceId targetSpaceId: String,
                                    targetProfileId: String,
@@ -1203,6 +1119,168 @@ extension LocalStore {
         destination.updatedDate = now
     }
 
+    /// The body of `moveSelectedBookmarks`, shared with the bookmark facade. False when nothing moved.
+    func moveSelectedBookmarksBody(_ guids: [String],
+                                   profileId: String,
+                                   to parentId: String?,
+                                   newIndex: Int?,
+                                   expectedSpaceId: String?,
+                                   in context: ModelContext) throws -> Bool {
+        var uniqueGuids: [String] = []
+        var seenGuids = Set<String>()
+        for guid in guids where seenGuids.insert(guid).inserted {
+            uniqueGuids.append(guid)
+        }
+        guard !uniqueGuids.isEmpty else { return false }
+
+        var nodes: [TabDataModel] = []
+        for guid in uniqueGuids {
+            guard let node = try bookmarkNode(with: guid, in: context),
+                  expectedSpaceId == nil || (node.spaceId == expectedSpaceId && node.profileId == profileId),
+                  try !isBookmarkRoot(node, in: context) else {
+                continue
+            }
+            nodes.append(node)
+        }
+        guard !nodes.isEmpty else { return false }
+
+        let resolveSpaceId = nodes.first?.spaceId ?? Self.defaultSpaceId
+        guard let targetParent = try resolveParent(for: parentId,
+                                                        profileId: profileId,
+                                                        spaceId: resolveSpaceId,
+                                                        in: context) else {
+            AppLogError("Target parent not found for selected bookmark move")
+            return false
+        }
+
+        let selectedGuids = Set(nodes.map(\.guid))
+        guard !selectedGuids.contains(targetParent.guid) else {
+            AppLogError("Attempted to move selected bookmarks into selected folder")
+            return false
+        }
+
+        for node in nodes where node.dataType == .bookmarkFolder {
+            if targetParent.guid == node.guid ||
+                hasAncestor(of: targetParent, in: [node.guid]) {
+                AppLogError("Attempted to move selected bookmark folder into itself")
+                return false
+            }
+        }
+
+        let rootNodes = nodes.filter { !hasAncestor(of: $0, in: selectedGuids) }
+        guard !rootNodes.isEmpty else { return false }
+
+        let rootGuids = Set(rootNodes.map(\.guid))
+        let originalTargetChildren = try children(of: targetParent, in: context)
+        let adjustedIndex: Int? = {
+            guard var index = newIndex else { return nil }
+            let upperBound = min(index, originalTargetChildren.count)
+            let movingBeforeIndex = originalTargetChildren
+                .prefix(upperBound)
+                .filter { rootGuids.contains($0.guid) }
+                .count
+            index -= movingBeforeIndex
+            return index
+        }()
+
+        var sourceParentsByGuid: [String: TabDataModel] = [:]
+        for node in rootNodes {
+            if let originalParent = node.parent {
+                sourceParentsByGuid[originalParent.guid] = originalParent
+            }
+            let movedOut = node.parent?.guid != targetParent.guid
+            node.parent = targetParent
+            node.updatedDate = Date()
+            // A selection dropped back into its own parent is a reorder, not a move (§4.3).
+            if movedOut { node.locationUpdatedDate = node.updatedDate }
+        }
+
+        for parent in sourceParentsByGuid.values where parent.guid != targetParent.guid {
+            normalizeIndexes(for: try children(of: parent, in: context))
+        }
+
+        var targetSiblings = try children(of: targetParent, in: context)
+            .filter { !rootGuids.contains($0.guid) }
+        let targetIndex = Self.clamp(index: adjustedIndex ?? Int.max,
+                                     upperBound: targetSiblings.count)
+        targetSiblings.insert(contentsOf: rootNodes, at: targetIndex)
+        normalizeIndexes(for: targetSiblings)
+
+        let now = Date()
+        for node in rootNodes where node.dataType == .bookmarkFolder {
+            if try hasSelectedDescendant(of: node,
+                                              selectedGuids: selectedGuids,
+                                              in: context) {
+                try liftUnselectedChildren(from: node,
+                                                selectedGuids: selectedGuids,
+                                                updatedDate: now,
+                                                recordsLocationEdit: true,
+                                                in: context)
+            }
+        }
+        return true
+    }
+
+    /// The body of `cloneBookmarks`, shared with the bookmark facade. False when nothing was copied.
+    func cloneBookmarksBody(_ guids: [String],
+                            sourceProfileId: String,
+                            toSpaceId targetSpaceId: String,
+                            targetProfileId: String,
+                            in context: ModelContext) throws -> Bool {
+        guard !guids.isEmpty else { return false }
+        let targetSpaceIsWritable: Bool
+        if targetSpaceId == Self.defaultSpaceId {
+            targetSpaceIsWritable = true
+        } else {
+            targetSpaceIsWritable = try importTargetSpaceIsWritable(
+                profileId: targetProfileId,
+                spaceId: targetSpaceId,
+                in: context)
+        }
+        guard targetSpaceIsWritable else {
+            AppLogError("Target Space not found when cloning bookmarks")
+            return false
+        }
+        guard try profile(with: targetProfileId,
+                               in: context,
+                               createIfNeeded: true) != nil,
+              let targetRoot = try bookmarkRoot(profileId: targetProfileId,
+                                                     spaceId: targetSpaceId,
+                                                     in: context,
+                                                     createIfNeeded: true) else {
+            AppLogError("Target bookmark root not found when cloning bookmarks")
+            return false
+        }
+
+        let requestedGuids = Set(guids)
+        var sourceRoots: [TabDataModel] = []
+        for guid in guids {
+            guard let node = try bookmarkNode(with: guid, in: context),
+                  node.profileId == sourceProfileId,
+                  try !isBookmarkRoot(node, in: context),
+                  !hasAncestor(of: node, in: requestedGuids) else {
+                continue
+            }
+            sourceRoots.append(node)
+        }
+        guard !sourceRoots.isEmpty else { return false }
+
+        let insertionIndex = try children(of: targetRoot, in: context).count
+        let now = Date()
+        for (offset, sourceRoot) in sourceRoots.enumerated() {
+            _ = try cloneSelectedBookmarkSubtree(sourceRoot,
+                                                      selectedGuids: requestedGuids,
+                                                      to: targetRoot,
+                                                      at: insertionIndex + offset,
+                                                      profileId: targetProfileId,
+                                                      spaceId: targetSpaceId,
+                                                      createdDate: now,
+                                                      in: context)
+        }
+        targetRoot.updatedDate = now
+        return true
+    }
+
     /// Clones an explicit bookmark selection into another Space's bookmark
     /// root. A folder with explicitly selected descendants copies only those
     /// descendants; a folder selected by itself still copies its whole tree.
@@ -1213,57 +1291,9 @@ extension LocalStore {
         performBackgroundWrite { [weak self] context in
             guard let self else { return }
             do {
-                guard !guids.isEmpty else { return }
-                let targetSpaceIsWritable: Bool
-                if targetSpaceId == Self.defaultSpaceId {
-                    targetSpaceIsWritable = true
-                } else {
-                    targetSpaceIsWritable = try self.importTargetSpaceIsWritable(
-                        profileId: targetProfileId,
-                        spaceId: targetSpaceId,
-                        in: context)
-                }
-                guard targetSpaceIsWritable else {
-                    AppLogError("Target Space not found when cloning bookmarks")
-                    return
-                }
-                guard try self.profile(with: targetProfileId,
-                                       in: context,
-                                       createIfNeeded: true) != nil,
-                      let targetRoot = try self.bookmarkRoot(profileId: targetProfileId,
-                                                             spaceId: targetSpaceId,
-                                                             in: context,
-                                                             createIfNeeded: true) else {
-                    AppLogError("Target bookmark root not found when cloning bookmarks")
-                    return
-                }
-
-                let requestedGuids = Set(guids)
-                var sourceRoots: [TabDataModel] = []
-                for guid in guids {
-                    guard let node = try self.bookmarkNode(with: guid, in: context),
-                          node.profileId == sourceProfileId,
-                          try !self.isBookmarkRoot(node, in: context),
-                          !self.hasAncestor(of: node, in: requestedGuids) else {
-                        continue
-                    }
-                    sourceRoots.append(node)
-                }
-                guard !sourceRoots.isEmpty else { return }
-
-                let insertionIndex = try self.children(of: targetRoot, in: context).count
-                let now = Date()
-                for (offset, sourceRoot) in sourceRoots.enumerated() {
-                    _ = try self.cloneSelectedBookmarkSubtree(sourceRoot,
-                                                              selectedGuids: requestedGuids,
-                                                              to: targetRoot,
-                                                              at: insertionIndex + offset,
-                                                              profileId: targetProfileId,
-                                                              spaceId: targetSpaceId,
-                                                              createdDate: now,
-                                                              in: context)
-                }
-                targetRoot.updatedDate = now
+                _ = try self.cloneBookmarksBody(guids, sourceProfileId: sourceProfileId,
+                                                toSpaceId: targetSpaceId, targetProfileId: targetProfileId,
+                                                in: context)
             } catch {
                 AppLogError("Failed to clone bookmarks to Space: \(error)")
             }
@@ -1357,7 +1387,7 @@ extension LocalStore {
     ///
     /// Validate all URLs before writing any fields, avoiding a partial title update when a simultaneous URL
     /// edit is invalid.
-    private func updateBookmarkBody(_ guid: String,
+    func updateBookmarkBody(_ guid: String,
                                     profileId: String,
                                     title: String?,
                                     url: String?,
@@ -1487,7 +1517,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func deleteBookmarkBody(_ guid: String,
+    func deleteBookmarkBody(_ guid: String,
                                     profileId: String,
                                     expectedSpaceId: String? = nil,
                                     in context: ModelContext) throws {
@@ -1660,6 +1690,176 @@ extension LocalStore {
                 cancellable.cancel()
             })
             .eraseToAnyPublisher()
+    }
+}
+
+// MARK: - Browser imports through the bookmark facade
+
+extension LocalStore {
+    /// A Chromium import as facade rows: the bookmark bar's children at the
+    /// destination, each folder followed by its children in Chromium's order,
+    /// with the titles and the `source` values that
+    /// `saveChromiumBookmarksToLocalStore` gives the rows. Nil when there is
+    /// nothing to import or no bookmark bar.
+    static func chromiumImportRows(_ bookmarks: [BookmarkWrapper]) -> [BookmarkImportRow]? {
+        guard !bookmarks.isEmpty else {
+            AppLogWarn("No Chromium bookmarks to import: the bridge returned an empty tree")
+            return nil
+        }
+        // Chromium titles its permanent bookmark bar node in the UI language,
+        // so it is found by its model position (see `saveChromiumBookmarksToLocalStore`).
+        guard let bookmarksBar = bookmarks.first(where: { $0.indexInParent == chromiumBookmarkBarRootIndex }),
+              bookmarksBar.isFolder else {
+            AppLogError("Bookmark bar node not found in Chromium bookmarks "
+                + "(\(bookmarks.count) root node(s)); nothing imported")
+            return nil
+        }
+        var rows: [BookmarkImportRow] = []
+        func add(_ wrapper: BookmarkWrapper, parent: Int?, inheritedSource: Int) {
+            let title = (wrapper.title?.isEmpty == false) ? wrapper.title! : (wrapper.urlString ?? "Untitled")
+            // The store's root carries no source, so a row at the root inherits 0.
+            let source = importedBrowserSourceValue(forTitle: title, inheritedSource: inheritedSource,
+                                                    isTopLevelImportFolder: parent == nil)
+            let place = rows.count
+            if wrapper.isFolder {
+                rows.append(BookmarkImportRow(parent: parent, kind: .folder(title: title), source: source))
+                for child in wrapper.children.sorted(by: { $0.indexInParent < $1.indexInParent }) {
+                    add(child, parent: place, inheritedSource: source)
+                }
+            } else {
+                rows.append(BookmarkImportRow(parent: parent,
+                                              kind: .bookmark(url: wrapper.urlString ?? "", title: title,
+                                                              secondaryUrl: nil, secondaryTitle: nil, layout: nil),
+                                              source: source))
+            }
+        }
+        for child in bookmarksBar.children.sorted(by: { $0.indexInParent < $1.indexInParent }) {
+            add(child, parent: nil, inheritedSource: 0)
+        }
+        return rows
+    }
+
+    /// One Arc Space as facade rows, as `saveArcBookmarksToLocalStore` writes
+    /// it: under an "Imported From Arc" folder and a Space-named folder inside
+    /// it (the landing folders are rows of the import), or with
+    /// `landingFolder` false at the destination itself. Empty when the Space
+    /// has no bookmarks (no empty Space-named folder).
+    static func arcImportRows(_ spaceRoot: ArcDataParserTool.Bookmark, landingFolder: Bool) -> [BookmarkImportRow] {
+        guard !spaceRoot.children.isEmpty else { return [] }
+        var rows: [BookmarkImportRow] = []
+        var landing: Int?
+        if landingFolder {
+            rows.append(BookmarkImportRow(parent: nil, kind: .folder(title: importedFromArcFolderTitle), source: 3))
+            let spaceTitle = spaceRoot.title ?? NSLocalizedString("oobe.importBrowserData.arc.untitledSpaceName",
+                value: "Untitled Space", comment: "Arc import - fallback name for an Arc Space with no title")
+            rows.append(BookmarkImportRow(parent: 0, kind: .folder(title: spaceTitle), source: 3))
+            landing = 1
+        }
+        func add(_ bookmark: ArcDataParserTool.Bookmark, parent: Int?) {
+            let title = (bookmark.title?.isEmpty ?? true) ? "Untitled" : (bookmark.title ?? "Untitled")
+            let place = rows.count
+            if bookmark.isFolder {
+                rows.append(BookmarkImportRow(parent: parent, kind: .folder(title: title), source: 3))
+                bookmark.children.forEach { add($0, parent: place) }
+            } else {
+                rows.append(BookmarkImportRow(parent: parent,
+                                              kind: .bookmark(url: bookmark.url ?? "", title: title,
+                                                              secondaryUrl: bookmark.split?.secondaryURL,
+                                                              secondaryTitle: bookmark.split?.secondaryTitle,
+                                                              layout: bookmark.split?.layout),
+                                              source: 3))
+            }
+        }
+        spaceRoot.children.forEach { add($0, parent: landing) }
+        return rows
+    }
+
+    /// The legacy writing of one import chunk (`BookmarkWrite.importBookmarks`),
+    /// row by row as the legacy import writers inserted them. A bookmark whose
+    /// URL cannot be read is skipped and reported; a second page whose URL
+    /// cannot be read is dropped. A failure part-way keeps what landed, as
+    /// those writers did, and is reported as the failure.
+    func importBookmarkChunkBody(_ chunk: BookmarkImportChunk, at destination: BookmarkDestination,
+                                 ids: [String], in context: ModelContext) throws -> (skipped: [Int], failure: String?) {
+        let profileId = destination.owner.profileId
+        let spaceId = destination.owner.spaceId
+        guard try importTargetSpaceIsWritable(profileId: profileId, spaceId: spaceId, in: context) else {
+            AppLogWarn("Skipping bookmark import: space \(spaceId) no longer exists for profile \(profileId)")
+            throw LocalStoreWriteError.targetNotWritable
+        }
+        guard let profile = try profile(with: profileId, in: context, createIfNeeded: true),
+              let root = try bookmarkRoot(profileId: profileId, spaceId: spaceId, in: context, createIfNeeded: true) else {
+            throw LocalStoreWriteError.rowNotFound
+        }
+        let landing: TabDataModel
+        if let folderId = destination.parent.folderId {
+            guard let folder = try bookmarkNode(with: folderId, in: context), folder.dataType == .bookmarkFolder else {
+                throw LocalStoreWriteError.rowNotFound
+            }
+            landing = folder
+        } else {
+            landing = root
+        }
+        let now = Date()
+        var nodes: [Int: TabDataModel] = [:]
+        var skipped: [Int] = []
+        var placed = 0
+        do {
+            for (offset, row) in chunk.rows.enumerated() {
+                let parent: TabDataModel
+                let index: Int?
+                if let parentPlace = row.parent {
+                    guard let node = nodes[parentPlace] else {
+                        skipped.append(offset)
+                        continue
+                    }
+                    parent = node
+                    index = nil
+                } else {
+                    parent = landing
+                    index = chunk.index.map { $0 + placed }
+                    placed += 1
+                }
+                let node: TabDataModel
+                switch row.kind {
+                case .folder(let title):
+                    node = TabDataModel(title: title, guid: ids[offset], index: 0, url: Self.folderPlaceholderURL,
+                                        favicon: nil, createdDate: now, updatedDate: now)
+                    node.dataType = .bookmarkFolder
+                case .bookmark(let rawURL, let title, let secondaryURL, let secondaryTitle, let layout):
+                    guard let url = normalizedURL(from: rawURL) else {
+                        AppLogError("Skipping bookmark with invalid URL: \(rawURL)")
+                        skipped.append(offset)
+                        continue
+                    }
+                    node = TabDataModel(title: title, guid: ids[offset], index: 0, url: url,
+                                        favicon: nil, createdDate: now, updatedDate: now)
+                    node.dataType = .bookmark
+                    if let secondaryURL {
+                        if let parsed = normalizedURL(from: secondaryURL) {
+                            node.secondaryUrl = parsed
+                            node.secondaryTitle = (secondaryTitle?.isEmpty == false) ? secondaryTitle : nil
+                            node.layout = layout
+                        } else {
+                            AppLogError("Dropping the second page of a split bookmark with an invalid URL: \(secondaryURL)")
+                        }
+                    }
+                }
+                node.isCreatedByChromium = false
+                node.spaceId = parent.spaceId
+                node.profileId = profileId
+                node.source = row.source
+                context.insert(node)
+                node.profile = profile
+                try insert(node: node, to: parent, at: index, in: context)
+                nodes[offset] = node
+            }
+        } catch {
+            AppLogError("Failed to import bookmarks: \(error)")
+            return (skipped, String(describing: error))
+        }
+        AppLogInfo("Imported \(nodes.count) bookmark node(s) into profile \(profileId) space \(spaceId)")
+        return (skipped, nil)
     }
 }
 
@@ -1947,11 +2147,6 @@ private extension LocalStore {
         }
     }
     
-    func bookmarkNode(with guid: String, in context: ModelContext) throws -> TabDataModel? {
-        let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-        let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-        return try context.fetch(descriptor).first
-    }
 
     func hasAncestor(of node: TabDataModel, in guids: Set<String>) -> Bool {
         var parent = node.parent
@@ -2213,103 +2408,8 @@ private extension LocalStore {
         return clone
     }
 
-    func insertDirectoryNode(title: String,
-                             profileId: String,
-                             parent: TabDataModel,
-                             index: Int?,
-                             guid: String?,
-                             spaceId: String?,
-                             now: Date,
-                             in context: ModelContext) throws -> TabDataModel {
-        let folder = TabDataModel(title: title,
-                                  guid: guid ?? UUID().uuidString,
-                                  index: 0,
-                                  url: Self.folderPlaceholderURL,
-                                  favicon: nil as Data?,
-                                  createdDate: now,
-                                  updatedDate: now)
-        folder.dataType = TabDataType.bookmarkFolder
-        folder.spaceId = spaceId ?? parent.spaceId
-        folder.profileId = profileId
-        folder.isCreatedByChromium = false
-        // Insert before assigning `profile`. Its inverse `ProfileModel.tabs` otherwise creates an
-        // uninitialized placeholder for a model outside the context; its missing required fields cause every
-        // later save to fail validation (NSCocoaErrorDomain 1560). This applies to every new `TabDataModel`,
-        // not only pins.
-        context.insert(folder)
-        folder.profile = parent.profile
-        try insert(node: folder, to: parent, at: index, in: context)
-        return folder
-    }
 
-    func insertBookmarkNode(title: String?,
-                            profileId: String,
-                            url: URL,
-                            parent: TabDataModel,
-                            index: Int?,
-                            guid: String?,
-                            spaceId: String?,
-                            secondaryUrl: URL? = nil,
-                            secondaryTitle: String? = nil,
-                            layout: String? = nil,
-                            favicon: Data? = nil,
-                            allowsEmptyTitle: Bool = false,
-                            now: Date,
-                            in context: ModelContext) throws -> TabDataModel {
-        // Keep the UI default of replacing empty titles with the URL. Sync passes true to preserve remote
-        // empty titles; substituting the URL would disagree with `reconciled`, look like a fresh local edit
-        // next round, and overwrite the peer's cleared title.
-        let resolvedTitle: String
-        if let title, !title.isEmpty || allowsEmptyTitle {
-            resolvedTitle = title
-        } else {
-            resolvedTitle = url.absoluteString
-        }
-        let bookmark = TabDataModel(title: resolvedTitle,
-                                    guid: guid ?? UUID().uuidString,
-                                    index: 0,
-                                    url: url,
-                                    favicon: favicon,
-                                    createdDate: now,
-                                    updatedDate: now)
-        bookmark.dataType = TabDataType.bookmark
-        bookmark.spaceId = spaceId ?? parent.spaceId
-        bookmark.profileId = profileId
-        bookmark.isCreatedByChromium = false
-        bookmark.secondaryUrl = secondaryUrl
-        bookmark.secondaryTitle = (secondaryTitle?.isEmpty == false) ? secondaryTitle : nil
-        bookmark.layout = secondaryUrl == nil ? nil : layout
-        context.insert(bookmark)
-        bookmark.profile = parent.profile
-        try insert(node: bookmark, to: parent, at: index, in: context)
-        return bookmark
-    }
     
-    /// `strict: false` preserves UI tolerance: silently fall back to the Space root for an
-    /// unresolved/non-folder parent.
-    ///
-    /// Sync alone uses true: an unintended root fallback would become a local position change next round and
-    /// overwrite the correct remote `parent_uuid`.
-    func resolveParent(for parentId: String?,
-                       profileId: String,
-                       spaceId: String = LocalStore.defaultSpaceId,
-                       in context: ModelContext,
-                       createIfNeeded: Bool = true,
-                       strict: Bool = false) throws -> TabDataModel? {
-        if let parentId {
-            if let node = try bookmarkNode(with: parentId, in: context),
-               node.dataType == .bookmarkFolder {
-                return node
-            }
-            if strict {
-                throw LocalStoreWriteError.rowNotFound
-            }
-        }
-        return try bookmarkRoot(profileId: profileId,
-                                spaceId: spaceId,
-                                in: context,
-                                createIfNeeded: createIfNeeded)
-    }
 
     /// Destination root resolution for `moveBookmarksBody`.
     ///
@@ -2349,15 +2449,6 @@ private extension LocalStore {
         return try context.fetch(descriptor).first?.profileId
     }
 
-    /// Normalize user-entered URLs on the UI path only: `URLProcessor.processUserInput` can turn non-URLs into
-    /// searches. The throwing sync sibling accepts `URL` directly.
-    func userInputBookmarkURL(from raw: String?) throws -> URL {
-        guard let normalized = normalizedURL(from: raw),
-              let processed = URL(string: URLProcessor.processUserInput(normalized.absoluteString)) else {
-            throw LocalStoreWriteError.invalidURL
-        }
-        return processed
-    }
 
     /// Returns true if `node` is the hidden top-level folder for any Profile
     /// or Space — i.e. moving/deleting it is illegal because the bookmark tree
@@ -2451,6 +2542,124 @@ private extension LocalStore {
         max(0, min(index, upperBound))
     }
     
+}
+
+
+// MARK: - Helpers the bookmark facade's legacy implementation shares (LegacyBookmarkStore.swift)
+extension LocalStore {
+    func bookmarkNode(with guid: String, in context: ModelContext) throws -> TabDataModel? {
+        let predicate = #Predicate<TabDataModel> { $0.guid == guid }
+        let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
+        return try context.fetch(descriptor).first
+    }
+
+    func insertDirectoryNode(title: String,
+                             profileId: String,
+                             parent: TabDataModel,
+                             index: Int?,
+                             guid: String?,
+                             spaceId: String?,
+                             now: Date,
+                             in context: ModelContext) throws -> TabDataModel {
+        let folder = TabDataModel(title: title,
+                                  guid: guid ?? UUID().uuidString,
+                                  index: 0,
+                                  url: Self.folderPlaceholderURL,
+                                  favicon: nil as Data?,
+                                  createdDate: now,
+                                  updatedDate: now)
+        folder.dataType = TabDataType.bookmarkFolder
+        folder.spaceId = spaceId ?? parent.spaceId
+        folder.profileId = profileId
+        folder.isCreatedByChromium = false
+        // Insert before assigning `profile`. Its inverse `ProfileModel.tabs` otherwise creates an
+        // uninitialized placeholder for a model outside the context; its missing required fields cause every
+        // later save to fail validation (NSCocoaErrorDomain 1560). This applies to every new `TabDataModel`,
+        // not only pins.
+        context.insert(folder)
+        folder.profile = parent.profile
+        try insert(node: folder, to: parent, at: index, in: context)
+        return folder
+    }
+
+    func insertBookmarkNode(title: String?,
+                            profileId: String,
+                            url: URL,
+                            parent: TabDataModel,
+                            index: Int?,
+                            guid: String?,
+                            spaceId: String?,
+                            secondaryUrl: URL? = nil,
+                            secondaryTitle: String? = nil,
+                            layout: String? = nil,
+                            favicon: Data? = nil,
+                            allowsEmptyTitle: Bool = false,
+                            now: Date,
+                            in context: ModelContext) throws -> TabDataModel {
+        // Keep the UI default of replacing empty titles with the URL. Sync passes true to preserve remote
+        // empty titles; substituting the URL would disagree with `reconciled`, look like a fresh local edit
+        // next round, and overwrite the peer's cleared title.
+        let resolvedTitle: String
+        if let title, !title.isEmpty || allowsEmptyTitle {
+            resolvedTitle = title
+        } else {
+            resolvedTitle = url.absoluteString
+        }
+        let bookmark = TabDataModel(title: resolvedTitle,
+                                    guid: guid ?? UUID().uuidString,
+                                    index: 0,
+                                    url: url,
+                                    favicon: favicon,
+                                    createdDate: now,
+                                    updatedDate: now)
+        bookmark.dataType = TabDataType.bookmark
+        bookmark.spaceId = spaceId ?? parent.spaceId
+        bookmark.profileId = profileId
+        bookmark.isCreatedByChromium = false
+        bookmark.secondaryUrl = secondaryUrl
+        bookmark.secondaryTitle = (secondaryTitle?.isEmpty == false) ? secondaryTitle : nil
+        bookmark.layout = secondaryUrl == nil ? nil : layout
+        context.insert(bookmark)
+        bookmark.profile = parent.profile
+        try insert(node: bookmark, to: parent, at: index, in: context)
+        return bookmark
+    }
+
+    /// `strict: false` preserves UI tolerance: silently fall back to the Space root for an
+    /// unresolved/non-folder parent.
+    ///
+    /// Sync alone uses true: an unintended root fallback would become a local position change next round and
+    /// overwrite the correct remote `parent_uuid`.
+    func resolveParent(for parentId: String?,
+                       profileId: String,
+                       spaceId: String = LocalStore.defaultSpaceId,
+                       in context: ModelContext,
+                       createIfNeeded: Bool = true,
+                       strict: Bool = false) throws -> TabDataModel? {
+        if let parentId {
+            if let node = try bookmarkNode(with: parentId, in: context),
+               node.dataType == .bookmarkFolder {
+                return node
+            }
+            if strict {
+                throw LocalStoreWriteError.rowNotFound
+            }
+        }
+        return try bookmarkRoot(profileId: profileId,
+                                spaceId: spaceId,
+                                in: context,
+                                createIfNeeded: createIfNeeded)
+    }
+
+    /// Normalize user-entered URLs on the UI path only: `URLProcessor.processUserInput` can turn non-URLs into
+    /// searches. The throwing sync sibling accepts `URL` directly.
+    func userInputBookmarkURL(from raw: String?) throws -> URL {
+        guard let normalized = normalizedURL(from: raw),
+              let processed = URL(string: URLProcessor.processUserInput(normalized.absoluteString)) else {
+            throw LocalStoreWriteError.invalidURL
+        }
+        return processed
+    }
 }
 
 extension LocalStore {

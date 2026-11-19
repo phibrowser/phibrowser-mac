@@ -5,7 +5,7 @@
 
 import Foundation
 import SwiftUI
-import SwiftData
+import Combine
 #if canImport(AppKit)
 import AppKit
 import ObjectiveC
@@ -166,6 +166,24 @@ private struct FolderIconView: View {
 #if canImport(AppKit)
 private var editPinnedTabCoordinatorKey: UInt8 = 0
 
+/// The folders that the bookmark editor's picker offers: the tree of one owner
+/// from the bookmark facade, and the trees it delivers while the editor is open.
+struct BookmarkFolderSource {
+    let tree: BookmarkTree
+    let updates: AnyPublisher<BookmarkTree, Never>
+
+    @MainActor
+    init(store: BookmarkStore, owner: BookmarkOwner) {
+        tree = store.tree(of: owner)
+        updates = store.treeUpdates(of: owner)
+            .compactMap { delivery -> BookmarkTree? in
+                if case .tree(let tree) = delivery { return tree }
+                return nil
+            }
+            .eraseToAnyPublisher()
+    }
+}
+
 @MainActor
 enum EditPinnedTabPresenter {
     static func presentModal(
@@ -175,7 +193,7 @@ enum EditPinnedTabPresenter {
         secondaryUrlString: String? = nil,
         secondaryTitleString: String? = nil,
         extraPanes: [SplitBookmarkExtraPane] = [],
-        modelContainer: ModelContainer? = nil,
+        folderSource: BookmarkFolderSource? = nil,
         profileId: String = "",
         spaceId: String = SpaceManager.shared.currentDefaultSpaceId,
         initialFolderGuid: String? = nil,
@@ -197,6 +215,7 @@ enum EditPinnedTabPresenter {
             extraPanes: extraPanes,
             profileId: profileId,
             spaceId: spaceId,
+            folderSource: folderSource,
             initialFolderGuid: initialFolderGuid,
             dismissesOnAction: false,
             onCancel: { [weak coordinator] in
@@ -212,12 +231,7 @@ enum EditPinnedTabPresenter {
             }
         )
 
-        let hosting: ThemedHostingController<AnyView>
-        if let modelContainer {
-            hosting = ThemedHostingController(rootView: AnyView(contentView.modelContainer(modelContainer)))
-        } else {
-            hosting = ThemedHostingController(rootView: AnyView(contentView))
-        }
+        let hosting = ThemedHostingController(rootView: AnyView(contentView))
         let window = NSWindow(contentViewController: hosting)
         window.styleMask = [.titled, .closable]
         window.titleVisibility = .hidden
@@ -324,6 +338,7 @@ struct EditPinnedTabView: View {
     private let mode: EditPinnedTabMode
     private let profileId: String
     private let spaceId: String
+    private let folderSource: BookmarkFolderSource?
     private let faviconURLString: String
     private let secondaryFaviconURLString: String?
     private let isSplitBookmark: Bool
@@ -369,6 +384,7 @@ struct EditPinnedTabView: View {
         extraPanes: [SplitBookmarkExtraPane] = [],
         profileId: String = "",
         spaceId: String = SpaceManager.shared.currentDefaultSpaceId,
+        folderSource: BookmarkFolderSource? = nil,
         initialFolderGuid: String? = nil,
         dismissesOnAction: Bool = true,
         onCancel: (() -> Void)? = nil,
@@ -380,6 +396,7 @@ struct EditPinnedTabView: View {
         self.mode = mode
         self.profileId = profileId
         self.spaceId = spaceId
+        self.folderSource = folderSource
         self.faviconURLString = urlString
         self.secondaryFaviconURLString = secondaryUrlString
         self.isSplitBookmark = (secondaryUrlString?.isEmpty == false)
@@ -678,8 +695,7 @@ struct EditPinnedTabView: View {
                     .foregroundStyle(.secondary)
 
                     BookmarkFolderPicker(
-                        profileId: profileId,
-                        spaceId: spaceId,
+                        source: folderSource,
                         selectedFolderGuid: $selectedFolderGuid,
                         onNewFolder: {
                             newFolderName = ""
@@ -949,62 +965,39 @@ struct EditPinnedTabView: View {
 // MARK: - Bookmark Folder Picker
 
 private struct BookmarkFolderPicker: View {
-    let profileId: String
-    let spaceId: String
+    /// Nil shows the root alone, as an editor without a bookmark tree did.
+    let source: BookmarkFolderSource?
     @Binding var selectedFolderGuid: String?
     var onNewFolder: (() -> Void)?
 
-    @Query private var folderModels: [TabDataModel]
+    @State private var deliveredTree: BookmarkTree?
 
     init(
-        profileId: String,
-        spaceId: String,
+        source: BookmarkFolderSource?,
         selectedFolderGuid: Binding<String?>,
         onNewFolder: (() -> Void)? = nil
     ) {
-        self.profileId = profileId
-        self.spaceId = spaceId
+        self.source = source
         self._selectedFolderGuid = selectedFolderGuid
         self.onNewFolder = onNewFolder
-        let folderRaw = TabDataType.bookmarkFolder.rawValue
-        _folderModels = Query(
-            filter: #Predicate<TabDataModel> { $0.type == folderRaw },
-            sort: \.index
-        )
     }
 
-    private var rootFolder: TabDataModel? {
-        // Identify this Space's hidden top-level folder structurally.
-        folderModels.first {
-            $0.parent == nil &&
-            $0.profileId == profileId &&
-            $0.spaceId == spaceId
-        }
-    }
+    private var tree: BookmarkTree? { deliveredTree ?? source?.tree }
 
-    private var flatFolderList: [(folder: TabDataModel, depth: Int)] {
-        guard let root = rootFolder else { return [] }
-        var result: [(TabDataModel, Int)] = []
-        func dfs(_ node: TabDataModel, depth: Int) {
-            let childFolders = node.children
-                .filter { $0.dataType == .bookmarkFolder }
-                .sorted { $0.index < $1.index }
-            for child in childFolders {
-                result.append((child, depth))
-                dfs(child, depth: depth + 1)
-            }
-        }
-        dfs(root, depth: 0)
-        return result
+    /// The folders under the root in order, with their depth below it.
+    private var flatFolderList: [(id: String, title: String, depth: Int)] {
+        guard let tree, tree.rootId != nil else { return [] }
+        return tree.folderOutline().map { (id: $0.folder.id, title: $0.folder.title, depth: $0.depth) }
     }
 
     var body: some View {
         FolderPopUpButton(
             flatFolders: flatFolderList,
-            rootGuid: rootFolder?.guid,
+            rootGuid: tree?.rootId,
             selectedGuid: $selectedFolderGuid,
             onNewFolder: onNewFolder
         )
+        .onReceive(source?.updates ?? Empty().eraseToAnyPublisher()) { deliveredTree = $0 }
     }
 }
 
@@ -1012,7 +1005,7 @@ private struct BookmarkFolderPicker: View {
 private struct FolderPopUpButton: NSViewRepresentable {
     private static let newFolderTag = -1
 
-    let flatFolders: [(folder: TabDataModel, depth: Int)]
+    let flatFolders: [(id: String, title: String, depth: Int)]
     let rootGuid: String?
     @Binding var selectedGuid: String?
     var onNewFolder: (() -> Void)?
@@ -1039,9 +1032,9 @@ private struct FolderPopUpButton: NSViewRepresentable {
         rootItem.indentationLevel = 0
         menu.addItem(rootItem)
 
-        for (folder, depth) in flatFolders {
-            let item = NSMenuItem(title: folder.title, action: nil, keyEquivalent: "")
-            item.representedObject = folder.guid as NSString
+        for (id, title, depth) in flatFolders {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = id as NSString
             item.indentationLevel = depth + 1
             menu.addItem(item)
         }

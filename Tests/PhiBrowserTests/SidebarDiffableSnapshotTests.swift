@@ -336,7 +336,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         for isFolder in [true, false] {
             let guid = UUID().uuidString
             if isFolder {
-                state.bookmarkManager.addFolder(title: "Folder", guid: guid)
+                state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
+                                                 guid: guid, spaceId: state.spaceId)
             } else {
                 state.localStore.createBookmark(url: "https://bookmark.example", title: "Bookmark",
                                                 profileId: state.profileId, parentId: nil,
@@ -362,7 +363,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testFastSecondClickOnSpaceRootTogglesAgain() throws {
         let state = try makeState()
-        state.bookmarkManager.addFolder(title: "Folder", guid: "space-root-double-click")
+        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
+                                         guid: "space-root-double-click", spaceId: state.spaceId)
         let (controller, outline) = try makeActiveSidebar(for: state)
         let window = NSWindow(contentRect: controller.view.frame, styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -391,7 +393,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testSpaceRootIndentsBookmarksAndSharesCollapseAcrossSidebarSurfaces() throws {
         let state = try makeState()
-        state.bookmarkManager.addFolder(title: "Folder", guid: "space-root-folder")
+        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
+                                         guid: "space-root-folder", spaceId: state.spaceId)
         guard waitUntil({ state.bookmarkManager.bookmark(withGuid: "space-root-folder") != nil }) else { return }
         let folder = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "space-root-folder"))
         state.bookmarkManager.addBookmark(title: "Child", url: "https://child.example", to: folder)
@@ -446,7 +449,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         UserDefaults.standard.set([guid], forKey: autosaveKey)
         let (controller, outline) = try makeActiveSidebar(for: state)
         defer { controller.setActive(false) }
-        state.bookmarkManager.addFolder(title: "Folder", guid: guid)
+        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
+                                         guid: guid, spaceId: state.spaceId)
         guard waitUntil({ outline.autosaveName != nil && outline.item(atRow: 0) is SpaceRootSidebarItem }) else { return }
         let root = try XCTUnwrap(outline.item(atRow: 0) as? SpaceRootSidebarItem)
         let folder = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))

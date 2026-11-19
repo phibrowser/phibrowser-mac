@@ -98,8 +98,8 @@ class Bookmark: WebContentRepresentable {
         self.init(title: folderTitle, isFolder: true)
     }
     
-    convenience init(title: String, children: [Bookmark]) {
-        self.init(title: title, isFolder: true)
+    convenience init(guid: String = UUID().uuidString, title: String, children: [Bookmark]) {
+        self.init(guid: guid, title: title, isFolder: true)
         self.children = children
     }
     
@@ -301,6 +301,26 @@ class BookmarkManager: ObservableObject {
     
     private(set) weak var localStore: LocalStore?
 
+    /// The ID of `rootFolder`, a placeholder for the store's root. It stays
+    /// the same for the manager's life and resolves to the root in every
+    /// write (`BookmarkParent.resolve`), so no write relies on the legacy
+    /// store's fallback from a missing folder to the root.
+    let rootFolderId: String
+
+    /// The store's own root folder of this tree, from the latest delivery.
+    /// The editor's folder picker offers it as "Bookmarks Bar".
+    private(set) var storeRootId: String?
+
+    /// Folders this manager created whose write has not answered yet. A
+    /// write into such a folder waits for its answer (`whenFolderExists`).
+    private var pendingFolderCreations: [String: BookmarkWriteTicket] = [:]
+
+    /// The bookmark facade of the bound store.
+    var bookmarkStore: BookmarkStore? { localStore?.bookmarkStore }
+
+    /// The owner of this manager's tree.
+    var owner: BookmarkOwner { BookmarkOwner(profileId: scope.profileId, spaceId: scope.spaceId) }
+
     convenience init(with browseState: BrowserState) {
         self.init(store: browseState.localStore,
                   scope: BookmarkManagementScope(browserState: browseState),
@@ -314,7 +334,9 @@ class BookmarkManager: ObservableObject {
         self.subscribes = subscribes
         self.localStore = store
         self.scope = scope
-        self.rootFolder = Bookmark(folderTitle: "Bookmarks")
+        let rootFolderId = BookmarkParent.makeSyntheticRootId()
+        self.rootFolderId = rootFolderId
+        self.rootFolder = Bookmark(guid: rootFolderId, title: "Bookmarks", children: [])
         guard browserState?.isAgentSpace != true || !scope.profileId.isEmpty else { return }
         bindStore()
     }
@@ -336,23 +358,27 @@ class BookmarkManager: ObservableObject {
             didApplyFirstStoreDelivery = true
             return
         }
-        store.createDefaultRootDir(profileId: scope.profileId, spaceId: scope.spaceId)
         Task { @MainActor [weak self, weak store] in
             guard let self, let store, self.localStore != nil else { return }
-            store.bookmarksPublisher(profileId: scope.profileId, spaceId: scope.spaceId,
-                                     onLastSeenChange: { [weak self] rows in
+            store.bookmarkStore.treeUpdates(of: self.owner)
+                .sink { [weak self] delivery in
                     guard let self, self.localStore != nil else { return }
-                    self.applyLastSeenUpdates(from: rows)
-                })
-                .sink { [weak self] bookmarkModels in
-                    guard let self, self.localStore != nil else { return }
-                    let bookmarks = self.mappedModels(from: bookmarkModels)
+                    let tree: BookmarkTree
+                    switch delivery {
+                    case .lastSeen(let dates):
+                        self.applyLastSeenUpdates(dates)
+                        return
+                    case .tree(let delivered):
+                        tree = delivered
+                    }
+                    self.storeRootId = tree.rootId
+                    let bookmarks = self.mappedBookmarks(from: tree)
                     if self.hasSameSidebarTree(as: bookmarks) {
                         self.applyNonLayoutUpdates(from: bookmarks)
                     } else {
                         self.saveExpandedState()
-                        let reused = self.mappedModels(from: bookmarkModels, reusingExistingBookmarks: true)
-                        self.rootFolder = Bookmark(title: "Bookmarks", children: reused)
+                        let reused = self.mappedBookmarks(from: tree, reusingExistingBookmarks: true)
+                        self.rootFolder = Bookmark(guid: self.rootFolderId, title: "Bookmarks", children: reused)
                         self.rebuildIndex()
                     }
                     self.browserState?.syncAllBookmarksOpenedState()
@@ -367,7 +393,9 @@ class BookmarkManager: ObservableObject {
                 localStore = nil
                 cancellables.removeAll()
                 bookmarkIndex.removeAll()
-                rootFolder = Bookmark(folderTitle: "Bookmarks")
+                pendingFolderCreations.removeAll()
+                storeRootId = nil
+                rootFolder = Bookmark(guid: rootFolderId, title: "Bookmarks", children: [])
             }.store(in: &cancellables)
     }
 
@@ -433,11 +461,67 @@ class BookmarkManager: ObservableObject {
     }
 
     /// Keep Search Tabs recency current without mapping or comparing the sidebar tree.
-    private func applyLastSeenUpdates(from rows: [TabDataModel]) {
-        for row in rows {
-            guard let bookmark = bookmarkIndex[row.guid], !bookmark.isFolder else { continue }
-            if bookmark.lastSeen != row.lastSeen { bookmark.lastSeen = row.lastSeen }
+    private func applyLastSeenUpdates(_ dates: [String: Date?]) {
+        for (guid, date) in dates {
+            guard let bookmark = bookmarkIndex[guid], !bookmark.isFolder else { continue }
+            if bookmark.lastSeen != date { bookmark.lastSeen = date }
         }
+    }
+
+    // MARK: - Writes through the bookmark facade
+
+    /// The parent a write names for a parent ID this manager's surfaces hold:
+    /// nil, `rootFolder` and the store's root are the root.
+    func parent(forGuid guid: String?) -> BookmarkParent {
+        BookmarkParent.resolve(guid, storeRootId: storeRootId)
+    }
+
+    func destination(forParentGuid guid: String?) -> BookmarkDestination {
+        BookmarkDestination(owner: owner, parent: parent(forGuid: guid))
+    }
+
+    /// Runs `body` at once, or, when `folderGuid` names a folder this manager
+    /// created whose write has not answered, after that write was taken.
+    /// So "create a folder, then put something into it" never depends on the
+    /// writer's order alone (step F1, point ii).
+    func whenFolderExists(_ folderGuid: String?, _ body: @escaping () -> Void) {
+        guard let folderGuid, let ticket = pendingFolderCreations[folderGuid] else {
+            body()
+            return
+        }
+        Task { @MainActor in
+            guard await ticket.answer().isTaken else {
+                AppLogWarn("[BookmarkStore] folder \(folderGuid) was not created; the write into it is dropped")
+                return
+            }
+            body()
+        }
+    }
+
+    private func notePendingFolder(_ ticket: BookmarkWriteTicket) {
+        guard let folderGuid = ticket.ids.first else { return }
+        pendingFolderCreations[folderGuid] = ticket
+        Task { @MainActor [weak self] in
+            _ = await ticket.answer()
+            self?.pendingFolderCreations[folderGuid] = nil
+        }
+    }
+
+    /// Moves a bookmark into a folder that an editor named by ID, which may
+    /// be a folder the editor just created, or the store's root.
+    func moveBookmark(guid: String, toFolderGuid folderGuid: String?, index: Int? = nil) {
+        guard let store = bookmarkStore else { return }
+        let owner = self.owner
+        let parent = self.parent(forGuid: folderGuid)
+        whenFolderExists(folderGuid) {
+            store.submit(.move(id: guid, owner: owner, to: parent, index: index))
+        }
+    }
+
+    /// The folders of this tree for the bookmark editor's picker.
+    @MainActor
+    func editorFolderSource() -> BookmarkFolderSource? {
+        bookmarkStore.map { BookmarkFolderSource(store: $0, owner: owner) }
     }
 
     private func applyNonLayoutUpdates(from bookmarks: [Bookmark]) {
@@ -460,8 +544,7 @@ class BookmarkManager: ObservableObject {
         guard let bookmark = bookmarkIndex[guid], bookmark.isFolder else { return }
         guard bookmark.folderIconName != iconName else { return }
         bookmark.folderIconName = iconName
-        localStore?.updateBookmark(guid, profileId: scope.profileId, title: nil, url: nil,
-                                   iconName: iconName, expectedSpaceId: scope.spaceId)
+        bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(icon: iconName)))
     }
 
     func updateSplitLayout(guid: String, layout: SplitLayout) {
@@ -471,7 +554,7 @@ class BookmarkManager: ObservableObject {
             return
         }
         bookmark.layout = layout
-        localStore?.updateBookmarkSplitLayout(guid, layout: layout.rawValue)
+        bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(layout: layout.rawValue)))
     }
     
     /// Where one pane of a split-view bookmark's new pane list comes from.
@@ -529,14 +612,11 @@ class BookmarkManager: ObservableObject {
         bookmark.secondaryUrl = updated[1].url
         bookmark.secondaryTitle = secondaryTitle
         bookmark.splitExtraPanes = extraPanes
-        localStore?.updateBookmark(guid,
-                                   profileId: scope.profileId,
-                                   title: title,
-                                   url: updated[0].url,
-                                   secondaryUrl: .some(updated[1].url),
-                                   secondaryTitle: .some(secondaryTitle),
-                                   splitExtraPanes: extraPanes,
-                                   expectedSpaceId: scope.spaceId)
+        bookmarkStore?.submit(.edit(id: guid, owner: owner,
+                                    BookmarkEdit(title: title, url: updated[0].url,
+                                                 secondaryUrl: .some(updated[1].url),
+                                                 secondaryTitle: .some(secondaryTitle),
+                                                 extraPanes: extraPanes)))
     }
 
     func updateBookmark(guid: String,
@@ -545,16 +625,10 @@ class BookmarkManager: ObservableObject {
                         secondaryUrl: String?? = nil,
                         secondaryTitle: String?? = nil,
                         splitExtraPanes: [SplitBookmarkExtraPane]? = nil) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        localStore?.updateBookmark(guid,
-                                                profileId: profileId,
-                                                title: title,
-                                                url: url,
-                                                secondaryUrl: secondaryUrl,
-                                                secondaryTitle: secondaryTitle,
-                                                splitExtraPanes: splitExtraPanes,
-                                                expectedSpaceId: scope.spaceId)
+        guard let store = bookmarkStore else { return }
+        store.submit(.edit(id: guid, owner: owner,
+                           BookmarkEdit(title: title, url: url, secondaryUrl: secondaryUrl,
+                                        secondaryTitle: secondaryTitle, extraPanes: splitExtraPanes)))
 
         guard let state = browserState else { return }
 
@@ -658,16 +732,13 @@ class BookmarkManager: ObservableObject {
                      toParentGuid parentGuid: String?,
                      targetIndex: Int? = nil,
                      faviconData: Data? = nil) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        let spaceId = scope.spaceId
-        localStore?.createBookmark(url: url,
-                                                title: title,
-                                                profileId: profileId,
-                                                parentId: parentGuid,
-                                                index: targetIndex,
-                                                spaceId: spaceId,
-                                                favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData))
+        guard let store = bookmarkStore else { return }
+        let content = BookmarkContent(url: url, title: title,
+                                      favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData))
+        let destination = self.destination(forParentGuid: parentGuid)
+        whenFolderExists(parentGuid) {
+            store.submit(.createBookmark(content, at: destination, index: targetIndex))
+        }
     }
 
     /// Stores both panes of a split as a single bookmark. Clicking the saved
@@ -682,44 +753,31 @@ class BookmarkManager: ObservableObject {
                           to parent: Bookmark? = nil,
                           targetIndex: Int? = nil,
                           primaryFaviconData: Data? = nil) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        let spaceId = scope.spaceId
-        localStore?.createBookmark(url: primaryURL,
-                                                title: title,
-                                                profileId: profileId,
-                                                parentId: parent?.guid,
-                                                index: targetIndex,
-                                                spaceId: spaceId,
-                                                secondaryUrl: secondaryURL,
-                                                secondaryTitle: secondaryTitle,
-                                                layout: layout.rawValue,
-                                                favicon: faviconDataForNewBookmark(url: primaryURL, explicitData: primaryFaviconData))
+        guard let store = bookmarkStore else { return }
+        let content = BookmarkContent(url: primaryURL, title: title, secondaryUrl: secondaryURL,
+                                      secondaryTitle: secondaryTitle, layout: layout.rawValue,
+                                      favicon: faviconDataForNewBookmark(url: primaryURL,
+                                                                         explicitData: primaryFaviconData))
+        store.submit(.createBookmark(content, at: destination(forParentGuid: parent?.guid), index: targetIndex))
     }
 
+    /// Creates a folder. The ticket answers the folder's ID at once; a write
+    /// that names it through this manager waits for the folder's answer.
+    @discardableResult
     func addFolder(title: String,
                    to parent: Bookmark? = nil,
-                   guid: String? = nil,
-                   targetIndex: Int? = nil) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        let spaceId = scope.spaceId
-        localStore?.createDirectory(title: title,
-                                                 profileId: profileId,
-                                                 parentId: parent?.guid,
-                                                 index: targetIndex,
-                                                 guid: guid,
-                                                 spaceId: spaceId)
+                   targetIndex: Int? = nil) -> BookmarkWriteTicket? {
+        guard let store = bookmarkStore else { return nil }
+        let ticket = store.submit(.createFolder(title: title, at: destination(forParentGuid: parent?.guid),
+                                                index: targetIndex))
+        notePendingFolder(ticket)
+        return ticket
     }
 
     /// Creates a new folder and marks it for inline editing.
     func addFolderWithEditing(title: String, to parent: Bookmark? = nil) {
-        let newGuid = UUID().uuidString
-        pendingEditGuid = newGuid
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        let spaceId = scope.spaceId
-        localStore?.createDirectory(title: title, profileId: profileId, parentId: parent?.guid, guid: newGuid, spaceId: spaceId)
+        guard let ticket = addFolder(title: title, to: parent) else { return }
+        pendingEditGuid = ticket.ids.first
     }
 
     /// Creates a folder and inserts the bookmark without triggering sidebar inline editing.
@@ -729,19 +787,17 @@ class BookmarkManager: ObservableObject {
                               bookmarkURL: String,
                               bookmarkFaviconData: Data? = nil,
                               completion: @escaping (Bool, String) -> Void) {
-        let newGuid = UUID().uuidString
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        let spaceId = scope.spaceId
-        localStore?.createDirectoryWithBookmark(folderTitle: title,
-                                                             folderGuid: newGuid,
-                                                             profileId: profileId,
-                                                             parentId: parent?.guid,
-                                                             bookmarkTitle: bookmarkTitle,
-                                                             bookmarkURL: bookmarkURL,
-                                                             bookmarkFavicon: faviconDataForNewBookmark(url: bookmarkURL, explicitData: bookmarkFaviconData),
-                                                             spaceId: spaceId) { success in
-            completion(success, newGuid)
+        guard let store = bookmarkStore else { return }
+        let content = BookmarkContent(url: bookmarkURL, title: bookmarkTitle,
+                                      favicon: faviconDataForNewBookmark(url: bookmarkURL,
+                                                                         explicitData: bookmarkFaviconData))
+        let ticket = store.submit(.createFolderWithBookmarks(title: title,
+                                                             at: destination(forParentGuid: parent?.guid),
+                                                             index: nil, bookmarks: [content]))
+        notePendingFolder(ticket)
+        let folderGuid = ticket.ids.first ?? ""
+        Task { @MainActor in
+            completion(await ticket.answer().isTaken, folderGuid)
         }
     }
 
@@ -775,10 +831,9 @@ class BookmarkManager: ObservableObject {
     }
     
     func removeBookmark(_ bookmark: Bookmark) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
+        guard let store = bookmarkStore else { return }
         browserState?.closeOpenTabsForRemovedBookmark(bookmark)
-        localStore?.deleteBookmark(bookmark.guid, profileId: profileId, expectedSpaceId: scope.spaceId)
+        store.submit(.delete(ids: [bookmark.guid], owner: owner))
     }
     
     func findBookmark(byURL url: String) -> Bookmark? {
@@ -797,15 +852,17 @@ class BookmarkManager: ObservableObject {
         }
     }
 
+    /// Moves one row; `index` counts the siblings after the row left them.
+    /// `rootFolder` as the new parent is the root.
     func moveBookmark(_ bookmark: Bookmark, to newParent: Bookmark, at index: Int? = nil) {
-        guard localStore != nil else { return }
-        let profileId = scope.profileId
-        localStore?.moveBookmark(bookmark.guid, profileId: profileId, to: newParent.guid, newIndex: index ?? Int.max)
+        bookmarkStore?.submit(.move(id: bookmark.guid, owner: owner, to: parent(forGuid: newParent.guid),
+                                    index: index))
     }
-    
+
     func moveBookmarks(_ plan: BookmarkManagerDropPlan) {
-        localStore?.moveSelectedBookmarks(plan.orderedBookmarkGuids, profileId: scope.profileId,
-                                         to: plan.destinationParentGuid, newIndex: plan.destinationIndex, expectedSpaceId: scope.spaceId)
+        bookmarkStore?.submit(.moveSelection(ids: plan.orderedBookmarkGuids, owner: owner,
+                                             to: parent(forGuid: plan.destinationParentGuid),
+                                             index: plan.destinationIndex))
     }
 
     func getAllBookmarks() -> [Bookmark] {
@@ -848,27 +905,18 @@ class BookmarkManager: ObservableObject {
 }
 
 extension BookmarkManager {
-    func mappedModels(from models: [TabDataModel], reusingExistingBookmarks: Bool = false) -> [Bookmark] {
-        let bookmarkModels = models.filter { $0.dataType == .bookmark || $0.dataType == .bookmarkFolder }
-        guard !bookmarkModels.isEmpty else { return [] }
-        
-        let sortedModels = bookmarkModels.sorted { lhs, rhs in
-            let lhsParent = lhs.parent?.guid ?? ""
-            let rhsParent = rhs.parent?.guid ?? ""
-            if lhsParent != rhsParent {
-                return lhsParent < rhsParent
-            }
-            return lhs.index < rhs.index
-        }
-        
+    /// Maps a delivered tree to the sidebar's `Bookmark` tree: the rows at the
+    /// root's level, each holding its children.
+    func mappedBookmarks(from tree: BookmarkTree, reusingExistingBookmarks: Bool = false) -> [Bookmark] {
         var bookmarkMap: [String: Bookmark] = [:]
-        for model in sortedModels {
-            let bookmark = reusableBookmark(for: model, reusingExistingBookmarks: reusingExistingBookmarks) ?? Bookmark(model)
-            bookmark.updateSidebarFields(from: model)
-            bookmark.setFaviconSnapshotUpdater { [weak self, guid = model.guid] data in
-                self?.localStore?.updateTabFavicon(guid, favicon: data)
+        for record in tree.rows {
+            let bookmark = reusableBookmark(for: record, reusingExistingBookmarks: reusingExistingBookmarks)
+                ?? Bookmark(record)
+            bookmark.updateSidebarFields(from: record)
+            bookmark.setFaviconSnapshotUpdater { [weak self, guid = record.id] data in
+                self?.bookmarkStore?.submit(.setImage(id: guid, image: data, expectedURL: nil, onlyIfMissing: false))
             }
-            bookmarkMap[model.guid] = bookmark
+            bookmarkMap[record.id] = bookmark
         }
 
         for bookmark in bookmarkMap.values {
@@ -877,53 +925,22 @@ extension BookmarkManager {
                 bookmark.replaceChildren([])
             }
         }
-        
-        for model in sortedModels {
-            guard let bookmark = bookmarkMap[model.guid],
-                  let parentGuid = model.parent?.guid,
-                  let parentBookmark = bookmarkMap[parentGuid],
-                  parentBookmark.isFolder else {
-                continue
-            }
-            parentBookmark.addChild(bookmark)
-        }
-        
-        // The publisher already filters by `(profileId, spaceId)` so the
-        // result set contains exactly one Space-local root — the folder
-        // whose `parent == nil`. We identify it structurally instead of
-        // dereferencing `profile.bookmarkRoot` so the same code works
-        // whether the active Space is the default (root shared with the
-        // Profile) or a user-created Space (root owned only by the
-        // Space).
-        let rootGuid = sortedModels.first { $0.parent == nil && $0.dataType == .bookmarkFolder }?.guid
 
         var topLevel: [Bookmark] = []
-        for model in sortedModels {
-            if model.guid == rootGuid { continue }
-            if let parentGuid = model.parent?.guid {
-                if parentGuid == rootGuid {
-                    if let bookmark = bookmarkMap[model.guid] {
-                        topLevel.append(bookmark)
-                    }
-                } else if bookmarkMap[parentGuid] == nil {
-                    if let bookmark = bookmarkMap[model.guid] {
-                        topLevel.append(bookmark)
-                    }
-                }
-            } else if let bookmark = bookmarkMap[model.guid] {
+        for record in tree.rows {
+            guard let bookmark = bookmarkMap[record.id] else { continue }
+            if let parentId = record.parentId {
+                bookmarkMap[parentId]?.addChild(bookmark)
+            } else {
                 topLevel.append(bookmark)
             }
         }
         return topLevel
     }
 
-    private func reusableBookmark(for model: TabDataModel, reusingExistingBookmarks: Bool) -> Bookmark? {
-        guard reusingExistingBookmarks, let existing = bookmarkIndex[model.guid] else { return nil }
-
-        let modelIsFolder = model.dataType == .bookmarkFolder
-        let modelProfileId = model.profile?.profileId ?? model.profileId
-        guard existing.isFolder == modelIsFolder, existing.profileId == modelProfileId else { return nil }
-
+    private func reusableBookmark(for record: BookmarkRecord, reusingExistingBookmarks: Bool) -> Bookmark? {
+        guard reusingExistingBookmarks, let existing = bookmarkIndex[record.id] else { return nil }
+        guard existing.isFolder == record.isFolder, existing.profileId == record.owner.profileId else { return nil }
         return existing
     }
 }
@@ -945,48 +962,40 @@ extension Bookmark {
     /// How many tabs this bookmark opens.
     var representedTabCount: Int { max(1, splitPanes.count) }
 
-    convenience init(_ model: TabDataModel) {
-        let isFolder = (model.dataType == .bookmarkFolder)
-        let resolvedURL = isFolder ? nil : model.url.absoluteString
-        let resolvedSecondary = isFolder ? nil : model.secondaryUrl?.absoluteString
-        let resolvedSecondaryTitle = isFolder ? nil : model.secondaryTitle
-        let resolvedExtraPanes = resolvedSecondary == nil ? [] : model.decodedSplitExtraPanes
-        let resolvedLayout: SplitLayout? = resolvedSecondary == nil
-            ? nil
-            : model.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
-        self.init(guid: model.guid,
-                  title: Self.sidebarTitle(from: model),
-                  url: resolvedURL,
+    convenience init(_ record: BookmarkRecord) {
+        let isFolder = record.isFolder
+        let resolvedSecondary = isFolder ? nil : record.secondaryUrl
+        self.init(guid: record.id,
+                  title: record.displayTitle,
+                  url: isFolder ? nil : record.url,
                   secondaryUrl: resolvedSecondary,
-                  secondaryTitle: resolvedSecondaryTitle,
-                  splitExtraPanes: resolvedExtraPanes,
-                  layout: resolvedLayout,
-                  profileId: model.profile?.profileId ?? model.profileId,
-                  faviconData: model.favicon,
-                  folderIconName: model.icon,
-                  lastSeen: isFolder ? nil : model.lastSeen,
-                  createdDate: model.createdDate,
-                  updatedDate: model.updatedDate,
+                  secondaryTitle: isFolder ? nil : record.secondaryTitle,
+                  splitExtraPanes: resolvedSecondary == nil ? [] : record.extraPanes,
+                  layout: resolvedSecondary == nil
+                      ? nil
+                      : record.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical,
+                  profileId: record.owner.profileId,
+                  faviconData: record.favicon,
+                  folderIconName: record.icon,
+                  lastSeen: isFolder ? nil : record.lastSeen,
+                  createdDate: record.createdDate,
+                  updatedDate: record.updatedDate,
                   isFolder: isFolder)
     }
 
-    fileprivate func updateSidebarFields(from model: TabDataModel) {
-        title = Self.sidebarTitle(from: model)
-        url = isFolder ? nil : model.url.absoluteString
-        secondaryUrl = isFolder ? nil : model.secondaryUrl?.absoluteString
-        secondaryTitle = isFolder ? nil : model.secondaryTitle
-        splitExtraPanes = secondaryUrl == nil ? [] : model.decodedSplitExtraPanes
+    fileprivate func updateSidebarFields(from record: BookmarkRecord) {
+        title = record.displayTitle
+        url = isFolder ? nil : record.url
+        secondaryUrl = isFolder ? nil : record.secondaryUrl
+        secondaryTitle = isFolder ? nil : record.secondaryTitle
+        splitExtraPanes = secondaryUrl == nil ? [] : record.extraPanes
         layout = secondaryUrl == nil
             ? nil
-            : model.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
-        cachedFaviconData = model.favicon
-        folderIconName = model.icon
-        lastSeen = isFolder ? nil : model.lastSeen
-        createdDate = model.createdDate
-        updatedDate = model.updatedDate
-    }
-
-    private static func sidebarTitle(from model: TabDataModel) -> String {
-        model.overrideTitle?.isEmpty == false ? model.overrideTitle! : model.title
+            : record.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
+        cachedFaviconData = record.favicon
+        folderIconName = record.icon
+        lastSeen = isFolder ? nil : record.lastSeen
+        createdDate = record.createdDate
+        updatedDate = record.updatedDate
     }
 }

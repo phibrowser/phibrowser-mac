@@ -201,7 +201,9 @@ final class LibrarySpaceManagementController: NSViewController,
                 guard let self, let pasteboard = notification.object as? NSPasteboard,
                       let drag = LibrarySpaceItemDrag.read(pasteboard),
                       drag.storeID == contents.storeIdentifier,
-                      drag.isPin || drag.ids.allSatisfy({ self.contents.store?.getTab(by: $0)?.dataType == .bookmark }) else { return }
+                      drag.isPin || drag.ids.allSatisfy({
+                          self.contents.store?.bookmarkStore.record(id: $0)?.isFolder == false
+                      }) else { return }
                 isDraggingItems = true
                 updatePinHeight()
             }.store(in: &subscriptions)
@@ -640,10 +642,11 @@ final class LibrarySpaceManagementController: NSViewController,
         let bookmarks = ids.filter(validBookmark).compactMap { contents.bookmarkManager.bookmark(withGuid: $0) }
         guard !bookmarks.isEmpty else { return false }
         prepareLiveBookmarksForRemoval(bookmarks, moving: true)
-        store.moveBookmarks(bookmarks.map(\.guid), sourceProfileId: contents.scope.profileId,
-                            toSpaceId: target.spaceId, targetProfileId: target.profileId,
-                            sourceSpaceId: contents.scope.spaceId, targetParentId: targetParentId,
-                            destinationIndex: destinationIndex)
+        let destination = BookmarkDestination(
+            owner: BookmarkOwner(profileId: target.profileId, spaceId: target.spaceId),
+            parent: BookmarkParent.resolve(targetParentId, storeRootId: nil))
+        store.bookmarkStore.submit(.moveToSpace(ids: bookmarks.map(\.guid), from: contents.bookmarkManager.owner,
+                                                to: destination, index: destinationIndex))
         return true
     }
 
@@ -661,9 +664,8 @@ final class LibrarySpaceManagementController: NSViewController,
         return store
     }
     private func validBookmark(_ id: String) -> Bool {
-        guard let row = validStore()?.getTab(by: id) else { return false }
-        return row.profileId == contents.scope.profileId && row.spaceId == contents.scope.spaceId
-            && (row.dataType == .bookmark || row.dataType == .bookmarkFolder)
+        guard let row = validStore()?.bookmarkStore.record(id: id) else { return false }
+        return row.owner == contents.bookmarkManager.owner
     }
     private func recordDropValidation(_ value: String) {
         guard value != lastDropValidation else { return }
@@ -798,17 +800,16 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     private func validBookmarkFolder(_ id: String?) -> Bool {
         guard let id else { return true }
-        guard let row = validStore()?.getTab(by: id) else { return false }
-        return row.dataType == .bookmarkFolder && row.profileId == contents.scope.profileId
-            && row.spaceId == contents.scope.spaceId
+        guard let row = validStore()?.bookmarkStore.record(id: id) else { return false }
+        return row.isFolder && row.owner == contents.bookmarkManager.owner
     }
 
     private func editBookmark(_ bookmark: Bookmark?, parent: Bookmark?, folder: Bool) {
-        guard let store = validStore(), bookmark == nil || validBookmark(bookmark!.guid) else { return }
+        guard validStore() != nil, bookmark == nil || validBookmark(bookmark!.guid) else { return }
         let originalParentGuid = parent?.guid
         let secondaryURL = bookmark?.secondaryUrl
-        // Folder creation and bookmark writes are queued in order; the new folder
-        // may not have reached the main-context subscription when Save runs.
+        // The new folder may not have reached the tree when Save runs; a write
+        // into it waits for the folder's answer (`BookmarkManager.whenFolderExists`).
         var createdFolderGuid: String?
         log(bookmark == nil ? "bookmark.create.begin" : "bookmark.edit.begin", ids: bookmark.map { [$0.guid] } ?? [])
         EditPinnedTabPresenter.presentModal(
@@ -816,14 +817,15 @@ final class LibrarySpaceManagementController: NSViewController,
             title: bookmark?.title ?? "", urlString: bookmark?.url ?? "",
             secondaryUrlString: secondaryURL, secondaryTitleString: bookmark?.secondaryTitle,
             extraPanes: bookmark?.splitExtraPanes ?? [],
-            modelContainer: store.container,
+            folderSource: contents.bookmarkManager.editorFolderSource(),
             profileId: contents.scope.profileId, spaceId: contents.scope.spaceId,
             initialFolderGuid: originalParentGuid,
             from: view.window,
             onCreateFolder: { [weak self] name in
-                guard let self, validStore() != nil else { return nil }
-                let guid = UUID().uuidString
-                actionManager.addFolder(title: name, guid: guid)
+                // The store answers the folder's ID before the folder exists; the
+                // writes below that name it wait for its answer.
+                guard let self, validStore() != nil,
+                      let guid = actionManager.addFolder(title: name)?.ids.first else { return nil }
                 createdFolderGuid = guid
                 return guid
             },
@@ -840,7 +842,7 @@ final class LibrarySpaceManagementController: NSViewController,
                 return true
             }
         ) { [weak self] result in
-            guard let self, let store = validStore(), bookmark == nil || validBookmark(bookmark!.guid) else { return }
+            guard let self, validStore() != nil, bookmark == nil || validBookmark(bookmark!.guid) else { return }
             let parentGuid = folder ? originalParentGuid : result.parentFolderGuid
             guard (parentGuid != nil && parentGuid == createdFolderGuid) || validBookmarkFolder(parentGuid) else { return }
             if let bookmark {
@@ -850,8 +852,7 @@ final class LibrarySpaceManagementController: NSViewController,
                     secondaryTitle: secondaryURL == nil ? nil : .some(result.secondaryTitle ?? ""),
                     splitExtraPanes: result.extraPanes)
                 if !folder && parentGuid != originalParentGuid {
-                    store.moveBookmark(bookmark.guid, profileId: contents.scope.profileId,
-                                       to: parentGuid, newIndex: Int.max)
+                    actionManager.moveBookmark(guid: bookmark.guid, toFolderGuid: parentGuid)
                 }
             } else if folder {
                 actionManager.addFolder(title: result.title ?? "", to: parent)

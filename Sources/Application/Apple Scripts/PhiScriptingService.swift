@@ -736,21 +736,33 @@ extension PhiScriptingDependencies {
         store: LocalStore,
         spaces: [Space]
     ) -> [PhiScriptingBookmarkSnapshot] {
-        store.fetchBookmarkTabs(in: spaces).compactMap { bookmark in
-            guard let spaceId = bookmark.spaceId else { return nil }
-            let secondaryURL = bookmark.secondaryUrl?.absoluteString
-            let secondary = secondaryURL.map {
+        // The bookmarks of the Spaces through the bookmark facade, most
+        // recently opened first; a bookmark never opened comes last.
+        let bookmarks = spaces.flatMap { space in
+            store.bookmarkStore.tree(of: BookmarkOwner(profileId: space.profileId, spaceId: space.spaceId))
+                .rows.filter { !$0.isFolder }
+        }
+        let ordered = bookmarks.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.lastSeen, rhs.element.lastSeen) {
+            case let (left?, right?) where left != right: return left > right
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+        return ordered.map { bookmark in
+            let secondary = bookmark.secondaryUrl.map {
                 PhiScriptingSavedPaneSnapshot(
-                    id: "\(bookmark.guid):secondary",
+                    id: "\(bookmark.id):secondary",
                     title: bookmark.secondaryTitle.flatMap { $0.isEmpty ? nil : $0 } ?? $0,
                     url: $0
                 )
             }
             return PhiScriptingBookmarkSnapshot(
-                id: bookmark.guid,
-                spaceId: spaceId,
+                id: bookmark.id,
+                spaceId: bookmark.owner.spaceId,
                 title: bookmark.title,
-                url: bookmark.url.absoluteString,
+                url: bookmark.url,
                 secondary: secondary
             )
         }

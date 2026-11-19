@@ -517,6 +517,130 @@ window paints; how often a launch misses the deadline; the added time of every b
 the main thread (sign-in and sign-out included); and that nothing else on the main
 thread is held by the wait. None of it was run.
 
+## The bookmark facade
+
+Step F1 of the cut F1, F2, B1, B2, P1, P2 (core `docs/m5-plan.md`, W9), in two parts:
+part 1 the sidebar, the bookmark bar, the bookmark manager page, the Library, the
+window's bookmark gestures and the editors; part 2 the agent API, the scripting listing,
+the favicon backfill, the browser importer and the migration runner. Every bookmark row
+that the app reads or writes goes through one protocol,
+`BookmarkStore` (`Sources/LocalStorage/BookmarkStore.swift`), with plain values: no
+`TabDataModel`, no model container and no `@Query` crosses it. Its one implementation is
+the legacy store (`LegacyBookmarkStore`, `Sources/LocalStorage/LegacyBookmarkStore.swift`),
+reached through `LocalStore.bookmarkStore`. It is a seam, not a switch: there is no
+runtime choice, and step B2 points `bookmarkStore` at the core's adapter without a
+caller changing. `BookmarkStore.swift` names neither SwiftData nor the core, so the
+open-source build compiles it unchanged.
+
+| Reads | Legacy today | Core in B2 |
+| --- | --- | --- |
+| `tree(of:)`, `treeUpdates(of:)`: the tree of one owner (Profile and Space), rows in pre-order without the root, and the root's ID | `bookmarksPublisher` and its main-context fetch; the tree is built as `BookmarkManager.mappedModels` built it (`BookmarkTree.build`); the light path for a visit delivers only the times | `BookmarksSnapshot` filtered by `BookmarkRow.owner`; no light path |
+| `record(id:)`: one row of any owner, the root included | `getTab(by:)` | A lookup in the snapshot |
+| `images(of:)`, and `BookmarkRecord.favicon` in every tree | The row's `favicon` | `ReadRowImages`; the adapter reads the images of changed revisions before it delivers a tree, so the cells keep reading `cachedFaviconData` synchronously |
+
+| Write (`BookmarkWrite`) | Legacy body it runs today | Core in B2 |
+| --- | --- | --- |
+| `createFolder` | `createDirectoryBody` | `CreateFolder` |
+| `createBookmark` | `createBookmarkBody` (URL as the user typed it) | `CreateBookmark` (`UrlInput.user_text`) |
+| `createFolderWithBookmarks` | the insert of `createDirectoryWithBookmarks` | `CreateFolderWithBookmarks` |
+| `edit` | `updateBookmarkBody`; a layout alone as `updateBookmarkSplitLayout` did | `EditBookmark`, `RenameBookmark` for a title alone |
+| `move` (one row, index after the row left) | `moveBookmarkBody` | `MoveBookmarks`, index translated (`BookmarkMoveIndex.beforeRemoval`) |
+| `moveSelection` | `moveSelectedBookmarksBody` | `MoveBookmarkSelection(SELECTION)` |
+| `moveToSpace` | `moveBookmarksBody` | `MoveBookmarkSelection(SPACE_BATCH)` |
+| `delete` (a list) | `deleteBookmarkBody` for each row, one transaction | `DeleteBookmarks` |
+| `clone` | `cloneBookmarksBody` | `CloneBookmarks` with `BookmarkTree.cloneRows` |
+| `importBookmarks` (one chunk) | `importBookmarkChunkBody`: the rows inserted as `saveChromiumBookmarksToLocalStore` and `saveArcBookmarksToLocalStore` inserted them | `ImportBookmarks` |
+| `reorderImportedFolders` | `reorderImportedBrowserFoldersBody` | None: `MoveBookmarks` computed from the tree, or dropped (open question) |
+| `markSeen` | what `updateLastSeen` did, bookmarks only | work `MarkRowSeen` |
+| `setImage` | what `updateTabFavicon` did, bookmarks only | work `SetRowImages` |
+
+Every write is submitted synchronously and queued on the legacy FIFO writer at once
+(`LocalStore.enqueueBackgroundWrite`), so writes run in the order of submission, as
+before. Its ticket answers the created IDs at once and, later, whether the write was
+taken. A legacy body that dropped a write without an error is answered as refused; a
+throw rolls the transaction back.
+
+What F1 makes explicit, so that B2 changes no caller:
+
+1. **IDs.** A creation's IDs come from the store's answer, not from the caller: the
+   legacy implementation mints them when the write is submitted, before it is durable,
+   as the core plans them (decision C, open point 19 of the core). Every site that
+   minted a bookmark GUID (the group, tab, Pin and split conversions, the inline
+   rename of a new folder, the editors' "New Folder") binds the answered ID in the same
+   main-thread turn as the submission, before any delivery of the new rows. Timing:
+   `moveNormalTab` binds the tab after the submission instead of before it, in the same
+   turn; nothing can observe the difference.
+2. **Sequences.** A write into a folder that the same flow just created waits for the
+   folder's answer (`BookmarkManager.whenFolderExists`: the three editors, the Library
+   editor); "bookmark the selection into a new folder" moves the selected bookmarks
+   after the folder's answer; the menu's "New Folder…" for a split is one
+   `createFolderWithBookmarks`. Timing: the dependent write is queued one writer round
+   later (milliseconds) instead of right behind the creation.
+3. **The root.** `BookmarkManager.rootFolder` has an ID of its own that stays for the
+   manager's life and that every write resolves to the root (`BookmarkParent.resolve`;
+   it was a random ID per rebuild before, which only the legacy fallback from a missing
+   folder to the root made work). The editors' picker offers the store's root, which
+   resolves to the root as well. The legacy implementation still falls back to the
+   root for a folder that is missing and logs it; the core refuses that write.
+
+Other changes of legacy behaviour, none visible: the deletion of a multi-selection is one
+transaction instead of one per row; `moveSelectedBookmarks` of a window now skips rows of
+another Space, as the manager's path already did; the legacy root of a tree is made when
+the tree is first subscribed (inside `treeUpdates`) instead of right before; a write that
+fails part-way is rolled back instead of keeping what landed.
+
+Decisions that concern Bookmarks (the coordinator's, 2026-11-18, unless marked):
+
+| | Decision | State |
+| --- | --- | --- |
+| A | (Owner) the core supports splits of two to four panes before Pins and Bookmarks move | The facade's values carry every pane (`extraPanes`); the core's rows do not yet |
+| C | A creation is sent under one fixed operation without an expected revision, so its planned ID never changes and is bound at once; a revision-checked write binds to the accepted answer | The ticket's IDs; the legacy store mints them |
+| D | Imports and conversions are chunked by the app; a copy of more than 1,000 rows is refused with an alert | B2. F1 has the refusal (`tooManyRows`) and the core's row list (`cloneRows`); the legacy copy stays unbounded. **Owner question:** the refusal is a difference |
+| E | Open | The values keep the created and updated dates (the HTML export writes them); the core's rows have none. **Owner question** |
+| F | Between B2 and P2 a Library conversion writes the core first, then the legacy Pin, and undoes the core write when the Pin write fails | Interim, B2 |
+| G | Pins join the bounded wait; Bookmarks do not | B2: the manager keeps `didApplyFirstStoreDelivery` until the first tree |
+| H | No Pin repair on this branch | Pins |
+| I | Recorded only | |
+
+Part 2: the agent API reads the tree and answers the agent the IDs that the store answers
+for its creations; the scripting listing reads the trees of the Spaces and sorts the
+bookmarks by last seen as the legacy fetch did; the favicon backfill reads and writes a
+bookmark through the facade (`setImage` with the page and `onlyIfMissing`) and a Pin
+through the legacy store, by the row's kind, and walks a Space's tree for the rows to ask.
+
+Browser imports go in chunks (decision D). The app turns the source tree into import rows
+in pre-order (`LocalStore.chromiumImportRows`, `arcImportRows`: titles, `source` values and
+Arc's two landing folders as the legacy writers made them; the landing folders are rows of
+the import). `BookmarkImportChunking` cuts them into chunks of at most 1,000 rows; a row
+whose parent an earlier chunk wrote starts a chunk that lands in that folder, named by the
+ID the earlier chunk answered. `BookmarkStore.importBookmarks` sends each chunk after the
+one before was taken and stops at a chunk that was not. The legacy implementation writes a
+chunk row by row as the legacy writers did: a bookmark whose URL cannot be read is skipped
+and reported, a second page whose URL cannot be read is dropped, and a failure part-way
+keeps what landed. Then `reorderImportedFolders` sorts the import folders at the root.
+Differences, none visible for an import of at most 1,000 rows: a failure stops at the
+failing chunk; the Chromium rows at the root inherit no `source` from the root (the legacy
+store's roots have none); children of an Arc bookmark that is not a folder are not
+imported (the core requires a folder as the parent).
+
+What still reads or writes bookmark rows outside the facade: the Library's two
+conversions between bookmarks and Pins (`convertBookmarksToPinnedTabs`,
+`convertPinnedTabToBookmark`), one legacy transaction that holds both families, which
+step F2 takes; the sidebar's conversions were two writes already, and their bookmark half
+goes through the facade. The legacy engine's change signal (`bookmarkChangesPublisher`,
+subscribed only at the engine's start) and the pairing-reset counts are unreachable on the
+branch. The Space family's interim writes (`deleteSpaceOwnedRowsThrowing`,
+`retagSpaceRowsThrowing`) and the guest and backup flows (open point 17) touch bookmark
+rows inside the store type. The legacy `LocalStore` entries stay for the sync layer's
+throwing siblings, the app-hosted tests and as the M6 reference.
+
+Tests: `BookmarkFacadeTests` and `BookmarkImportTests` (hostless) drive the pure rules:
+root resolution, the tree, the rows of a copy, the index translation, the ticket, the
+pre-order rule, the chunks and the import driver against a recording store; twelve
+mutations, each caught. The legacy implementation, the manager's mapping, the import rows
+of a source tree and every routed call site are app-only and witnessed by nothing. The
+client builds (`** BUILD SUCCEEDED **`, 2026-11-18) and was never run.
+
 ## Closes
 
 | When | What closes | State |
@@ -538,14 +662,17 @@ Machine).
 - How the binary reaches CI and the release builder (the library is about 48 MB and
   is not checked in).
 - Intel builds: the core script builds arm64 only.
-- The open-source build (`PHI_OSS_BUILD`). The owner leans towards the core in that
-  build too and says that open-sourcing the core can be considered (2026-11-17); this
-  is an inclination, not a decision: nothing is published and no licence changes. On
-  this branch every file of `Sources/DataCore/` and the core's call sites in
-  `AppController`, `SpaceManager` and `AccountDeletionLocalDataRemoval` are compiled
-  out there, while `PackageCollection` still depends on `PhiDataCore` by a local path
-  for every configuration. Open: how that build gets the core (the core's source, or
-  a binary of it).
+- The open-source build (`PHI_OSS_BUILD`). The owner said on 2026-11-18: "我们会公开核心库，先继续做吧"
+  (the core will be made public; the work continues first). So the open-source build is
+  to use the core as the other builds do, and no legacy store is kept for it. Still open:
+  when the core is published and under which licence (both need the owner's explicit
+  instruction; nothing is published, and nothing is pushed), and the Mac slice that
+  removes the `PHI_OSS_BUILD` guards around the core and the legacy `#else` branches,
+  which comes after the families have moved. Until then every file of
+  `Sources/DataCore/` and the core's call sites in `AppController`, `SpaceManager` and
+  `AccountDeletionLocalDataRemoval` are compiled out there and the legacy path under
+  `#else` stays, while `PackageCollection` depends on `PhiDataCore` by a local path for
+  every configuration.
 - New source files under `Sources/` need project-file entries. The `xcodeproj` gem
   (1.27.0) rewrites about 190 unrelated lines of the project file on a plain open
   and save, so new entries are inserted as text with fixed identifiers, as the

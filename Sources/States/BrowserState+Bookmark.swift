@@ -112,14 +112,74 @@ extension BrowserState {
         return await displayNewFolderDialog(initialName, placeholder: "", isFolder: true)
     }
     
+    /// The owner of this window's bookmark tree.
+    var bookmarkOwner: BookmarkOwner { BookmarkOwner(profileId: profileId, spaceId: spaceId) }
+
+    /// Where a write into a folder of this window's tree lands; nil and the
+    /// tree's root placeholder are the root.
+    func bookmarkDestination(forParentGuid guid: String?) -> BookmarkDestination {
+        BookmarkDestination(owner: bookmarkOwner, parent: bookmarkManager.parent(forGuid: guid))
+    }
+
     func createDirectory(title: String,
                          parentId: String?,
                          index: Int? = nil) {
-        localStore.createDirectory(title: title, profileId: profileId, parentId: parentId, spaceId: spaceId)
+        localStore.bookmarkStore.submit(.createFolder(title: title, at: bookmarkDestination(forParentGuid: parentId),
+                                                      index: nil))
     }
-    
+
     func addBookmark(url: String, title: String, parentId: String) {
-        localStore.createBookmark(url: url, title: title, profileId: profileId, parentId: parentId, spaceId: spaceId)
+        localStore.bookmarkStore.submit(.createBookmark(BookmarkContent(url: url, title: title),
+                                                        at: bookmarkDestination(forParentGuid: parentId),
+                                                        index: nil))
+    }
+
+    /// The split-view bookmark that saves the split `tab` belongs to: from
+    /// the live split, or from an unopened pinned split's records. Nil when
+    /// `tab` is in no split or a pane has no URL.
+    private func splitBookmarkContent(for tab: Tab) -> (content: BookmarkContent, liveGroup: SplitGroup?)? {
+        // Pinned-split cells render synthetic-`guid` records; their `guid`
+        // doesn't match the live SplitGroup's tab ids. Fall back to a
+        // `guidInLocalDB` lookup so the context-menu actions can pass the
+        // record-tab directly without each caller having to resolve.
+        let resolvedTab: Tab? = {
+            if splitGroup(forTabId: tab.guid) != nil { return tab }
+            guard let dbGuid = tab.guidInLocalDB, !dbGuid.isEmpty else { return nil }
+            return tabs.first(where: { $0.guidInLocalDB == dbGuid })
+        }()
+        if let resolvedTab,
+           let group = splitGroup(forTabId: resolvedTab.guid) {
+            let panes = group.tabIds.compactMap { tabId in tabs.first(where: { $0.guid == tabId }) }
+            guard panes.count == group.paneCount,
+                  let fields = SplitBookmarkFields(panes: panes.map { (url: $0.url, title: $0.title) }) else {
+                return nil
+            }
+            return (BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
+                                    secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
+                                    layout: group.layout.rawValue,
+                                    favicon: panes[0].liveFaviconData ?? panes[0].cachedFaviconData),
+                    group)
+        }
+        // Unopened pinned split: no live SplitGroup, but the panes are
+        // persisted as linked records in `pinnedTabs`. Build the bookmark
+        // from each pinned record's persisted URL/title so the right-click
+        // "Add Split to Bookmark / Folder" works on a cell whose panes
+        // haven't been opened in this session yet.
+        if let myDB = tab.guidInLocalDB, !myDB.isEmpty,
+           let pinnedSelf = pinnedTabs.first(where: { $0.guidInLocalDB == myDB }),
+           let dbGuids = pinnedSplitDBGuids(forPinnedTab: pinnedSelf) {
+            let records = dbGuids.compactMap { db in pinnedTabs.first(where: { $0.guidInLocalDB == db }) }
+            guard records.count == dbGuids.count,
+                  let fields = SplitBookmarkFields(panes: records.map { (url: $0.url, title: $0.title) }) else {
+                return nil
+            }
+            return (BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
+                                    secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
+                                    layout: pinnedSplitLayout(dbGuids: dbGuids).rawValue,
+                                    favicon: records[0].liveFaviconData ?? records[0].cachedFaviconData),
+                    nil)
+        }
+        return nil
     }
 
     /// If `tab` belongs to a split, save the whole split as one split-view
@@ -141,89 +201,38 @@ extension BrowserState {
                                  toFolderGuid: String? = nil,
                                  targetIndex: Int? = nil,
                                  bindLiveSplit: Bool = true) -> Bool {
-        // Pinned-split cells render synthetic-`guid` records; their `guid`
-        // doesn't match the live SplitGroup's tab ids. Fall back to a
-        // `guidInLocalDB` lookup so the context-menu actions can pass the
-        // record-tab directly without each caller having to resolve.
-        let resolvedTab: Tab? = {
-            if splitGroup(forTabId: tab.guid) != nil { return tab }
-            guard let dbGuid = tab.guidInLocalDB, !dbGuid.isEmpty else { return nil }
-            return tabs.first(where: { $0.guidInLocalDB == dbGuid })
-        }()
+        guard let split = splitBookmarkContent(for: tab) else { return false }
         let parentGuid = toFolderGuid ?? parent?.guid
-        if let resolvedTab,
-           let group = splitGroup(forTabId: resolvedTab.guid) {
-            let panes = group.tabIds.compactMap { tabId in tabs.first(where: { $0.guid == tabId }) }
-            guard panes.count == group.paneCount,
-                  let fields = SplitBookmarkFields(panes: panes.map { (url: $0.url, title: $0.title) }) else {
-                return false
-            }
-            let newBookmarkGuid = UUID().uuidString
-            // `toFolderGuid` lets the "New Folder" flow target a folder created
-            // with a pre-generated guid before its Bookmark instance has been
-            // published into the tree. Falls back to `parent?.guid` for the
-            // common case where the caller already holds the Bookmark.
-            // Use `localStore.createBookmark` directly so we control the guid and
-            // can register the bookmark→split binding immediately, before the
-            // bookmark publisher republishes the tree.
-            localStore.createBookmark(
-                url: fields.url,
-                title: fields.title,
-                profileId: profileId,
-                parentId: parentGuid,
-                index: targetIndex,
-                guid: newBookmarkGuid,
-                spaceId: spaceId,
-                secondaryUrl: fields.secondaryUrl,
-                secondaryTitle: fields.secondaryTitle,
-                splitExtraPanes: fields.extraPanes,
-                layout: group.layout.rawValue,
-                favicon: panes[0].liveFaviconData ?? panes[0].cachedFaviconData
-            )
-            // Drag binds the live split so it becomes the bookmark's opened
-            // representation (a move); menu/Cmd+D leaves the split open as an
-            // independent copy. Pinned splits never bind from this path — the
-            // live pinned split must stay pinned and unbound (the
-            // drag-from-pinned-split path `savePinnedSplitAsBookmark` handles
-            // the unpin+bind case).
-            if bindLiveSplit, !group.isPinned {
-                splitBookmarkBindings[newBookmarkGuid] = group.id
-            }
-            updateNormalTabs()
-            return true
+        // The store answers the bookmark's ID at once, so the binding below is
+        // in place before the bookmark publisher republishes the tree.
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            split.content, at: bookmarkDestination(forParentGuid: parentGuid), index: targetIndex))
+        guard let group = split.liveGroup else { return true }
+        // Drag binds the live split so it becomes the bookmark's opened
+        // representation (a move); menu/Cmd+D leaves the split open as an
+        // independent copy. Pinned splits never bind from this path — the
+        // live pinned split must stay pinned and unbound (the
+        // drag-from-pinned-split path `savePinnedSplitAsBookmark` handles
+        // the unpin+bind case).
+        if bindLiveSplit, !group.isPinned, let newBookmarkGuid = ticket.ids.first {
+            splitBookmarkBindings[newBookmarkGuid] = group.id
         }
-        // Unopened pinned split: no live SplitGroup, but the panes are
-        // persisted as linked records in `pinnedTabs`. Build the bookmark
-        // from each pinned record's persisted URL/title so the right-click
-        // "Add Split to Bookmark / Folder" works on a cell whose panes
-        // haven't been opened in this session yet.
-        if let myDB = tab.guidInLocalDB, !myDB.isEmpty,
-           let pinnedSelf = pinnedTabs.first(where: { $0.guidInLocalDB == myDB }),
-           let dbGuids = pinnedSplitDBGuids(forPinnedTab: pinnedSelf) {
-            let records = dbGuids.compactMap { db in pinnedTabs.first(where: { $0.guidInLocalDB == db }) }
-            guard records.count == dbGuids.count,
-                  let fields = SplitBookmarkFields(panes: records.map { (url: $0.url, title: $0.title) }) else {
-                return false
-            }
-            localStore.createBookmark(
-                url: fields.url,
-                title: fields.title,
-                profileId: profileId,
-                parentId: parentGuid,
-                index: targetIndex,
-                guid: UUID().uuidString,
-                spaceId: spaceId,
-                secondaryUrl: fields.secondaryUrl,
-                secondaryTitle: fields.secondaryTitle,
-                splitExtraPanes: fields.extraPanes,
-                layout: pinnedSplitLayout(dbGuids: dbGuids).rawValue,
-                favicon: records[0].liveFaviconData ?? records[0].cachedFaviconData
-            )
-            return true
-        }
-        return false
+        updateNormalTabs()
+        return true
     }
-    
+
+    /// Saves the split `tab` belongs to as one bookmark inside a new folder
+    /// at the root, folder and bookmark in one write (the menu's "New
+    /// Folder…" for a split). The split stays open and unbound. Without a
+    /// split to save the folder is created empty, as before.
+    func addSplitBookmarkInNewFolder(_ tab: Tab, folderTitle: String) {
+        let split = splitBookmarkContent(for: tab)
+        localStore.bookmarkStore.submit(.createFolderWithBookmarks(
+            title: folderTitle, at: BookmarkDestination(owner: bookmarkOwner, parent: .root), index: nil,
+            bookmarks: split.map { [$0.content] } ?? []))
+        if split?.liveGroup != nil { updateNormalTabs() }
+    }
+
     /// Activates the existing tab for a bookmark or creates a new tab when needed.
     /// Split bookmarks consult `splitBookmarkBindings` to find the split that
     /// was opened from this bookmark — if it still exists its first pane is
@@ -236,7 +245,7 @@ extension BrowserState {
             clearMultiSelection()
         }
 
-        localStore.updateLastSeen(bookmark.guid)
+        localStore.bookmarkStore.submit(.markSeen(id: bookmark.guid, at: Date()))
         if bookmark.secondaryUrl?.isEmpty == false {
             if layoutMode.isTraditional {
                 detachBookmarkTabsForComfortableLayout(bookmarkGuids: [bookmark.guid])
@@ -444,7 +453,7 @@ extension BrowserState {
         }
         
         if let bookmark = bookmarkManager.bookmark(withGuid: localGuid) {
-            localStore.updateLastSeen(localGuid)
+            localStore.bookmarkStore.submit(.markSeen(id: localGuid, at: Date()))
             syncBookmarkBinding(bookmark, with: tab, focusingTabGuid: focusingTab?.guid)
         }
     }
@@ -507,7 +516,7 @@ extension BrowserState {
     func replaceSavedURLForBookmark(guid: String) {
         guard let url = replacementURLForBookmark(guid: guid) else { return }
         // The editor also navigates the attached tab; this action only saves.
-        localStore.updateBookmark(guid, profileId: profileId, title: nil,
-                                  url: url.absoluteString, expectedSpaceId: spaceId)
+        localStore.bookmarkStore.submit(.edit(id: guid, owner: bookmarkOwner,
+                                              BookmarkEdit(url: url.absoluteString)))
     }
 }

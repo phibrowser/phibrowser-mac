@@ -45,7 +45,9 @@ final class LibrarySpaceContentsTests: XCTestCase {
         try context.save()
 
         let manager = BookmarkManager(store: store, scope: BookmarkManagementScope(accountId: store.account.userID, profileId: "profile", spaceId: "space"))
-        let items = manager.mappedModels(from: [nested, folder, root, first])
+        let items = manager.mappedBookmarks(
+            from: LegacyBookmarkStore.tree(BookmarkOwner(profileId: "profile", spaceId: "space"),
+                                           [nested, folder, root, first]))
         XCTAssertEqual(items.map(\.guid), ["first", "folder"])
         XCTAssertEqual(items[1].children.map(\.guid), ["nested"])
         XCTAssertEqual(items[1].children[0].secondaryTitle, "Second pane")

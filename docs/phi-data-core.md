@@ -209,6 +209,41 @@ keeps the legacy store under its guards.
 - **Remaining legacy rule rows:** the guest import (not called), the backup flows
   (open point 17) and the legacy store's schema migration of an older store.
 
+## The synced settings
+
+Owner's decision (2026-11-18, open point 50 of the core's M5 plan, the answer
+"跟着账号走", option (a)): the ten synced settings follow the account. Each account's
+store and the guest's store keep their own values, as the core already keeps them,
+and signing in or out switches these settings to that store's values. What follows is
+how this branch carries it out; the inventory of every reader and writer is in [the
+call-site list](phi-data-core-call-sites.md#synced-settings-inventory-2026-11-18).
+
+| Concern | Rule |
+| --- | --- |
+| Source | The settings rows of the mounted store (`SettingsSnapshot`, the read model's `settings`): one register per key after the first rows, none before. The Pin scope stays for the Pins slice; the default-Space role is the Spaces family's |
+| Cache | The ten `UserDefaults.standard` keys stay the places that every reader reads (the `PhiPreferences` accessors, `@AppStorage`, `ThemeManager`, the values that Chromium asks for). They are written from the mounted store's deliveries, from a refused write's restore, and by the app's own writers as the shown value of their edit |
+| Mapping | `DataCoreSettings.keys` (preference key to core key) and the legacy registry's read and write closures (`SyncableSettings`), so the cache is read and written exactly as the legacy engine read and wrote it; `DataCoreSettingRows` maps a row and an `EditSetting` to `DataCoreSettingValue`. The app's value space equals the core's for every key (`crates/phi-core/src/settings.rs`, `Key::accepts`) |
+| Delivery | `DataCoreSettingRows.updates` (every settings snapshot of the mount's read model) to `DataCoreSettingsMirror.deliver`. At the first delivery of a mount every key whose cache differs takes the core's value; later only a key whose core value moved. A key with a write in flight waits for its answer. A register that is new within the mount (the first rows, captured from this cache moments before) keeps the cache's value, which is sent when it changed since the capture |
+| How the app is told | The legacy engine's path for a pulled value: `SyncableSetting.write` per key, then `.phiSyncedSettingsDidApply` with the keys, posted on the main queue (`DataCoreSettings.cache`). The `UserDefaults.didChangeNotification` observers react as for any change (layout, bookmark bar, URL path, the selection tint broadcast); `ThemeManager` re-reads the appearance and the theme (`ThemeManager.swift:169`), which sets `NSApp.appearance` and publishes the theme. Chromium asks for the new-tab behaviour and the auto picture-in-picture mode when it needs them, so it reads the new value at its next ask; nothing is pushed |
+| Mount | `SpaceManager.bind` shows the mounted store's values synchronously after the bounded wait when they are loaded (`followCoreSettings`), then follows every delivery; another mount forgets what the previous one delivered and the answers that it owes; `unbind` follows no mount. Launch, sign-in, sign-out (to the login gate, then Guest Mode) and a guest session behave the same |
+| Not loaded | Until the mount's first delivery the cache keeps what it holds: the previous store's values. A change made then, or while no store is mounted (the login gate), is not sent, and the first delivery replaces it when it differs. The settings family is read inside the bounded wait (`DataCoreColdStart.families`), so a bind to another store builds its windows with that store's layout and theme in the common case. The cost is a fourth read of about ten rows inside the 500 ms wait; it was not measured |
+| Writers | Every writer of the ten values writes its `UserDefaults` place (the settings views through `@AppStorage`, the View menu, the address-bar menu, onboarding, the Incognito confirmation, `ThemeManager`). The mirror watches the places instead of each writer: after every change of the defaults (`UserDefaults.didChangeNotification`, any thread, handled on the main queue) it compares the ten values with the core's and sends each one that differs, or that differs from the write in flight, as `EditSetting` through the one write path (`DataCoreSpaceWriter.editSetting`, `DataCoreReadModel.write`). No writer and no signature changed. The value shows at once because the writer already wrote it |
+| Answers | `changed` and `unchanged` (the core held that value already) are taken: the mirror keeps the value as the core's. A rejection (`INVALID_SETTING` for a value outside the key's set), a write that was not sent and a failure put the core's value back into the cache through the same path. An answer of an older write of the key, or of a mount that ended, changes nothing |
+| First rows | A store without rows takes the device's current values (`DataCoreSettings.capture`, as before). So the first sign-in of an account on this Mac, and the first Guest Mode session, change nothing on the screen; a later sign-in to an account whose store this Mac holds replaces what the screen showed with that store's values (the owner's decision). Without the core's sync, which nothing on the branch starts, an account's values on another device do not reach this Mac |
+
+What the user sees differently on this branch: signing in or out switches the layout,
+the theme, the appearance, the bookmark bar, the URL path, the new-tab behaviour, the
+auto picture-in-picture mode, the selection tint and the Incognito warning to the
+values that the mounted store keeps; a value that the core refuses springs back.
+
+Limits: built by nobody yet and not run; the hostless tests drive the mirror against a
+real session with a cache in memory, so the `UserDefaults` places, the notifications,
+`ThemeManager` and the windows are witnessed by nothing. The global theme also follows
+the default Space's theme (`publishResolvedDefaultSpaceThemeIfNeeded` writes
+`PhiCurrentThemeId`), so that write is sent as an edit, as the legacy engine published
+it. The legacy sidecars (`<key>.phiSyncTs`, `<key>.phiSyncVal`) are no longer written;
+`SyncableSettings` stays as the M6 reference and as the cache's read and write.
+
 ## Refused writes
 
 What the app shows when the core refuses a Space write, does not take it (`unchanged`,
@@ -469,8 +504,8 @@ model being loaded when `bind` returns in the common case.
 | --- | --- |
 | Where | `bind(to:)` calls `AccountDataCore.openWithinDeadline()` where it called `open()`, and everything after it is unchanged. `open()` stays for the other callers (`session()`, so `ensureFirstRows`) and joins the same mount |
 | Deadline | `DataCoreColdStart.deadline`, 500 ms, the owner's "about half a second". It covers the account's previous close (a rebind; at most 150 ms measured on this machine), the mount and the first reads. A mount that fails returns `.failed` at once; one that is slow or retries its scan (the core's 1 s and 5 s) misses the deadline. No retry is added |
-| Families | `DataCoreColdStart.families`: Profiles, Spaces (the strip and the default Space) and URL rules, what the readers at bind need synchronously. Pins, bookmarks and settings load after the bind as before; the bookmarks can be large and nothing at bind needs them. The cost is three reads inside the wait; the Spaces read measured under 1 ms on a synthetic 12.9 MB store, the other two were not measured |
-| Outcome | `.loaded` (the read model holds the three families when `bind` goes on), `.refused` (an admission refused the store, `legacyData` or a directory error: no wait at all), `.failed`, `.timedOut`. The guest and an account behave the same. `openWithinDeadline` logs the outcome and the time it took, the measurement that a real launch needs |
+| Families | `DataCoreColdStart.families`: Profiles, Spaces (the strip and the default Space), URL rules and the synced settings, what the readers at bind need synchronously (the settings since 2026-11-18, "The synced settings"). Pins and bookmarks load after the bind as before; the bookmarks can be large and nothing at bind needs them. The cost is four reads inside the wait; the Spaces read measured under 1 ms on a synthetic 12.9 MB store, the other three were not measured |
+| Outcome | `.loaded` (the read model holds the four families when `bind` goes on), `.refused` (an admission refused the store, `legacyData` or a directory error: no wait at all), `.failed`, `.timedOut`. The guest and an account behave the same. `openWithinDeadline` logs the outcome and the time it took, the measurement that a real launch needs |
 | Invariant | Nothing that the main thread waits for waits for the main actor or the main queue. The mount runs in a detached task: the previous close, `AccountSession.open`, the wiring of the effects, the subscription to the changes and the first reads; it hands the result over with `DataCoreMountHandoff.deliver`, and the main thread builds the read model from it after the wait (`AccountDataCore.install`). The read model's `end()` no longer needs the main actor, so a close does not hop either. A hop put back on that path makes every bind wait the full deadline |
 | One mount, one model | A mount has one hand-over. The first of the waiter and the late install that every successful result schedules on the main actor installs it; the other finds it installed. A mount that closed meanwhile gets no model (`liveMount`) |
 | Ordering | `DataCoreChangeFeed` becomes the session's only change observer before the first reads and keeps every change until the read model takes them. The model applies the first snapshots without a new read, then the kept changes (each reads its families again), then hands every later change on; a read older than the value held changes nothing. A change between the first reads and the model is therefore read, and the model never goes back to an older snapshot |

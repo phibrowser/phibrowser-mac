@@ -15,6 +15,10 @@ extension Notification.Name {
     /// Posted on whichever thread ran the apply (the sync engine's, in production), so an
     /// observer that touches UI must hop to the main actor itself. The notification names keys,
     /// never values: observers re-read the preference they own.
+    ///
+    /// With the data core (docs/phi-data-core.md, "The synced settings") the settings cache
+    /// (`DataCoreSettings.cache`) posts it too, on the main queue, after a delivery of the
+    /// mounted store or a refused write wrote values into `UserDefaults`.
     static let phiSyncedSettingsDidApply = Notification.Name("PhiSyncedSettingsDidApply")
 }
 

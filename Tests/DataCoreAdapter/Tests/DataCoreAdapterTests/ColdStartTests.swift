@@ -110,7 +110,7 @@ final class ColdStartTests: XCTestCase {
         XCTAssertEqual(outcome, .loaded)
         MainActor.assumeIsolated {
             guard let model = mounted.model else { return XCTFail("no read model after the wait") }
-            // The three families of the wait are loaded when it returns, from
+            // The four families of the wait are loaded when it returns, from
             // the first data and without a new read.
             for family in DataCoreColdStart.families {
                 XCTAssertTrue(model.isLoaded(family), "\(family)")
@@ -119,6 +119,7 @@ final class ColdStartTests: XCTestCase {
             XCTAssertEqual(model.spaces?.defaultSpace, "default-space")
             XCTAssertEqual(model.profiles?.profiles.map(\.id), ["Default"])
             XCTAssertNotNil(model.rules)
+            XCTAssertEqual(model.settings?.settings.count, 10)
             // The others load after the bind.
             XCTAssertFalse(model.isLoaded(.bookmarks))
         }

@@ -212,6 +212,10 @@ final class SpaceManager: ObservableObject {
     private var coreSpaceThemes: [String: DataCoreSpaceTheme] = [:]
     /// The bound account's Space creations in flight.
     private var coreSpaceCreations = DataCoreSpaceCreations()
+    /// The synced settings of the mounted store (docs/phi-data-core.md, "The
+    /// synced settings"); made at the first bind (`coreSettingsMirror`).
+    private var coreSettings: DataCoreSettingsMirror?
+    private var settingsCancellable: AnyCancellable?
     #endif
 
     func scheduleSpacePrewarm() {
@@ -744,6 +748,10 @@ final class SpaceManager: ObservableObject {
         spacesCancellable = nil
         rulesCancellable?.cancel()
         rulesCancellable = nil
+        #if !PHI_OSS_BUILD
+        settingsCancellable?.cancel()
+        settingsCancellable = nil
+        #endif
         // Detached presentation remains readable while migration awaits import.
         // Slots and live Chromium windows must survive this transition.
     }
@@ -8755,6 +8763,12 @@ final class SpaceManager: ObservableObject {
             coreSpaceDeletions = DataCoreSpaceDeletions()
             coreSpaceCreations = DataCoreSpaceCreations()
         }
+        // The synced settings follow the mounted store: loaded by the bounded
+        // wait in the common case, so the windows built after the bind show
+        // its values.
+        MainActor.assumeIsolated {
+            self.followCoreSettings(of: account)
+        }
         #endif
         lastStoreSpaces = Space.reconcile(seededSpaces, with: spaces)
         spaces = lastStoreSpaces
@@ -8840,6 +8854,21 @@ final class SpaceManager: ObservableObject {
                           self.storeBindingGeneration == generation,
                           !self.isStoreBindingSuspended else { return }
                     self.handleURLRulesUpdate(rules)
+                }
+            // The synced settings (docs/phi-data-core.md, "The synced
+            // settings"): every settings snapshot of the mount's read model.
+            self.settingsCancellable = DataCoreSettingRows
+                .updates(models: account.dataCore.readModels.eraseToAnyPublisher())
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] model, registers in
+                    guard let self, self.boundAccount === account,
+                          self.storeBindingGeneration == generation,
+                          !self.isStoreBindingSuspended else { return }
+                    MainActor.assumeIsolated {
+                        let mirror = self.coreSettingsMirror()
+                        mirror.follow(model)
+                        mirror.deliver(registers, from: model)
+                    }
                 }
             #else
             self.rulesCancellable = account.localStorage
@@ -9033,6 +9062,15 @@ final class SpaceManager: ObservableObject {
         spacesCancellable = nil
         rulesCancellable?.cancel()
         rulesCancellable = nil
+        #if !PHI_OSS_BUILD
+        settingsCancellable?.cancel()
+        settingsCancellable = nil
+        // No store is mounted: nothing is sent, and the cache keeps the
+        // values that it shows until the next mount's first delivery.
+        MainActor.assumeIsolated {
+            self.coreSettings?.follow(nil)
+        }
+        #endif
         cachedURLRules = []
         hasLoadedURLRules = false
         // `lastStoreSpaces` aliases the unbound store's live models; a
@@ -15567,6 +15605,30 @@ extension SpaceManager {
             for spaceId in changed { themeDidChange(spaceId) }
         }
         handleSpacesUpdate(storeSpaces(of: account))
+    }
+
+    /// The app's one mirror of the synced settings (docs/phi-data-core.md,
+    /// "The synced settings"), made at the first bind; it watches the
+    /// settings' `UserDefaults` places from then on.
+    @MainActor
+    func coreSettingsMirror() -> DataCoreSettingsMirror {
+        if let coreSettings { return coreSettings }
+        let mirror = DataCoreSettings.makeMirror()
+        coreSettings = mirror
+        return mirror
+    }
+
+    /// Points the synced settings at the account's mount and, when its
+    /// settings are loaded, shows them now. Nil without a mount: nothing is
+    /// sent until one is mounted.
+    @MainActor
+    func followCoreSettings(of account: Account) {
+        let mirror = coreSettingsMirror()
+        let model = account.dataCore.readModel
+        mirror.follow(model)
+        if let model, let registers = DataCoreSettingRows.registers(model.settings) {
+            mirror.deliver(registers, from: model)
+        }
     }
 
     /// Applies a Space's changed theme to its windows and to the app chrome.

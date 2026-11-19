@@ -25,10 +25,12 @@ enum DataCoreColdStart {
 
     /// The families read before the bind returns: what the readers at bind
     /// need at once, the strip with the default Space, the Profiles that own
-    /// the Spaces, and the URL rules of the routing cache. Pins, bookmarks and
-    /// settings load after the bind as before; the bookmarks can be large and
-    /// nothing at bind needs them.
-    static let families: [Phi_Host_V1_Family] = [.profiles, .spaces, .rules]
+    /// the Spaces, the URL rules of the routing cache, and the ten synced
+    /// settings, so that a bind to another store shows that store's layout
+    /// and theme in the windows that it builds (docs/phi-data-core.md, "The
+    /// synced settings"). Pins and bookmarks load after the bind as before;
+    /// the bookmarks can be large and nothing at bind needs them.
+    static let families: [Phi_Host_V1_Family] = [.profiles, .spaces, .rules, .settings]
 }
 
 /// How a bounded wait for a mount's first data ended.

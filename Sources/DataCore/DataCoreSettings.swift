@@ -56,5 +56,84 @@ enum DataCoreSettings {
         }
         return captured
     }
+
+    // MARK: - The cache of the synced settings (docs/phi-data-core.md, "The synced settings")
+
+    /// The legacy registry's entry of a core key: how the app reads and
+    /// writes the value in its `UserDefaults` place.
+    private static func registered(_ key: Phi_Host_V1_SettingKey) -> SyncableSetting? {
+        guard let preference = keys.first(where: { $0.key == key })?.preference else { return nil }
+        return SyncableSettings.all.first { $0.key == preference }
+    }
+
+    static func settingValue(_ value: Phi_PhiSettingValue) -> DataCoreSettingValue? {
+        switch value.v {
+        case .boolValue(let flag)?: return .boolean(flag)
+        case .stringValue(let text)?: return .text(text)
+        case .intValue(let number)?: return .integer(number)
+        case nil: return nil
+        }
+    }
+
+    static func legacyValue(_ value: DataCoreSettingValue) -> Phi_PhiSettingValue {
+        var legacy = Phi_PhiSettingValue()
+        switch value {
+        case .boolean(let flag): legacy.boolValue = flag
+        case .text(let text): legacy.stringValue = text
+        case .integer(let number): legacy.intValue = number
+        }
+        return legacy
+    }
+
+    /// The ten values' `UserDefaults` places as the cache of the mounted
+    /// store's settings. They are read and written as the legacy registry
+    /// reads and writes them (`SyncableSettings`), and a write is told as
+    /// the legacy engine told a pulled value: the readers that follow
+    /// `UserDefaults.didChangeNotification` see the write, and
+    /// `.phiSyncedSettingsDidApply` names the keys for `ThemeManager`, which
+    /// keeps the appearance and the theme in memory. The notification is
+    /// posted on a later turn of the main queue, as the legacy engine's
+    /// apply reached its main-queue observers, so a write during the bind
+    /// does not run `ThemeManager`'s subscribers inside the bind.
+    static func cache(_ defaults: UserDefaults = .standard) -> DataCoreSettingsCache {
+        DataCoreSettingsCache(
+            read: { key in
+                DataCoreSettings.registered(key).flatMap { $0.read(defaults) }.flatMap(DataCoreSettings.settingValue)
+            },
+            store: { values in
+                var landed: [String] = []
+                for key in DataCoreSettingRows.ordinary {
+                    guard let value = values[key], let setting = DataCoreSettings.registered(key) else { continue }
+                    setting.write(DataCoreSettings.legacyValue(value), defaults)
+                    landed.append(setting.key)
+                }
+                guard !landed.isEmpty else { return }
+                let applied = landed
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .phiSyncedSettingsDidApply, object: nil,
+                                                    userInfo: [SyncableSettings.appliedKeysUserInfoKey: applied])
+                }
+            })
+    }
+
+    /// The app's one mirror of the synced settings. Every writer of the ten
+    /// values writes their `UserDefaults` place (the settings views through
+    /// `@AppStorage`, the menus, onboarding, `ThemeManager`), so the mirror
+    /// watches the places instead of each writer: after every change of the
+    /// defaults it compares the ten values with the core's and sends what
+    /// differs (`DataCoreSettingsMirror.cacheChanged`).
+    @MainActor
+    static func makeMirror(_ defaults: UserDefaults = .standard) -> DataCoreSettingsMirror {
+        let mirror = DataCoreSettingsMirror(cache: cache(defaults))
+        mirror.observation = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { [weak mirror] _ in
+            guard let mirror else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { _ = mirror.cacheChanged() }
+            }
+        }
+        return mirror
+    }
 }
 #endif

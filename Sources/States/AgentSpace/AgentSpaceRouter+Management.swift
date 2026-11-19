@@ -1197,12 +1197,13 @@ extension AgentSpaceRouter {
                 return failure("unknown_profile")
             }
             let spaceId = resolvePinnedTabSpaceId(object?["spaceId"] as? String, profileId: profileId)
-            let pinned = store.getAllPinnedTabs(for: profileId, spaceId: spaceId).map { model -> [String: Any] in
+            let place = PinPlace(profileId: profileId, spaceId: spaceId)
+            let pinned = store.pinStore.pins(at: place).rows.map { record -> [String: Any] in
                 [
-                    "guid": model.guid,
-                    "url": model.url.absoluteString,
-                    "title": model.title,
-                    "index": model.index,
+                    "guid": record.id,
+                    "url": record.url,
+                    "title": record.title,
+                    "index": record.index,
                     "profileId": profileId,
                     "spaceId": spaceId,
                 ]
@@ -1227,13 +1228,12 @@ extension AgentSpaceRouter {
                 return failure("unknown_profile")
             }
             let spaceId = resolvePinnedTabSpaceId(obj["spaceId"] as? String, profileId: profileId)
-            let guid = UUID().uuidString
-            store.createPinnedTab(guid: guid,
-                                  url: url,
-                                  title: (obj["title"] as? String) ?? "",
-                                  profileId: profileId,
-                                  spaceId: spaceId,
-                                  index: (obj["index"] as? NSNumber)?.intValue)
+            // The store answers the new Pin's ID at once (open point 19, decision C).
+            let ticket = store.pinStore.submit(.create(
+                PinUnitContent([PinContent(url: url, title: (obj["title"] as? String) ?? "")]),
+                at: PinPlace(profileId: profileId, spaceId: spaceId),
+                position: .index((obj["index"] as? NSNumber)?.intValue)))
+            guard let guid = ticket.ids.first else { return failure("invalid_url") }
             return encode(["ok": true, "guid": guid, "profileId": profileId, "spaceId": spaceId])
         }
     }
@@ -1251,19 +1251,15 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .pinnedTab,
-                  store.isPinnedTabInActiveScope(model) else {
+            guard store.pinStore.record(id: guid) != nil else {
                 return failure("unknown_pinned_tab")
             }
             let url = (obj["url"] as? String).flatMap {
                 URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines))
             }
-            store.updateActivePinnedTab(
-                guid: guid,
-                url: url,
-                title: obj["title"] as? String
-            )
+            // The exact row of the active scope (no place).
+            store.pinStore.submit(.edit(id: guid, at: nil,
+                                        PinEdit(url: url?.absoluteString, title: obj["title"] as? String)))
             return ok()
         }
     }
@@ -1276,12 +1272,12 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .pinnedTab,
-                  store.isPinnedTabInActiveScope(model) else {
+            guard store.pinStore.record(id: guid) != nil else {
                 return failure("unknown_pinned_tab")
             }
-            store.removeActivePinnedTab(guid: guid)
+            // One row, as the agent API always removed it: the exact row of the
+            // active scope; the rest of a split stays.
+            store.pinStore.submit(.deletePanes(ids: [guid], at: nil))
             return ok()
         }
     }

@@ -630,6 +630,8 @@
 		CCD87CC42EC2E7E000148E3F /* LocalStore+Bookmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */; };
 		DC0A00000000000000000039 /* BookmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000038 /* BookmarkStore.swift */; };
 		DC0A0000000000000000003B /* LegacyBookmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000003A /* LegacyBookmarkStore.swift */; };
+		DC0A0000000000000000003D /* PinStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000003C /* PinStore.swift */; };
+		DC0A0000000000000000003F /* LegacyPinStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000003E /* LegacyPinStore.swift */; };
 		CCD87CC62EC2E7E000148E3F /* LocalStore+Space.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD87CC52EC2E7E000148E3F /* LocalStore+Space.swift */; };
 		CCDEC82F2E83D6B200D91BE9 /* AppController+Sparkle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCDEC82E2E83D6B200D91BE9 /* AppController+Sparkle.swift */; };
 		CCEB64C92E98BFD40036C763 /* ColoredVisualEffectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCEB64C82E98BFD40036C763 /* ColoredVisualEffectView.swift */; };
@@ -1519,6 +1521,8 @@
 		CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+Bookmark.swift"; sourceTree = "<group>"; };
 		DC0A00000000000000000038 /* BookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkStore.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000003A /* LegacyBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyBookmarkStore.swift; sourceTree = "<group>"; };
+		DC0A0000000000000000003C /* PinStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinStore.swift; sourceTree = "<group>"; };
+		DC0A0000000000000000003E /* LegacyPinStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyPinStore.swift; sourceTree = "<group>"; };
 		CCD87CC52EC2E7E000148E3F /* LocalStore+Space.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+Space.swift"; sourceTree = "<group>"; };
 		CCDEC82E2E83D6B200D91BE9 /* AppController+Sparkle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Sparkle.swift"; sourceTree = "<group>"; };
 		CCEB64C82E98BFD40036C763 /* ColoredVisualEffectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColoredVisualEffectView.swift; sourceTree = "<group>"; };
@@ -2910,6 +2914,8 @@
 				CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */,
 				DC0A00000000000000000038 /* BookmarkStore.swift */,
 				DC0A0000000000000000003A /* LegacyBookmarkStore.swift */,
+				DC0A0000000000000000003C /* PinStore.swift */,
+				DC0A0000000000000000003E /* LegacyPinStore.swift */,
 				CCD87CC52EC2E7E000148E3F /* LocalStore+Space.swift */,
 				CC4F00010000000000000002 /* LocalStore+SpaceURLRule.swift */,
 				37DEB42B2F63F90200129429 /* TabDataModel */,
@@ -3833,6 +3839,8 @@
 				CCD87CC42EC2E7E000148E3F /* LocalStore+Bookmark.swift in Sources */,
 				DC0A00000000000000000039 /* BookmarkStore.swift in Sources */,
 				DC0A0000000000000000003B /* LegacyBookmarkStore.swift in Sources */,
+				DC0A0000000000000000003D /* PinStore.swift in Sources */,
+				DC0A0000000000000000003F /* LegacyPinStore.swift in Sources */,
 				CCD87CC62EC2E7E000148E3F /* LocalStore+Space.swift in Sources */,
 				897C09F42F6BEDA000E5CA9B /* IMChannelsViewModel.swift in Sources */,
 				897C09F52F6BEDA000E5CA9B /* IMChannelAPIClient.swift in Sources */,

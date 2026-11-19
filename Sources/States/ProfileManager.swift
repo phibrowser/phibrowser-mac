@@ -372,7 +372,8 @@ final class ProfileManager: ObservableObject {
                             return
                         }
                         do {
-                            try await account.localStorage.deleteProfileRowsForPairingResetThrowing(profileId: profileId)
+                            try await account.localStorage.pinStore.performThrowing(
+                                .profileRemovedForPairingReset(profileId: profileId))
                             completion(true, nil)
                         } catch {
                             AppLogError("[ProfileManager] could not remove the deleted profile's local rows")
@@ -431,8 +432,8 @@ final class ProfileManager: ObservableObject {
         let hidden = PhiSpaceSyncState.shared.remotelyDeletedSpaceIds(
             among: bound, alsoHiddenSyncUuids: alsoHiddenSyncUuids).sorted()
         do {
-            try await account.localStorage.deleteProfileRowCascadeThrowing(profileId: profileId,
-                                                                          hiddenSpaceIds: hidden)
+            try await account.localStorage.pinStore.performThrowing(
+                .profileDeleted(profileId: profileId, hiddenSpaceIds: hidden))
             for spaceId in hidden { SpaceManager.shared.clearThemeRecords(forSpaceId: spaceId) }
         } catch {
             AppLogWarn("[ProfileManager] could not remove the deleted profile's local rows")

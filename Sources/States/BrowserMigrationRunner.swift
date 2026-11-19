@@ -386,39 +386,40 @@ final class BrowserMigrationRunner: ObservableObject {
                 + "pinned tabs")
             return []
         }
+        // The plan's rows as the import's entries: a split entry is its first
+        // row with the second row's page, linked by the store after both
+        // exist. In source order, and appended at the end of the collection,
+        // so the order the user built survives the move.
+        let byGUID = Dictionary(planned.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
+        let secondaryGUIDs = Set(planned.compactMap(\.secondaryGUID))
+        let firstRows = planned.filter { !secondaryGUIDs.contains($0.guid) }
+        let entries = firstRows.map { pin -> PinImportEntry in
+            let second = pin.secondaryGUID.flatMap { byGUID[$0] }
+            return PinImportEntry(primary: PinContent(url: pin.url, title: pin.title),
+                                  secondary: second.map { PinContent(url: $0.url, title: $0.title) },
+                                  layout: pin.splitLayout ?? SplitLayout.vertical.rawValue,
+                                  lineageKey: pin.lineageID, secondaryLineageKey: second?.lineageID)
+        }
+        // One import for this owner, awaited before the lock goes: the Space
+        // has to still be undeletable when these land.
+        let answer = await store.pinStore.perform(.importPins(entries, owners: [PinPlace(profileId: profileID,
+                                                                                           spaceId: spaceID)]))
+        // Each page as the runner counted it row by row: a page whose URL the
+        // store cannot read has an empty ID. The report counts the plan's
+        // rows; the backfill gets the store's IDs.
+        let pages = firstRows.flatMap { pin -> [BrowserMigrationPlannedPinnedTab] in
+            [pin] + (pin.secondaryGUID.flatMap { byGUID[$0] }.map { [$0] } ?? [])
+        }
         var landed: [String] = []
-        for pin in planned {
-            // In source order, and appended at the end of the collection, so
-            // the order the user built survives the move.
-            if store.createPinnedTab(
-                guid: pin.guid,
-                url: pin.url,
-                title: pin.title,
-                profileId: profileID,
-                spaceId: spaceID,
-                lineageId: pin.lineageID
-            ) {
-                outcomes.pinnedTabGuids.insert(pin.guid)
-                landed.append(pin.guid)
-            } else {
-                AppLogWarn("[BrowserMigration] couldn't pin \(pin.url) in "
+        for (page, id) in zip(pages, answer.ids) {
+            guard !id.isEmpty else {
+                AppLogWarn("[BrowserMigration] couldn't pin \(page.url) in "
                     + "\(profile.displayName)")
+                continue
             }
+            outcomes.pinnedTabGuids.insert(page.guid)
+            landed.append(id)
         }
-        // A split pair is two rows the store links after both exist — queued
-        // behind their creation on the same serial writer. A half the store
-        // refused leaves the other a plain pinned tab, which the report's
-        // shortfall already covers.
-        for pin in planned {
-            guard let secondaryGUID = pin.secondaryGUID,
-                  outcomes.pinnedTabGuids.contains(pin.guid),
-                  outcomes.pinnedTabGuids.contains(secondaryGUID) else { continue }
-            store.updatePinnedSplit(guids: [pin.guid, secondaryGUID], layout: pin.splitLayout ?? SplitLayout.vertical.rawValue)
-        }
-        // The creation call enqueues its write rather than awaiting it, so
-        // drain the store's queue before the lock goes: the Space has to still
-        // be undeletable when these land.
-        await store.performBackgroundWriteAndWait { _ in }
         return landed
     }
 }

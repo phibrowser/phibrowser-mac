@@ -6,21 +6,7 @@
 import Foundation
 import SwiftData
 
-enum PinnedTabScope: String, CaseIterable, Identifiable {
-    case space
-    case profile
-    case app
-
-    var id: String { rawValue }
-
-    var hierarchyLevel: Int {
-        switch self {
-        case .space: 0
-        case .profile: 1
-        case .app: 2
-        }
-    }
-}
+// `PinnedTabScope` lives in `PinStore.swift`, which the hostless tests compile.
 
 enum LocalStoreWriteError: LocalizedError, Equatable {
     case storeUnavailable
@@ -126,11 +112,14 @@ extension LocalStore {
     /// each parent collection to its existing children. Moving to a broader
     /// scope merges child collections, collapsing unchanged copies by lineage
     /// while preserving divergent variants as separate pinned tabs.
+    /// Answers the new rows' IDs by owner for the rows that they replace
+    /// (decision B of the Pin facade); empty when the scope did not change.
+    @discardableResult
     func changePinnedTabScope(
         to newScope: PinnedTabScope,
         preferredProfileId: String? = nil,
         preferredSpaceId: String? = nil
-    ) async throws {
+    ) async throws -> PinIdRemap {
         // A Migration writes its pinned entries to the owners its plan was
         // built for, at the scope that was active when the run started, so
         // moving the scope under a running one strands them at the wrong
@@ -148,14 +137,16 @@ extension LocalStore {
             }
             BrowserDataActivity.pinScopeJobDidBegin()
         }
+        let remap: PinIdRemap
         do {
-            try await changePinnedTabScopeJob(to: newScope, preferredProfileId: preferredProfileId,
-                                              preferredSpaceId: preferredSpaceId)
+            remap = try await changePinnedTabScopeJob(to: newScope, preferredProfileId: preferredProfileId,
+                                                      preferredSpaceId: preferredSpaceId)
         } catch {
             await MainActor.run { BrowserDataActivity.pinScopeJobDidEnd() }
             throw error
         }
         await MainActor.run { BrowserDataActivity.pinScopeJobDidEnd() }
+        return remap
         // The `PhiPinnedTabScope` key is never written here (B-3 stage 1, design principle 3; E13
         // removed). The key is the desired scope and is written by the settings UI before it asks for a
         // migration, or by settings sync when an account value lands; the row follows the key.
@@ -166,18 +157,18 @@ extension LocalStore {
         to newScope: PinnedTabScope,
         preferredProfileId: String?,
         preferredSpaceId: String?
-    ) async throws {
+    ) async throws -> PinIdRemap {
         // Checked again inside the store job (B-3 stage 1, design 3.6): a run can start while this
         // job waits behind earlier writes, and the check above only covers the moment of queueing.
         try await performBackgroundWriteAndWaitThrowing(precondition: {
             if BrowserDataActivity.migrationRunIsInFlight {
                 throw LocalStoreWriteError.migrationInFlight
             }
-        }) { context in
+        }) { context -> PinIdRemap in
             let currentScope = try self.pinnedTabScope(in: context)
-            guard currentScope != newScope else { return }
+            guard currentScope != newScope else { return PinIdRemap() }
 
-            try self.migratePinnedTabs(
+            let remap = try self.migratePinnedTabs(
                 from: currentScope,
                 to: newScope,
                 preferredProfileId: preferredProfileId,
@@ -190,6 +181,7 @@ extension LocalStore {
             // queued behind this job sees the new generation and refuses its stale plan. A failed save
             // leaves the generation advanced, which only parks one more batch.
             self.pinScopeGenerationCounter.increment()
+            return remap
         }
     }
 
@@ -425,7 +417,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func updateActivePinnedTabBody(
+    func updateActivePinnedTabBody(
         guid: String,
         url: URL?,
         title: String?,
@@ -484,7 +476,7 @@ extension LocalStore {
     }
 
     /// Single implementation shared by both entry points.
-    private func removeActivePinnedTabBody(guid: String, in context: ModelContext) throws {
+    func removeActivePinnedTabBody(guid: String, in context: ModelContext) throws {
         let pinnedRaw = TabDataType.pinnedTab.rawValue
         let descriptor = FetchDescriptor<TabDataModel>(
             predicate: #Predicate { $0.guid == guid && $0.type == pinnedRaw }
@@ -550,12 +542,13 @@ extension LocalStore {
         preferredProfileId: String?,
         preferredSpaceId: String?,
         in context: ModelContext
-    ) throws {
+    ) throws -> PinIdRemap {
         let pinnedRaw = TabDataType.pinnedTab.rawValue
         let allPinned = try context.fetch(FetchDescriptor<TabDataModel>(
             predicate: #Predicate { $0.type == pinnedRaw },
             sortBy: [SortDescriptor(\.index), SortDescriptor(\.guid)]
         ))
+        var remap = PinIdRemap()
         let activeSourceRows = allPinned.filter { pinnedTab($0, belongsTo: sourceScope) }
         // A Profile collection with no Space cannot be represented while Space
         // scope is active. Its rows remain logically live even though their
@@ -601,7 +594,10 @@ extension LocalStore {
                 from: collections,
                 lineageByGuid: lineageByGuid
             )
-            try insertPinnedTabs(candidates, for: owner, in: context)
+            let replaced = try insertPinnedTabs(candidates, for: owner, in: context)
+            if let pinOwner = PinOwner.legacy(profileId: owner.profileId, spaceId: owner.spaceId) {
+                remap.byOwner[pinOwner, default: [:]].merge(replaced) { first, _ in first }
+            }
         }
 
         for row in targetRows {
@@ -635,6 +631,7 @@ extension LocalStore {
                 row.isPinnedTabDormant = false
             }
         }
+        return remap
     }
 
     private func pinnedTab(_ tab: TabDataModel, belongsTo scope: PinnedTabScope) -> Bool {
@@ -813,11 +810,13 @@ extension LocalStore {
         )
     }
 
+    /// Answers each source row's ID and the ID of the row that replaces it in
+    /// `owner`.
     private func insertPinnedTabs(
         _ candidates: [PinnedTabMergeCandidate],
         for owner: PinnedTabOwner,
         in context: ModelContext
-    ) throws {
+    ) throws -> [String: String] {
         var targetModels: [TabDataModel] = []
         var candidateIndexBySourceGuid: [String: Int] = [:]
 
@@ -872,6 +871,7 @@ extension LocalStore {
             }
             targetModels[index].splitPartnerGuid = targetModels[partnerIndex].guid
         }
+        return candidateIndexBySourceGuid.mapValues { targetModels[$0].guid }
     }
 }
 

@@ -248,7 +248,7 @@ extension LocalStore {
 
     /// The other families' part of a Space's change of Profile: its bookmarks
     /// and, under the Space Pin scope, its Pins follow the Profile.
-    private func retagSpaceRowsBody(spaceId: String, toProfile newProfile: ProfileModel,
+    func retagSpaceRowsBody(spaceId: String, toProfile newProfile: ProfileModel,
                                     in context: ModelContext) throws {
         let newProfileId = newProfile.profileId
         let rows = try context.fetch(FetchDescriptor<TabDataModel>(
@@ -398,18 +398,23 @@ extension LocalStore {
     /// and this cleanup.
     func deleteProfileRowsForPairingResetThrowing(profileId: String) async throws {
         try await performBackgroundWriteAndWaitThrowing { context in
-            let linkedRoots = Set(try context.fetch(FetchDescriptor<SpaceModel>()).compactMap { $0.bookmarkRoot?.guid })
-            let owner: String? = profileId
-            for row in try context.fetch(FetchDescriptor<TabDataModel>(
-                predicate: #Predicate { $0.profileId == owner }
-            )) where !linkedRoots.contains(row.guid) {
-                context.delete(row)
-            }
-            for profile in try context.fetch(FetchDescriptor<ProfileModel>(
-                predicate: #Predicate { $0.profileId == profileId }
-            )) {
-                context.delete(profile)
-            }
+            try self.deleteProfileRowsForPairingResetBody(profileId: profileId, in: context)
+        }
+    }
+
+    /// The body of `deleteProfileRowsForPairingResetThrowing`, shared with the Pin facade.
+    func deleteProfileRowsForPairingResetBody(profileId: String, in context: ModelContext) throws {
+        let linkedRoots = Set(try context.fetch(FetchDescriptor<SpaceModel>()).compactMap { $0.bookmarkRoot?.guid })
+        let owner: String? = profileId
+        for row in try context.fetch(FetchDescriptor<TabDataModel>(
+            predicate: #Predicate { $0.profileId == owner }
+        )) where !linkedRoots.contains(row.guid) {
+            context.delete(row)
+        }
+        for profile in try context.fetch(FetchDescriptor<ProfileModel>(
+            predicate: #Predicate { $0.profileId == profileId }
+        )) {
+            context.delete(profile)
         }
     }
 
@@ -503,7 +508,7 @@ extension LocalStore {
 
     /// The other families' part of a Space's deletion: its tagged rows go,
     /// and its URL rules go (a purge) or are marked deleted (the user's).
-    private func deleteSpaceOwnedRowsBody(spaceId: String,
+    func deleteSpaceOwnedRowsBody(spaceId: String,
                                           origin: SpaceCascadeOrigin,
                                           includingRules: Bool = true,
                                           in context: ModelContext) throws {

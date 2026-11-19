@@ -63,29 +63,19 @@ extension BrowserState {
                 anticipatedLiveTabs.first?.guid ?? -1
             )
         }
-        let result = try await targetState.localStore.transferPinnedTab(
-            guid: pinnedGuid,
-            sourceProfileId: profileId,
-            sourceSpaceId: spaceId,
-            targetProfileId: targetState.profileId,
-            targetSpaceId: targetState.spaceId,
-            memberGuidsHint: memberGuidsHint,
-            destinationIndex: destinationIndex,
-            destinationIndexIncludesSourceUnit: destinationIndexIncludesSourceUnit
-        )
-
-        for (oldGuid, newGuid) in result.guidMapping where oldGuid != newGuid {
-            migrateAIChatTab(fromIdentifier: oldGuid, toIdentifier: newGuid)
-            guard let liveTab = liveTabsByPinnedGuid[oldGuid] else { continue }
-            liveTab.guidInLocalDB = newGuid
-            liveTab.webContentWrapper?.updateTabCustomValue(newGuid)
-        }
+        // The new IDs of a move between owners are known only from the answer,
+        // so the live tabs are rebound after it, in the one rebind place.
+        let answer = await targetState.pinStore.perform(.transfer(
+            id: pinnedGuid, from: pinPlace, to: targetState.pinPlace, index: destinationIndex,
+            members: memberGuidsHint, indexIncludesSource: destinationIndexIncludesSourceUnit))
+        if case .refused(let refusal) = answer.outcome { throw refusal }
+        rebindPinIdentifiers(answer.remap.single)
 
         let draggedLiveHandle = liveTabsByPinnedGuid[pinnedGuid].flatMap { tab in
             tab.webContentWrapper == nil ? nil : tab
         }
         let moveHandle = draggedLiveHandle
-            ?? result.guidMapping.keys.compactMap { guid -> Tab? in
+            ?? answer.affected.compactMap { guid -> Tab? in
                 guard let tab = liveTabsByPinnedGuid[guid],
                       tab.webContentWrapper != nil else { return nil }
                 return tab
@@ -132,27 +122,24 @@ extension BrowserState {
             transferTabs = [sourceTab]
         }
 
-        let inputs = try transferTabs.map { tab -> PinnedTabCreationInput in
+        let panes = try transferTabs.map { tab -> PinContent in
             guard let url = tab.url, !url.isEmpty else {
                 throw CrossWindowPinnedDropError.invalidURL(tab.guid)
             }
-            return PinnedTabCreationInput(
-                tabId: tab.guid,
-                title: tab.title,
-                url: url,
-                paneTabIds: splitGroup?.tabIds ?? [],
-                layout: splitGroup?.layout.rawValue
-            )
+            return PinContent(url: url, title: tab.title)
         }
-        let result = try await targetState.localStore.createPinnedTabsForCrossWindowDrop(
-            inputs,
-            targetProfileId: targetState.profileId,
-            targetSpaceId: targetState.spaceId,
-            destinationIndex: destinationIndex
-        )
+        // The IDs come with the submission; they are bound once the unit is
+        // durable, so a refused drop leaves the tabs as they are.
+        let answer = await targetState.pinStore.perform(.create(
+            PinUnitContent(panes, layout: splitGroup?.layout.rawValue),
+            at: targetState.pinPlace, position: .index(destinationIndex)))
+        if case .refused(let refusal) = answer.outcome { throw refusal }
+        guard answer.ids.count == transferTabs.count else {
+            throw CrossWindowPinnedDropError.tabNotFound(tabId)
+        }
 
         applyCrossWindowPinnedIdentifiers(
-            result.guidByTabId,
+            Dictionary(uniqueKeysWithValues: zip(transferTabs.map(\.guid), answer.ids)),
             splitId: splitGroup?.id
         )
         moveWrapper.moveSplit(

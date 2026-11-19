@@ -20,6 +20,18 @@ extension LocalStore {
                                       targetProfileId: String, targetSpaceId: String,
                                       destinationIndex: Int) async throws {
         try await performBackgroundWriteAndWaitThrowing { context in
+            try self.convertBookmarksToPinnedTabsBody(guids, sourceProfileId: sourceProfileId,
+                                                      sourceSpaceId: sourceSpaceId, targetProfileId: targetProfileId,
+                                                      targetSpaceId: targetSpaceId, destinationIndex: destinationIndex,
+                                                      in: context)
+        }
+    }
+
+    /// The body of `convertBookmarksToPinnedTabs`, shared with the Pin facade.
+    func convertBookmarksToPinnedTabsBody(_ guids: [String], sourceProfileId: String, sourceSpaceId: String,
+                                          targetProfileId: String, targetSpaceId: String,
+                                          destinationIndex: Int, in context: ModelContext) throws {
+        do {
             guard !guids.isEmpty, Set(guids).count == guids.count else {
                 throw BookmarkPinConversionError.invalidSource
             }
@@ -80,6 +92,21 @@ extension LocalStore {
                                     targetProfileId: String, targetSpaceId: String,
                                     parentGuid: String?, destinationIndex: Int) async throws -> Set<String> {
         try await performBackgroundWriteAndWaitThrowing { context in
+            try self.convertPinnedTabToBookmarkBody(guid, sourceProfileId: sourceProfileId,
+                                                    sourceSpaceId: sourceSpaceId, targetProfileId: targetProfileId,
+                                                    targetSpaceId: targetSpaceId, parentGuid: parentGuid,
+                                                    destinationIndex: destinationIndex, bookmarkGuid: nil,
+                                                    in: context)
+        }
+    }
+
+    /// The body of `convertPinnedTabToBookmark`, shared with the Pin facade,
+    /// which names the new bookmark's ID (`bookmarkGuid`).
+    func convertPinnedTabToBookmarkBody(_ guid: String, sourceProfileId: String, sourceSpaceId: String,
+                                        targetProfileId: String, targetSpaceId: String,
+                                        parentGuid: String?, destinationIndex: Int, bookmarkGuid: String?,
+                                        in context: ModelContext) throws -> Set<String> {
+        do {
             let pins = try self.pinnedTabs(profileId: sourceProfileId, spaceId: sourceSpaceId,
                                            scope: self.pinnedTabScope(in: context), in: context)
             guard let source = pins.first(where: { $0.guid == guid }) else {
@@ -98,7 +125,7 @@ extension LocalStore {
             }
             let secondary = unit.count >= 2 ? unit[1] : nil
             let node = try self.insertBookmarkNode(title: primary.title, profileId: targetProfileId, url: primary.url,
-                parent: parent, index: destinationIndex, guid: nil, spaceId: targetSpaceId,
+                parent: parent, index: destinationIndex, guid: bookmarkGuid, spaceId: targetSpaceId,
                 secondaryUrl: secondary?.url, secondaryTitle: secondary?.title,
                 layout: primary.layout ?? secondary?.layout, favicon: primary.favicon, now: Date(), in: context)
             node.decodedSplitExtraPanes = unit.dropFirst(2).map {

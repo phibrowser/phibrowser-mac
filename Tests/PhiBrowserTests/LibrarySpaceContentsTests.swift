@@ -62,7 +62,7 @@ final class LibrarySpaceContentsTests: XCTestCase {
         primary.splitPartnerGuid = partner.guid
         partner.splitPartnerGuid = primary.guid
         dangling.splitPartnerGuid = "missing"
-        let items = LibrarySpaceContents.pinnedItems([dangling, partner, primary])
+        let items = LibrarySpaceContents.pinnedItems([dangling, partner, primary].map(LegacyPinStore.record))
         XCTAssertEqual(items.map(\.id), ["primary", "dangling"])
         XCTAssertEqual(items[0].secondaryID, "partner")
         XCTAssertNil(items[1].secondaryID)

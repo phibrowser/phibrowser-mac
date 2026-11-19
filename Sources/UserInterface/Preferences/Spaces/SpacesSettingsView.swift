@@ -532,7 +532,7 @@ struct SpacesSettingsView: View {
         }
         // From the row, the scope being left, not the picker: after a change that finishes in the
         // background the picker already shows the scope being entered.
-        let isCopy = newScope.hierarchyLevel < store.pinnedTabScope().hierarchyLevel
+        let isCopy = newScope.hierarchyLevel < store.pinStore.displayedScope.hierarchyLevel
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -570,8 +570,8 @@ struct SpacesSettingsView: View {
         // ahead of followPinnedTabScopeNow takes it too.
         let preferredSpaceId = selectedSpaceId
         PhiChromiumCoordinator.shared.preparePinnedTabScopeFollow(store: store, preferredSpaceId: preferredSpaceId)
-        let previousKey = UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key)
-        UserDefaults.standard.set(newScope.rawValue, forKey: PinnedTabScopeMirror.key)
+        // The choice (the core's `ChangePinScope`); the follower applies it.
+        store.pinStore.submit(.changeScope(to: newScope))
         let attemptWasMounted = PhiChromiumCoordinator.shared.hasPinScopeFollower(store: store)
         isChangingPinnedTabScope = true
         pinnedTabScopeCompletesInBackground = false
@@ -597,7 +597,7 @@ struct SpacesSettingsView: View {
             if !attemptWasMounted, result == .applied,
                PhiChromiumCoordinator.shared.hasPinScopeFollower(store: store),
                UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key) != newScope.rawValue {
-                UserDefaults.standard.set(newScope.rawValue, forKey: PinnedTabScopeMirror.key)
+                store.pinStore.submit(.changeScope(to: newScope))
             }
             switch result {
             case .applied:
@@ -616,11 +616,10 @@ struct SpacesSettingsView: View {
                     loadPinnedTabScope()
                     break
                 }
-                // Nothing will finish this change (no mounted follower): take the key write back, unless
-                // the key has moved on since, and report it as before the key-first order.
-                if UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key) == newScope.rawValue {
-                    UserDefaults.standard.set(previousKey, forKey: PinnedTabScopeMirror.key)
-                }
+                // Nothing will finish this change (no mounted follower): take the choice back, unless
+                // the key has moved on since (the core's `CancelPinScope`), and report it as before the
+                // key-first order.
+                store.pinStore.submit(.cancelScope)
                 pinnedTabScope = previousScope
                 pinnedTabScopeCompletesInBackground = false
                 // A main-actor job: the modal goes to the run loop instead (AGENTS.md).
@@ -669,7 +668,7 @@ struct SpacesSettingsView: View {
             pinnedTabScope = desired
             pinnedTabScopeCompletesInBackground = true
         } else {
-            pinnedTabScope = store.pinnedTabScope()
+            pinnedTabScope = store.pinStore.displayedScope
             pinnedTabScopeCompletesInBackground = false
         }
     }

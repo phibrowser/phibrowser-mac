@@ -284,13 +284,71 @@ site reads or writes only through `BookmarkStore`; line numbers are those of the
 | Editors: `BookmarkModel+Sidebar.swift:473-512`, `SpaceSessionController+Actions.swift:362-401`, `BookmarkManagerViewController.swift:659`, `:1214-1296`, `LibrarySpaceManagementView.swift:819-855` (W12, W26, R11 hand-offs) | The model container for `@Query`; `createDirectory(guid:)` with a minted GUID; `moveBookmark` behind it relying on FIFO | Facade: `BookmarkFolderSource` (a tree and its deliveries) replaces the container; "New Folder" answers the store's ID; the move waits for the folder (`moveBookmark(guid:toFolderGuid:)`) |
 | `EditPinnedTabView.swift:951-1010` folder picker (R11) | `@Query` over `TabDataModel`, `node.children` | Facade values (`BookmarkTree.folderOutline`); `import SwiftData` dropped from the file |
 | Library: drag checks `:204`, `:664`, `:801`, Space move `:643` (R9, W15) | `getTab(by:)`, `moveBookmarks` | Facade (`record(id:)`, `moveToSpace`) |
-| Library conversions `:546`, `:567` (W27, W28) | `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark`, one transaction with the Pins | **Unchanged: step F2.** Routing the bookmark half alone would split the transaction |
+| Library conversions `:546`, `:567` (W27, W28) | `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark`, one transaction with the Pins | Step F2: the Pin facade's `convertBookmarksToPins`, `convertPinToBookmark`, still one transaction |
 | Agent API `AgentSpaceRouter+Management.swift:1327-1486` (R5-R7, W29) | `fetchBookmarks`, `fetchBookmark`, `getTab`, writes with minted GUIDs | Facade (part 2): the tree, `record(id:)`, and the writes; the agent gets the IDs the store answered |
 | Scripting `PhiScriptingService.swift:739` (R8) | `fetchBookmarkTabs` | Facade (part 2): the trees of the Spaces, sorted by last seen |
-| Favicon backfill `FaviconBackfill.swift:116`, `:161` (R10, W32) | `getTab`, `updateTabFavicon` for bookmarks and Pins | Facade for bookmarks (part 2: `record(id:)`, `setImage`); Pins stay legacy (F2) |
+| Favicon backfill `FaviconBackfill.swift:116`, `:161` (R10, W32) | `getTab`, `updateTabFavicon` for bookmarks and Pins | Facade for bookmarks (part 2: `record(id:)`, `setImage`); Pins through the Pin facade since F2 |
 | `BrowserMigrationRunner.swift:327`, `:351`; `BrowserDataImporter.swift:1165-1189` (R3, R4, W33-W35) | Row walks, `saveArcBookmarksToLocalStore`, `saveChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders` | Facade (part 2): the tree for the backfill's walk; imports in chunks of at most 1,000 rows (`importBookmarks`), then `reorderImportedFolders` |
 | Engine and reset readers `LocalStore.swift:887-1080`, `phiDataCounts` (R15, R16) | | Unreachable on the branch, unchanged |
 | Space interim `SpaceManager.swift:6673`, `:15548` (W36); guest and backup (W37) | | Unchanged (Space family, M6, open point 17) |
+
+### Pins inventory after step F2 (2026-11-18)
+
+The survey of 2026-11-18 (27 live reads, 47 direct writes, 16 callers of the three
+`BrowserState` split helpers, 7 Space and Profile flows that write Pin rows, about 20
+custom-value sites; R and W numbers are the survey's) and the state of each site after step
+F2 ([the integration page](phi-data-core.md#the-pin-facade)). "Facade" means the site reads
+or writes only through `PinStore`.
+
+| Site | Before F2 | After F2 |
+| --- | --- | --- |
+| `BrowserState` list: observer, initial load, `makePinnedTab`, metadata sync, editing URL (R1-R5) | `pinnedTabsPublisher`, `getAllPinnedTabs`, `Tab(with: TabDataModel)`, `getTab(by:)` | Facade: `pinUpdates`, `pins(at:)`, `Tab(pin:)`, `record(id:)`; the image writer is `setImage` |
+| Scope rebinding (R6, R7) | Lineage and variant matching of the new rows | Gone: the delivery's remap, applied in `rebindPinIdentifiers`; matching by ID |
+| Library card (R8), drag and owner checks (R9, R10), edit validation | `pinnedTabsPublisher`, `pinnedTabScope()`, `pinnedTransferOwner`, `getAllPinnedTabs` | Facade: `pinUpdates`, `PinList.units(of:)`, `displayedScope`, `PinOwner.of`, `pins(at:)` |
+| Agent API list, add, update, remove (R12, R13, W28-W30) | `getAllPinnedTabs`, `createPinnedTab` with a minted GUID, `getTab`/`isPinnedTabInActiveScope`, `updateActivePinnedTab`, `removeActivePinnedTab` | Facade: `pins(at:)`, `create` answering the ID the agent gets, `record(id:)`, `edit` and `deletePanes` without a place (exact row, active scope) |
+| Scripting (R14) | `pinnedTabScope()`, `getAllPinnedTabs` | Facade: `displayedScope`, `pins(at:)` |
+| Favicon backfill, Pin half (R17, W27) | `getTab`, `updateTabFavicon(onlyIfMissing:)` | Facade: `record(id:)`, `setImage` with the page and `onlyIfMissing` |
+| Scope readers: deletion alert, menu alert, migration wizard, Settings (R18-R21) | `pinnedTabScope()` | Facade: `displayedScope`. Settings' reads of the synced setting (the desired scope) stay: the legacy choice |
+| Coordinator mount reseed and follower (R22, W34, W35) | `pinnedTabScopeIfReadable`, `changePinnedTabScope` | Facade: `scopeState()`, `applyScope` (its refusal thrown as the legacy error the follower classifies); the follower's desired scope still reads the setting |
+| Engine signal (R23), devices view (R24) | | Unreachable on the branch, unchanged |
+| Runtime list consumers (R15, R16, R25) | `BrowserState.pinnedTabs` | Unchanged: the `[Tab]` list is kept |
+| Pin a normal tab (W1), its callers, `applyCrossWindowPinnedIdentifiers` | Minted GUID, `moveOrCreatePinnedTab(newGuid:)` | Facade `create` at the anchor; `bindNewPinIdentifier` binds the answered ID |
+| Reorder a Pin, a split (W2) | `moveOrCreatePinnedTab` per pane | Facade `move` of the unit |
+| Bookmark to Pin, split bookmark to Pins (W3, W4) | Minted GUIDs, `moveOrCreatePinnedTab`, `persistPinnedSplit`, `removeBookmark` | Facade `pinBookmark` (the unit with its layout, then the bookmark's removal); the window closes the bookmark's tabs as `removeBookmark` did |
+| Pin to bookmark, split to bookmark (W5) | Bookmark facade create, then `removePinnedTab` per record | Facade `saveAsBookmark` (bookmark, then the named Pins) |
+| Unpin, close a split, move out, to a group (W6-W9) | `clearPinnedSplitPartnerReference`, `removePinnedTab`, `clearPinnedSplit` | Facade `deletePanes` or `delete` (verdicts below); the records' links are cleared in memory as before |
+| Live split membership change (W10), layout (W11), the three helpers (W12, W13), reconcile (W14) | `removePinnedTab`, `moveOrCreatePinnedTab` per pane, `updatePinnedSplit`, `clearPinnedSplit`, `updatePinnedSplitLayout` | Facade `deletePanes`, `move`, `setSplit`, `clearSplit`, `setSplitLayout`; the helpers keep their names and in-memory patch (`patchPinnedSplitInMemory`, `clearPinnedSplitInMemory`) |
+| Split pin `pinSplit` | `moveNormalTabToPinned` per pane, then `persistPinnedSplit` | One facade `create` of the unit with its layout |
+| Placeholders (W15) | `removePinnedTab`, minted GUIDs, `moveOrCreatePinnedTab`, `persistPinnedSplit` | Facade `delete`/`deletePanes`, then one `create` of the unit |
+| Edit sheet, saved URL, Library edit and new (W16-W18) | `updatePinnedTab(resolving:)`, `createPinnedTab` | Facade `edit` with the place, `create` at the end |
+| Library drop, Move to Space, Delete (W19, W22) | `transferPinnedTab`, `removePinnedTabUnit` | Facade `transfer`, `delete`; live tabs detached from the answer |
+| Library conversions (W20, W21) | `convertBookmarksToPinnedTabs`, `convertPinnedTabToBookmark` | Facade `convertBookmarksToPins`, `convertPinToBookmark`, one transaction as before |
+| Cross-window drops (W23, W24) | `transferPinnedTab`, `createPinnedTabsForCrossWindowDrop` | Facade `transfer` (rebind from the answer in `rebindPinIdentifiers`), `create` at the index, bound after the answer as before |
+| Last seen (W25), live favicon (W26) | `updateLastSeen`, `updatePinnedTabFavicon` | Facade `markSeen`, `setImage` |
+| Migration runner (W31, W32) | `createPinnedTab` per planned row, `updatePinnedSplit`, drain | Facade `importPins` for the Space's owner, awaited; the report counts the plan's rows, the backfill gets the store's IDs; the planner's lineage goes as the entries' keys |
+| Space deletion, Space rebind (SpaceManager, step 2b) | `deleteSpaceOwnedRowsThrowing`, `retagSpaceRowsThrowing` | Facade `spaceDeleted`, `spaceRebound` (bookmark and Pin rows, one transaction as before) |
+| Profile deletion, pairing reset (ProfileManager twice, Coordinator) | `deleteProfileRowCascadeThrowing`, `deleteProfileRowsForPairingResetThrowing` | Facade `profileDeleted`, `profileRemovedForPairingReset` |
+| Backup Profile ID remap (`AppController+UserDataBackup`) | Rewrites every row of a restored store | Unchanged: an offline rewrite before any store opens, no facade applies (open point 17) |
+| Guest import and its receipt rebind | | Not called at sign-in; M6 reference, unchanged |
+| Pin repair (W36) | `healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing` | Unchanged, behind the legacy implementation (decision H) |
+| Custom values set (BS pin, bookmark-to-Pin, split bookmark, transfer, scope rebind; Split placeholders) | Minted GUIDs, the transfer's mapping, the lineage match | The ticket's IDs, or the answer's remap through `rebindPinIdentifiers`; custom values cleared to "" unchanged |
+
+Unit or row, per caller (what legacy did, and what the facade names):
+
+| Caller | Legacy | Facade | Verdict |
+| --- | --- | --- | --- |
+| `toggleTabPinStatus`, open and closed solo Pin | `removePinnedTab` of one row after a no-op split check | `deletePanes([id])` | One row, as before |
+| `movePinnedTabOut(pinnedGuid:to:)`, solo | `removePinnedTab` of one row | `deletePanes([id])` | One row, as before |
+| `movePinnedTabOut(toGroup:)`, solo | one row | `deletePanes([id])` | One row, as before |
+| `movePinnedTabOut(toGroup:)`, closed split | `clearPinnedSplit` and every listed pane's row | `delete(all panes)` | The unit; the same rows unless the store links a row the window does not list yet |
+| `unpinSplitPanesIntoNormalList` | every listed pane's row | `delete(all panes)` | The unit, as above |
+| `unpinClosedPinnedSplit` | `clearPinnedSplit` and every pane's row | `delete(all panes)` | The unit, as above |
+| `savePinnedSplitPanes` (a pane left a live split) | the left panes' rows, the rest relinked by `persistPinnedSplit` | `deletePanes(left panes)`, then `move`, `setSplit` | The panes, as before |
+| `demotePinnedSplitLeavingPlaceholder` | live panes' rows, then the closed panes' rows | `delete(live panes)`, then `delete(closed panes)` | The unit, as before (the second deletion finds nothing when the first took them) |
+| Sidebar Pin to bookmark, solo and split | `removePinnedTab` per named record | `saveAsBookmark` with `deletePanes` semantics | The named rows, as before |
+| Library Delete | `removePinnedTabUnit` | `delete([id])` | The unit, as before |
+| Library Pin to bookmark | `convertPinnedTabToBookmark` (the unit) | `convertPinToBookmark` | The unit, as before |
+| Agent API remove | `removeActivePinnedTab`, one exact row | `deletePanes([id], at: nil)` | One row, as before; the rest of its split is relinked instead of keeping a dangling link (renders the same) |
 
 ## Order of work
 
@@ -302,9 +360,9 @@ site reads or writes only through `BookmarkStore`; line numbers are those of the
    commands; the appearance keys and the role leave the account preference file.
 3. URL rules, then settings. **Done (2026-11-18), built by nobody yet.**
 4. Bookmarks, then Pins with the scope. Bookmarks: step F1 (the facade over the legacy
-   store) is done for every bookmark reader and writer of the app except the Library's
-   two bookmark-and-Pin conversions, which wait for the Pin facade (F2); then the switch
-   (B1, B2).
+   store) is done for every bookmark reader and writer of the app; step F2 (the Pin
+   facade) is done for every Pin reader and writer and takes the Library's two
+   bookmark-and-Pin conversions; then the switches (B1, B2, P1, P2).
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

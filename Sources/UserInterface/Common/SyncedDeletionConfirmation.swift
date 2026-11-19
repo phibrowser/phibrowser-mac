@@ -42,7 +42,7 @@ enum SpaceDeletionConfirmation {
             space.name
         )
         alert.informativeText = informativeText(
-            pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinnedTabScope(),
+            pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope,
             showsSyncedDevicesNote: SyncedDeletionNotice.appliesToSpace(space.spaceId)
         )
         alert.alertStyle = .warning

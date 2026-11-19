@@ -115,10 +115,11 @@ final class FaviconBackfill {
             return Row(isBookmark: true, url: URL(string: record.url),
                        secondaryURL: record.secondaryUrl.flatMap(URL.init(string:)))
         }
-        guard let pin = job.store.getTab(by: job.guid), pin.dataType == .pinnedTab, pin.favicon == nil else {
+        guard let pin = job.store.pinStore.record(id: job.guid), pin.favicon == nil else {
             return nil
         }
-        return Row(isBookmark: false, url: pin.url, secondaryURL: pin.secondaryUrl)
+        // A Pin has one page, and one image (the core's rows).
+        return Row(isBookmark: false, url: URL(string: pin.url), secondaryURL: nil)
     }
 
     private func pump() {
@@ -168,9 +169,8 @@ final class FaviconBackfill {
                 job.store.bookmarkStore.submit(.setImage(id: job.guid, image: data,
                                                          expectedURL: first.absoluteString, onlyIfMissing: true))
             } else if let data {
-                job.store.updateTabFavicon(
-                    job.guid, favicon: data,
-                    sourceURLString: first.absoluteString, onlyIfMissing: true)
+                job.store.pinStore.submit(.setImage(id: job.guid, image: data,
+                                                    expectedURL: first.absoluteString, onlyIfMissing: true))
             }
             AppLogDebug("[FaviconBackfill] \(first.absoluteString): "
                 + (data.map { "\($0.count) bytes" } ?? "nothing"))

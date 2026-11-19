@@ -2825,7 +2825,7 @@ extension AppController {
             profile.displayName
         )
         let pinnedTabScope = MainActor.assumeIsolated {
-            AccountController.shared.localDataAccount?.localStorage.pinnedTabScope() ?? .profile
+            AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope ?? .profile
         }
         switch pinnedTabScope {
         case .space:

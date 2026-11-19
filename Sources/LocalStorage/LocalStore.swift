@@ -81,6 +81,8 @@ class LocalStore {
     private(set) var compatibilityStatus: LocalStoreCompatibilityStatus = .notChecked
     /// In-memory count of pin scope migrations that changed the row scope; see `pinScopeGeneration`.
     let pinScopeGenerationCounter = PinScopeGenerationCounter()
+    /// The Pin facade's state over this store (`LegacyPinStore`).
+    let legacyPinState = LegacyPinStoreState()
 
     @MainActor var mainContext: ModelContext? {
         container?.mainContext
@@ -397,31 +399,39 @@ extension LocalStore {
         guard guids.count >= 2 else { return }
         performBackgroundWrite { context in
             do {
-                let rows = try guids.compactMap { guid -> TabDataModel? in
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
-                }
-                guard rows.count == guids.count,
-                      rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
-                    AppLogWarn("[LocalStore] Pinned split rows not found for update")
-                    return
-                }
-                let now = Date()
-                for (index, row) in rows.enumerated() {
-                    if guids.count == 2 {
-                        row.splitPartnerGuid = guids[1 - index]
-                        row.splitPaneGuids = nil
-                    } else {
-                        row.splitPartnerGuid = nil
-                        row.decodedSplitPaneGuids = guids
-                    }
-                    row.layout = layout
-                    row.updatedDate = now
-                }
+                _ = try self.updatePinnedSplitBody(guids: guids, layout: layout, in: context)
             } catch {
                 AppLogError("[LocalStore] Failed to update pinned split: \(error)")
             }
         }
+    }
+
+    /// The body of `updatePinnedSplit`, shared with the Pin facade. False when
+    /// a row is missing or not a Pin; nothing is written then.
+    func updatePinnedSplitBody(guids: [String], layout: String, in context: ModelContext) throws -> Bool {
+        guard guids.count >= 2 else { return false }
+        let rows = try guids.compactMap { guid -> TabDataModel? in
+            let predicate = #Predicate<TabDataModel> { $0.guid == guid }
+            return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
+        }
+        guard rows.count == guids.count,
+              rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
+            AppLogWarn("[LocalStore] Pinned split rows not found for update")
+            return false
+        }
+        let now = Date()
+        for (index, row) in rows.enumerated() {
+            if guids.count == 2 {
+                row.splitPartnerGuid = guids[1 - index]
+                row.splitPaneGuids = nil
+            } else {
+                row.splitPartnerGuid = nil
+                row.decodedSplitPaneGuids = guids
+            }
+            row.layout = layout
+            row.updatedDate = now
+        }
+        return true
     }
 
     /// Drops the split link and layout from pinned rows, whichever form the
@@ -429,21 +439,26 @@ extension LocalStore {
     func clearPinnedSplit(guids: [String]) {
         performBackgroundWrite { context in
             do {
-                for guid in guids {
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    guard let row = try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first,
-                          row.dataType == .pinnedTab else { continue }
-                    guard row.splitPartnerGuid != nil || row.splitPaneGuids != nil || row.layout != nil else {
-                        continue
-                    }
-                    row.splitPartnerGuid = nil
-                    row.splitPaneGuids = nil
-                    row.layout = nil
-                    row.updatedDate = Date()
-                }
+                try self.clearPinnedSplitBody(guids: guids, in: context)
             } catch {
                 AppLogError("[LocalStore] Failed to clear pinned split: \(error)")
             }
+        }
+    }
+
+    /// The body of `clearPinnedSplit`, shared with the Pin facade.
+    func clearPinnedSplitBody(guids: [String], in context: ModelContext) throws {
+        for guid in guids {
+            let predicate = #Predicate<TabDataModel> { $0.guid == guid }
+            guard let row = try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first,
+                  row.dataType == .pinnedTab else { continue }
+            guard row.splitPartnerGuid != nil || row.splitPaneGuids != nil || row.layout != nil else {
+                continue
+            }
+            row.splitPartnerGuid = nil
+            row.splitPaneGuids = nil
+            row.layout = nil
+            row.updatedDate = Date()
         }
     }
 
@@ -452,25 +467,32 @@ extension LocalStore {
     func updatePinnedSplitLayout(guids: [String], layout: String) {
         performBackgroundWrite { context in
             do {
-                let rows = try guids.compactMap { guid -> TabDataModel? in
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
-                }
-                guard rows.count == guids.count,
-                      rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
-                    AppLogWarn("[LocalStore] Pinned split rows not found for layout update")
-                    return
-                }
-                guard rows.contains(where: { $0.layout != layout }) else { return }
-                let now = Date()
-                for row in rows {
-                    row.layout = layout
-                    row.updatedDate = now
-                }
+                _ = try self.updatePinnedSplitLayoutBody(guids: guids, layout: layout, in: context)
             } catch {
                 AppLogError("[LocalStore] Failed to update pinned split layout: \(error)")
             }
         }
+    }
+
+    /// The body of `updatePinnedSplitLayout`, shared with the Pin facade.
+    /// False when a row is missing or not a Pin, or the layout is the same.
+    func updatePinnedSplitLayoutBody(guids: [String], layout: String, in context: ModelContext) throws -> Bool {
+        let rows = try guids.compactMap { guid -> TabDataModel? in
+            let predicate = #Predicate<TabDataModel> { $0.guid == guid }
+            return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
+        }
+        guard rows.count == guids.count,
+              rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
+            AppLogWarn("[LocalStore] Pinned split rows not found for layout update")
+            return false
+        }
+        guard rows.contains(where: { $0.layout != layout }) else { return false }
+        let now = Date()
+        for row in rows {
+            row.layout = layout
+            row.updatedDate = now
+        }
+        return true
     }
 
     func updateLastSeen(_ guid: String, seenAt: Date = Date()) {
@@ -1263,20 +1285,27 @@ extension LocalStore {
     /// deletion (docs/sync.md, "Profile deletion and rename").
     func deleteProfileRowCascadeThrowing(profileId: String, hiddenSpaceIds: [String]) async throws {
         try await performBackgroundWriteAndWaitThrowing { context in
-            for spaceId in hiddenSpaceIds {
-                try self.deleteSpaceCascadeBody(spaceId: spaceId, origin: .retentionPurge, in: context)
-            }
-            let owner: String? = profileId
-            for row in try context.fetch(FetchDescriptor<TabDataModel>(
-                predicate: #Predicate { $0.profileId == owner && $0.spaceId == nil }
-            )) {
-                context.delete(row)
-            }
-            for profile in try context.fetch(FetchDescriptor<ProfileModel>(
-                predicate: #Predicate { $0.profileId == profileId }
-            )) {
-                context.delete(profile)
-            }
+            try self.deleteProfileRowCascadeBody(profileId: profileId, hiddenSpaceIds: hiddenSpaceIds,
+                                                 in: context)
+        }
+    }
+
+    /// The body of `deleteProfileRowCascadeThrowing`, shared with the Pin facade.
+    func deleteProfileRowCascadeBody(profileId: String, hiddenSpaceIds: [String],
+                                     in context: ModelContext) throws {
+        for spaceId in hiddenSpaceIds {
+            try deleteSpaceCascadeBody(spaceId: spaceId, origin: .retentionPurge, in: context)
+        }
+        let owner: String? = profileId
+        for row in try context.fetch(FetchDescriptor<TabDataModel>(
+            predicate: #Predicate { $0.profileId == owner && $0.spaceId == nil }
+        )) {
+            context.delete(row)
+        }
+        for profile in try context.fetch(FetchDescriptor<ProfileModel>(
+            predicate: #Predicate { $0.profileId == profileId }
+        )) {
+            context.delete(profile)
         }
     }
 

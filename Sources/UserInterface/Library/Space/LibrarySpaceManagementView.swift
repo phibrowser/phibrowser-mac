@@ -41,7 +41,7 @@ struct LibrarySpaceItemDrag: Codable {
         spaceID = contents.scope.spaceId
         self.ids = ids
         self.isPin = isPin
-        pinnedScope = isPin ? contents.store?.pinnedTabScope().rawValue : nil
+        pinnedScope = isPin ? contents.store?.pinStore.displayedScope.rawValue : nil
     }
 
     func writer() -> NSPasteboardItem? {
@@ -413,14 +413,19 @@ final class LibrarySpaceManagementController: NSViewController,
         }
         let mirrored = samePinnedOwner(profileID: drag.profileID, spaceID: drag.spaceID)
         AppLogInfo("[LibrarySpaces] pin.drop sameOwner=\(mirrored) target=\(contents.scope.spaceId) source=\(drag.spaceID)")
+        let target = contents.pinPlace
         Task {
-            do {
-                let result = try await store.transferPinnedTab(guid: id, sourceProfileId: drag.profileID, sourceSpaceId: drag.spaceID,
-                    targetProfileId: contents.scope.profileId, targetSpaceId: contents.scope.spaceId,
-                    destinationIndex: index, destinationIndexIncludesSourceUnit: mirrored)
-                detachRemovedPins(Set(result.guidMapping.compactMap { $0.key == $0.value ? nil : $0.key }))
-                log("pin.drop.saved", ids: drag.ids, source: drag.spaceID)
-            } catch { AppLogError("[LibrarySpaces] pin.drop.failed error=\(error)") }
+            let answer = await store.pinStore.perform(.transfer(
+                id: id, from: PinPlace(profileId: drag.profileID, spaceId: drag.spaceID), to: target,
+                index: index, members: nil, indexIncludesSource: mirrored))
+            guard answer.isTaken else {
+                AppLogError("[LibrarySpaces] pin.drop.failed error=\(answer.outcome)")
+                return
+            }
+            // Rows that moved to another owner have new IDs: their live tabs
+            // leave the source windows' Pins.
+            detachRemovedPins(Set(answer.remap.single.keys))
+            log("pin.drop.saved", ids: drag.ids, source: drag.spaceID)
         }
         return true
     }
@@ -497,7 +502,7 @@ final class LibrarySpaceManagementController: NSViewController,
         guard validStore() != nil, let drag = LibrarySpaceItemDrag.read(info),
               drag.storeID == contents.storeIdentifier, isPin == nil || drag.isPin == isPin,
               !drag.ids.isEmpty,
-              !drag.isPin || drag.pinnedScope == contents.store?.pinnedTabScope().rawValue,
+              !drag.isPin || drag.pinnedScope == contents.store?.pinStore.displayedScope.rawValue,
               let source = sourceController(info), source.validStore() != nil,
               source.contents.scope.profileId == drag.profileID,
               source.contents.scope.spaceId == drag.spaceID,
@@ -542,14 +547,14 @@ final class LibrarySpaceManagementController: NSViewController,
                 afterGuid = guid
             }
         } else {
+            let target = contents.pinPlace
             Task {
-                do {
-                    source.prepareLiveBookmarksForRemoval(bookmarks, moving: true)
-                    try await store.convertBookmarksToPinnedTabs(drag.ids,
-                        sourceProfileId: drag.profileID, sourceSpaceId: drag.spaceID,
-                        targetProfileId: contents.scope.profileId, targetSpaceId: contents.scope.spaceId,
-                        destinationIndex: index)
-                } catch { AppLogError("[LibrarySpaces] bookmark.pin.failed error=\(error)") }
+                source.prepareLiveBookmarksForRemoval(bookmarks, moving: true)
+                // One conversion that names both families, one transaction.
+                let answer = await store.pinStore.perform(.convertBookmarksToPins(
+                    ids: drag.ids, from: BookmarkOwner(profileId: drag.profileID, spaceId: drag.spaceID),
+                    to: target, index: index))
+                if !answer.isTaken { AppLogError("[LibrarySpaces] bookmark.pin.failed error=\(answer.outcome)") }
             }
         }
         return true
@@ -564,14 +569,19 @@ final class LibrarySpaceManagementController: NSViewController,
             state.movePinnedTabOut(pinnedGuid: id, toBookmark: parent?.guid, index: index)
             detachRemovedPins(ids)
         } else {
+            let destination = BookmarkDestination(
+                owner: BookmarkOwner(profileId: contents.scope.profileId, spaceId: contents.scope.spaceId),
+                parent: contents.bookmarkManager.parent(forGuid: parent?.guid))
             Task {
-                do {
-                    let removed = try await store.convertPinnedTabToBookmark(id,
-                        sourceProfileId: drag.profileID, sourceSpaceId: drag.spaceID,
-                        targetProfileId: contents.scope.profileId, targetSpaceId: contents.scope.spaceId,
-                        parentGuid: parent?.guid, destinationIndex: index)
-                    detachRemovedPins(removed)
-                } catch { AppLogError("[LibrarySpaces] pin.bookmark.failed error=\(error)") }
+                // One conversion that names both families, one transaction.
+                let answer = await store.pinStore.perform(.convertPinToBookmark(
+                    id: id, from: PinPlace(profileId: drag.profileID, spaceId: drag.spaceID),
+                    to: destination, index: index))
+                guard answer.isTaken else {
+                    AppLogError("[LibrarySpaces] pin.bookmark.failed error=\(answer.outcome)")
+                    return
+                }
+                detachRemovedPins(Set(answer.affected))
             }
         }
         if let parent { expandedIDs.insert(parent.guid); outline.expandItem(parent) }
@@ -586,9 +596,9 @@ final class LibrarySpaceManagementController: NSViewController,
     }
 
     private func samePinnedOwner(profileID: String, spaceID: String) -> Bool {
-        guard let scope = contents.store?.pinnedTabScope() else { return false }
-        return LocalStore.pinnedTransferOwner(scope: scope, profileId: profileID, spaceId: spaceID)
-            == LocalStore.pinnedTransferOwner(scope: scope, profileId: contents.scope.profileId, spaceId: contents.scope.spaceId)
+        guard let scope = contents.store?.pinStore.displayedScope else { return false }
+        return PinOwner.of(PinPlace(profileId: profileID, spaceId: spaceID), scope: scope)
+            == PinOwner.of(contents.pinPlace, scope: scope)
     }
 
     private var liveState: BrowserState? {
@@ -751,12 +761,15 @@ final class LibrarySpaceManagementController: NSViewController,
         addMoveActions(to: menu, ids: [item.id], isPin: true)
         addAction(NSLocalizedString("library.spaces.deleteItem", value: "Delete", comment: "Library Space menu - delete item"), to: menu) { [weak self] in
             guard let self, let store = validStore() else { return }
+            let place = contents.pinPlace
             Task {
-                do {
-                    let removed = try await store.removePinnedTabUnit(guid: item.id,
-                        profileId: self.contents.scope.profileId, spaceId: self.contents.scope.spaceId)
-                    self.detachRemovedPins(removed)
-                } catch { AppLogError("[LibrarySpaces] pin.delete.failed error=\(error)") }
+                // The whole unit, as the Library always deleted it.
+                let answer = await store.pinStore.perform(.delete(ids: [item.id], at: place))
+                guard answer.isTaken else {
+                    AppLogError("[LibrarySpaces] pin.delete.failed error=\(answer.outcome)")
+                    return
+                }
+                self.detachRemovedPins(Set(answer.affected))
             }
             log("pin.delete", ids: [item.id])
         }
@@ -771,13 +784,16 @@ final class LibrarySpaceManagementController: NSViewController,
                 guard let self, let store = validStore(), SpaceManager.shared.acceptsStoreAction(from: space.storeIdentifier) else { return }
                 log("item.move", ids: ids, source: space.spaceId)
                 if isPin, let id = ids.first {
+                    let source = contents.pinPlace
                     Task {
-                        do {
-                            let result = try await store.transferPinnedTab(guid: id, sourceProfileId: self.contents.scope.profileId,
-                                sourceSpaceId: self.contents.scope.spaceId, targetProfileId: space.profileId,
-                                targetSpaceId: space.spaceId, destinationIndex: Int.max)
-                            self.detachRemovedPins(Set(result.guidMapping.compactMap { $0.key == $0.value ? nil : $0.key }))
-                        } catch { AppLogError("[LibrarySpaces] pin.move.failed error=\(error)") }
+                        let answer = await store.pinStore.perform(.transfer(
+                            id: id, from: source, to: PinPlace(profileId: space.profileId, spaceId: space.spaceId),
+                            index: Int.max, members: nil, indexIncludesSource: false))
+                        guard answer.isTaken else {
+                            AppLogError("[LibrarySpaces] pin.move.failed error=\(answer.outcome)")
+                            return
+                        }
+                        self.detachRemovedPins(Set(answer.remap.single.keys))
                     }
                 } else {
                     moveBookmarks(ids, to: space)
@@ -877,8 +893,8 @@ final class LibrarySpaceManagementController: NSViewController,
                       secondaryTab == nil || contents.pins.contains(where: {
                           $0.id == tab?.guidInLocalDB && $0.secondaryID == secondaryTab?.guidInLocalDB
                       }),
-                      tab == nil || store.getAllPinnedTabs(for: contents.scope.profileId, spaceId: contents.scope.spaceId)
-                        .contains(where: { $0.guid == tab?.guidInLocalDB }) else {
+                      tab == nil || store.pinStore.pins(at: contents.pinPlace)
+                        .contains(tab?.guidInLocalDB ?? "") else {
                     NSSound.beep()
                     return false
                 }
@@ -888,18 +904,20 @@ final class LibrarySpaceManagementController: NSViewController,
             guard let self, let store = validStore(), let rawURL = result.url,
                   let url = URL(string: URLProcessor.processUserInput(rawURL)) else { return }
             if let id = tab?.guidInLocalDB {
-                guard store.getAllPinnedTabs(for: contents.scope.profileId, spaceId: contents.scope.spaceId).contains(where: { $0.guid == id }) else { return }
+                guard store.pinStore.pins(at: contents.pinPlace).contains(id) else { return }
                 if let secondaryTab {
                     guard let secondaryID = secondaryTab.guidInLocalDB,
                           contents.pins.contains(where: { $0.id == id && $0.secondaryID == secondaryID }),
                           let secondaryURL = store.normalizedURL(from: result.secondaryUrl) else { return }
-                    store.updatePinnedTab(resolving: secondaryID, profileId: contents.scope.profileId,
-                                          spaceId: contents.scope.spaceId, url: secondaryURL, title: result.secondaryTitle)
+                    store.pinStore.submit(.edit(id: secondaryID, at: contents.pinPlace,
+                                                PinEdit(url: secondaryURL.absoluteString, title: result.secondaryTitle)))
                 }
-                store.updatePinnedTab(resolving: id, profileId: contents.scope.profileId, spaceId: contents.scope.spaceId, url: url, title: result.title)
+                store.pinStore.submit(.edit(id: id, at: contents.pinPlace,
+                                            PinEdit(url: url.absoluteString, title: result.title)))
             } else {
-                store.createPinnedTab(guid: UUID().uuidString, url: url.absoluteString, title: result.title ?? "",
-                                      profileId: contents.scope.profileId, spaceId: contents.scope.spaceId)
+                store.pinStore.submit(.create(PinUnitContent([PinContent(url: url.absoluteString,
+                                                                         title: result.title ?? "")]),
+                                              at: contents.pinPlace, position: .index(nil)))
             }
             log("pin.edit.save", ids: [tab?.guidInLocalDB, secondaryTab?.guidInLocalDB].compactMap { $0 })
         }

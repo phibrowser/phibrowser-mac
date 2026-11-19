@@ -655,7 +655,8 @@ import SwiftUI
                 }
                 if let failure { throw failure }
             },
-            removeProfileRows: { try await account.localStorage.deleteProfileRowsForPairingResetThrowing(profileId: $0) })
+            removeProfileRows: { _ = try await account.localStorage.pinStore.performThrowing(
+                .profileRemovedForPairingReset(profileId: $0)) })
     }
 
     /// Runs one legacy enrollment attempt, sharing an attempt already in flight so the
@@ -751,7 +752,7 @@ import SwiftUI
         pinScopeFollower?.retire()
         let follower = makePinScopeFollower(store: localStore, retries: true)
         pinScopeFollower = follower
-        switch PinnedTabScopeMirror.reseed(rowValue: localStore.pinnedTabScopeIfReadable(),
+        switch PinnedTabScopeMirror.reseed(rowValue: localStore.pinStore.scopeState()?.scope,
                                            into: defaults) {
         case .noop, .seeded:
             break
@@ -1144,15 +1145,18 @@ import SwiftUI
                 if !retries, AccountController.shared.localDataAccount?.localStorage !== store { return nil }
                 return UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key).flatMap(PinnedTabScope.init(rawValue:))
             },
-            rowScope: { store.pinnedTabScopeIfReadable() },
+            rowScope: { store.pinStore.scopeState()?.scope },
             migrate: { scope, hintedSpaceId in
                 let preferredSpaceId = SpaceManager.shared.activeSpaceId ?? hintedSpaceId
                 let preferredProfileId = preferredSpaceId.flatMap { spaceId in
                     SpaceManager.shared.spaces.first(where: { $0.spaceId == spaceId })?.profileId
                 }
-                try await store.changePinnedTabScope(to: scope,
-                                                     preferredProfileId: preferredProfileId,
-                                                     preferredSpaceId: preferredSpaceId)
+                // The core's `ApplyPinScope`; its answer's new IDs reach every
+                // window with the delivery of the new rows.
+                let answer = await store.pinStore.perform(.applyScope(to: scope,
+                                                                      preferredProfileId: preferredProfileId,
+                                                                      preferredSpaceId: preferredSpaceId))
+                if case .refused(let refusal) = answer.outcome { throw refusal.legacyError }
             },
             publishFailure: { [weak self] failure in
                 guard retries else { return }

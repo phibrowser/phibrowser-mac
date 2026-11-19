@@ -701,13 +701,8 @@ extension Tab: ContextMenuRepresentable {
               let normalizedURL = state.localStore.normalizedURL(from: rawURL) else { return }
 
         let normalizedString = normalizedURL.absoluteString
-        state.localStore.updatePinnedTab(
-            resolving: pinnedGuid,
-            profileId: state.profileId,
-            spaceId: state.spaceId,
-            url: normalizedURL,
-            title: newTitle
-        )
+        state.pinStore.submit(.edit(id: pinnedGuid, at: state.pinPlace,
+                                    PinEdit(url: normalizedString, title: newTitle)))
 
         targetTab.pinnedUrl = normalizedString
         if targetTab.url != normalizedString {

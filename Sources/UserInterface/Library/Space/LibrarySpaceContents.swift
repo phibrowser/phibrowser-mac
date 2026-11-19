@@ -38,11 +38,11 @@ final class LibrarySpaceContents: ObservableObject {
                                         profileId: space.profileId, spaceId: space.spaceId)
         storeIdentifier = store.identifier
         bookmarkManager = BookmarkManager(store: store, scope: scope)
-        store.pinnedTabsPublisher(for: space.profileId, spaceId: space.spaceId)
-            .sink { [weak self] models in
+        store.pinStore.pinUpdates(at: PinPlace(profileId: space.profileId, spaceId: space.spaceId))
+            .sink { [weak self] delivery in
                 guard let self else { return }
-                pins = Self.pinnedItems(models)
-                AppLogInfo("[LibrarySpaces] contents.pins space=\(scope.spaceId) sourceRows=\(models.count) displayedRows=\(pins.count)")
+                pins = Self.pinnedItems(delivery.list.rows)
+                AppLogInfo("[LibrarySpaces] contents.pins space=\(scope.spaceId) sourceRows=\(delivery.list.rows.count) displayedRows=\(pins.count)")
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: LocalStore.willCloseNotification, object: store)
@@ -54,29 +54,16 @@ final class LibrarySpaceContents: ObservableObject {
             .store(in: &subscriptions)
     }
 
-    static func pinnedItems(_ models: [TabDataModel]) -> [Item] {
-        let sorted = models.sorted { ($0.index, $0.guid) < ($1.index, $1.guid) }
-        let byID = Dictionary(sorted.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
-        var consumed = Set<String>()
-        return sorted.compactMap { model in
-            guard consumed.insert(model.guid).inserted else { return nil }
-            let listedGuids = model.decodedSplitPaneGuids.isEmpty
-                ? sorted.first(where: { $0.decodedSplitPaneGuids.contains(model.guid) })?.decodedSplitPaneGuids ?? []
-                : model.decodedSplitPaneGuids
-            let listed = sorted.filter { listedGuids.contains($0.guid) && $0.guid != model.guid
-                && !consumed.contains($0.guid) }
-            if !listed.isEmpty {
-                listed.forEach { consumed.insert($0.guid) }
-                return Item(pin: Tab(with: model),
-                            secondaryPin: Tab(with: listed[0]),
-                            extraPins: listed.dropFirst().map { Tab(with: $0) })
-            }
-            let linked = model.splitPartnerGuid.flatMap { byID[$0] }
-                ?? sorted.first { $0.splitPartnerGuid == model.guid }
-            let partner = linked.flatMap { consumed.contains($0.guid) ? nil : $0 }
-            if let partner { consumed.insert(partner.guid) }
-            return Item(pin: Tab(with: model), secondaryPin: partner.map { Tab(with: $0) })
+    /// One item per unit of the Pin facade (`PinList.units(of:)`).
+    static func pinnedItems(_ rows: [PinRecord]) -> [Item] {
+        PinList.units(of: rows).map { unit in
+            Item(pin: Tab(pin: unit[0]),
+                 secondaryPin: unit.count >= 2 ? Tab(pin: unit[1]) : nil,
+                 extraPins: unit.dropFirst(2).map { Tab(pin: $0) })
         }
     }
+
+    /// The place whose Pins this card shows.
+    var pinPlace: PinPlace { PinPlace(profileId: scope.profileId, spaceId: scope.spaceId) }
 
 }

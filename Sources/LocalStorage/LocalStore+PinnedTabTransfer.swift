@@ -98,6 +98,28 @@ extension LocalStore {
         destinationIndexIncludesSourceUnit: Bool = false
     ) async throws -> PinnedTabTransferResult {
         try await performBackgroundWriteAndWaitThrowing { context in
+            try self.transferPinnedTabBody(guid: guid, sourceProfileId: sourceProfileId,
+                                           sourceSpaceId: sourceSpaceId, targetProfileId: targetProfileId,
+                                           targetSpaceId: targetSpaceId, memberGuidsHint: memberGuidsHint,
+                                           destinationIndex: destinationIndex,
+                                           destinationIndexIncludesSourceUnit: destinationIndexIncludesSourceUnit,
+                                           in: context)
+        }
+    }
+
+    /// The body of `transferPinnedTab`, shared with the Pin facade.
+    func transferPinnedTabBody(
+        guid: String,
+        sourceProfileId: String,
+        sourceSpaceId: String,
+        targetProfileId: String,
+        targetSpaceId: String,
+        memberGuidsHint: [String]?,
+        destinationIndex: Int,
+        destinationIndexIncludesSourceUnit: Bool,
+        in context: ModelContext
+    ) throws -> PinnedTabTransferResult {
+        do {
             let scope = try self.pinnedTabScope(in: context)
             let sourceOwner = Self.pinnedTransferOwner(
                 scope: scope,

@@ -492,7 +492,7 @@ final class BrowserMigrationWizardModel: ObservableObject {
     /// start, because it belongs to the store rather than to this window and
     /// can move while the preview is open.
     private var currentPinnedTabScope: PinnedTabScope {
-        AccountController.shared.localDataAccount?.localStorage.pinnedTabScope() ?? .profile
+        AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope ?? .profile
     }
 
     private func rebuild() {

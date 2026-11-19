@@ -643,15 +643,16 @@ extension PhiScriptingDependencies {
     ) -> [PhiScriptingPinnedTabSnapshot] {
         guard !selectedSpaces.isEmpty else { return [] }
 
-        let scope = store.pinnedTabScope()
+        let pins = store.pinStore
+        let scope = pins.displayedScope
+        func rows(_ space: Space) -> [PinRecord] {
+            pins.pins(at: PinPlace(profileId: space.profileId, spaceId: space.spaceId)).rows
+        }
         switch scope {
         case .space:
             return selectedSpaces.flatMap { space in
                 makePinnedTabSnapshots(
-                    from: store.getAllPinnedTabs(
-                        for: space.profileId,
-                        spaceId: space.spaceId
-                    ),
+                    from: rows(space),
                     scope: scope,
                     ownerSpaceId: space.spaceId,
                     spaceIds: [space.spaceId]
@@ -667,10 +668,7 @@ extension PhiScriptingDependencies {
                     .map(\.spaceId)
                 snapshots.append(
                     contentsOf: makePinnedTabSnapshots(
-                        from: store.getAllPinnedTabs(
-                            for: space.profileId,
-                            spaceId: space.spaceId
-                        ),
+                        from: rows(space),
                         scope: scope,
                         ownerSpaceId: nil,
                         spaceIds: profileSpaceIds
@@ -681,10 +679,7 @@ extension PhiScriptingDependencies {
         case .app:
             guard let representative = selectedSpaces.first else { return [] }
             return makePinnedTabSnapshots(
-                from: store.getAllPinnedTabs(
-                    for: representative.profileId,
-                    spaceId: representative.spaceId
-                ),
+                from: rows(representative),
                 scope: scope,
                 ownerSpaceId: nil,
                 spaceIds: allSpaces.map(\.spaceId)
@@ -693,7 +688,7 @@ extension PhiScriptingDependencies {
     }
 
     private static func makePinnedTabSnapshots(
-        from rows: [TabDataModel],
+        from rows: [PinRecord],
         scope: PinnedTabScope,
         ownerSpaceId: String?,
         spaceIds: [String]
@@ -702,16 +697,16 @@ extension PhiScriptingDependencies {
         var snapshots: [PhiScriptingPinnedTabSnapshot] = []
 
         for row in rows {
-            guard consumedIds.insert(row.guid).inserted else { continue }
+            guard consumedIds.insert(row.id).inserted else { continue }
 
             let secondary: PhiScriptingSavedPaneSnapshot?
-            if let partnerId = row.splitPartnerGuid,
-               let partner = rows.first(where: { $0.guid == partnerId }) {
-                consumedIds.insert(partner.guid)
+            if let partnerId = row.splitPartnerId,
+               let partner = rows.first(where: { $0.id == partnerId }) {
+                consumedIds.insert(partner.id)
                 secondary = PhiScriptingSavedPaneSnapshot(
-                    id: partner.guid,
+                    id: partner.id,
                     title: partner.title,
-                    url: partner.url.absoluteString
+                    url: partner.url
                 )
             } else {
                 secondary = nil
@@ -719,12 +714,12 @@ extension PhiScriptingDependencies {
 
             snapshots.append(
                 PhiScriptingPinnedTabSnapshot(
-                    id: row.guid,
+                    id: row.id,
                     scope: scope,
                     ownerSpaceId: ownerSpaceId,
                     spaceIds: spaceIds,
                     title: row.title,
-                    url: row.url.absoluteString,
+                    url: row.url,
                     secondary: secondary
                 )
             )

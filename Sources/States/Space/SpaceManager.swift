@@ -6678,7 +6678,7 @@ final class SpaceManager: ObservableObject {
                 return
             }
             do {
-                try await account.localStorage.deleteSpaceOwnedRowsThrowing(spaceId: spaceId)
+                try await account.localStorage.pinStore.performThrowing(.spaceDeleted(spaceId: spaceId))
             } catch {
                 AppLogError("[SpaceManager] legacy rows of deleted Space \(spaceId) not removed: \(error)")
             }
@@ -15583,8 +15583,8 @@ extension SpaceManager {
                 }
                 completion(true)
                 do {
-                    try await account.localStorage.retagSpaceRowsThrowing(spaceId: spaceId,
-                                                                        toProfileId: newProfileId)
+                    try await account.localStorage.pinStore.performThrowing(
+                        .spaceRebound(spaceId: spaceId, profileId: newProfileId))
                 } catch {
                     AppLogError("[SpaceManager] legacy rows of Space \(spaceId) not retagged: \(error)")
                 }

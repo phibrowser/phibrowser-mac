@@ -1052,6 +1052,34 @@ extension Tab {
             self.lastSeen = dbModel.lastSeen
         }
     }
+
+    /// A pinned record built from the Pin facade's value, as `init(with:)`
+    /// builds one from a legacy row.
+    convenience init(pin: PinRecord) {
+        self.init(guid: -1,
+                  url: pin.url,
+                  isActive: false,
+                  index: pin.index,
+                  title: pin.title,
+                  webContentView: nil,
+                  customGuid: pin.id,
+                  profileId: pin.owner.profileId,
+                  faviconData: pin.favicon)
+        self.isOpenned = false
+        self.isPinned = true
+        // App-scoped rows have no Profile owner.
+        self.allowsProfileScopedFaviconPersistence = pin.owner.profileId?.isEmpty == false
+        self.storedTitle = pin.title
+        self.pinnedLineageId = pin.lineageId
+        self.pinnedUrl = pin.url
+        self.pinnedCreatedDate = pin.createdDate
+        self.splitPartnerGuid = pin.splitPartnerId
+        self.splitPaneGuids = pin.splitPaneIds
+        if pin.isSplitMember {
+            self.splitLayout = pin.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
+        }
+        self.lastSeen = pin.lastSeen
+    }
 }
 
 extension Tab {

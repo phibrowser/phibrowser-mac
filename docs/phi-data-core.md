@@ -606,7 +606,7 @@ Part 2: the agent API reads the tree and answers the agent the IDs that the stor
 for its creations; the scripting listing reads the trees of the Spaces and sorts the
 bookmarks by last seen as the legacy fetch did; the favicon backfill reads and writes a
 bookmark through the facade (`setImage` with the page and `onlyIfMissing`) and a Pin
-through the legacy store, by the row's kind, and walks a Space's tree for the rows to ask.
+through the Pin facade since F2, by the row's kind, and walks a Space's tree for the rows to ask.
 
 Browser imports go in chunks (decision D). The app turns the source tree into import rows
 in pre-order (`LocalStore.chromiumImportRows`, `arcImportRows`: titles, `source` values and
@@ -624,10 +624,10 @@ store's roots have none); children of an Arc bookmark that is not a folder are n
 imported (the core requires a folder as the parent).
 
 What still reads or writes bookmark rows outside the facade: the Library's two
-conversions between bookmarks and Pins (`convertBookmarksToPinnedTabs`,
-`convertPinnedTabToBookmark`), one legacy transaction that holds both families, which
-step F2 takes; the sidebar's conversions were two writes already, and their bookmark half
-goes through the facade. The legacy engine's change signal (`bookmarkChangesPublisher`,
+conversions between bookmarks and Pins, one legacy transaction that holds both families,
+which go through the Pin facade since step F2 (`PinWrite.convertBookmarksToPins`,
+`convertPinToBookmark`), as do the sidebar's conversions, whose bookmark half is the
+bookmark facade's write. The legacy engine's change signal (`bookmarkChangesPublisher`,
 subscribed only at the engine's start) and the pairing-reset counts are unreachable on the
 branch. The Space family's interim writes (`deleteSpaceOwnedRowsThrowing`,
 `retagSpaceRowsThrowing`) and the guest and backup flows (open point 17) touch bookmark
@@ -640,6 +640,121 @@ pre-order rule, the chunks and the import driver against a recording store; twel
 mutations, each caught. The legacy implementation, the manager's mapping, the import rows
 of a source tree and every routed call site are app-only and witnessed by nothing. The
 client builds (`** BUILD SUCCEEDED **`, 2026-11-18) and was never run.
+
+## The Pin facade
+
+Step F2 of the cut F1, F2, B1, B2, P1, P2 (core `docs/m5-plan.md`, W9). Every Pin row that
+the app reads or writes goes through one protocol, `PinStore`
+(`Sources/LocalStorage/PinStore.swift`), with plain values: no `TabDataModel` and no model
+context crosses it. Its one implementation is the legacy store (`LegacyPinStore`,
+`Sources/LocalStorage/LegacyPinStore.swift`), reached through `LocalStore.pinStore`. It is a
+seam, not a switch: step P2 points `pinStore` at the core's adapter without a caller
+changing. `PinStore.swift` names neither SwiftData nor the core (`PinnedTabScope` moved into
+it), so the open-source build and the hostless package compile it unchanged.
+
+| Read | Legacy today | Core in P2 |
+| --- | --- | --- |
+| `pins(at:)`, `pinUpdates(at:)`: the Pins that a place (a window's Profile and Space) shows, `PinList` with the scope and `PinRecord` rows in order; a delivery carries the IDs that a scope application replaced in the place's owner | `pinnedTabs(profileId:spaceId:scope:)` on the main context; `pinnedTabsPublisher` and a re-read when a scope application settles | `PinsSnapshot` filtered by the place's owner at its scope; the remap of `ApplyPinScope` (decision B) |
+| `record(id:)`: one row of the active scope | `getTab(by:)`, a Pin in the active scope | A lookup in the snapshot |
+| `scopeState()`: the scope and a pending choice; `displayedScope` (`.profile` while unreadable), `owner(of:)` | The row's scope; the synced setting (`PinnedTabScopeMirror.key`) when it differs | `scope`, `pending.target` |
+| `images(of:)`, and `PinRecord.favicon` in every list | The row's `favicon` | `ReadRowImages`, cached by the row's revision before a list is delivered |
+
+`PinRecord` keeps the pane list of a split of three or four (`splitPaneIds`, decision A), the
+layout, the last-seen time, the image, and two legacy-only members: the lineage (read only by
+the legacy guest receipt's rebind) and the created date (the HTML export; open question E).
+`PinList.units(of:)` groups the rows into units as the Library showed them.
+
+| Write (`PinWrite`) | Legacy body today | Core in P2 |
+| --- | --- | --- |
+| `create` (one to four panes, layout, `after(anchor)` or `index`) | `moveOrCreatePinnedTabBody` per pane after the anchor, or `createPinnedTabBody` at the index; then the split link and layout, one transaction | `CreatePins` |
+| `edit` (with a place, or exact for the agent API) | `updatePinnedTab(resolving:)`'s body; `updateActivePinnedTabBody` | `EditPin` |
+| `delete` (each named row's whole unit) | `activePinnedTab(resolving:)` and `pinnedTransferUnit`, one transaction | `DeletePin` |
+| `deletePanes` (the named rows; the rest of the unit stays split when two or more remain) | `removePinnedTab`'s or `removeActivePinnedTabBody`'s row, then the rest relinked or unlinked | `DeletePin` naming the pane |
+| `move` (one unit inside an owner) | `moveOrCreatePinnedTabBody` per pane, chained, one transaction | `TransferPin`, same owner |
+| `transfer` (between places) | `transferPinnedTabBody`; the new IDs in the answer's remap | `TransferPin` (`Created` answer) |
+| `setSplit`, `clearSplit`, `setSplitLayout` | `updatePinnedSplitBody`, `clearPinnedSplitBody`, `updatePinnedSplitLayoutBody` | `SetPinSplit` |
+| `markSeen`, `setImage` | what `updateLastSeen` and `updatePinnedTabFavicon` / `updateTabFavicon` did, Pins only | works `MarkRowSeen`, `SetRowImages` |
+| `changeScope`, `cancelScope` | the synced setting written, and written back unless it moved on | `ChangePinScope`, `CancelPinScope` |
+| `applyScope` | `changePinnedTabScope`, which now answers the replaced IDs by owner | `ApplyPinScope` (the core's follower) |
+| `importPins` (entries for a list of owners) | `createPinnedTabBody` per page with the planner's lineage, the pair linked, one transaction | `ImportPins` |
+| `pinBookmark` (sidebar) | `create`, then the bookmark facade's `delete`: two writes, as before | `ConvertBookmarksToPins` |
+| `convertBookmarksToPins` (Library) | `convertBookmarksToPinnedTabsBody`, one transaction, as before | `ConvertBookmarksToPins` |
+| `saveAsBookmark` (sidebar) | the bookmark facade's `createBookmark` (the live favicon), then `deletePanes`: two writes, as before | `ConvertPinToBookmark` |
+| `convertPinToBookmark` (Library) | `convertPinnedTabToBookmarkBody` with the minted bookmark ID, one transaction, as before | `ConvertPinToBookmark` |
+| `spaceDeleted`, `spaceRebound` | `deleteSpaceOwnedRowsBody`, `retagSpaceRowsBody` (bookmark and Pin rows) | None: `DeleteSpace` and `RebindSpace` move the core's own rows |
+| `profileDeleted`, `profileRemovedForPairingReset` | `deleteProfileRowCascadeBody`, `deleteProfileRowsForPairingResetBody` | None while Profiles stay legacy (core open point 43); `replaceLocalData` |
+
+Every write is submitted synchronously and queued on the legacy FIFO writer at once
+(`LocalStore.enqueueBackgroundWrite`), except `applyScope`, which keeps the legacy
+migration's main-actor check for a running browser migration and is queued after one
+main-actor hop; it is sent by the follower alone, which waits for its answer. A ticket
+answers the created IDs at once and later the outcome, the replaced IDs (`remap`) and the
+removed or moved IDs (`affected`). A body that dropped a write without an error is answered
+as refused; a throw rolls the transaction back.
+
+What F2 makes explicit, so that P2 changes no caller:
+
+1. **IDs.** A creation's IDs come from the ticket, minted when the write is submitted
+   (decision C); the sidebar pins, the split pin, the placeholders, the bookmark
+   conversions and the agent API bind them in the same turn. The cross-window drop of a
+   normal tab binds them after the answer, as it did. IDs that a write replaces arrive only
+   in an answer: a transfer between owners and a scope application. Both reach the window
+   in one place, `BrowserState.rebindPinIdentifiers` (the pinned records with their image
+   writer, the live tabs, their Chromium custom values, the AI chat): the cross-window pin
+   drop calls it with the transfer's answer; a scope application's remap comes with the
+   delivery of its new rows, which waits while the application runs. A narrowing
+   application copies one row to several owners, so the remap is kept by owner and each
+   place gets its own owner's IDs. The lineage matching that guessed the new rows
+   (`pinnedTabScopeSyncMatches` by variant and lineage, `rebindPinnedTabAfterScopeMigrationIfNeeded`)
+   is gone; records are matched by ID after the rebind. The custom values that are cleared
+   ("") are unchanged; every custom value that is set takes a ticket's or an answer's ID.
+2. **Order.** Writes run in the order of submission. A creation and its split link are one
+   `create` (the split pin, the bookmark split, the placeholders); a transfer's relink waits
+   for its answer; the Library's deletions and moves wait for theirs before they detach live
+   tabs; the migration runner waits for its import before the Space's lock goes.
+3. **Pending scope.** The core refuses a Pin write while a scope choice is pending
+   (`STALE_SCOPE`). The legacy store never refuses one: a write in that window lands in the
+   row's scope, and a write that the application queues behind resolves its row by lineage
+   (`activePinnedTab(resolving:)`). Every caller keeps today's handling of a refusal: the
+   fire-and-forget sidebar, Split and agent writes drop it (the next delivery shows the
+   store), the Library logs it, the cross-window drops throw it to their callers, the
+   follower turns it back into the legacy error that it classifies, and the Space and
+   Profile flows log it or fail as before. `PinWriteRefusal.staleScope` exists for P2.
+4. **Unit or row.** `delete` takes each named row's whole unit; `deletePanes` takes the
+   named rows. Each caller names what it did; the verdicts are in
+   [the call-site list](phi-data-core-call-sites.md#pins-inventory-after-step-f2-2026-11-18).
+
+Timing changes, none visible: a scope application's list delivery waits for its end and
+comes with its remap (one transaction later); a split's move, its unpin and its pin are one
+transaction instead of one per pane; the bookmark-to-Pin conversion submits the bookmark's
+removal together with the Pin, before the live tab is rebound in the same turn; the
+pin-to-bookmark conversion submits the Pins' removal right after the bookmark; a write that
+fails part-way is rolled back instead of keeping what landed; the deleted rows of a unit are
+not reindexed (the Library's deletion reindexed them; the order is the same); the
+migration's Pins of one Space are one transaction instead of one per row. A pinned split
+whose pane has no URL is refused whole instead of landing without that pane. The favicon
+backfill no longer asks for a Pin's second page (a Pin has one page in the core; no Pin
+created in the app has one).
+
+Pin repair (decision H) stays behind the legacy implementation and is not in the facade:
+`healDuplicatePinnedTabRows` at the store's open, `relineagePinnedTabThrowing` (only the
+legacy engine calls it).
+
+What still reads or writes Pin rows outside the facade: the legacy engine's paths under
+`Sources/Sync` and its change signal (`pinnedTabChangesPublisher`, subscribed only at the
+engine's start), the follower's desired scope and the settings view's reads of the synced
+setting (the legacy choice, which goes with the follower in P2), the repair above, the
+backup's Profile ID remap (`AppController+UserDataBackup`, an offline rewrite of a restored
+store before it opens; open point 17), the guest import and its receipt rebind (M6
+reference, not called at sign-in), the pairing-reset counts, and the open-source build's
+`#else` Space deletion. The legacy `LocalStore` entries stay for those, for the app-hosted
+tests and as the M6 reference.
+
+Tests: `PinFacadeTests` (hostless) drive the pure rules: the owner of a place at a scope,
+the legacy owner columns, the units of a list, the index of a position, the remap by owner,
+the ticket and the protocol's defaults; eight mutations, each caught. The legacy
+implementation, the window's binding and rebind, the deliveries with a remap and every
+routed call site are app-only and witnessed by nothing. The client builds and was never run.
 
 ## Closes
 

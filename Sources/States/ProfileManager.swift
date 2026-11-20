@@ -166,13 +166,27 @@ final class ProfileManager: ObservableObject {
     func refresh() -> Bool {
         // An incomplete bridge response must not look like Profile deletion.
         guard let decodedProfiles = Self.readProfiles() else { return false }
+        #if !PHI_OSS_BUILD
+        let firstComplete = !isProfileListEnumerated
+        #endif
         isProfileListEnumerated = true
         let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
         profiles = decodedProfiles
         if identityChanged {
             NotificationCenter.default.post(name: Self.listDidChange, object: self)
         }
+        #if PHI_OSS_BUILD
         persistDisplayNamesToLocalStore(decodedProfiles)
+        #else
+        // The data core's integration branch: the store follows the device
+        // when the list is first complete and whenever its set changes (ABI
+        // 1.36). The legacy Profile rows are no longer written here (step R6):
+        // the backup export writes the names that its archive needs itself,
+        // right before it zips the data folder.
+        if firstComplete || identityChanged {
+            Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
+        }
+        #endif
         drainChatArchives()
         return true
     }
@@ -184,9 +198,20 @@ final class ProfileManager: ObservableObject {
     /// nothing, so observing views do not re-evaluate every recheck.
     func refreshIfChanged() {
         guard let decodedProfiles = Self.readProfiles() else { return }
+        #if !PHI_OSS_BUILD
+        let firstComplete = !isProfileListEnumerated
+        #endif
         isProfileListEnumerated = true
         guard decodedProfiles != profiles else { return }
+        #if !PHI_OSS_BUILD
+        let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
+        #endif
         profiles = decodedProfiles
+        #if !PHI_OSS_BUILD
+        if firstComplete || identityChanged {
+            Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
+        }
+        #endif
     }
 
     /// Convenience lookup — nil if the basename isn't known. Most callers
@@ -381,6 +406,9 @@ final class ProfileManager: ObservableObject {
                     do { try journal.finish(pending.operationId, deleted: success) }
                     catch { AppLogError("[ProfileChatArchive] could not persist deletion result") }
                 }
+                // On the data core's branch this read also makes the store
+                // follow the device after the user's deletion, which is legacy
+                // until step R5: the Profile's ID left the list.
                 self?.refresh()
                 if success, sync != .none, AccountController.shared.localDataAccount !== account {
                     AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the sync record for the original account to reconcile")
@@ -648,6 +676,19 @@ final class ProfileManager: ObservableObject {
         NSLocalizedString("profiles.rename.failure.unconfirmed",
             value: "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data.",
             comment: "Profile rename - Error reason when the rename may have started and is completed automatically later")
+    }
+    #endif
+
+    #if !PHI_OSS_BUILD
+    /// The bound store follows the device's native Profiles now
+    /// (`AccountDataCore.followNativeProfiles`), on the main queue.
+    private static func followNativeProfilesInStore(reason: String) {
+        let follow: () -> Void = {
+            MainActor.assumeIsolated {
+                _ = AccountController.shared.localDataAccount?.dataCore.followNativeProfiles(reason: reason)
+            }
+        }
+        if Thread.isMainThread { follow() } else { DispatchQueue.main.async(execute: follow) }
     }
     #endif
 

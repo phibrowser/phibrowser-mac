@@ -107,4 +107,38 @@ final class DataCoreEffects: @unchecked Sendable {
         streams.closeAll()
     }
 }
+/// The effect handler that `AccountSession.open(_:onEffect:)` takes before
+/// the session's event thread starts (ABI 1.36), for executors that need the
+/// session to answer: an effect that comes before `attach` waits here, in its
+/// order, and goes to the executors when they are attached, so the mount's
+/// first ask (its native Profile list, right after `Ready`) is answered at
+/// once instead of being declined. Any thread; it never waits.
+final class DataCoreEffectRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (Phi_Host_V1_Effect) -> Void)?
+    private var waiting: [Phi_Host_V1_Effect] = []
+
+    init() {}
+
+    func handle(_ effect: Phi_Host_V1_Effect) {
+        let target = lock.withLock { () -> (@Sendable (Phi_Host_V1_Effect) -> Void)? in
+            guard let handler else {
+                waiting.append(effect)
+                return nil
+            }
+            return handler
+        }
+        target?(effect)
+    }
+
+    /// Attaches the executors and hands them every effect that waited.
+    func attach(_ handler: @escaping @Sendable (Phi_Host_V1_Effect) -> Void) {
+        let waited = lock.withLock { () -> [Phi_Host_V1_Effect] in
+            self.handler = handler
+            defer { waiting = [] }
+            return waiting
+        }
+        waited.forEach(handler)
+    }
+}
 #endif

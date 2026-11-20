@@ -419,8 +419,7 @@ final class PinAdapterTests: XCTestCase {
                                                     at: harness.place, position: .after("missing")))
         XCTAssertEqual(anchor.settledAnswer?.outcome, .refused(.notFound))
         let icon = await harness.adapter.perform(.setIcon(id: "x", at: harness.place, icon: "emoji:1F680"))
-        XCTAssertEqual(icon.outcome, .refused(.failed("icon not carried")))
-        XCTAssertEqual(harness.notes.all.count, 1)
+        XCTAssertEqual(icon.outcome, .refused(.notFound))
         for write in [PinWrite.spaceDeleted(spaceId: "s"), .spaceRebound(spaceId: "s", profileId: "p"),
                       .profileDeleted(profileId: "p", hiddenSpaceIds: []), .profileRemovedForPairingReset(profileId: "p")] {
             let answer = await harness.adapter.perform(write)
@@ -434,17 +433,37 @@ final class PinAdapterTests: XCTestCase {
         ]
         for (code, refusal) in expected { XCTAssertEqual(DataCorePinAnswers.refusal(code), refusal, "\(code)") }
         XCTAssertFalse(DataCorePinStore.restoresListsWhenRefused(.markSeen(id: "x", at: Date())))
+        XCTAssertTrue(DataCorePinStore.restoresListsWhenRefused(.setIcon(id: "x", at: harness.place, icon: "emoji:1")))
         XCTAssertTrue(DataCorePinStore.restoresListsWhenRefused(.delete(ids: [], at: harness.place)))
         await harness.close()
     }
 
     func testPinIconRoundTrip() async throws {
-        try XCTSkipUnless(DataCorePinIcons.carried, "P2: needs the core's device-local Pin icon (open point 52 (b))")
         let harness = try await PinHarness()
         let a = await harness.create(["A"])
         let set = await harness.adapter.perform(.setIcon(id: a[0], at: harness.place, icon: "emoji:1F680"))
-        XCTAssertTrue(set.isTaken)
+        XCTAssertTrue(set.isTaken, "\(set)")
+        // Answered once the list shows it.
         XCTAssertEqual(harness.list.record(a[0])?.icon, "emoji:1F680")
+        let again = await harness.adapter.perform(.setIcon(id: a[0], at: harness.place, icon: "emoji:1F680"))
+        XCTAssertTrue(again.isTaken)
+        // Each member of a split has its own.
+        let pair = await harness.create(["L", "R"], layout: "vertical")
+        _ = await harness.adapter.perform(.setIcon(id: pair[1], at: harness.place, icon: "emoji:2B50"))
+        XCTAssertNil(harness.list.record(pair[0])?.icon)
+        XCTAssertEqual(harness.list.record(pair[1])?.icon, "emoji:2B50")
+        // `"default"` is the page's image.
+        let reset = await harness.adapter.perform(.setIcon(id: a[0], at: harness.place, icon: "default"))
+        XCTAssertTrue(reset.isTaken, "\(reset)")
+        XCTAssertNil(harness.list.record(a[0])?.icon)
+        // A Pin of another place, or an invalid value, is refused and the list
+        // delivered again.
+        let other = await harness.adapter.perform(.setIcon(id: a[0], at: PinPlace(profileId: "Other", spaceId: "s"),
+                                                           icon: "emoji:1"))
+        XCTAssertEqual(other.outcome, .refused(.notFound))
+        let invalid = await harness.adapter.perform(.setIcon(id: a[0], at: harness.place,
+                                                             icon: String(repeating: "x", count: 300)))
+        XCTAssertFalse(invalid.isTaken)
         await harness.close()
     }
 }

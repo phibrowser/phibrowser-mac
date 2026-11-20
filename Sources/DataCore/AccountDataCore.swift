@@ -142,6 +142,33 @@ final class AccountDataCore: @unchecked Sendable {
         canonicalURL: { canonicalFaviconURLString($0) },
         note: { AppLogWarn($0) })
 
+    /// Asks the mounted store to follow the device's native Profiles now (ABI
+    /// 1.36, `followNativeProfiles()`): when Chromium's Profile list becomes
+    /// complete or changes, and after the user's deletion of a Profile, which
+    /// is legacy until step R5. Without an installed read model nothing is
+    /// asked (a mount asks for the list itself right after `Ready`), and it
+    /// never starts a mount. `held` and `unavailable` are logged only: the core
+    /// asks for the list again by itself.
+    @MainActor
+    func followNativeProfiles(reason: String) {
+        guard let session = readModel?.session else { return }
+        let accountID = accountID
+        Task.detached {
+            do {
+                let followed = try await session.followNativeProfiles()
+                switch followed.outcome {
+                case .changed, .unchanged:
+                    break
+                default:
+                    AppLogInfo("[PhiDataCore] account \(accountID) did not follow the native Profiles "
+                        + "(\(reason)): \(followed.outcome), \(followed.hold)")
+                }
+            } catch {
+                AppLogWarn("[PhiDataCore] account \(accountID) could not ask to follow the native Profiles: \(error)")
+            }
+        }
+    }
+
     /// The bookmark adapter's configuration from the app: the facade's name
     /// of the default Space, the legacy import's localized landing titles, the
     /// canonical page match of the image guard, and the log.
@@ -229,13 +256,16 @@ final class AccountDataCore: @unchecked Sendable {
             // The account lock is free only after the previous mount has ended.
             await previousClose?.value
             do {
-                let session = try await AccountSession.open(request)
-                // The effect handler comes first, before any other work of the
-                // mount: since ABI 1.34 the mount asks for the native Profile
-                // list right after `Ready`, and an effect without a handler is
-                // declined (the core asks again about ten seconds later). Only
-                // the executors are built in between, synchronously, with no
-                // wait and no hop to the main actor.
+                // The effect handler is in place before the session takes its
+                // first event (ABI 1.36, `open(_:onEffect:)`): since ABI 1.34 the
+                // mount asks for the native Profile list right after `Ready`.
+                // The executors need the session, so the relay keeps an effect
+                // that comes before they are attached and hands it to them; the
+                // first ask is answered at once. Only the executors are built
+                // in between, synchronously, with no wait and no hop to the
+                // main actor (`DataCoreColdStart`).
+                let relay = DataCoreEffectRelay()
+                let session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
                 // The app answers the requests to the sync service, the device
                 // key, the invalidation stream, the native Profiles and the
                 // windows of a Space, and passes the hints for Chromium on.
@@ -259,7 +289,7 @@ final class AccountDataCore: @unchecked Sendable {
                                               profiles: profiles,
                                               spaces: DataCoreSpaceEffects(
                                                   windows: DataCoreAppSpaceWindows(accountID: accountID)))
-                session.onEffect { effects.handle($0) }
+                relay.attach { effects.handle($0) }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())

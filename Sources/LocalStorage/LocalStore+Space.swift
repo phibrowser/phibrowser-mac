@@ -265,18 +265,6 @@ extension LocalStore {
         }
     }
 
-    /// Data core branch (docs/phi-data-core.md, "The Spaces family"): the
-    /// retag of `retagSpaceRowsBody` alone, after the core bound the Space,
-    /// which owns the Space row.
-    func retagSpaceRowsThrowing(spaceId: String, toProfileId newProfileId: String) async throws {
-        try await performBackgroundWriteAndWaitThrowing { context in
-            guard let newProfile = try self.profile(with: newProfileId,
-                                                    in: context,
-                                                    createIfNeeded: true) else { return }
-            try self.retagSpaceRowsBody(spaceId: spaceId, toProfile: newProfile, in: context)
-        }
-    }
-
     /// Deletes a space row. Tagged pinned tabs / bookmarks are NOT cascade-deleted
     /// here — callers must decide whether to reassign them to another space or
     /// delete them, because the right call depends on the UX flow (e.g. confirm

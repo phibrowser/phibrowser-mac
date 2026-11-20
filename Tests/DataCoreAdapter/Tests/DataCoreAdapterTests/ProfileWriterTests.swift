@@ -24,9 +24,12 @@ final class ProfileMount {
     let asked = LockedLines()
     var writer: DataCoreProfileWriter { DataCoreProfileWriter(session: session) }
 
-    /// `record` is the record's file; a new mount is a new process run.
+    /// `record` is the record's file; a new mount is a new process run. The
+    /// handler is given to `open` through the app's relay, as
+    /// `AccountDataCore` gives it (ABI 1.36).
     init(_ request: Phi_Host_V1_OpenRequest, fake: FakeProfiles, record: URL) async throws {
-        session = try await AccountSession.open(request)
+        let relay = DataCoreEffectRelay()
+        session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
         let profiles = DataCoreProfiles(record: DataCoreProfileRecord(fileURL: record), bridge: fake,
                                         store: session.mounted.store)
         effects = DataCoreEffects(answers: session, endpoint: endpoint(),
@@ -36,7 +39,7 @@ final class ProfileMount {
                                   profiles: profiles)
         let asked = asked
         let effects = effects
-        session.onEffect {
+        relay.attach {
             asked.append(kindName($0))
             effects.handle($0)
         }
@@ -420,6 +423,9 @@ final class ProfileWriterSessionTests: ProfileMountTestCase {
         print("The next mount followed the device's list after \(Date().timeIntervalSince(started)) s; "
             + "asked: \(next.asked.lines)")
         XCTAssertTrue(followed)
+        // ABI 1.36 and the relay: the mount's first ask is answered, so the
+        // store follows at once instead of about ten seconds later.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
         XCTAssertTrue(next.asked.lines.contains("observeProfiles"))
         let outside = try await next.row("Profile 7")
         XCTAssertEqual(outside?.available, true)

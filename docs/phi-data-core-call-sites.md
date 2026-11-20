@@ -70,7 +70,7 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | The default-Space role in the account preference file and its device-wide mirror | `SetDefaultSpace`; the Spaces family names the holder | Ready |
 | `ensureDefaultSpace`, the lazy Profile and root writers | `InitializeAccount`, once, for an empty account. It also takes the app's current value of the ten synced settings | Ready |
 | `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | `AccountSession.deleteSpace`. The core asks the app to observe the Space and to take every window off it (two effects, `onEffect`) and deletes the rows after the app answered that the windows left | Done on this branch since step 2b: the user's deletion goes through the core (`SpaceManager` → `DataCoreSpaceWriter.delete`, `DataCoreSpaces.swift`), and the app answers the two Space effects (`DataCoreSpaceEffects`) |
-| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); the user's rename through `RenameLocalProfile` (ABI 1.25); a store follows the device's native Profiles at every mount and in both works (ABI 1.34); a round renames a native Profile after the account (ABI 1.21) | Done in slice M1 (2026-11-19): every creator of the app goes through `AddProfile` and both rename sites through `RenameLocalProfile` ([Profiles inventory, slice M1](#profiles-inventory-slice-m1-2026-11-19)). `upsertProfileDisplayNames` stays until R6 |
+| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); the user's rename through `RenameLocalProfile` (ABI 1.25); a store follows the device's native Profiles at every mount and in both works (ABI 1.34); a round renames a native Profile after the account (ABI 1.21) | Done in slice M1 (2026-11-19): every creator of the app goes through `AddProfile` and both rename sites through `RenameLocalProfile` ([Profiles inventory, slice M1](#profiles-inventory-slice-m1-2026-11-19)). Since R6 (P2 part 2) `upsertProfileDisplayNames` is reached only by the backup export, for the backup's own names (open point 17) |
 | `deleteProfileRowCascadeThrowing` | A round deletes a native Profile that another device deleted (ABI 1.22) | **The user's local deletion of a Profile is not in the host schema yet**: decided by the owner on 2026-11-19 (open point 43), designed as slices K4, K5 and M2 (R5), not built. The app's deletion stays legacy until R5 |
 | `fetchBookmark*`, `bookmarksPublisher`, `getTab(by:)` | The Bookmarks family: every visible tree, parents first | Ready. Images are not listed |
 | `createBookmark*`, `createDirectory*` | `CreateBookmark`, `CreateFolder` | Ready |
@@ -451,8 +451,8 @@ bodies of `LocalStore+Bookmark.swift`, `LocalStore+PinnedTabScope.swift` and
 `LocalStore+PinnedTabTransfer.swift`, the Pin repair, the legacy omnibox reader of the rows
 (`OmniboxNativeSnapshotReader.read(context:)`, `validate`), the legacy Space rows and their
 bodies, and the guest import. Still reached on the branch: the store's open and its writer
-queue (the omnibox's admitted jobs, the `ProfileModel` upsert of `ProfileManager` until R6),
-the backup flows and the clear-data and account-deletion paths (open point 17).
+queue (the omnibox's admitted jobs; the `ProfileModel` upsert of `ProfileManager` until R6,
+gone in part 2), the backup flows and the clear-data and account-deletion paths (open point 17).
 
 ### Profiles inventory, slice M1 (2026-11-19)
 
@@ -463,16 +463,27 @@ primitives (`createProfile`, `renameProfile`) are what the core's Profile execut
 | Site | Before | Now |
 | --- | --- | --- |
 | Settings "+" (`ProfilesSettingsView.swift:222`), the Profiles menu (`AppController+Menu.swift:1146`), the create-Space panel (`CreateSpacePanel.swift:421`), the agent's fallback Profile (`AgentSpaceManager.swift:602`), the agent API (`AgentSpaceRouter+Management.swift:499`), the browser migration (`BrowserMigrationRunner.swift:217`), the backup import's repair (`AppController+UserDataBackup.swift:1040`) | `ProfileManager.createProfile`, native | `ProfileManager.addProfile`: `AddProfile` through `DataCoreProfileWriter`; the open-source build calls the native primitive |
-| Settings rename (`ProfilesSettingsView.swift:231`), the agent API rename (`AgentSpaceRouter+Management.swift:533`) | `ProfileManager.renameProfile`, native | `ProfileManager.renameLocalProfile`: `RenameLocalProfile` for every native Profile (one that the store does not hold yet is refused until the store follows the device); the open-source build renames natively |
+| Settings rename (`ProfilesSettingsView.swift:231`), the agent API rename (`AgentSpaceRouter+Management.swift:533`) | `ProfileManager.renameProfile`, native | `ProfileManager.renameLocalProfile`: `RenameLocalProfile` for every native Profile (since ABI 1.36 one that the store does not hold yet is taken in first); the open-source build renames natively |
 | The core's `createProfile` and `renameProfile` effects (`DataCoreChromiumProfiles.swift:64`, `:72`) | The native primitives | Unchanged: the only callers of the native primitives besides the open-source build and the paths below |
 | The legacy key layer's creation (`SyncKeyController.swift:1425`, through `ProfileManager.createProfile(displayName:) async`), the legacy engine's rename (`PhiSpaceLocalAccess.swift:405`) | Native | Unchanged and not reached while the legacy engine is not started; a Profile that they make is taken in at the store's next follow |
-| The user's deletion (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) | Legacy | Unchanged until R5 (M2): the store marks the Profile absent at its next follow, the other stores at their next mount |
-| `persistDisplayNamesToLocalStore` (`upsertProfileDisplayNames`) | Legacy upsert at every refresh | Unchanged until R6 |
+| The user's deletion (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) | Legacy | Unchanged until R5 (M2): since P2 part 2 the bound store follows right after it (the deletion's `refresh()`), the other stores at their next mount |
+| `persistDisplayNamesToLocalStore` (`upsertProfileDisplayNames`) | Legacy upsert at every refresh | Open-source build only since R6 (P2 part 2); the bound store is asked to follow instead ("P2 part 2" below) |
 | A creation that the core left open | None | `AccountDataCore` after the next mount's first data: `DataCoreProfileWriter.resumeOpenAdditions` |
 | Profile pickers: `ProfileManager.userAssignableProfiles` (create-Space panel, Spaces settings, Library, kiosk, AI and general settings, the Spaces menu, the legacy sync readers) | The native list without the agent's Profile | Also without the Profiles that the bound store holds as unavailable (R4) |
 | The Profiles settings list and selection (`ProfilesSettingsView`), the Delete Profile menu (`AppController+Menu.swift:1111`) | `ProfileManager.profiles` | `ProfileManager.shownProfiles`: without those Profiles |
 | Name checks (`displayNameExists`, the prompts, the native primitives, the executors' refusals) | The native list | Unchanged: the complete native list |
 | The Space strip and its readers (`SpaceManager.handleSpacesUpdate`, the seed at `bind`) | Every Space of the core's strip | Without the Spaces of an unavailable Profile; the default Space falls back (Q6) |
+
+### P2 part 2: the Pin icon, ABI 1.36 adopted, step R6 (2026-11-20)
+
+| Site | Before | Now |
+| --- | --- | --- |
+| The sidebar's icon picker (`Tab+Sidebar.swift:531`, `setPinnedTabIcon`) | `setIcon` refused by the adapter with a note (part 1) | The core's `setPinIcon` (ABI 1.37) through the adapter; a refusal delivers the lists again and the picked icon springs back |
+| `PinRecord.icon` of every delivered Pin | None | The row's `customIcon` |
+| `AccountDataCore` mount (`AccountDataCore.swift`, the detached mount task) | `AccountSession.open`, then `onEffect` | `AccountSession.open(_:onEffect:)` with a `DataCoreEffectRelay`, attached to the executors right after they are built |
+| `ProfileManager.refresh()`, `refreshIfChanged()` | `refresh()` wrote the legacy names (`persistDisplayNamesToLocalStore`) | Ask the bound store's `followNativeProfiles()` (`AccountDataCore.followNativeProfiles(reason:)`) when the list is first complete or its set of IDs changes; the open-source build keeps the upsert |
+| `LocalStore.retagSpaceRowsThrowing` | No caller since P2 part 1 | Removed |
+| The backup export (`AppController+UserDataBackup.swift:581-589`) | Upserts the names before zipping | Unchanged: the backup's own names (open point 17); see the integration page, "R6: the legacy Profile rows" |
 
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
@@ -519,7 +530,8 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
    bookmark-and-Pin conversions; step B1 (the core's bookmark adapter, hostless and
    not wired) is done; step B2 (the bookmark switch, 2026-11-19, built, never run) is
    done; step P1 (the core's Pin adapter, hostless and not wired, 2026-11-19) is done;
-   step P2 part 1 (the Pin switch, 2026-11-19) is done; part 2 (ABI 1.36 adoption, R6) remains.
+   step P2 part 1 (the Pin switch, 2026-11-19) is done; part 2 (the Pin icon, the ABI 1.36
+   adoption and R6, 2026-11-20, built, never run) is done.
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

@@ -200,10 +200,6 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
 
     @discardableResult
     func submit(_ write: PinWrite) -> PinWriteTicket {
-        if case .setIcon = write, !DataCorePinIcons.carried {
-            configuration.note("[DataCorePinStore] a Pin icon was not written: the core has no member for it yet")
-            return .settled(.refused(.failed("icon not carried")))
-        }
         var creation: Creation?
         var affected: [String] = []
         var ticketIds: [String] = []
@@ -366,7 +362,7 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
     /// delivers the lists again; a mark of the last seen and an image do not.
     static func restoresListsWhenRefused(_ write: PinWrite) -> Bool {
         switch write {
-        case .markSeen, .setImage, .setIcon: return false
+        case .markSeen, .setImage: return false
         default: return true
         }
     }
@@ -507,9 +503,23 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
                 return Answer(outcome: .refused(.failed(String(describing: error))))
             }
 
-        case .setIcon:
-            // `submit` refuses it while the core has no member (`DataCorePinIcons`).
-            return Answer(outcome: .refused(.failed("icon not carried")))
+        case .setIcon(let id, let place, let icon):
+            // The row that the place shows; the core refuses a Pin that is not
+            // shown and resolves no stale ID (the window rebinds its records
+            // with every remap before it writes).
+            guard let snapshot = mount.model.pins else { return Answer(outcome: .refused(.storeUnavailable)) }
+            let forest = DataCorePinForest.build(snapshot, owners: configuration.owners)
+            guard forest.list(at: place).contains(id) else { return Answer(outcome: .refused(.notFound)) }
+            do {
+                let set = try await mount.session.setPinIcon(pin: id, icon: DataCorePinIcons.stored(icon))
+                switch set.outcome {
+                case .set: return Answer(outcome: .taken, revision: set.revision)
+                case .unchanged: return Answer(outcome: .taken)
+                default: return Answer(outcome: .refused(DataCorePinAnswers.refusal(set.rejection.code)))
+                }
+            } catch {
+                return Answer(outcome: .refused(.failed(String(describing: error))))
+            }
 
         case .changeScope(let scope):
             return await scoped(mount.model, waitsForScope: false) { forest in

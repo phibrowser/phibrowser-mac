@@ -503,9 +503,9 @@ The user's deletion of a Profile stays legacy until slice R5 (M2).
 | The native Profiles | Chromium's (`ProfileManager.profiles`, `ProfileManager.readProfiles()`). The record of the native Profiles (above) answers the core's Profile effects. The name checks of the prompts and of the native primitives keep the complete native list |
 | A new Profile | `ProfileManager.addProfile(displayName:completion:)`, every creator of the app: the core's `AddProfile` work in the bound account's or the guest's store (`DataCoreProfileWriter.add`, one operation per creation). The core follows the native list and checks the name (`checkProfileNames`), has the app make the native Profile (`createProfile`, which calls the native `ProfileManager.createProfile` through `DataCoreChromiumProfiles.create`), reads the list again (`observeProfiles`) and writes the row. The completion comes after the row, so a Space that the caller creates for the new Profile next is accepted. The open-source build calls the native primitive |
 | A creation left open | The core's `unresolved`: the completion is nil and the core lists the creation (`pendingProfileAdditions`). `AccountDataCore` takes it forward after the next mount's first data, under its own operation (`DataCoreProfileWriter.resumeOpenAdditions`: at most 8 pages, and no further page after one that finished nothing), so the native Profile is made once and gets its row then. Nobody waits for it |
-| The user's rename | `ProfileManager.renameLocalProfile(_:to:completion:)`, both rename sites: the core's `RenameLocalProfile` for every native Profile. For a Profile that the store holds, the core follows the list, observes the Profile, checks the name and has it renamed with `renameProfile` bound to its incarnation; a Profile made outside the core beside it does not refuse it. A native Profile that the store does not hold yet (made outside the core and not followed since) is refused before the core asks anything (`STALE_SESSION`): the user sees "The profile can't be renamed right now", and the rename works once the store has followed the device (the mount's list, a new Profile, a rename of a Profile that it holds). The open-source build renames natively |
+| The user's rename | `ProfileManager.renameLocalProfile(_:to:completion:)`, both rename sites: the core's `RenameLocalProfile` for every native Profile. For a Profile that the store holds, the core follows the list, observes the Profile, checks the name and has it renamed with `renameProfile` bound to its incarnation; a Profile made outside the core beside it does not refuse it. A native Profile that the store does not hold yet (made outside the core and not followed since) is taken in first: since ABI 1.36 the core follows the native list before it would refuse the rename, and renames it (`testTheUsersRenameBesideAndOfAProfileMadeOutsideTheCore`). The open-source build renames natively |
 | Following the device | The core's (ABI 1.34): every mount asks for the native list right after `Ready`, and `AddProfile` and `RenameLocalProfile` (of a Profile that the store holds) follow it before their check. A native Profile that the store does not know is taken in as an ordinary Profile that is not mapped yet; a Profile that the device no longer lists becomes unavailable, its Spaces kept (`profileAvailable` false), nothing deleted or published; listed again, it returns with its data (the same basename is the same Profile, Q4 (a)). An empty list is never followed |
-| Not the core's | The user's deletion of a Profile (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) until R5: it deletes the Profile's Spaces through the core first (open point 47) and then the native Profile; the store marks the Profile absent at its next follow (its next Profile work or mount), and every other store of this Mac (the guest's, another account's) at its next mount. The legacy `ProfileModel` upsert (`persistDisplayNamesToLocalStore`) until R6. The legacy key layer's creation (`SyncKeyController.createLocalProfileAndAdopt`: the legacy pairing's `createLocal` and the auto-create, which needs the legacy engine's drain) and the legacy engine's rename (`PhiSpaceLocalAccess`), both not reached while the legacy engine is not started: a Profile that they make is taken in at the next follow |
+| Not the core's | The user's deletion of a Profile (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) until R5: it deletes the Profile's Spaces through the core first (open point 47) and then the native Profile; the bound store follows the device right after it (the deletion's own `ProfileManager.refresh()` sees the set of IDs change and asks `followNativeProfiles()`), and every other store of this Mac (the guest's, another account's) at its next mount. The legacy `ProfileModel` rows: since step R6 nothing writes them on a Profile list read; what still writes or reads them is under "R6: the legacy Profile rows" below. The legacy key layer's creation (`SyncKeyController.createLocalProfileAndAdopt`: the legacy pairing's `createLocal` and the auto-create, which needs the legacy engine's drain) and the legacy engine's rename (`PhiSpaceLocalAccess`), both not reached while the legacy engine is not started: a Profile that they make is taken in at the next follow |
 | Before the first rows | `AddProfile` and `RenameLocalProfile` fail without touching a native Profile (hostless witness). An account's first rows need the bound account and Chromium's complete list, a guest's the first normal window, so every creator, which needs a window or a menu, comes after them in practice; the Spaces that most creators make next need them anyway |
 
 What a creator gets (`DataCoreProfileAddition`):
@@ -545,17 +545,17 @@ its alert, the agent API answers it as the failure):
 | --- | --- |
 | `renamed`, `unchanged` | Success, after `ProfileManager.refresh()` |
 | `name_taken` | Failure without a reason, as before ("Unknown error" in Settings, `invalid_or_duplicate_name` to the agent) |
-| `not_renamed`, `gone`, `unavailable`, `not_now`, `operation_reused`, no answer (also a Profile that the store does not hold yet), no mount, before the first rows | "The profile can't be renamed right now. Please try again." |
+| `not_renamed`, `gone`, `unavailable`, `not_now`, `operation_reused`, no answer, no mount, before the first rows | "The profile can't be renamed right now. Please try again." |
 | `unresolved` | "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data." (the core takes an open rename forward after the next mount) |
 
 ### R3: the app's side of following the device
 
 | Concern | Rule |
 | --- | --- |
-| The handler | `AccountDataCore` sets `onEffect` right after `AccountSession.open`, before any other work of the mount: only the executors are built in between, synchronously, with no wait and no hop to the main actor, so the bounded wait's invariant holds (`DataCoreColdStart`). M1 moved the mount's log line behind it |
-| A race in the binding | The binding starts its event thread inside `open` and declines at once an effect that comes before a handler is set (`AccountSession.handle`). The mount's list comes right after `Ready`, so in the hostless witness the first ask was declined every time and the list was followed about ten seconds later, at the core's next ask (`testAtTheNextMountTheStoreFollowsTheDevice`). The app cannot set the handler earlier; closing it needs the binding to take the handler with `open`, or to hold effects until one is set (a core change, not made) |
+| The handler | Since P2 part 2 `AccountDataCore` opens with `AccountSession.open(_:onEffect:)` (ABI 1.36), so a handler is in place before the session takes its first event. The executors need the session, so the handler given to `open` is a `DataCoreEffectRelay` (`DataCoreEffects.swift`): an effect that comes before the executors are attached waits in the relay, in order, and goes to them at `attach`, right after they are built. Between `open` and `attach` only the executors are built, synchronously, with no wait and no hop to the main actor; the relay takes a lock and never waits; so the bounded wait's invariant holds (`DataCoreColdStart`). The mount's log line comes after `attach` |
+| The mount's first ask | Answered at once: in the hostless witness, which opens through the same relay, the next mount follows the device's list within about 0.05 s (asserted under 3 s; before ABI 1.36 about ten seconds, the core's next ask) (`testAtTheNextMountTheStoreFollowsTheDevice`) |
 | Chromium's list not loaded | `observeProfiles` answers the list once Chromium's list is complete (`ProfileManager.readProfiles()`: a bridge, a non-empty list, every entry decoded) and `unavailable` before that. The core asks again about ten seconds later, at most thirty times a mount |
-| Nothing else asks the store to follow | A Profile that the legacy deletion removed, or one made outside the core, is followed at the store's next Profile work or next mount. A host call that asks the mount to follow the native list now (for example a `followNativeProfiles()` work) would let the app follow at once when `ProfileManager` first reads a complete list and whenever its set of IDs changes (`ProfileManager.listDidChange`). No such call exists; none was added |
+| The app asks the store to follow | `ProfileManager.refresh()` and `refreshIfChanged()` (every read of Chromium's list) ask the bound store's `followNativeProfiles()` (ABI 1.36, through `AccountDataCore.followNativeProfiles(reason:)`) when the list is complete for the first time ("list ready") and whenever its set of IDs changes ("list changed"; also the case that posts `ProfileManager.listDidChange`). The user's legacy deletion (until R5) is covered by the `refresh()` that its completion runs. Nothing is asked without an installed read model (the mount asks for the list itself right after `Ready`), and the ask never starts a mount. `changed` and `unchanged` need nothing more (a change is announced with the Profiles and the Spaces before the answer, and the read model shows it). `held` (empty list, no first rows, cleanup, pairing, an open creation, a round) and `unavailable` (Chromium's list could not be read) are logged and nothing else: the core asks for the list again by itself, so the app does not retry. The open-source build keeps the legacy upsert instead |
 | A deletion this host ran | Left out of every list that the executors answer, while it is the physical Profile that the record deleted ("The native Profile record") |
 
 ### R4: the app shows what the core says
@@ -579,29 +579,49 @@ on a real session's read model, and the record's exclusion through the executors
 The app's call sites (`ProfileManager`, `SpaceManager`, the views and the menus) are
 witnessed by nothing; the client builds and was never run.
 
-Known gaps until a later core slice (each is a core or binding change; none was made). State
-after P2 part 1: the core's ABI 1.36 (pinned at Mac `1f78a5f9`) closes all three on its
-side (`AccountSession.open(_:onEffect:)`, `followNativeProfiles()`, `renameLocalProfile`
-follows the device first), so the first row is closed by the pin alone; the app's adoption
-of the other two (`AccountDataCore` opening with the handler, `ProfileManager` asking the
-store to follow) is part 2 of P2, not done yet. A further gap of this branch: custom Pin
-icons are not kept until the core's ABI 1.37 member is pinned ("The Pins family").
+Known gaps of slice M1, state after P2 part 2 (2026-11-20). The three gaps that M1 found
+are closed: the core's ABI 1.36 follows the native list before a rename of a Profile that
+it does not hold (closed by the pin at Mac `1f78a5f9`); the app opens with
+`open(_:onEffect:)`, so the mount's first ask is answered; and `ProfileManager` asks the
+store to follow when Chromium's list is first complete and whenever its set of IDs
+changes. What is still true:
 
-| Gap | What the user sees | What closes it |
+| Still true | What the user sees | Why |
 | --- | --- | --- |
-| A native Profile that the store has not followed yet (made outside the core and not followed since) cannot be renamed | The rename is refused with "The profile can't be renamed right now. Please try again." until the store follows the device (its next Profile work or mount) | The core follows the native list before it refuses `RenameLocalProfile` of a Profile that it does not hold |
-| The first follow of the device's Profile list after a mount comes about ten seconds late | For about ten seconds after a mount a Profile that came back stays hidden and one that left stays shown | The Swift binding takes the effect handler with `open`, or holds effects until one is set, so the mount's first `observeProfiles` is not declined |
-| No host work makes the store follow the device at once | A Profile that the legacy deletion removed, or that was made outside the core, shows its old state until the store's next Profile work or mount | A host work such as the planned `followNativeProfiles()`, called when `ProfileManager` first reads a complete list and whenever its set of IDs changes |
+| Chromium's list is not complete when the mount asks | Until the list is complete (the executor answers `unavailable`), the store shows its last-known availability; the first complete read then asks the store to follow at once, unless the mount's read model is not installed yet (the first data are still being read), in which case the core's next ask (about ten seconds) follows | The mount's ask comes at bind, which can be before Chromium has loaded its Profiles |
+| The store holds a follow back (`held`: a pairing, a round, an open creation, a pending cleanup) | The last-known availability until the core asks again by itself | The core's rules; nothing on this branch starts a round or a pairing, so in practice an open creation or a cleanup |
+| A store that is not mounted (another account's, the guest's while an account is bound) | It follows at its next mount | Only the bound store is asked |
+| The legacy deletion's own refresh fails (Chromium's list incomplete) | The deleted Profile stays shown until the next complete read or the core's next ask | A failed read never looks like a deletion (`readProfiles()`) |
 
-Limits: a store shows its last-known availability until it follows the device, about
-ten seconds after a mount (the binding's race) or at the next Profile work; in that
-time a Profile that came back stays hidden and one that left stays shown, and a native
-Profile that the store does not hold yet cannot be renamed (the core refuses a rename
-of a Profile that it does not hold before it follows the list; closing that is a core
-change, not made). The Q6
+Limits: a store shows its last-known availability until it follows the device; in that
+time a Profile that came back stays hidden and one that left stays shown. The Q6
 creation can make a Space in that time when every user Space belongs to a Profile that
 is only missing for the moment; that Space stays when the Profile returns. A Profile
 that Chromium lists after a lost deletion mark keeps its name taken in the prompts.
+
+### R6: the legacy Profile rows
+
+Step R6 (P2 part 2, 2026-11-20): the legacy store's `ProfileModel` rows were written on every
+read of Chromium's list (`ProfileManager.persistDisplayNamesToLocalStore`, a name upsert that
+also made the row) and by the Space family's retag of the legacy bookmark and Pin rows. Since
+B2 and P2 no legacy bookmark or Pin code is reachable on this branch, so neither is needed.
+
+| What | On this branch now |
+| --- | --- |
+| The name upsert in `ProfileManager.refresh()` | Open-source build only (`#if PHI_OSS_BUILD`); this branch asks the store to follow instead (R3) |
+| `LocalStore.retagSpaceRowsThrowing` (made a `ProfileModel` row and retagged legacy bookmark and Pin rows after the core's Space rebind) | Removed: no caller since P2 part 1 in any build; `retagSpaceRowsBody` stays for the open-source build's legacy rebind and `LegacyPinStore` |
+
+What still writes or reads legacy Profile rows, and why it stays:
+
+| Site | Reachable on this branch | Why it stays |
+| --- | --- | --- |
+| The backup export: `syncCurrentChromiumProfileDisplayNamesToLocalStore` (`AppController+UserDataBackup.swift:581-589`, the upsert at `:588`) right before the data folder is zipped | Yes (the user's export) | The backup's own write (open point 17): the archive carries each Profile's name in its legacy store, and the import reads it (`profileDisplayNames(inStoreDirectory:)`, `:957`) to name the Chromium Profiles that it creates (`createMissingChromiumProfiles`). Without it an export made on this branch would carry no names for Profiles made since R6, and the import would create them with Chromium's default names. The brief named this line for removal; it was kept because it is the backup flow's (decision for the coordinator) |
+| The backup import: `profileDisplayNames(inStoreDirectory:)` and the Profile ID rewrite (`:1215`) in the imported legacy store | Yes (the user's import) | The backup flows (open point 17) |
+| The guest import (`GuestDataMigration`, reads and writes `ProfileModel`) | Only when an older guest's legacy data is imported at sign-in | The guest import (open point 17; moving a guest's data is not M5 work) |
+| The legacy deletion's row cleanup (`ProfileManager.removeLocalRows` through `pinStore.performThrowing(.profileDeleted…)`) | The call is reachable until R5; on this branch the core's adapter answers it as taken and touches nothing, so the deleted Profile's legacy row stays | The user's legacy deletion (until R5); the row it leaves is read only by a backup export made later, whose import creates no Profile for it unless a legacy Space names it |
+| The pairing reset (`profileRowIds`, `deleteProfileRowsForPairingResetThrowing`) and `PhiSpaceLocalAccess.profileCreatedAtMs` | No: only through the legacy sync engine, which is not started | The M6 reference, and the open-source build |
+| The legacy bookmark and Pin bodies (`LocalStore+Bookmark`, `LegacyPinStore`, `LocalStore+Space` rebind, `LocalStore+PinnedTabScope`) | No: behind the open-source facades | The open-source build until its guards go |
+| The store's schema (`ProfileModel` in the container) | Yes (the legacy store still opens) | The legacy store's format (M6 import source) |
 
 ## The guest's store
 
@@ -1204,7 +1224,7 @@ account's (`AccountDataCore`, as `bookmarkStore`) with `LocalStore.defaultSpaceI
 | `pinBookmark`, `convertBookmarksToPins` | `ConvertBookmarksToPins` with each bookmark's statement from its row (`conversionStatement`: second pane and panes 3 and 4); more than 2,000 new Pins refused before sending | The Pins' planned IDs |
 | `saveAsBookmark`, `convertPinToBookmark` | `ConvertPinToBookmark`; the sidebar's live image is written on the new bookmark after it (`SetRowImages`) | The bookmark's planned ID; `affected`: the unit read at submission |
 | `spaceDeleted`, `spaceRebound`, `profileDeleted`, `profileRemovedForPairingReset` | None: `DeleteSpace` deletes a Space's Pins, `RebindSpace` moves its Space-scope Pins, an absent Profile keeps its Pins (unavailable; its deletion is R5), the pairing reset is `ReplaceLocalData` | Taken, nothing sent |
-| `setIcon` | None yet (below) | Refused `failed("icon not carried")` with a note |
+| `setIcon` | Since P2 part 2 the work `setPinIcon` (ABI 1.37) of a Pin that the place shows; `"default"` resets (none) | A Pin that the place does not show: `notFound` before sending; the core's refusal by its code; an invalid value `failed` |
 
 The rules of the bookmark adapter hold: writes run in the order of submission, each after the
 answer of the one before; a write decided from the lists waits until the model shows the
@@ -1244,7 +1264,7 @@ What has no counterpart in the core, or differs:
 
 | Item | State |
 | --- | --- |
-| The Pin icon (`PinRecord.icon`, `PinWrite.setIcon`, since the merge of `461fd42d`) | No member at ABI 1.35 (core open point 52 (b)). Isolated in `DataCorePinIcons` (`carried` false; `testPinIconRoundTrip` ready and skipped): no icon read, the write refused with a note. **P2 needs from the core first**: a device-local member of `PinRow` and a write that publishes and stamps nothing (shaped like `MarkRowSeen`), carried by the scope widening and narrowing copies and by `TransferPin` between owners as the legacy store carries it, read by the M6 import from the V14 column, and a decision whether a conversion with bookmarks keeps it; without it P2 loses every Pin icon |
+| The Pin icon (`PinRecord.icon`, `PinWrite.setIcon`, since the merge of `461fd42d`) | Carried since P2 part 2 (ABI 1.37, "The Pins family"); at P1 it had no member (core open point 52 (b)) |
 | Pin repair (`healDuplicatePinnedTabRows` at the store's open, `relineagePinnedTabThrowing`) | Dropped at P2 (decision H); the core's own repair gates answer `failed` with their code |
 | The lineage (`PinRecord.lineageId`) | None delivered; only the legacy guest receipt's rebind reads it (not called) |
 | The desired scope in the synced setting (`PinnedTabScopeMirror`) and the temporary follower | The core holds the choice and follows it; P2 removes the setting's reads and the app's follower |
@@ -1276,9 +1296,9 @@ Step P2, part 1 (2026-11-19): the Pins family moves to the core, its readers and
 together. Since this part nothing reachable on the branch reads or writes a Pin row of the
 legacy store; the open-source build keeps the legacy store under its guards. Every call site
 is in [the call-site list](phi-data-core-call-sites.md#pins-after-step-p2-2026-11-19). Built,
-never run; what the user sees was read from the code. Part 2 of P2 (the app's adoption of
-ABI 1.36's `open(_:onEffect:)` and `followNativeProfiles()`, and the legacy `ProfileModel`
-upsert of step R6) touches no Pin and is not done yet ("Known gaps" below).
+never run; what the user sees was read from the code. Part 2 of P2 (2026-11-20) carries
+the Pin icon (ABI 1.37) and adopts ABI 1.36 in the Profiles ("R3: the app's side of following
+the device", "R6: the legacy Profile rows").
 
 | Concern | Rule |
 | --- | --- |
@@ -1293,11 +1313,12 @@ upsert of step R6) touches no Pin and is not done yet ("Known gaps" below).
 | Omnibox | The Pin half reads `OmniboxPinSource` (all builds; on this branch a view of `DataCorePinSearchSource`, replaced at each delivery), with the core's scope; with both copies `readOmniboxSnapshot` reads no legacy row, and a Pin selection is validated against the copy in the job and again right before the dispatch, as a bookmark. What is left of the store in it: the admitted job on the writer's queue and the writer's epoch, which still advances with every legacy write job and is summed with the two copies' epochs |
 | The interim Space lookup | Removed (`LegacySpaceFacts`, `LocalStore.spaceFacts`, `AccountDataCore.spaceFacts`, `DataCoreSpaceRows.facts`): the legacy bookmark and Pin code reads its Space rows again, as in the open-source build, and nothing on the branch reaches it |
 | Pin repair (decision H) | `healDuplicatePinnedTabRows` runs only in the open-source build; `relineagePinnedTabThrowing` only from the legacy engine |
-| The Pin icon | Not carried yet (`DataCorePinIcons.carried` is false; `testPinIconRoundTrip` skipped): since this part a Pin's custom icon is not kept — `setIcon` is refused with a note and every Pin shows its page's image. The coordinator accepted this for the branch until the core's ABI 1.37 member is pinned; the next pin closes it by switching `static let carried = false` to `true` in `Sources/DataCore/DataCorePins.swift` and implementing `icon(of:)` and the write |
+| The Pin icon (part 2) | The row's `customIcon` (ABI 1.37; none is the page's image) is `PinRecord.icon` (`DataCorePinIcons.icon(of:)`). `setIcon` is the core's `setPinIcon`: device-local, no operation, no stamp, nothing published; the facade's `"default"` resets it (`DataCorePinIcons.stored`). The adapter's write rules hold: a Pin that the place's delivered model does not show is refused `notFound` before sending; a set is answered once the lists show it; `unchanged` at once; a refusal (the core's: no such Pin, a pending scope choice, a Pin not shown in the actual scope, an unavailable owner, a pending repair; an invalid value, which the core throws as an invalid argument) delivers the lists again, so the sidebar's optimistic icon goes back to the store's. Each member of a split has its own icon; a transfer and a scope copy keep it, the conversions with bookmarks and the import write none (the core's rules). The seam's `carried` flag and its refusal with a note are gone |
+| A stale ID after a remap | The core resolves none (it refuses a Pin that is not shown). The legacy store's `setIcon` resolved a stale ID by lineage (`activePinnedTab(resolving:)`) because its window could keep an old ID after a conversion. Here the sidebar names the Pin by `guidInLocalDB` of its record, which `BrowserState.rebindPinIdentifiers` rebinds with the delivery that carries the remap; the adapter delivers the first lists of a new scope generation only with their remap (or after the URL rule), so a window never shows the new scope's Pins under old IDs. The legacy resolution is not needed for that. What remains: a pick made in the short time between the core's conversion and the delivery of its remap names the old ID; the adapter refuses it (`notFound`, the place no longer shows it), the lists are delivered again and the icon that the user picked springs back to the stored one, with no message; the user picks it again. Not witnessed (the timing cannot be held in a hostless test without the window) |
 
 What the user sees differently on this branch since P2 (read from the code, not seen on a
 screen): the Pins are the store's of the signed-in account or of the guest; nothing syncs;
-custom Pin icons are not kept; a scope change applies at once, and a widening whose copies
+custom Pin icons are kept on this device only (since part 2; they never synced on this branch); a scope change applies at once, and a widening whose copies
 differ stays pending with a note and a cancel in Settings while every Pin write is refused
 after two seconds; Pin URLs are normalized as typed text; several rows in one deletion are
 one command each; a conversion of more than 2,000 Pins is refused; an imported entry whose
@@ -1309,6 +1330,27 @@ Pin replacement); results in core `docs/testing.md` ("M5: Mac, the Pins family s
 step P2, part 1"). Witnessed by nothing: the app's call sites, the wiring in `AccountDataCore`
 and `Account`, Settings, the migration runner's one import, the first delivery before the
 images, and the Space flows without their Pin halves.
+
+### Part 2 (2026-11-20)
+
+The Pin icon is carried (ABI 1.37, the rows above), the app opens each mount with
+`open(_:onEffect:)` and asks the bound store to follow Chromium's list (ABI 1.36, "R3: the
+app's side of following the device"), and step R6 ends the legacy `ProfileModel` writes that
+only the legacy bookmark and Pin code needed ("R6: the legacy Profile rows"). What the user
+sees differently since part 1: a custom Pin icon is kept again, on this device (each member of
+a split has its own; a transfer and a scope copy keep it; a conversion with a bookmark drops
+it); a picked icon that the store refuses springs back without a message; a Profile that
+Chromium adds or removes is shown or hidden at once instead of at the store's next Profile
+work or mount, and right after a mount instead of about ten seconds later.
+
+Witnesses: `testPinIconRoundTrip` (no longer skipped: set, unchanged, a member of a split,
+the reset, another place and an invalid value refused), the rule that an icon refusal
+delivers the lists again, and `testAtTheNextMountTheStoreFollowsTheDevice` opening through
+the app's relay (asserts the follow under three seconds); mutations and results in core
+`docs/testing.md` ("M5: Mac, the Pin icon, ABI 1.36 adopted and step R6, P2 part 2").
+Witnessed by nothing: `AccountDataCore`'s use of the relay (the test builds the same relay
+the same way), `ProfileManager`'s asks and their logging, the sidebar's springing back, and
+the backup export's names.
 
 ## The merge of the Mac dev line at `461fd42d`
 

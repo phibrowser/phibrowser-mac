@@ -64,16 +64,17 @@ struct DataCorePinOwners: Sendable {
 }
 
 /// The Pin icon that the user picked on this device (`PinRecord.icon`,
-/// `PinWrite.setIcon`). The core has no member for it at ABI 1.35 (open point
-/// 52 (b) of the core's M5 plan: a device-local member of the Pin row and a
-/// write that publishes and stamps nothing are planned). Until it lands the
-/// adapter reads none and refuses the write with a note; this is the one place
-/// that changes then, and `testPinIconRoundTrip` is ready and skipped while
-/// `carried` is false.
+/// `PinWrite.setIcon`): since ABI 1.37 the Pin row's `custom_icon` (none for
+/// the page's image) and the device-local work `setPinIcon`, which publishes
+/// and stamps nothing. The facade's `"default"` is the core's none.
 enum DataCorePinIcons {
-    static let carried = false
+    /// The facade's value of the page's image.
+    static let pageImage = "default"
 
-    static func icon(of row: Phi_Host_V1_PinRow) -> String? { nil }
+    static func icon(of row: Phi_Host_V1_PinRow) -> String? { row.customIcon }
+
+    /// The value `setPinIcon` takes: nil resets to the page's image.
+    static func stored(_ icon: String) -> String? { icon == pageImage || icon.isEmpty ? nil : icon }
 }
 
 /// The facade's values of the Pins family.

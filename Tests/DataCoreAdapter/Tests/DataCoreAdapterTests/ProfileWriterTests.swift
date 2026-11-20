@@ -204,8 +204,9 @@ final class ProfileWriterSessionTests: ProfileMountTestCase {
 
     /// (C) The user's rename beside a Profile made outside the core, and of
     /// that Profile itself: both go through the core. The rename of a known
-    /// Profile follows the list and takes the outside Profile in; the rename
-    /// of an outside Profile that no work has followed yet is refused.
+    /// Profile follows the list and takes the outside Profile in; since ABI
+    /// 1.36 the rename of an outside Profile that no work has followed yet
+    /// follows the list first and then renames it.
     func testTheUsersRenameBesideAndOfAProfileMadeOutsideTheCore() async throws {
         let fake = try FakeProfiles(names: [("Default", "Person 1")])
         let mount = try await mountWithFirstRows(fake)
@@ -222,24 +223,20 @@ final class ProfileWriterSessionTests: ProfileMountTestCase {
         let insideRow = try await mount.row("Profile 7")
         XCTAssertEqual(insideRow?.displayName, "Inside")
         // A Profile made outside the core that no work has followed yet: the
-        // core refuses its rename before it asks the app anything (it does
-        // not follow the list for a Profile that it does not hold), and
-        // nothing native is renamed.
+        // core does not hold it, so the rename follows the device's list
+        // first (the core asks for it), takes the Profile in, and renames it.
         try fake.make("Profile 8", "Second")
-        mount.asked.removeAll()
-        let early = await mount.writer.rename(profile: "Profile 8", to: "Third")
-        guard case .unavailable = early else { return XCTFail("\(early)") }
-        XCTAssertEqual(mount.asked.lines, [])
         let before = try await mount.row("Profile 8")
         XCTAssertNil(before)
-        // Once a work has followed the device (here a new Profile), it is
-        // renamed through the core.
+        mount.asked.removeAll()
+        let early = await mount.writer.rename(profile: "Profile 8", to: "Third")
+        XCTAssertEqual(early, .renamed(name: "Third"))
+        XCTAssertEqual(mount.asked.lines.first, "observeProfiles")
+        let earlyRow = try await mount.row("Profile 8")
+        XCTAssertEqual(earlyRow?.displayName, "Third")
+        // A new Profile beside it still goes through the core.
         let play = await mount.writer.add(name: "Play")
         XCTAssertEqual(play, .added(profile: "Profile 2", name: "Play"))
-        let later = await mount.writer.rename(profile: "Profile 8", to: "Third")
-        XCTAssertEqual(later, .renamed(name: "Third"))
-        let laterRow = try await mount.row("Profile 8")
-        XCTAssertEqual(laterRow?.displayName, "Third")
         XCTAssertEqual(fake.names, ["Default": "Person 1", "Profile 1": "Desk", "Profile 7": "Inside",
                                     "Profile 2": "Play", "Profile 8": "Third"])
         assertNoSync(mount)

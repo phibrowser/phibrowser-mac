@@ -398,7 +398,7 @@ inventories, by call site:
 | Space deletion and change of Profile (`SpaceManager`, the Pin facade's `spaceDeleted`, `spaceRebound`) | The core's `DeleteSpace` removes the Space's bookmark tree and `RebindSpace` moves it; the two Pin facade writes touch only legacy Pin rows |
 | Profile deletion (`ProfileManager.removeLocalRows`, `profileDeleted`) | Unchanged legacy cascade; on this branch it finds only Pin rows. The Profile's default tree stays in the core (the Profile is absent at the store's next follow; its deletion is R5) |
 | The interim Space lookup's bookmark readers (`importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`, `isBookmarkRoot`, `canonicalRootGuids`, `existingBookmarkRoot`, the roots made for a Space only the core holds) | Read only by the legacy bookmark code, which nothing reaches; `waitUntilKnown` is removed. The Pin scope's Space owners (`LocalStore+PinnedTabScope.swift`, two sites) still read the lookup until P2 |
-| `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), `ProfileModel.bookmarkRoot` | Unreachable on the branch: the M6 reference and the open-source build's path (`#if PHI_OSS_BUILD`) |
+| `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), `ProfileModel.bookmarkRoot` | Unreachable on the branch: the M6 reference (and the open-source build's path until the open-source slice deleted `LegacyBookmarkStore`; `#if PHI_OSS_BUILD`) |
 | Engine and reset readers (`bookmarkChangesPublisher`, `phiDataCounts`), the guest import, the backup flows | Unchanged and unreachable or undecided (legacy engine not started; open point 17) |
 
 ### Pins after step P1 (2026-11-19)
@@ -435,18 +435,19 @@ answers the account's core adapter. Built, never run. Every row of the F2 invent
 | Agent API, scripting, favicon backfill (Pin half) | The core |
 | Window writes: pin, unpin, move, split, placeholders, edit, last seen, live image, cross-window drops | The core's commands; refused after two seconds while a scope choice stays pending |
 | `Tab+Sidebar.swift` `setPinnedTabIcon`, `PinRecord.icon` | Refused with a note; no icon kept until the core's ABI 1.37 member (known gap) |
-| Settings' choice and cancel (`SpacesSettingsView`) | `ChangePinScope`, `CancelPinScope`; a pending choice shown with a cancel; the temporary follower and the `PinnedTabScopeMirror` reads only under `#else` (open-source build) |
+| Settings' choice and cancel (`SpacesSettingsView`) | `ChangePinScope`, `CancelPinScope`; a pending choice shown with a cancel; the temporary follower and the `PinnedTabScopeMirror` reads only under `#else` (open-source build; deleted with the open-source slice) |
 | Coordinator mount reseed and follower (`PhiChromiumCoordinator`) | Only in `buildPhiSyncEngine` and `startPhiSyncIfReady`, which do nothing on the branch (the engine is not built) |
 | Library and sidebar conversions with bookmarks | The core's single commands; the interim decision-F writes are gone |
 | Migration runner (`importPins`) | One import per Profile with all its Spaces' owners |
 | Space deletion and rebind (`SpaceManager`) | Nothing sent: the core's own |
 | Profile deletion (`profileDeleted`), pairing reset | Taken without a command by the adapter; the core keeps an absent Profile's Pins (R5) |
-| Pin repair (`healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing`) | Open-source build and legacy engine only (decision H) |
+| Pin repair (`healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing`) | Legacy engine only since the open-source slice (decision H) |
 | Omnibox Pin half (`LocalStore+Omnibox.swift`) | `OmniboxPinSource`; no legacy row read when both copies are set |
 | Backup Profile ID remap, guest import and its receipt | Unchanged (open point 17) |
 
-What in `Sources/LocalStorage` is now unreachable on the branch (the M6 reference and the
-open-source build's path): `LegacyBookmarkStore` and `LegacyPinStore`, the bookmark and Pin
+What in `Sources/LocalStorage` is now unreachable on the branch (the M6 reference and, until
+the open-source slice, the open-source build's path): `LegacyBookmarkStore` and `LegacyPinStore`
+(both deleted with that slice), the bookmark and Pin
 bodies of `LocalStore+Bookmark.swift`, `LocalStore+PinnedTabScope.swift` and
 `LocalStore+PinnedTabTransfer.swift`, the Pin repair, the legacy omnibox reader of the rows
 (`OmniboxNativeSnapshotReader.read(context:)`, `validate`), the legacy Space rows and their
@@ -462,12 +463,12 @@ primitives (`createProfile`, `renameProfile`) are what the core's Profile execut
 
 | Site | Before | Now |
 | --- | --- | --- |
-| Settings "+" (`ProfilesSettingsView.swift:222`), the Profiles menu (`AppController+Menu.swift:1146`), the create-Space panel (`CreateSpacePanel.swift:421`), the agent's fallback Profile (`AgentSpaceManager.swift:602`), the agent API (`AgentSpaceRouter+Management.swift:499`), the browser migration (`BrowserMigrationRunner.swift:217`), the backup import's repair (`AppController+UserDataBackup.swift:1040`) | `ProfileManager.createProfile`, native | `ProfileManager.addProfile`: `AddProfile` through `DataCoreProfileWriter`; the open-source build calls the native primitive |
-| Settings rename (`ProfilesSettingsView.swift:231`), the agent API rename (`AgentSpaceRouter+Management.swift:533`) | `ProfileManager.renameProfile`, native | `ProfileManager.renameLocalProfile`: `RenameLocalProfile` for every native Profile (since ABI 1.36 one that the store does not hold yet is taken in first); the open-source build renames natively |
-| The core's `createProfile` and `renameProfile` effects (`DataCoreChromiumProfiles.swift:64`, `:72`) | The native primitives | Unchanged: the only callers of the native primitives besides the open-source build and the paths below |
+| Settings "+" (`ProfilesSettingsView.swift:222`), the Profiles menu (`AppController+Menu.swift:1146`), the create-Space panel (`CreateSpacePanel.swift:421`), the agent's fallback Profile (`AgentSpaceManager.swift:602`), the agent API (`AgentSpaceRouter+Management.swift:499`), the browser migration (`BrowserMigrationRunner.swift:217`), the backup import's repair (`AppController+UserDataBackup.swift:1040`) | `ProfileManager.createProfile`, native | `ProfileManager.addProfile`: `AddProfile` through `DataCoreProfileWriter`; since the open-source slice in every build |
+| Settings rename (`ProfilesSettingsView.swift:231`), the agent API rename (`AgentSpaceRouter+Management.swift:533`) | `ProfileManager.renameProfile`, native | `ProfileManager.renameLocalProfile`: `RenameLocalProfile` for every native Profile (since ABI 1.36 one that the store does not hold yet is taken in first); since the open-source slice in every build |
+| The core's `createProfile` and `renameProfile` effects (`DataCoreChromiumProfiles.swift:64`, `:72`) | The native primitives | Unchanged: the only callers of the native primitives besides the paths below (the open-source build's direct calls are gone with the open-source slice) |
 | The legacy key layer's creation (`SyncKeyController.swift:1425`, through `ProfileManager.createProfile(displayName:) async`), the legacy engine's rename (`PhiSpaceLocalAccess.swift:405`) | Native | Unchanged and not reached while the legacy engine is not started; a Profile that they make is taken in at the store's next follow |
 | The user's deletion (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) | Legacy | Unchanged until R5 (M2): since P2 part 2 the bound store follows right after it (the deletion's `refresh()`), the other stores at their next mount |
-| `persistDisplayNamesToLocalStore` (`upsertProfileDisplayNames`) | Legacy upsert at every refresh | Open-source build only since R6 (P2 part 2); the bound store is asked to follow instead ("P2 part 2" below) |
+| `persistDisplayNamesToLocalStore` (`upsertProfileDisplayNames`) | Legacy upsert at every refresh | Open-source build only since R6 (P2 part 2), deleted with the open-source slice; the bound store is asked to follow instead ("P2 part 2" below) |
 | A creation that the core left open | None | `AccountDataCore` after the next mount's first data: `DataCoreProfileWriter.resumeOpenAdditions` |
 | Profile pickers: `ProfileManager.userAssignableProfiles` (create-Space panel, Spaces settings, Library, kiosk, AI and general settings, the Spaces menu, the legacy sync readers) | The native list without the agent's Profile | Also without the Profiles that the bound store holds as unavailable (R4) |
 | The Profiles settings list and selection (`ProfilesSettingsView`), the Delete Profile menu (`AppController+Menu.swift:1111`) | `ProfileManager.profiles` | `ProfileManager.shownProfiles`: without those Profiles |
@@ -484,6 +485,21 @@ primitives (`createProfile`, `renameProfile`) are what the core's Profile execut
 | `ProfileManager.refresh()`, `refreshIfChanged()` | `refresh()` wrote the legacy names (`persistDisplayNamesToLocalStore`) | Ask the bound store's `followNativeProfiles()` (`AccountDataCore.followNativeProfiles(reason:)`) when the list is first complete or its set of IDs changes; the open-source build keeps the upsert |
 | `LocalStore.retagSpaceRowsThrowing` | No caller since P2 part 1 | Removed |
 | The backup export (`AppController+UserDataBackup.swift:581-589`) | Upserts the names before zipping | Unchanged: the backup's own names (open point 17); see the integration page, "R6: the legacy Profile rows" |
+
+### The open-source slice (2026-11-20)
+
+The open-source build uses the core like the other builds ([the integration page](phi-data-core.md#the-open-source-build)).
+
+| Site | Before | Now |
+| --- | --- | --- |
+| `LocalStore.bookmarkStore`, `LocalStore.pinStore` | `LegacyBookmarkStore.swift`, `LegacyPinStore.swift`: the core, or the legacy facade under `PHI_OSS_BUILD` | `AccountDataCore.swift`: the account's core in every build; both legacy files deleted with their project entries |
+| `Sources/DataCore/` (25 files) | Compiled out of the open-source build | Compiled in every build |
+| `SpaceManager` (49 guards, 29 `#else`), `ProfileManager` (9, 3), `SpacesSettingsView` (3, 3), `LocalStore` (1), `Account` (1), `AppController` (2), `AccountDeletionLocalDataRemoval` (1) | The core, or the legacy path in the open-source build | The core; the legacy branches deleted |
+| Settings' Pin scope picker | Open-source: the app's temporary follower (`PhiChromiumCoordinator.followPinnedTabScopeNow` and its three helpers) and the reads of `PinnedTabScopeMirror` | The core's `ChangePinScope` and `CancelPinScope` only; the follower helpers, `readsScopeMirror` and the mirror's receiver deleted |
+| The store's open | Open-source: `healDuplicatePinnedTabRows` | No Pin repair; the wrapper deleted (its body stays for the tests) |
+| `ProfileManager.refresh()` | Open-source: `persistDisplayNamesToLocalStore` | Every build asks the store to follow; the upsert deleted (the backup export keeps its own) |
+| `AccountDataCore.admit` | Any owner | A build without sign-in admits only the guest (`DataCoreAdmission.admits`) |
+| The omnibox | Open-source: no copies, legacy rows | Both copies in every build; the legacy row paths stay for the harnesses |
 
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
@@ -532,7 +548,9 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
    done; step P1 (the core's Pin adapter, hostless and not wired, 2026-11-19) is done;
    step P2 part 1 (the Pin switch, 2026-11-19) is done; part 2 (the Pin icon, the ABI 1.36
    adoption and R6, 2026-11-20, built, never run) is done.
-5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
+5. The open-source build on the core (2026-11-20, built, never run): done; no legacy
+   store path is kept for it.
+6. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 
 Steps 2 to 4 need the items marked in bold above from the core first where a

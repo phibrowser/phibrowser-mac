@@ -947,17 +947,10 @@ extension LocalStore {
     /// Do not renumber: index gaps are harmless to sorted readers and normalized writers; cross-owner
     /// renumbering would unnecessarily require scope knowledge. R12 logs only two counts, never GUIDs, titles
     /// or URLs.
-    func healDuplicatePinnedTabRows() {
-        performBackgroundWrite { context in
-            do {
-                _ = try self.healDuplicatePinnedTabRowsBody(in: context)
-            } catch {
-                AppLogError("[LocalStore] Pinned-tab duplicate self-heal failed: \(error)")
-            }
-        }
-    }
-
-    /// Transaction body exposed for tests against a store with known contents.
+    ///
+    /// The transaction body; nothing runs it at the store's open since the Pins are the data
+    /// core's in every build (decision H of open point 51). Kept for the tests against a store with
+    /// known contents and as the M6 reference.
     @discardableResult
     func healDuplicatePinnedTabRowsBody(
         in context: ModelContext

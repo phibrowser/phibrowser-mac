@@ -71,12 +71,10 @@ class Account {
     // keeping the database and account defaults (including restore IDs) together.
     lazy var localStorage: LocalStore = {
         let store = LocalStore(account: self)
-        #if !PHI_OSS_BUILD
         // The omnibox reads the core's bookmarks and Pins ("The Bookmarks
         // family", "The Pins family").
         store.omniboxBookmarks = self.dataCore.omniboxBookmarks
         store.omniboxPins = self.dataCore.omniboxPins
-        #endif
         return store
     }()
     private(set) lazy var userDefaults: AccountUserDefaults = {

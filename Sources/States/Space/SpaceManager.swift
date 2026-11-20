@@ -6,9 +6,7 @@
 import Cocoa
 import Combine
 import Foundation
-#if !PHI_OSS_BUILD
 import PhiDataCore
-#endif
 import PostHog
 import SwiftUI
 
@@ -193,7 +191,6 @@ final class SpaceManager: ObservableObject {
     private(set) var prewarmedAgentContent: MainSplitViewController?
     private var claimedSpaceContent: [String: (content: MainSplitViewController, profileId: String)] = [:]
     private var spacePrewarmWorkItem: DispatchWorkItem?
-    #if !PHI_OSS_BUILD
     /// The operation reserved for the prewarmed agent tree's Space, and for
     /// each claimed tree by its Space ID (open point 46 of the core's M5 plan:
     /// the core plans a creation's ID from the operation alone). In memory
@@ -235,7 +232,6 @@ final class SpaceManager: ObservableObject {
     /// shown (`createCoreFallbackSpaceIfNeeded`).
     private var coreFallbackDecisionKey: String?
     private var coreFallbackSpaceId: String?
-    #endif
 
     func scheduleSpacePrewarm() {
         guard spacePrewarmWorkItem == nil, !isTerminating, acceptsStoreAction() else { return }
@@ -314,19 +310,14 @@ final class SpaceManager: ObservableObject {
     /// is planned by the core, which needs the mount (docs/phi-data-core.md,
     /// "The Spaces family").
     var canPrewarmAgentContent: Bool {
-        #if !PHI_OSS_BUILD
         guard let model = boundAccount?.dataCore.readModel else { return false }
         return !model.isEnded && DataCoreSpaceWriter.plansSpacesBeforeContent
-        #else
-        return true
-        #endif
     }
 
     @MainActor
     func prewarmAgentContent(windowId: Int, localStore: LocalStore, size: NSSize) {
         guard prewarmedAgentContent == nil, windowId > 0,
               !isTerminating, acceptsStoreAction(), boundAccount?.localStorage === localStore else { return }
-        #if !PHI_OSS_BUILD
         // The tree is keyed by the ID that the core will give its Space under
         // a reserved operation; without a mount there is no agent tree.
         guard let model = boundAccount?.dataCore.readModel, !model.isEnded,
@@ -334,10 +325,6 @@ final class SpaceManager: ObservableObject {
         prewarmedAgentReservation = reservation
         prewarmedAgentContent = makePrewarmedContent(windowId: windowId, localStore: localStore,
             profileId: "", incognito: false, size: size, spaceId: reservation.spaceId)
-        #else
-        prewarmedAgentContent = makePrewarmedContent(windowId: windowId, localStore: localStore,
-            profileId: "", incognito: false, size: size)
-        #endif
     }
 
     /// Records the requested profile without binding or accessing it yet.
@@ -349,19 +336,15 @@ final class SpaceManager: ObservableObject {
               let content = prewarmedAgentContent else { return nil }
         prewarmedAgentContent = nil
         claimedSpaceContent[content.state.spaceId] = (content, profileId)
-        #if !PHI_OSS_BUILD
         claimedSpaceReservations[content.state.spaceId] = prewarmedAgentReservation
         prewarmedAgentReservation = nil
-        #endif
         scheduleSpacePrewarm()
         return content.state.spaceId
     }
 
     func discardClaimedSpaceContent(spaceId: String) {
         claimedSpaceContent.removeValue(forKey: spaceId)
-        #if !PHI_OSS_BUILD
         claimedSpaceReservations.removeValue(forKey: spaceId)
-        #endif
     }
 
     @MainActor
@@ -417,10 +400,8 @@ final class SpaceManager: ObservableObject {
         prewarmedIncognitoContent = nil
         prewarmedAgentContent = nil
         claimedSpaceContent.removeAll()
-        #if !PHI_OSS_BUILD
         prewarmedAgentReservation = nil
         claimedSpaceReservations.removeAll()
-        #endif
     }
 
     /// Builds the detached `Space` for one live Incognito Space,
@@ -576,7 +557,6 @@ final class SpaceManager: ObservableObject {
         guard !hasMigratedLegacyThemePins, !storeSpaces.isEmpty,
               let account = boundAccount else { return }
         hasMigratedLegacyThemePins = true
-        #if !PHI_OSS_BUILD
         // The core's Spaces without a pinned theme (the default Space of the
         // first rows, among others) are pinned to the global theme, as with
         // the legacy store; agent Spaces are skipped.
@@ -587,24 +567,6 @@ final class SpaceManager: ObservableObject {
                                                   skips: { agentSpaces.contains($0) }) {
             setTheme(forSpaceId: spaceId, themeId: globalThemeId)
         }
-        return
-        #else
-        var map = account.userDefaults.spaceThemeIds()
-        let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
-        var migratedIds: [String] = []
-        for space in storeSpaces where !space.isAgentSpace && map[space.spaceId] == nil {
-            map[space.spaceId] = globalThemeId
-            migratedIds.append(space.spaceId)
-        }
-        guard !migratedIds.isEmpty else { return }
-        account.userDefaults.setSpaceThemeIds(map)
-        // Windows registered before this ran (the cold-launch race) were
-        // left mirroring the global theme; pin them to the pin just
-        // written so window and stored state can't drift apart later.
-        for spaceId in migratedIds {
-            reapplyResolvedTheme(forSpaceId: spaceId)
-        }
-        #endif
     }
 
     /// Whether an AUTOMATIC switch (deletion retreat, slot reconciliation,
@@ -776,12 +738,10 @@ final class SpaceManager: ObservableObject {
         spacesCancellable = nil
         rulesCancellable?.cancel()
         rulesCancellable = nil
-        #if !PHI_OSS_BUILD
         settingsCancellable?.cancel()
         settingsCancellable = nil
         profileAvailabilityCancellable?.cancel()
         profileAvailabilityCancellable = nil
-        #endif
         // Detached presentation remains readable while migration awaits import.
         // Slots and live Chromium windows must survive this transition.
     }
@@ -1172,7 +1132,6 @@ final class SpaceManager: ObservableObject {
                                                name: LocalStore.willCloseNotification, object: nil)
         guard observeAccountChanges else { return }
 
-        #if !PHI_OSS_BUILD
         // The first rows of the data core need the native Profile list, which
         // exists only after Chromium has started.
         NotificationCenter.default.addObserver(
@@ -1181,7 +1140,6 @@ final class SpaceManager: ObservableObject {
             name: ProfileManager.listDidChange,
             object: nil
         )
-        #endif
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleLoginCompleted),
@@ -1259,16 +1217,11 @@ final class SpaceManager: ObservableObject {
     /// and a register this device cannot resolve simply leaves the pointer
     /// alone, so it falls through to the steps below.
     var currentDefaultSpaceId: String {
-        #if !PHI_OSS_BUILD
         // The role is the core's (docs/phi-data-core.md, "The Spaces family"):
         // the holder that the last delivered strip names. The persisted
         // pointer and its account mirror (C1) are not read on this branch;
         // only the legacy engine, which is not started, writes them.
         let persisted = coreDefaultSpaceRole
-        #else
-        let persisted = boundAccount?.userDefaults
-            .string(forKey: AccountUserDefaults.DefaultsKey.defaultSpaceId.rawValue)
-        #endif
         let known = userSpaces
         guard !known.isEmpty else { return persisted ?? LocalStore.defaultSpaceId }
         if let persisted, known.contains(where: { $0.spaceId == persisted }) {
@@ -1335,22 +1288,6 @@ final class SpaceManager: ObservableObject {
         guard let uuid = UserDefaults.standard.string(forKey: PhiDefaultSpaceMirror.key),
               !uuid.isEmpty else { return }
         applyAccountDefaultSpace(syncUuid: uuid)
-    }
-
-    /// Local → mirror (C1 step 2): record the new role holder's ACCOUNT
-    /// identity, the way the pinned-tab scope setting records the scope.
-    /// The key is an ordinary synced setting, so the debounced defaults
-    /// trigger stamps and pushes it; nothing here talks to the engine.
-    /// A Space with no account identity yet publishes nothing — a local id
-    /// must never reach the wire (D6 §2.4), and an empty register would be
-    /// indistinguishable from "this account has no role published".
-    @MainActor
-    private func publishAccountDefaultSpace(_ spaceId: String) {
-        guard let uuid = PhiSpaceSyncState.shared.syncUuidLookup?(spaceId) else {
-            AppLogInfo("[SpaceManager] default Space role not published: the successor has no account identity")
-            return
-        }
-        UserDefaults.standard.set(uuid, forKey: PhiDefaultSpaceMirror.key)
     }
 
     /// Whether the UI may offer Delete for this Space. Everything is
@@ -4595,18 +4532,11 @@ final class SpaceManager: ObservableObject {
                   observedNormalWindowProfileId:
                       observedNormalWindowProfileId
               ) else { return }
-        #if !PHI_OSS_BUILD
         // The default Space is part of the core's first rows.
         _ = (account, profileId)
         ensureDataCoreFirstRowsIfReady()
-        #else
-        MainActor.assumeIsolated {
-            account.localStorage.ensureDefaultSpace(profileId: profileId)
-        }
-        #endif
     }
 
-    #if !PHI_OSS_BUILD
     @objc private func handleProfileListChangedForDataCore() {
         ensureDataCoreFirstRowsIfReady()
     }
@@ -4640,7 +4570,6 @@ final class SpaceManager: ObservableObject {
             preferences: preferences
         )
     }
-    #endif
 
     /// The Space a tab-restored window ("Reopen Closed Window") should come
     /// back on, or nil when the Space Chromium reported is unusable and the
@@ -5908,7 +5837,6 @@ final class SpaceManager: ObservableObject {
                      spaceId: String? = nil,
                      afterSpaceId: String? = nil) -> String? {
         guard acceptsStoreAction(), let account = boundAccount else { return nil }
-        #if !PHI_OSS_BUILD
         // The core mints the ID (docs/phi-data-core.md, "The Spaces family"):
         // planned before the command is sent, so the optimistic row below
         // shows the Space under its real ID. A prewarmed agent tree's Space
@@ -5935,18 +5863,6 @@ final class SpaceManager: ObservableObject {
         }
         guard let newSpaceId = planned,
               !spaces.contains(where: { $0.spaceId == newSpaceId }) else { return nil }
-        #else
-        let newSpaceId = spaceId ?? UUID().uuidString
-        guard !spaces.contains(where: { $0.spaceId == newSpaceId }) else { return nil }
-        account.localStorage.createSpace(
-            profileId: profileId,
-            name: name,
-            colorHex: colorHex,
-            iconName: iconName,
-            spaceId: newSpaceId,
-            afterSpaceId: afterSpaceId
-        )
-        #endif
         // Optimistic in-memory insert so the new Space's pill renders this
         // runloop turn instead of waiting for the background write to commit
         // and round-trip back through `spacesPublisher` (serial write queue →
@@ -6664,20 +6580,12 @@ final class SpaceManager: ObservableObject {
 
     func renameSpace(spaceId: String, to name: String, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
-        #if !PHI_OSS_BUILD
         editCoreSpace(spaceId, name: name)
-        #else
-        boundAccount?.localStorage.updateSpace(spaceId: spaceId, name: name)
-        #endif
     }
 
     func recolorSpace(spaceId: String, colorHex: String, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
-        #if !PHI_OSS_BUILD
         editCoreSpace(spaceId, colorHex: colorHex)
-        #else
-        boundAccount?.localStorage.updateSpace(spaceId: spaceId, colorHex: colorHex)
-        #endif
     }
 
     func changeIcon(spaceId: String, iconName: String, expectedStoreIdentifier: UUID? = nil) {
@@ -6691,11 +6599,7 @@ final class SpaceManager: ObservableObject {
             refreshIncognitoSpacePresence()
             return
         }
-        #if !PHI_OSS_BUILD
         editCoreSpace(spaceId, iconName: iconName)
-        #else
-        boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
-        #endif
     }
 
     func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil) {
@@ -6776,7 +6680,6 @@ final class SpaceManager: ObservableObject {
         // A queued profile-change reopen for this Space is moot once the
         // Space itself goes away.
         pendingProfileChangeReopens.removeValue(forKey: spaceId)
-        #if !PHI_OSS_BUILD
         // The core deletes the Space with what it owns there and hands the
         // default role on itself (docs/phi-data-core.md, "The Spaces family");
         // its Space effects find the windows already gone (the retreat above).
@@ -6815,84 +6718,6 @@ final class SpaceManager: ObservableObject {
             self.reloadURLRulesFromStore()
             completion?(true)
         }
-        #else
-        // Deleting the current default Space hands the role to the first
-        // remaining user Space, persisted so it survives relaunches. The
-        // retreat has already landed; now publish the successor's role and
-        // app-chrome theme along with the deletion.
-        if spaceId == currentDefaultSpaceId,
-           let successor = remainingUserSpaces.first {
-            boundAccount?.userDefaults.set(
-                successor.spaceId,
-                forKey: AccountUserDefaults.DefaultsKey.defaultSpaceId.rawValue
-            )
-            // C1 step 2: the role is account state, so the same hand-off
-            // publishes the successor's ACCOUNT identity. `remainingUserSpaces`
-            // is `userSpaces`, so an agent or Incognito Space can never reach
-            // this. An unmapped successor writes nothing (R1.2): the register
-            // keeps naming the Space being deleted and every device falls back
-            // until a later hand-off publishes a mapped one.
-            MainActor.assumeIsolated { publishAccountDefaultSpace(successor.spaceId) }
-            AppLogInfo("[SpaceManager] default Space role handed to \(successor.spaceId)")
-            publishResolvedDefaultSpaceThemeIfNeeded(spaceId: successor.spaceId)
-        }
-        // Cascade-delete the Space, tagged tabs/bookmarks and rules in one transaction to prevent ghost
-        // Spaces/orphan rows after a crash and inconsistent intermediate UI publications.
-        // LocalStore.deleteSpace leaves the cascade decision to callers. Rules must be removed too, or remain
-        // inert entries pushed to Chromium and shown in the editor.
-        //
-        // After cascade commit, reread routing (§6.6 row 5 / ruling 6): it soft-deletes this Space's rules,
-        // but urlRulesPublisher deduplication can swallow the change (R-M3-4a-34).
-        guard let account = boundAccount else {
-            pendingDeletionSpaceIds.remove(spaceId)
-            completion?(false)
-            return
-        }
-        let deletionStoreIdentifier = storeIdentifier
-        // Delete origin (§9.1). Every user-visible delete already funnels here:
-        // the strip, Settings > Spaces, the app menu, the CDP
-        // `agentSpace.spaces.delete` face, and the startup orphan sweep. The
-        // account identity is captured now, while the mapping still resolves, and
-        // marked as being deleted so a sync round already in flight does not
-        // re-land the Space the cascade removes (§9.2). nil for an unmapped Space:
-        // agent Spaces never get a mapping, which keeps the orphan sweep silent.
-        let syncUuid = MainActor.assumeIsolated {
-            PhiSpaceSyncState.shared.beginLocalDeletion(spaceId: spaceId)
-        }
-        Task { @MainActor [weak self] in
-            do {
-                try await account.localStorage.deleteSpaceCascadeThrowing(
-                    spaceId: spaceId, origin: .userIntent)
-                guard let self, self.storeIdentifier == deletionStoreIdentifier else {
-                    // The account changed under the cascade; its engine went with it.
-                    if let syncUuid { PhiSpaceSyncState.shared.endLocalDeletion(syncUuid: syncUuid) }
-                    completion?(false)
-                    return
-                }
-                // Only after the cascade committed: a failed cascade leaves the Space in
-                // the strip, and a tombstone for it would delete it on every other device
-                // and re-mint it here. The table marks ONLY a uuid with an entityId.
-                if let syncUuid {
-                    PhiSpaceSyncState.shared.recordLocalDeletion(spaceId: spaceId, syncUuid: syncUuid)
-                }
-                self.clearThemeRecords(forSpaceId: spaceId)
-                // Publish the committed list before revealing pips again, even
-                // if the store publisher's delivery is still queued.
-                self.handleSpacesUpdate(account.localStorage.getAllSpaces())
-                self.pendingDeletionSpaceIds.remove(spaceId)
-                self.reloadURLRulesFromStore()
-                completion?(true)
-            } catch {
-                // Nothing was delivered, so there is nothing to roll back in sync.
-                if let syncUuid { PhiSpaceSyncState.shared.endLocalDeletion(syncUuid: syncUuid) }
-                if self?.storeIdentifier == deletionStoreIdentifier {
-                    self?.pendingDeletionSpaceIds.remove(spaceId)
-                }
-                AppLogError("[SpaceManager] deleteSpaceCascade failed: \(PhiSyncLog.describe(error))")
-                completion?(false)
-            }
-        }
-        #endif
     }
 
     // MARK: - Pairing reset (docs/sync.md, "Replacing this Mac's data at pairing")
@@ -7251,7 +7076,6 @@ final class SpaceManager: ObservableObject {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         guard let respawnSlot = prepareProfileChange(spaceId: spaceId, toProfileId: newProfileId,
                                                      showAlerts: true) else { return }
-        #if !PHI_OSS_BUILD
         // The windows of other slots close only once the core took the
         // rebind; a refusal, an answer that is not taken and a mount that
         // closed meanwhile leave the Space and its windows on the old Profile
@@ -7266,13 +7090,6 @@ final class SpaceManager: ObservableObject {
                 self.pendingProfileChangeReopens.removeValue(forKey: spaceId)
             }
         }
-        #else
-        boundAccount?.localStorage.changeSpaceProfile(
-            spaceId: spaceId,
-            toProfileId: newProfileId
-        )
-        finishProfileChange(spaceId: spaceId, respawnSlot: respawnSlot)
-        #endif
     }
 
     /// The sync layer's rebind entry point (§6.3). Same preparation and same
@@ -7499,14 +7316,8 @@ final class SpaceManager: ObservableObject {
         }
         ordered.removeAll { Self.isIncognitoSpaceId($0) }
         let known = Set(spaces.map(\.spaceId))
-        #if !PHI_OSS_BUILD
         _ = account
         reorderCoreSpaces(ordered.filter { known.contains($0) })
-        #else
-        account.localStorage.reorderSpaces(
-            orderedSpaceIds: ordered.filter { known.contains($0) }
-        )
-        #endif
         if ordered.count != spaceIds.count {
             refreshIncognitoSpacePresence()
         }
@@ -7514,7 +7325,6 @@ final class SpaceManager: ObservableObject {
 
     // MARK: - Per-Space theme
 
-    #if !PHI_OSS_BUILD
     static func themeHarmony(_ harmony: Phi_Host_V1_PaletteHarmony) -> ThemePalette.Harmony {
         switch harmony {
         case .analogous: return .analogous
@@ -7532,16 +7342,11 @@ final class SpaceManager: ObservableObject {
         case .splitComplementary: return .splitComplementary
         }
     }
-    #endif
 
     func themePalette(forSpaceId spaceId: String) -> ThemePalette? {
-        #if !PHI_OSS_BUILD
         guard let palette = coreSpaceThemes[spaceId]?.palette else { return nil }
         return ThemePalette(hue: palette.hue, saturation: palette.saturation, brightness: palette.brightness,
                             harmony: Self.themeHarmony(palette.harmony))
-        #else
-        boundAccount?.userDefaults.spaceThemePalettes()[spaceId]
-        #endif
     }
 
     /// Previews a pointer edit in the Space's windows without writing account
@@ -7562,7 +7367,6 @@ final class SpaceManager: ObservableObject {
     /// Persists one linked palette and broadcasts through the existing
     /// per-Space theme path, including every window presenting that Space.
     func setThemePalette(_ palette: ThemePalette, forSpaceId spaceId: String, expectedStoreIdentifier: UUID? = nil) {
-        #if !PHI_OSS_BUILD
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         let value = DataCoreSpacePresentation.palette(.init(hue: palette.hue, saturation: palette.saturation,
                                                             brightness: palette.brightness,
@@ -7572,28 +7376,13 @@ final class SpaceManager: ObservableObject {
         sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
             try await writer.setPresentation(space: spaceId, value, creations: creations)
         }
-        #else
-        guard acceptsStoreAction(from: expectedStoreIdentifier),
-              let account = boundAccount else { return }
-        var palettes = account.userDefaults.spaceThemePalettes()
-        guard palettes[spaceId] != palette else { return }
-        palettes[spaceId] = palette
-        guard account.userDefaults.setSpaceThemePalettes(palettes) else { return }
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
-        reapplyResolvedTheme(forSpaceId: spaceId)
-        postSpaceThemeDidChange(spaceId: spaceId)
-        #endif
     }
 
     /// Returns the pinned theme id stored for `spaceId`, or nil when the
     /// Space has no entry yet (legacy "Follow Global" Spaces awaiting the
     /// one-shot migration, and runtime-only Spaces that were never themed).
     func themeId(forSpaceId spaceId: String) -> String? {
-        #if !PHI_OSS_BUILD
         coreSpaceThemes[spaceId]?.themeId
-        #else
-        boundAccount?.userDefaults.spaceThemeIds()[spaceId]
-        #endif
     }
 
     /// The theme id a Space's UI shows and edits. Every Space owns a theme;
@@ -7615,7 +7404,6 @@ final class SpaceManager: ObservableObject {
     /// simultaneously, so we iterate.
     func setTheme(forSpaceId spaceId: String, themeId: String?, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
-        #if !PHI_OSS_BUILD
         // One command pins the theme, drops the palette and sets the Space's
         // colour to the one that the pinned theme resolves to, which is what
         // `syncColorHexWithTheme` writes with the legacy store.
@@ -7632,26 +7420,6 @@ final class SpaceManager: ObservableObject {
             try await writer.setTheme(space: spaceId, themeId: themeId, resolvedColorHex: hex,
                                       creations: creations)
         }
-        #else
-        guard let account = boundAccount else { return }
-        var map = account.userDefaults.spaceThemeIds()
-        var palettes = account.userDefaults.spaceThemePalettes()
-        if palettes.removeValue(forKey: spaceId) != nil {
-            guard account.userDefaults.setSpaceThemePalettes(palettes) else { return }
-        }
-        if let themeId {
-            map[spaceId] = themeId
-        } else {
-            map.removeValue(forKey: spaceId)
-        }
-        account.userDefaults.setSpaceThemeIds(map)
-        if themeId != nil {
-            syncColorHexWithTheme(forSpaceId: spaceId)
-        }
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
-        reapplyResolvedTheme(forSpaceId: spaceId)
-        postSpaceThemeDidChange(spaceId: spaceId)
-        #endif
     }
 
     /// Lands a remote Space's theme state. Deliberately NOT `setTheme`: that one
@@ -7688,19 +7456,11 @@ final class SpaceManager: ObservableObject {
     /// The Space's custom overlay saturation for `appearance`, or nil when
     /// it uses its theme's own saturation.
     func overlaySaturation(forSpaceId spaceId: String, appearance: Appearance) -> CGFloat? {
-        #if !PHI_OSS_BUILD
         let theme = coreSpaceThemes[spaceId]
         guard let value = appearance.isDark ? theme?.overlayDarkSaturation : theme?.overlayLightSaturation else {
             return nil
         }
         return CGFloat(value)
-        #else
-        guard let value = boundAccount?.userDefaults
-            .spaceThemeSaturations()[spaceId]?[Self.overlaySaturationKey(for: appearance)] else {
-            return nil
-        }
-        return CGFloat(value)
-        #endif
     }
 
     /// The overlay saturation the Space's slider should display: the custom
@@ -7735,28 +7495,12 @@ final class SpaceManager: ObservableObject {
             ), forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
-        #if !PHI_OSS_BUILD
         let value: DataCoreSpacePresentation = appearance.isDark
             ? .overlayDarkSaturation(Double(saturation)) : .overlayLightSaturation(Double(saturation))
         let current = coreSpaceThemes[spaceId] ?? .none
         sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
             try await writer.setPresentation(space: spaceId, value, creations: creations)
         }
-        #else
-        guard let account = boundAccount else { return }
-        let clampedSaturation = min(max(saturation, 0.1), 0.9)
-        var map = account.userDefaults.spaceThemeSaturations()
-        var entry = map[spaceId] ?? [:]
-        entry[Self.overlaySaturationKey(for: appearance)] = Double(clampedSaturation)
-        if appearance.isDark {
-            entry[Self.windowBackgroundDarkSaturationKey] = Double(clampedSaturation)
-        }
-        map[spaceId] = entry
-        account.userDefaults.setSpaceThemeSaturations(map)
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
-        reapplyResolvedTheme(forSpaceId: spaceId)
-        postSpaceThemeDidChange(spaceId: spaceId)
-        #endif
 
         let appliedTheme = resolvedTheme(forSpaceId: spaceId)
         Self.logAppliedThemeComponent(
@@ -7775,20 +7519,10 @@ final class SpaceManager: ObservableObject {
         )
     }
 
-    private static func overlaySaturationKey(for appearance: Appearance) -> String {
-        appearance.isDark ? "overlayDark" : "overlayLight"
-    }
-
-    private static let windowBackgroundDarkSaturationKey = "windowBackgroundDark"
-
     /// The Pure theme's custom slider position for the Space, or nil when
     /// the built-in theme value should be used.
     func pureThemeSliderValue(forSpaceId spaceId: String) -> Double? {
-        #if !PHI_OSS_BUILD
         coreSpaceThemes[spaceId]?.pureThemeSlider
-        #else
-        boundAccount?.userDefaults.spacePureThemeSliderValues()[spaceId]
-        #endif
     }
 
     /// The position the Pure-theme slider should display.
@@ -7820,22 +7554,11 @@ final class SpaceManager: ObservableObject {
                             forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
-        #if !PHI_OSS_BUILD
         let value = DataCoreSpacePresentation.pureThemeSlider(sliderValue)
         let current = coreSpaceThemes[spaceId] ?? .none
         sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in
             try await writer.setPresentation(space: spaceId, value, creations: creations)
         }
-        #else
-        guard let account = boundAccount else { return }
-        let clampedSliderValue = min(max(sliderValue, 0), 100)
-        var map = account.userDefaults.spacePureThemeSliderValues()
-        map[spaceId] = clampedSliderValue
-        account.userDefaults.setSpacePureThemeSliderValues(map)
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
-        reapplyResolvedTheme(forSpaceId: spaceId)
-        postSpaceThemeDidChange(spaceId: spaceId)
-        #endif
 
         let appliedTheme = resolvedTheme(forSpaceId: spaceId)
         Self.logAppliedThemeComponent(
@@ -7904,72 +7627,16 @@ final class SpaceManager: ObservableObject {
     /// its windows must pin. Legacy opacity records are deliberately ignored
     /// because ThemeSnapshot V2 uses the standard overlay alpha.
     fileprivate func hasThemeCustomization(forSpaceId spaceId: String) -> Bool {
-        #if !PHI_OSS_BUILD
         return coreSpaceThemes[spaceId]?.isCustomized == true
-        #else
-        if themePalette(forSpaceId: spaceId) != nil { return true }
-        if themeId(forSpaceId: spaceId) != nil {
-            return true
-        }
-        if !(boundAccount?.userDefaults.spaceThemeSaturations()[spaceId] ?? [:]).isEmpty {
-            return true
-        }
-        return boundAccount?.userDefaults.spacePureThemeSliderValues()[spaceId] != nil
-        #endif
     }
 
     /// Removes all per-Space theme maps' entries for a Space id that is
     /// going away for good; nothing else prunes them and the id never
     /// comes back.
     func clearThemeRecords(forSpaceId spaceId: String) {
-        #if !PHI_OSS_BUILD
         // The core removes a Space's appearance with the Space; the account's
-        // defaults records are not written on this branch.
+        // defaults records are not written in any build.
         if coreSpaceThemes.removeValue(forKey: spaceId) != nil { postSpaceThemeDidChange(spaceId: spaceId) }
-        return
-        #else
-        guard let account = boundAccount else { return }
-        var palettes = account.userDefaults.spaceThemePalettes()
-        var changed = false
-        if palettes.removeValue(forKey: spaceId) != nil {
-            changed = account.userDefaults.setSpaceThemePalettes(palettes)
-        }
-        var pins = account.userDefaults.spaceThemeIds()
-        if pins.removeValue(forKey: spaceId) != nil {
-            account.userDefaults.setSpaceThemeIds(pins)
-            changed = true
-        }
-        var opacities = account.userDefaults.spaceOverlayOpacities()
-        if opacities.removeValue(forKey: spaceId) != nil {
-            account.userDefaults.setSpaceOverlayOpacities(opacities)
-            changed = true
-        }
-        var saturations = account.userDefaults.spaceThemeSaturations()
-        if saturations.removeValue(forKey: spaceId) != nil {
-            account.userDefaults.setSpaceThemeSaturations(saturations)
-            changed = true
-        }
-        var pureSliderValues = account.userDefaults.spacePureThemeSliderValues()
-        if pureSliderValues.removeValue(forKey: spaceId) != nil {
-            account.userDefaults.setSpacePureThemeSliderValues(pureSliderValues)
-            changed = true
-        }
-        if changed { postSpaceThemeDidChange(spaceId: spaceId) }
-        #endif
-    }
-
-    /// Re-derives the Space's persisted `colorHex` (the sidebar tint
-    /// source) from its resolved theme — the same derivation the create
-    /// panel uses — so the tint follows theme changes instead of keeping
-    /// the creation-time color. Incognito Spaces have no store row.
-    private func syncColorHexWithTheme(forSpaceId spaceId: String) {
-        guard !Self.isIncognitoSpaceId(spaceId) else { return }
-        let hex = MainActor.assumeIsolated {
-            resolvedTheme(forSpaceId: spaceId)
-                .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
-                .hexRGBString
-        }
-        recolorSpace(spaceId: spaceId, colorHex: hex)
     }
 
     // MARK: - Per-Space URL routing
@@ -8043,7 +7710,6 @@ final class SpaceManager: ObservableObject {
                         expectedStoreIdentifier: UUID? = nil) async throws {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { throw LocalStoreWriteError.storeUnavailable }
         guard let account = boundAccount else { throw LocalStoreWriteError.storeUnavailable }
-        #if !PHI_OSS_BUILD
         // One `EditRules` batch through the write path. A batch that the core
         // does not take throws, and the routing table is read again from the
         // core, so it never shows an edit that the core does not hold.
@@ -8070,11 +7736,6 @@ final class SpaceManager: ObservableObject {
             AppLogWarn("[SpaceManager] URL rule edits not taken: \(String(describing: outcome))")
             throw LocalStoreWriteError.targetNotWritable
         }
-        #else
-        try await account.localStorage.applyURLRuleEditsThrowing(
-            upserts: upserts, deletedIds: deletedIds)
-        reloadURLRulesFromStore()
-        #endif
     }
 
     /// Read-only test surface: how many times `reloadURLRulesFromStore()` ran.
@@ -8606,17 +8267,10 @@ final class SpaceManager: ObservableObject {
     /// `base` copied with the Space's stored overlay and dark-window
     /// saturation applied under the fixed V2 alpha contract.
     fileprivate func applyingSaturation(forSpaceId spaceId: String, to base: Theme) -> Theme {
-        #if !PHI_OSS_BUILD
         let theme = coreSpaceThemes[spaceId]
         let overlayLight = theme?.overlayLightSaturation.map { CGFloat($0) }
         let overlayDark = theme?.overlayDarkSaturation.map { CGFloat($0) }
         let windowBackgroundDark = theme?.windowBackgroundDarkSaturation.map { CGFloat($0) }
-        #else
-        let entry = boundAccount?.userDefaults.spaceThemeSaturations()[spaceId] ?? [:]
-        let overlayLight = entry[Self.overlaySaturationKey(for: .light)].map { CGFloat($0) }
-        let overlayDark = entry[Self.overlaySaturationKey(for: .dark)].map { CGFloat($0) }
-        let windowBackgroundDark = entry[Self.windowBackgroundDarkSaturationKey].map { CGFloat($0) }
-        #endif
         return ThemeColorAdjustment.applyingSaturation(
             light: overlayLight,
             dark: overlayDark,
@@ -8830,7 +8484,6 @@ final class SpaceManager: ObservableObject {
 
     func bind(to account: Account) {
         guard boundAccount !== account || isStoreBindingSuspended else { return }
-        #if !PHI_OSS_BUILD
         // The data core decides whether it may take this account before the
         // legacy store creates its files, and the bind waits at most half a
         // second for the core's first data, so that its read model is loaded
@@ -8839,15 +8492,12 @@ final class SpaceManager: ObservableObject {
         MainActor.assumeIsolated {
             _ = account.dataCore.openWithinDeadline()
         }
-        #endif
         guard MainActor.assumeIsolated({ !account.localStorage.isClosedForAccountDirectoryRemoval }) else { return }
         let rebindsSameAccount = boundAccount === account
-        #if !PHI_OSS_BUILD
         // Another user's mount ends here. Two objects of one user share one.
         if let previous = boundAccount, previous.userID != account.userID {
             previous.dataCore.close()
         }
-        #endif
         suspendStoreBinding()
         pendingDeletionSpaceIds.removeAll()
         boundAccount = account
@@ -8890,7 +8540,6 @@ final class SpaceManager: ObservableObject {
         let seededSpaces = MainActor.assumeIsolated {
             self.storeSpaces(of: account)
         }
-        #if !PHI_OSS_BUILD
         // A new mount decides its own fallback Space (Q6).
         coreFallbackDecisionKey = nil
         coreFallbackSpaceId = nil
@@ -8914,15 +8563,10 @@ final class SpaceManager: ObservableObject {
         MainActor.assumeIsolated {
             self.followCoreSettings(of: account)
         }
-        #endif
         lastStoreSpaces = Space.reconcile(seededSpaces, with: spaces)
-        #if !PHI_OSS_BUILD
         // The Spaces of an unavailable Profile are not shown (R4), from the
         // seed on, as `handleSpacesUpdate` leaves them out.
         spaces = lastStoreSpaces.filter { !coreUnavailableSpaceIds.contains($0.spaceId) }
-        #else
-        spaces = lastStoreSpaces
-        #endif
         // A failed read must not replace this account's routing table with []. Rebinding the same
         // account after a suspension keeps its previous rules, which Chromium still holds. Another
         // account's rules must not route here, so they are cleared (after an unbind they already are).
@@ -8941,7 +8585,6 @@ final class SpaceManager: ObservableObject {
             guard let self, self.boundAccount === account,
                   self.storeBindingGeneration == generation,
                   !self.isStoreBindingSuspended else { return }
-            #if !PHI_OSS_BUILD
             // The Spaces are the core's (docs/phi-data-core.md, "The Spaces
             // family"): every strip of the mount's read model, from the one it
             // holds now (loaded by the bounded wait in the common case) or its
@@ -8979,27 +8622,6 @@ final class SpaceManager: ObservableObject {
                         self.scheduleSpacePrewarm()
                     }
                 }
-            #else
-            // Agent Spaces are ephemeral — they should exist only while their
-            // (in-memory) task runs. Any that were persisted and outlived their
-            // task, e.g. across this relaunch, are orphans with no live task;
-            // sweep them so a stale "Agent" pip never lingers in the switcher.
-            self.deleteOrphanedAgentSpaces(from: account.localStorage.getAllSpaces())
-            // No profileId filter — the sidebar shows every Space regardless
-            // of which profile it's bound to. The publisher re-emits on any
-            // SpaceModel write, so creating a Space on a non-default profile
-            // appears immediately in the strip.
-            self.spacesCancellable = account.localStorage
-                .spacesPublisher()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] spaces in
-                    guard let self, self.boundAccount === account,
-                          self.storeBindingGeneration == generation,
-                          !self.isStoreBindingSuspended else { return }
-                    self.handleSpacesUpdate(spaces)
-                }
-            #endif
-            #if !PHI_OSS_BUILD
             // The URL rules are the core's (docs/phi-data-core.md, "The URL
             // rules"): every rules snapshot of the mount's read model.
             self.rulesCancellable = DataCoreRuleRows
@@ -9042,17 +8664,6 @@ final class SpaceManager: ObservableObject {
                         self.createCoreFallbackSpaceIfNeeded(self.coreSpaceFallback(of: account))
                     }
                 }
-            #else
-            self.rulesCancellable = account.localStorage
-                .urlRulesPublisher()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] rules in
-                    guard let self, self.boundAccount === account,
-                          self.storeBindingGeneration == generation,
-                          !self.isStoreBindingSuspended else { return }
-                    self.handleURLRulesUpdate(rules)
-                }
-            #endif
             self.ensureDefaultSpaceForCurrentAccountIfReady()
             self.scheduleSpacePrewarm()
         }
@@ -9218,9 +8829,7 @@ final class SpaceManager: ObservableObject {
         storeIdentifier = nil
         pendingDeletionSpaceIds.removeAll()
         let hadBoundAccount = boundAccount != nil
-        #if !PHI_OSS_BUILD
         boundAccount?.dataCore.close()
-        #endif
         boundAccount = nil
         if hadBoundAccount {
             observedNormalWindowProfileId = nil
@@ -9234,7 +8843,6 @@ final class SpaceManager: ObservableObject {
         spacesCancellable = nil
         rulesCancellable?.cancel()
         rulesCancellable = nil
-        #if !PHI_OSS_BUILD
         settingsCancellable?.cancel()
         settingsCancellable = nil
         // No store is mounted: nothing is sent, and the cache keeps the
@@ -9247,7 +8855,6 @@ final class SpaceManager: ObservableObject {
         profileAvailabilityCancellable = nil
         coreUnavailableSpaceIds = []
         ProfileManager.shared.showCoreAvailability(unavailable: [])
-        #endif
         cachedURLRules = []
         hasLoadedURLRules = false
         // `lastStoreSpaces` aliases the unbound store's live models; a
@@ -9365,14 +8972,12 @@ final class SpaceManager: ObservableObject {
         // targets and the ^1..^9 shortcuts at once (§6.6).
         let hidden = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIds }
         if !hidden.isEmpty { updated.removeAll { hidden.contains($0.spaceId) } }
-        #if !PHI_OSS_BUILD
         // The same filter for the Spaces of a Profile that the core holds as
         // unavailable (docs/phi-data-core.md, "Profiles", R4). A slot that
         // shows one is reconciled below as for a deleted Space.
         if !coreUnavailableSpaceIds.isEmpty {
             updated.removeAll { coreUnavailableSpaceIds.contains($0.spaceId) }
         }
-        #endif
         // Every live Incognito Space joins the list at its runtime position —
         // after all user Spaces (in ordinal order) until it's dragged,
         // clamped in case Spaces were deleted since. Because they flow
@@ -15603,7 +15208,6 @@ final class PairingResetResumeOnce<Value> {
     }
 }
 
-#if !PHI_OSS_BUILD
 /// What the data core's Space effects need of the windows
 /// (`DataCoreAppSpaceWindows`, docs/phi-data-core.md). They take windows
 /// off a Space and remove no row of the legacy store.
@@ -15639,23 +15243,17 @@ extension SpaceManager {
         }
     }
 }
-#endif
 
 // MARK: - The Spaces family's store (docs/phi-data-core.md, "The Spaces family")
 
 extension SpaceManager {
-    /// The account's Spaces as its store holds them: on this branch the
-    /// core's read model, nil while it is not loaded (a missed cold-start
-    /// deadline: no Spaces until the first snapshot, no last-known strip); in
-    /// the open-source build the legacy store.
+    /// The account's Spaces as its store holds them: the core's read model,
+    /// nil while it is not loaded (a missed cold-start deadline: no Spaces
+    /// until the first snapshot, no last-known strip).
     @MainActor
     func storeSpacesIfLoaded(of account: Account) -> [Space]? {
-        #if !PHI_OSS_BUILD
         guard let model = account.dataCore.readModel else { return nil }
         return DataCoreSpaceRows.spaces(model.spaces, store: account.localStorage.identifier)
-        #else
-        return account.localStorage.getAllSpaces()
-        #endif
     }
 
     /// Creates a Space as `createSpace` does and returns its ID once its
@@ -15667,42 +15265,31 @@ extension SpaceManager {
     @MainActor
     func createSpaceReadyForContent(name: String, colorHex: String, iconName: String,
                                     profileId: String, makeDefaultActive: Bool = true) async -> String? {
-        #if !PHI_OSS_BUILD
         let creations = coreSpaceCreations
-        #endif
         guard let spaceId = createSpace(name: name, colorHex: colorHex, iconName: iconName,
                                         profileId: profileId, makeDefaultActive: makeDefaultActive) else {
             return nil
         }
-        #if !PHI_OSS_BUILD
         await creations.settled(spaceId)
         guard !withdrawnCoreSpaceCreations.contains(spaceId) else {
             AppLogWarn("[SpaceManager] the core did not create Space \(spaceId); nothing is written into it")
             return nil
         }
-        #endif
         return spaceId
     }
 
-    /// The account's URL rules as its store holds them: on this branch the
-    /// core's read model, nil while it is not loaded; in the open-source build
-    /// the legacy store, nil when its read fails.
+    /// The account's URL rules as its store holds them: the core's read
+    /// model, nil while it is not loaded.
     @MainActor
     func storeURLRules(of account: Account) -> [SpaceRoutingRule]? {
-        #if !PHI_OSS_BUILD
         guard let model = account.dataCore.readModel else { return nil }
         return DataCoreRuleRows.rules(model.rules, targets: Self.coreRuleTargets)
-        #else
-        return account.localStorage.readableURLRules()
-        #endif
     }
 
-    #if !PHI_OSS_BUILD
     /// The app's names of the rule targets that are not a Space.
     static let coreRuleTargets = DataCoreRuleTargets(defaultSpace: LocalStore.defaultSpaceId,
                                                      kiosk: LocalStore.kioskURLRuleTargetId,
                                                      incognito: incognitoRuleTargetId)
-    #endif
 
     /// `storeSpacesIfLoaded`, empty while not loaded.
     @MainActor
@@ -15710,7 +15297,6 @@ extension SpaceManager {
         storeSpacesIfLoaded(of: account) ?? []
     }
 
-    #if !PHI_OSS_BUILD
     /// The writer of the bound account's Spaces, nil without a mount.
     @MainActor
     func coreSpaceWriter() -> DataCoreSpaceWriter? {
@@ -15893,5 +15479,4 @@ extension SpaceManager {
             }
         }
     }
-    #endif
 }

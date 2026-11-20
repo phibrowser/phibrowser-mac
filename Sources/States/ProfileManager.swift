@@ -166,19 +166,14 @@ final class ProfileManager: ObservableObject {
     func refresh() -> Bool {
         // An incomplete bridge response must not look like Profile deletion.
         guard let decodedProfiles = Self.readProfiles() else { return false }
-        #if !PHI_OSS_BUILD
         let firstComplete = !isProfileListEnumerated
-        #endif
         isProfileListEnumerated = true
         let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
         profiles = decodedProfiles
         if identityChanged {
             NotificationCenter.default.post(name: Self.listDidChange, object: self)
         }
-        #if PHI_OSS_BUILD
-        persistDisplayNamesToLocalStore(decodedProfiles)
-        #else
-        // The data core's integration branch: the store follows the device
+        // The data core: the store follows the device
         // when the list is first complete and whenever its set changes (ABI
         // 1.36). The legacy Profile rows are no longer written here (step R6):
         // the backup export writes the names that its archive needs itself,
@@ -186,7 +181,6 @@ final class ProfileManager: ObservableObject {
         if firstComplete || identityChanged {
             Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
         }
-        #endif
         drainChatArchives()
         return true
     }
@@ -198,20 +192,14 @@ final class ProfileManager: ObservableObject {
     /// nothing, so observing views do not re-evaluate every recheck.
     func refreshIfChanged() {
         guard let decodedProfiles = Self.readProfiles() else { return }
-        #if !PHI_OSS_BUILD
         let firstComplete = !isProfileListEnumerated
-        #endif
         isProfileListEnumerated = true
         guard decodedProfiles != profiles else { return }
-        #if !PHI_OSS_BUILD
         let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
-        #endif
         profiles = decodedProfiles
-        #if !PHI_OSS_BUILD
         if firstComplete || identityChanged {
             Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
         }
-        #endif
     }
 
     /// Convenience lookup — nil if the basename isn't known. Most callers
@@ -241,8 +229,8 @@ final class ProfileManager: ObservableObject {
     /// the new profileId, or nil on failure (including an empty or duplicate
     /// name). Refreshes the published list before completion fires.
     ///
-    /// The native primitive: the app's creators call `addProfile`, which on
-    /// the integration branch has the data core ask for this call through its
+    /// The native primitive: the app's creators call `addProfile`, which in
+    /// every build has the data core ask for this call through its
     /// Profile executors (`DataCoreChromiumProfiles.create`).
     ///
     /// The create prompts grey out their confirm button on a live duplicate
@@ -583,16 +571,14 @@ final class ProfileManager: ObservableObject {
     /// agent API, the browser migration and the backup import. Completion fires on the
     /// main queue with the new profileId, or nil when no Profile was added.
     ///
-    /// On the integration branch it is the data core's `AddProfile` work in the bound
+    /// In every build it is the data core's `AddProfile` work in the bound
     /// account's (or the guest's) store: the core checks the name, has the app make the
     /// native Profile through its executors (`createProfile` above) and writes the
     /// Profile's row. Completion waits for that row, so a Space created for the Profile
     /// next is accepted. Without a mount nothing is made. A creation that the core leaves
     /// open fails here and is taken forward at the next mount
-    /// (`AccountDataCore`, `DataCoreProfileWriter.resumeOpenAdditions`). The open-source
-    /// build makes the native Profile directly.
+    /// (`AccountDataCore`, `DataCoreProfileWriter.resumeOpenAdditions`).
     func addProfile(displayName: String, completion: @escaping (String?) -> Void) {
-        #if !PHI_OSS_BUILD
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
             guard !trimmed.isEmpty else {
@@ -613,26 +599,20 @@ final class ProfileManager: ObservableObject {
             self.refresh()
             completion(profileId)
         }
-        #else
-        createProfile(displayName: displayName, completion: completion)
-        #endif
     }
 
     /// The user's rename of a Profile (Settings, the agent API), with the completion of
     /// `renameProfile`: success, or a reason the caller shows (nil for a name that is
     /// empty or that another Profile has, as before).
     ///
-    /// On the integration branch it is the data core's `RenameLocalProfile` work in the
-    /// bound account's (or the guest's) store, for every native Profile: the core follows
-    /// the device's native list, observes the Profile, checks the name and has the app
-    /// rename it through its executors (`renameProfile` above). A Profile that the store
-    /// does not hold yet (made outside the core and not followed since) is not renamed
-    /// until the store follows the device. Without a mount nothing is renamed. The
-    /// open-source build renames natively.
+    /// In every build it is the data core's `RenameLocalProfile` work in the bound
+    /// account's (or the guest's) store, for every native Profile: the core follows the
+    /// device's native list (so a Profile that the store does not hold yet is taken in
+    /// first), observes the Profile, checks the name and has the app rename it through
+    /// its executors (`renameProfile` above). Without a mount nothing is renamed.
     func renameLocalProfile(_ profileId: String,
                             to displayName: String,
                             completion: @escaping (Bool, String?) -> Void) {
-        #if !PHI_OSS_BUILD
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
             guard !trimmed.isEmpty else {
@@ -660,12 +640,8 @@ final class ProfileManager: ObservableObject {
                 completion(false, Self.renameNotNowText)
             }
         }
-        #else
-        renameProfile(profileId, to: displayName, completion: completion)
-        #endif
     }
 
-    #if !PHI_OSS_BUILD
     private static var renameNotNowText: String {
         NSLocalizedString("profiles.rename.failure.notNow",
             value: "The profile can't be renamed right now. Please try again.",
@@ -677,9 +653,7 @@ final class ProfileManager: ObservableObject {
             value: "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data.",
             comment: "Profile rename - Error reason when the rename may have started and is completed automatically later")
     }
-    #endif
 
-    #if !PHI_OSS_BUILD
     /// The bound store follows the device's native Profiles now
     /// (`AccountDataCore.followNativeProfiles`), on the main queue.
     private static func followNativeProfilesInStore(reason: String) {
@@ -689,18 +663,6 @@ final class ProfileManager: ObservableObject {
             }
         }
         if Thread.isMainThread { follow() } else { DispatchQueue.main.async(execute: follow) }
-    }
-    #endif
-
-    private func persistDisplayNamesToLocalStore(_ profiles: [PhiBrowserProfile]) {
-        var displayNamesByProfileId: [String: String] = [:]
-        for profile in profiles {
-            displayNamesByProfileId[profile.profileId] = profile.displayName
-        }
-        Task { @MainActor in
-            AccountController.shared.localDataAccount?.localStorage
-                .upsertProfileDisplayNames(displayNamesByProfileId)
-        }
     }
 
     // MARK: - Per-profile settings

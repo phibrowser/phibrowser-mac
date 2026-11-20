@@ -562,13 +562,12 @@ enum OmniboxNativeSnapshotReader {
     }
 }
 
-/// The omnibox's bookmarks on the data core's integration branch
-/// (docs/phi-data-core.md, "The Bookmarks family"): a thread-safe copy of the
+/// The omnibox's bookmarks (docs/phi-data-core.md, "The Bookmarks family"): a thread-safe copy of the
 /// bookmarks that the core's bookmark adapter delivered, by owner, replaced on
 /// the main thread at each delivery, with an epoch that advances at each
 /// replacement. The omnibox's admitted FIFO jobs read it without the main
-/// actor; nil bookmarks: not loaded. The open-source build has none and reads
-/// the legacy rows.
+/// actor; nil bookmarks: not loaded. Every build sets it (`Account.localStorage`);
+/// the legacy row reader stays for the harnesses and as the M6 reference.
 final class OmniboxBookmarkSource: @unchecked Sendable {
     /// Posted with the source as its object after each replacement; the
     /// omnibox's sessions read their snapshot again, as after a write of the
@@ -597,12 +596,12 @@ final class OmniboxBookmarkSource: @unchecked Sendable {
     }
 }
 
-/// The omnibox's Pins on the data core's integration branch (step P2): the
+/// The omnibox's Pins (step P2): the
 /// core's Pins that a place shows, with the scope, as candidates of the
 /// omnibox, from the Pin adapter's copy (`DataCorePinSearchSource`), which is
 /// replaced on the main thread at each delivery with an epoch that advances
 /// at each replacement. The omnibox's admitted FIFO jobs read it without the
-/// main actor. The open-source build has none and reads the legacy rows.
+/// main actor. Every build sets it (`Account.localStorage`).
 final class OmniboxPinSource: @unchecked Sendable {
     /// Posted with the source as its object after each replacement.
     static let didReplaceNotification = Notification.Name("OmniboxPinSource.didReplace")

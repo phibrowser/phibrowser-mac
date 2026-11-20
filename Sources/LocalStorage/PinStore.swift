@@ -7,10 +7,11 @@ import Combine
 import Foundation
 
 // The Pin facade (docs/phi-data-core.md, "The Pin facade"). Every Pin row the
-// app reads or writes goes through `PinStore`. Its one implementation on this
-// branch is the legacy store (`LegacyPinStore`); the data core's adapter
-// replaces it in step P2 without a caller changing. Nothing here names
-// SwiftData or the core, so the open-source build compiles it as it is.
+// app reads or writes goes through `PinStore`. Its one implementation is the
+// data core's adapter (`DataCorePinStore`, since step P2), in every build; the
+// legacy implementation was removed when the open-source build moved to the
+// core. Nothing here names SwiftData or the core, so the hostless adapter
+// package and the harnesses compile it as it is.
 
 enum PinnedTabScope: String, CaseIterable, Identifiable {
     case space
@@ -491,5 +492,13 @@ extension PinStore {
     /// be read.
     @MainActor func owner(of place: PinPlace) -> PinOwner? {
         scopeState().map { PinOwner.of(place, scope: $0.scope) }
+    }
+
+    /// `perform` for a throwing flow: a refusal is thrown.
+    @discardableResult
+    func performThrowing(_ write: PinWrite) async throws -> PinWriteAnswer {
+        let answer = await perform(write)
+        if case .refused(let refusal) = answer.outcome { throw refusal }
+        return answer
     }
 }

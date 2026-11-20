@@ -70,11 +70,10 @@ class LocalStore {
     let account: Account
     /// Unique per open store, including a reopened account after rollback.
     let identifier = UUID()
-    /// The data core's integration branch (step B2): the account's bookmarks
-    /// as the core delivered them, which the omnibox's snapshot reads instead
-    /// of the legacy bookmark rows (`LocalStore+Omnibox.swift`). Set once when
-    /// the account creates the store; nil in the open-source build, which
-    /// reads its rows.
+    /// The account's bookmarks as the core delivered them (step B2), which the
+    /// omnibox's snapshot reads instead of the legacy bookmark rows
+    /// (`LocalStore+Omnibox.swift`). Set once when the account creates the
+    /// store, in every build; nil only in the harnesses.
     var omniboxBookmarks: OmniboxBookmarkSource?
     /// The same for the Pins (step P2): the omnibox reads the core's Pins and
     /// their scope here, and with both sources set it reads no legacy row.
@@ -104,8 +103,6 @@ class LocalStore {
     private(set) var compatibilityStatus: LocalStoreCompatibilityStatus = .notChecked
     /// In-memory count of pin scope migrations that changed the row scope; see `pinScopeGeneration`.
     let pinScopeGenerationCounter = PinScopeGenerationCounter()
-    /// The Pin facade's state over this store (`LegacyPinStore`).
-    let legacyPinState = LegacyPinStoreState()
 
     @MainActor var mainContext: ModelContext? {
         container?.mainContext
@@ -192,14 +189,8 @@ class LocalStore {
             } catch {
                 AppLogError("[LocalStore] Failed to record opened local store format: \(error)")
             }
-            // Queue one-time duplicate-pin repair first: GUID-indexed readers can trap on existing duplicate
-            // rows. Since repair is fire-and-forget, readers must also tolerate duplicate keys; both
-            // protections are necessary (see healDuplicatePinnedTabRows).
-            // On the data core's integration branch the Pins are the core's and
-            // no Pin repair runs (decision H of open point 51).
-            #if PHI_OSS_BUILD
-            healDuplicatePinnedTabRows()
-            #endif
+            // The Pins are the data core's in every build: no legacy Pin repair runs at the open
+            // (decision H of open point 51; `healDuplicatePinnedTabRowsBody` stays for the tests).
         } catch {
             AppLogError("Failed to create ModelContainer: \(error)")
             container = nil
@@ -1584,6 +1575,22 @@ extension LocalStore {
 /// Core Data clears changedValues before didSave. Capture only field-name evidence on
 /// the saving context's queue during willSave, and consume it after a successful save.
 /// No model crosses queues and no table projection runs before the publisher debounce.
+extension PinWriteRefusal {
+    /// The legacy store's error for a refusal, for callers whose throwing
+    /// flow classifies `LocalStoreWriteError` (the legacy engine's scope
+    /// follower, kept unreachable as the M6 reference).
+    var legacyError: Error {
+        switch self {
+        case .scopeApplicationBlocked: return LocalStoreWriteError.migrationInFlight
+        case .storeUnavailable: return LocalStoreWriteError.storeUnavailable
+        case .invalidURL: return LocalStoreWriteError.invalidURL
+        case .notFound: return LocalStoreWriteError.rowNotFound
+        case .notInActiveScope: return LocalStoreWriteError.rowNotInActiveScope
+        case .staleScope, .failed: return self
+        }
+    }
+}
+
 private final class SyncSaveEvidence {
     // Keep these aligned with the value snapshots above, including relationship-derived owners.
     static let bookmarkFields: Set<String> = [

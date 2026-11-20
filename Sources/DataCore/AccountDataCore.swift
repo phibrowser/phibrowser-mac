@@ -3,7 +3,6 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-#if !PHI_OSS_BUILD
 import Combine
 import CryptoKit
 import Foundation
@@ -510,6 +509,10 @@ final class AccountDataCore: @unchecked Sendable {
     /// Decides whether the core may mount this account's or the guest's
     /// store and builds the request (`DataCoreAdmission`).
     private func admit(_ owner: DataCoreMountOwner) throws -> Phi_Host_V1_OpenRequest {
+        guard DataCoreAdmission.admits(owner,
+                                       buildSupportsAuthentication: PhiBuildCapabilities.supportsAuthentication) else {
+            throw Unavailable.mount("a build without sign-in mounts only the guest's store")
+        }
         do {
             return try DataCoreAdmission.request(owner: owner, accountDirectory: accountDirectory)
         } catch DataCoreAdmission.Refusal.legacyData {
@@ -536,4 +539,19 @@ extension Account {
         AccountDataCore.shared(for: self)
     }
 }
-#endif
+
+extension LocalStore {
+    /// The bookmark facade of this store's account: the core's adapter of the
+    /// account (`AccountDataCore.bookmarkStore`), the guest's as an account's,
+    /// in every build. Nothing reachable reads or writes a legacy bookmark row.
+    var bookmarkStore: BookmarkStore {
+        account.dataCore.bookmarkStore
+    }
+
+    /// The Pin facade of this store's account: the core's adapter of the
+    /// account (`AccountDataCore.pinStore`), the guest's as an account's, in
+    /// every build. Nothing reachable reads or writes a legacy Pin row.
+    var pinStore: PinStore {
+        account.dataCore.pinStore
+    }
+}

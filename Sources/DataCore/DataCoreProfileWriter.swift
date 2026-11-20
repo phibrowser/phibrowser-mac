@@ -3,7 +3,6 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-#if !PHI_OSS_BUILD
 import Foundation
 import PhiDataCore
 
@@ -208,4 +207,3 @@ struct DataCoreProfileWriter: Sendable {
                            b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
 }
-#endif

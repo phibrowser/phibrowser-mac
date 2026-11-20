@@ -3,7 +3,6 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-#if !PHI_OSS_BUILD
 import CryptoKit
 import Foundation
 import PhiDataCore
@@ -119,6 +118,14 @@ enum DataCoreAdmission {
             .filter { fileManager.fileExists(atPath: $0.path) }
     }
 
+    /// Whether a build mounts `owner`'s store at all. A build without sign-in
+    /// (the open-source build: `PhiBuildCapabilities.supportsAuthentication`
+    /// is false) mounts only the guest's store, so no mount of that build names
+    /// an account's backend, asks for a token or holds a device key.
+    static func admits(_ owner: DataCoreMountOwner, buildSupportsAuthentication: Bool) -> Bool {
+        buildSupportsAuthentication || owner == .guest
+    }
+
     /// The request that mounts `owner`'s store in `accountDirectory`
     /// (`users/<storage ID>`). The first admission claims a directory without
     /// legacy data durably; a claimed directory is mounted again without a
@@ -152,4 +159,3 @@ enum DataCoreAdmission {
         return request
     }
 }
-#endif

@@ -7,11 +7,11 @@ import Combine
 import Foundation
 
 // The bookmark facade (docs/phi-data-core.md, "The bookmark facade"). Every
-// bookmark row the app reads or writes goes through `BookmarkStore`. Since step
-// B2 its implementation on this branch is the data core's adapter
-// (`DataCoreBookmarkStore`); the open-source build keeps the legacy store
-// (`LegacyBookmarkStore`). Nothing here names SwiftData or the core, so the
-// open-source build compiles it as it is.
+// bookmark row the app reads or writes goes through `BookmarkStore`. Its one
+// implementation is the data core's adapter (`DataCoreBookmarkStore`, since step
+// B2), in every build; the legacy implementation was removed when the
+// open-source build moved to the core. Nothing here names SwiftData or the
+// core, so the hostless adapter package and the harnesses compile it as it is.
 
 /// A split bookmark's pane after `url` and `secondaryUrl`.
 struct SplitBookmarkExtraPane: Codable, Equatable, Hashable, Sendable {

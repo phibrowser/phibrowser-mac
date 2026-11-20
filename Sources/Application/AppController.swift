@@ -15,9 +15,7 @@ import Sparkle
 import WebKit
 import Settings
 import PostHog
-#if !PHI_OSS_BUILD
 import PhiDataCore
-#endif
 
 @objc class AppController: NSObject, NSApplicationDelegate {
     @IBOutlet var window: NSWindow!
@@ -148,13 +146,11 @@ import PhiDataCore
         
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
-        #if !PHI_OSS_BUILD
-        // Integration branch (docs/phi-data-core.md): the data core is linked
-        // and owns no data yet. This call is stateless and opens no store.
+        // The data core (docs/phi-data-core.md) is linked in every build. This
+        // call is stateless and opens no store.
         if let core = try? CoreClient.info() {
             AppLogInfo("[PhiDataCore] linked: ABI \(core.abiMajor).\(core.abiMinor), host schema \(core.hostSchema), data schema \(core.dataSchema)")
         }
-        #endif
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {

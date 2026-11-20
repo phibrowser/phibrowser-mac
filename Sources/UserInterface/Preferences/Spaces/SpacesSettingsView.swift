@@ -98,22 +98,6 @@ struct SpacesSettingsView: View {
             selectedSpaceId = nil
             selectInitialSpace()
         }
-        // The pin-scope picker owns State that remote changes otherwise leave stale, letting a later selection
-        // roll every device back. Read the newly landed mirror key, not store.pinnedTabScope(): the
-        // follower migrates asynchronously, so the row may still lag. The key is the desired scope (B-3
-        // stage 1, design 3.2) and must not be republished as local intent. Receive on main because
-        // SyncableSettings.apply runs on the engine thread and State requires main-thread writes.
-        .onReceive(
-            NotificationCenter.default
-                .publisher(for: .phiSyncedSettingsDidApply)
-                .receive(on: DispatchQueue.main)
-        ) { note in
-            let applied = note.userInfo?[SyncableSettings.appliedKeysUserInfoKey] as? [String] ?? []
-            guard Self.readsScopeMirror, applied.contains(PinnedTabScopeMirror.key),
-                  let raw = UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key),
-                  let scope = PinnedTabScope(rawValue: raw) else { return }
-            pinnedTabScope = scope
-        }
     }
 
     private func manageSpacesInLibrary() {
@@ -482,14 +466,7 @@ struct SpacesSettingsView: View {
                     .themedForeground(.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if pinnedTabScopeCompletesInBackground, Self.readsScopeMirror {
-                    Text(NSLocalizedString("settings.spaces.pinnedTabScope.completesInBackground", value: "The change will finish in the background.",
-                        comment: "Spaces settings - note under the pinned tab scope picker when the new scope was saved but rearranging the pinned tabs on this Mac has not finished yet; it keeps retrying on its own"
-                    ))
-                    .font(.system(size: 11))
-                    .themedForeground(.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if pinnedTabScopeCompletesInBackground {
+                if pinnedTabScopeCompletesInBackground {
                     Text(NSLocalizedString("settings.spaces.pinnedTabScope.pendingNotApplied", value: "This change hasn\u{2019}t been applied. Pinned tabs can\u{2019}t be changed until it is applied or canceled.",
                         comment: "Spaces settings - note under the pinned tab scope picker when the chosen scope could not be applied yet (for example, copies of a pinned tab differ between Spaces); pinned tabs refuse changes meanwhile"
                     ))
@@ -611,7 +588,6 @@ struct SpacesSettingsView: View {
             return
         }
 
-        #if !PHI_OSS_BUILD
         // The data core's integration branch (docs/phi-data-core.md, "The Pins
         // family"): the choice is the core's (`ChangePinScope`) and the core's
         // follower applies it; the picker then shows the core's scope, or the
@@ -647,86 +623,6 @@ struct SpacesSettingsView: View {
             }
             loadPinnedTabScope()
         }
-        #else
-        // Key first (B-3 stage 1, design 3.1): the setting is the desired scope and the row follows it.
-        // An ordinary settings edit: the debounced defaults trigger stamps and publishes it like any
-        // other synced setting. A crash before the row follows leaves the key ahead, and the next
-        // mount's follower completes the change.
-        // The selected Space goes to the follower before the key moves: an attempt a trigger starts
-        // ahead of followPinnedTabScopeNow takes it too.
-        let preferredSpaceId = selectedSpaceId
-        PhiChromiumCoordinator.shared.preparePinnedTabScopeFollow(store: store, preferredSpaceId: preferredSpaceId)
-        // The choice (the core's `ChangePinScope`); the follower applies it.
-        store.pinStore.submit(.changeScope(to: newScope))
-        let attemptWasMounted = PhiChromiumCoordinator.shared.hasPinScopeFollower(store: store)
-        isChangingPinnedTabScope = true
-        pinnedTabScopeCompletesInBackground = false
-        Task { @MainActor in
-            let result = await PhiChromiumCoordinator.shared.followPinnedTabScopeNow(
-                store: store, preferredSpaceId: preferredSpaceId)
-            isChangingPinnedTabScope = false
-            // The data account changed during the attempt: the key is the next account's now (the
-            // switch cleared it, the mount seeded it), and `store` is the previous account's. Whatever
-            // the attempt reports is about a store no longer shown; a restore would publish the
-            // previous account's scope as this account's edit. Show what the current account says.
-            guard AccountController.shared.localDataAccount?.localStorage === store else {
-                pinnedTabScopeCompletesInBackground = false
-                loadPinnedTabScope()
-                return
-            }
-            // The engine mounted for this store during an unmounted attempt. Its account-switch reset
-            // cleared the key and its reseed wrote the row's scope as it was before the attempt (stamp
-            // 0), so the key no longer says what the user chose while the row now does; left alone, the
-            // mounted follower would migrate the row back. The choice is this user's edit: write it
-            // again, which the settings snapshot stamps as such. Only the unmounted path: with a
-            // mounted follower a key that moved during the attempt is a landed account value.
-            if !attemptWasMounted, result == .applied,
-               PhiChromiumCoordinator.shared.hasPinScopeFollower(store: store),
-               UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key) != newScope.rawValue {
-                store.pinStore.submit(.changeScope(to: newScope))
-            }
-            switch result {
-            case .applied:
-                pinnedTabScopeCompletesInBackground = false
-            case .failed:
-                // The mounted follower keeps the new scope and retries, so the picker keeps it too.
-                pinnedTabScopeCompletesInBackground = true
-            case .deferred:
-                // No attempt ran: the follower retired or the key was cleared (account switch). Nothing
-                // failed; show whatever the store and key say now.
-                loadPinnedTabScope()
-            case .failedNoRetry(let kind):
-                // A follower mounted for this store during the attempt owns the change now: the key may
-                // already be an account value, which a restore would republish over. Show its state.
-                if PhiChromiumCoordinator.shared.hasPinScopeFollower(store: store) {
-                    loadPinnedTabScope()
-                    break
-                }
-                // Nothing will finish this change (no mounted follower): take the choice back, unless
-                // the key has moved on since (the core's `CancelPinScope`), and report it as before the
-                // key-first order.
-                store.pinStore.submit(.cancelScope)
-                pinnedTabScope = previousScope
-                pinnedTabScopeCompletesInBackground = false
-                // A main-actor job: the modal goes to the run loop instead (AGENTS.md).
-                let message = Self.pinnedTabScopeFailureMessage(kind)
-                RunLoop.main.perform(inModes: [.default]) {
-                    MainActor.assumeIsolated { Self.showPinnedTabScopeFailure(message) }
-                }
-            }
-        }
-        #endif
-    }
-
-    /// Whether the picker reads the legacy desired-scope setting
-    /// (`PinnedTabScopeMirror`): only the open-source build; on the data
-    /// core's integration branch the core holds the choice.
-    private static var readsScopeMirror: Bool {
-        #if PHI_OSS_BUILD
-        true
-        #else
-        false
-        #endif
     }
 
     /// Takes back a choice of scope that the core did not apply (step P2).
@@ -769,7 +665,6 @@ struct SpacesSettingsView: View {
             pinnedTabScopeCompletesInBackground = false
             return
         }
-        #if !PHI_OSS_BUILD
         // The core's scope, or its pending choice (`PinStore.scopeState`).
         if let pending = store.pinStore.scopeState()?.pending {
             pinnedTabScope = pending
@@ -778,18 +673,6 @@ struct SpacesSettingsView: View {
             pinnedTabScope = store.pinStore.displayedScope
             pinnedTabScopeCompletesInBackground = false
         }
-        return
-        #else
-        if PhiChromiumCoordinator.shared.pinScopeFollowerHasWork(store: store),
-           let raw = UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key),
-           let desired = PinnedTabScope(rawValue: raw) {
-            pinnedTabScope = desired
-            pinnedTabScopeCompletesInBackground = true
-        } else {
-            pinnedTabScope = store.pinStore.displayedScope
-            pinnedTabScopeCompletesInBackground = false
-        }
-        #endif
     }
 
     // MARK: - Selection

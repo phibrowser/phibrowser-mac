@@ -78,6 +78,17 @@ final class GuestOwnerTests: XCTestCase {
         XCTAssertTrue(account.syncs)
     }
 
+    /// The open-source build has no sign-in: it mounts the guest's store and
+    /// no account's, whatever the account directory.
+    func testABuildWithoutSignInMountsOnlyTheGuestsStore() {
+        XCTAssertTrue(DataCoreAdmission.admits(.guest, buildSupportsAuthentication: false))
+        XCTAssertFalse(DataCoreAdmission.admits(DataCoreMountOwner(accountID: "auth0|someone", accountBackend: "production"),
+                                                buildSupportsAuthentication: false))
+        XCTAssertTrue(DataCoreAdmission.admits(DataCoreMountOwner(accountID: "auth0|someone", accountBackend: "production"),
+                                               buildSupportsAuthentication: true))
+        XCTAssertTrue(DataCoreAdmission.admits(.guest, buildSupportsAuthentication: true))
+    }
+
     func testTheGuestsEndpointAndDeviceKeyNeverAskTheAccount() async throws {
         let calls = Calls()
         let guest = DataCoreMountOwner.guest

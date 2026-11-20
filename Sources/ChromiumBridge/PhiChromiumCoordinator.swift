@@ -1128,10 +1128,11 @@ import SwiftUI
 
     /// A follower over `store`, reading the key from `UserDefaults.standard` (B-3 stage 1, design 3.2).
     /// `retries` is the mounted one: its failures reach the Sync status and retry on a timer. Settings
-    /// builds one without retries for a store no mounted follower covers (`followPinnedTabScopeNow`).
+    /// built one without retries for a store no mounted follower covered, until the open-source build
+    /// moved to the data core; the legacy engine, which is not started, is the only caller now.
     ///
     /// The migration passes both preferred arguments, read when it starts: the active Space, else the
-    /// Space Settings named for that attempt (its selected Space; `preparePinnedTabScopeFollow`).
+    /// Space Settings named for that attempt (its selected Space).
     /// `sourceCollections` puts the preferred collection first; `mergeCandidates` takes its title, URL and
     /// order as `candidate.source`. With neither, merge order is device-dependent: no owner is preferred,
     /// so `PinnedTabOwner.sortKey` breaks ties using local profile/Space IDs, and a mount-time follow
@@ -1172,55 +1173,6 @@ import SwiftUI
             // One attempt, then retired by its caller: a key that moves while the migration runs (an
             // account switch) must not send a second migration into a store nothing mounted.
             singleAttempt: !retries)
-    }
-
-    /// Settings, just before it writes the key: hands its selected Space to the mounted follower for
-    /// `store`, so whichever attempt runs first for the new key prefers it, including one a trigger
-    /// starts before `followPinnedTabScopeNow` (B-3 stage 1, design 3.2).
-    @MainActor
-    func preparePinnedTabScopeFollow(store: LocalStore, preferredSpaceId: String?) {
-        guard let follower = pinScopeFollower, follower.storeIdentity == ObjectIdentifier(store) else { return }
-        follower.setPreferredSpaceHint(preferredSpaceId)
-    }
-
-    /// Settings, after it has written the key (B-3 stage 1, design 3.1): the outcome of the first
-    /// follow attempt for `store`. The mounted follower when it covers `store`, which retries a
-    /// failure on its own; its hint came from `preparePinnedTabScopeFollow`. Otherwise (guest mode, no sync mount, or an engine not built this session)
-    /// a one-attempt follower: nothing retries it, so a failed attempt is `.failedNoRetry` and Settings
-    /// takes its key write back (design 3.1 as amended 2026-10-10); `.deferred` means the key was
-    /// cleared under it or `store` is no longer the data account's (an account switch during the wait).
-    @MainActor
-    func followPinnedTabScopeNow(store: LocalStore, preferredSpaceId: String?) async -> PinScopeFollower.AttemptResult {
-        if let follower = pinScopeFollower, follower.storeIdentity == ObjectIdentifier(store) {
-            return await follower.followNow()
-        }
-        let follower = makePinScopeFollower(store: store, retries: false)
-        let result = await follower.followNow(preferredSpaceId: preferredSpaceId)
-        follower.retire()
-        switch result {
-        case .applied: return .applied
-        case .failed(let kind), .failedNoRetry(let kind): return .failedNoRetry(kind)
-        // No attempt ran: the key was cleared under it (an account-switch reset), so there is no
-        // change left to undo or report.
-        case .deferred: return .deferred
-        }
-    }
-
-    /// Whether a mounted follower covers `store`: Settings' unmounted path checks it before taking its
-    /// key write back, in case one mounted during the attempt.
-    @MainActor
-    func hasPinScopeFollower(store: LocalStore) -> Bool {
-        pinScopeFollower?.storeIdentity == ObjectIdentifier(store)
-    }
-
-    /// Whether the mounted follower for `store` still has work: a job running or row != key (B-3
-    /// stage 1, design 3.2), so Settings shows the key's scope as finishing in the background. False
-    /// without a mounted follower for it: nothing would finish the change. The browser migration
-    /// runner does not read this (`BrowserDataActivity.pinScopeMigrationIsPending`).
-    @MainActor
-    func pinScopeFollowerHasWork(store: LocalStore) -> Bool {
-        guard let follower = pinScopeFollower, follower.storeIdentity == ObjectIdentifier(store) else { return false }
-        return follower.isPending
     }
 
     /// The Space section requires explicit enrollment and unlocked account keys.

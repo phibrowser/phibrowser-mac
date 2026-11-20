@@ -8,13 +8,14 @@ extension LocalStore {
     // Only called by the admitted coordinator read closure. Resolve the active
     // persisted pin scope in the writer context, never from a UI mirror.
     //
-    // On the data core's integration branch the bookmarks and the Pins are
+    // The bookmarks and the Pins are
     // the core's (`omniboxBookmarks`, `omniboxPins`; docs/phi-data-core.md,
     // "The Bookmarks family", "The Pins family"): they are read from those
     // copies in the admitted job, the Pin scope is the core's, and no legacy
     // row is read; the snapshot's epoch is the sum of the writer's epoch and
     // the copies' epochs, so it advances with every writer job and with every
-    // replacement. The open-source build has no copies and reads its rows.
+    // replacement. Every build sets both copies; the paths that read the legacy
+    // rows stay for the harnesses (`build-scripts/test-omnibox-local-store.sh`).
     func readOmniboxSnapshot(profileID: String, spaceID: String,
                              ticket: OmniboxQueryTicket) async throws -> OmniboxNativeSearchSnapshot {
         let bookmarkSource = omniboxBookmarks

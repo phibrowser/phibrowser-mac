@@ -183,8 +183,7 @@ No writer of the app uses it yet.
 
 The URL rules family is the core's on this branch (2026-11-18): its readers read the
 read model and its one writer sends `EditRules` through the write path. No legacy
-URL-rule row is read or written on the branch's reachable paths; the open-source build
-keeps the legacy store under its guards.
+URL-rule row is read or written on the branch's reachable paths; the open-source build does the same since the open-source slice ("The open-source build").
 
 | App (`SpaceRoutingRule`, `URLRuleDraft`) | Core (`RuleRow`, `EditRules`) |
 | --- | --- |
@@ -284,8 +283,8 @@ not taken.
 Coordinator's decision of 2026-11-17 on open point 48 (a slice of its own; not the
 owner's). A Space's theme lives in the core's Space row (`SpaceAppearance`) on this
 branch, read through the read model and written with `SetSpaceTheme` and
-`SetSpacePresentation` through the one write path. The open-source build keeps the
-account's defaults under its guards.
+`SetSpacePresentation` through the one write path. The open-source build does the
+same since the open-source slice ("The open-source build").
 
 | App field (account's defaults, legacy) | Core member | Written by |
 | --- | --- | --- |
@@ -388,8 +387,8 @@ The Spaces family moves to the core whole: its readers and writers together, wit
 dual write, and afterwards nothing in the app reads or writes a Space in the legacy
 store. The inventory is in [the call-site list](phi-data-core-call-sites.md#spaces-inventory-2026-11-17).
 The move was cut in parts because of its size; **since step 2b the app reads and writes
-its Spaces only through the core** (the open-source build keeps the legacy store under
-its guards):
+its Spaces only through the core** (the open-source build too since the open-source
+slice, "The open-source build"):
 
 | Part | What | State |
 | --- | --- | --- |
@@ -501,9 +500,9 @@ The user's deletion of a Profile stays legacy until slice R5 (M2).
 | Concern | Rule |
 | --- | --- |
 | The native Profiles | Chromium's (`ProfileManager.profiles`, `ProfileManager.readProfiles()`). The record of the native Profiles (above) answers the core's Profile effects. The name checks of the prompts and of the native primitives keep the complete native list |
-| A new Profile | `ProfileManager.addProfile(displayName:completion:)`, every creator of the app: the core's `AddProfile` work in the bound account's or the guest's store (`DataCoreProfileWriter.add`, one operation per creation). The core follows the native list and checks the name (`checkProfileNames`), has the app make the native Profile (`createProfile`, which calls the native `ProfileManager.createProfile` through `DataCoreChromiumProfiles.create`), reads the list again (`observeProfiles`) and writes the row. The completion comes after the row, so a Space that the caller creates for the new Profile next is accepted. The open-source build calls the native primitive |
+| A new Profile | `ProfileManager.addProfile(displayName:completion:)`, every creator of the app: the core's `AddProfile` work in the bound account's or the guest's store (`DataCoreProfileWriter.add`, one operation per creation). The core follows the native list and checks the name (`checkProfileNames`), has the app make the native Profile (`createProfile`, which calls the native `ProfileManager.createProfile` through `DataCoreChromiumProfiles.create`), reads the list again (`observeProfiles`) and writes the row. The completion comes after the row, so a Space that the caller creates for the new Profile next is accepted. Since the open-source slice the open-source build does the same |
 | A creation left open | The core's `unresolved`: the completion is nil and the core lists the creation (`pendingProfileAdditions`). `AccountDataCore` takes it forward after the next mount's first data, under its own operation (`DataCoreProfileWriter.resumeOpenAdditions`: at most 8 pages, and no further page after one that finished nothing), so the native Profile is made once and gets its row then. Nobody waits for it |
-| The user's rename | `ProfileManager.renameLocalProfile(_:to:completion:)`, both rename sites: the core's `RenameLocalProfile` for every native Profile. For a Profile that the store holds, the core follows the list, observes the Profile, checks the name and has it renamed with `renameProfile` bound to its incarnation; a Profile made outside the core beside it does not refuse it. A native Profile that the store does not hold yet (made outside the core and not followed since) is taken in first: since ABI 1.36 the core follows the native list before it would refuse the rename, and renames it (`testTheUsersRenameBesideAndOfAProfileMadeOutsideTheCore`). The open-source build renames natively |
+| The user's rename | `ProfileManager.renameLocalProfile(_:to:completion:)`, both rename sites: the core's `RenameLocalProfile` for every native Profile. For a Profile that the store holds, the core follows the list, observes the Profile, checks the name and has it renamed with `renameProfile` bound to its incarnation; a Profile made outside the core beside it does not refuse it. A native Profile that the store does not hold yet (made outside the core and not followed since) is taken in first: since ABI 1.36 the core follows the native list before it would refuse the rename, and renames it (`testTheUsersRenameBesideAndOfAProfileMadeOutsideTheCore`). Since the open-source slice the open-source build does the same |
 | Following the device | The core's (ABI 1.34): every mount asks for the native list right after `Ready`, and `AddProfile` and `RenameLocalProfile` (of a Profile that the store holds) follow it before their check. A native Profile that the store does not know is taken in as an ordinary Profile that is not mapped yet; a Profile that the device no longer lists becomes unavailable, its Spaces kept (`profileAvailable` false), nothing deleted or published; listed again, it returns with its data (the same basename is the same Profile, Q4 (a)). An empty list is never followed |
 | Not the core's | The user's deletion of a Profile (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) until R5: it deletes the Profile's Spaces through the core first (open point 47) and then the native Profile; the bound store follows the device right after it (the deletion's own `ProfileManager.refresh()` sees the set of IDs change and asks `followNativeProfiles()`), and every other store of this Mac (the guest's, another account's) at its next mount. The legacy `ProfileModel` rows: since step R6 nothing writes them on a Profile list read; what still writes or reads them is under "R6: the legacy Profile rows" below. The legacy key layer's creation (`SyncKeyController.createLocalProfileAndAdopt`: the legacy pairing's `createLocal` and the auto-create, which needs the legacy engine's drain) and the legacy engine's rename (`PhiSpaceLocalAccess`), both not reached while the legacy engine is not started: a Profile that they make is taken in at the next follow |
 | Before the first rows | `AddProfile` and `RenameLocalProfile` fail without touching a native Profile (hostless witness). An account's first rows need the bound account and Chromium's complete list, a guest's the first normal window, so every creator, which needs a window or a menu, comes after them in practice; the Spaces that most creators make next need them anyway |
@@ -555,7 +554,7 @@ its alert, the agent API answers it as the failure):
 | The handler | Since P2 part 2 `AccountDataCore` opens with `AccountSession.open(_:onEffect:)` (ABI 1.36), so a handler is in place before the session takes its first event. The executors need the session, so the handler given to `open` is a `DataCoreEffectRelay` (`DataCoreEffects.swift`): an effect that comes before the executors are attached waits in the relay, in order, and goes to them at `attach`, right after they are built. Between `open` and `attach` only the executors are built, synchronously, with no wait and no hop to the main actor; the relay takes a lock and never waits; so the bounded wait's invariant holds (`DataCoreColdStart`). The mount's log line comes after `attach` |
 | The mount's first ask | Answered at once: in the hostless witness, which opens through the same relay, the next mount follows the device's list within about 0.05 s (asserted under 3 s; before ABI 1.36 about ten seconds, the core's next ask) (`testAtTheNextMountTheStoreFollowsTheDevice`) |
 | Chromium's list not loaded | `observeProfiles` answers the list once Chromium's list is complete (`ProfileManager.readProfiles()`: a bridge, a non-empty list, every entry decoded) and `unavailable` before that. The core asks again about ten seconds later, at most thirty times a mount |
-| The app asks the store to follow | `ProfileManager.refresh()` and `refreshIfChanged()` (every read of Chromium's list) ask the bound store's `followNativeProfiles()` (ABI 1.36, through `AccountDataCore.followNativeProfiles(reason:)`) when the list is complete for the first time ("list ready") and whenever its set of IDs changes ("list changed"; also the case that posts `ProfileManager.listDidChange`). The user's legacy deletion (until R5) is covered by the `refresh()` that its completion runs. Nothing is asked without an installed read model (the mount asks for the list itself right after `Ready`), and the ask never starts a mount. `changed` and `unchanged` need nothing more (a change is announced with the Profiles and the Spaces before the answer, and the read model shows it). `held` (empty list, no first rows, cleanup, pairing, an open creation, a round) and `unavailable` (Chromium's list could not be read) are logged and nothing else: the core asks for the list again by itself, so the app does not retry. The open-source build keeps the legacy upsert instead |
+| The app asks the store to follow | `ProfileManager.refresh()` and `refreshIfChanged()` (every read of Chromium's list) ask the bound store's `followNativeProfiles()` (ABI 1.36, through `AccountDataCore.followNativeProfiles(reason:)`) when the list is complete for the first time ("list ready") and whenever its set of IDs changes ("list changed"; also the case that posts `ProfileManager.listDidChange`). The user's legacy deletion (until R5) is covered by the `refresh()` that its completion runs. Nothing is asked without an installed read model (the mount asks for the list itself right after `Ready`), and the ask never starts a mount. `changed` and `unchanged` need nothing more (a change is announced with the Profiles and the Spaces before the answer, and the read model shows it). `held` (empty list, no first rows, cleanup, pairing, an open creation, a round) and `unavailable` (Chromium's list could not be read) are logged and nothing else: the core asks for the list again by itself, so the app does not retry. The open-source build does the same since the open-source slice (its legacy upsert is deleted) |
 | A deletion this host ran | Left out of every list that the executors answer, while it is the physical Profile that the record deleted ("The native Profile record") |
 
 ### R4: the app shows what the core says
@@ -608,8 +607,8 @@ B2 and P2 no legacy bookmark or Pin code is reachable on this branch, so neither
 
 | What | On this branch now |
 | --- | --- |
-| The name upsert in `ProfileManager.refresh()` | Open-source build only (`#if PHI_OSS_BUILD`); this branch asks the store to follow instead (R3) |
-| `LocalStore.retagSpaceRowsThrowing` (made a `ProfileModel` row and retagged legacy bookmark and Pin rows after the core's Space rebind) | Removed: no caller since P2 part 1 in any build; `retagSpaceRowsBody` stays for the open-source build's legacy rebind and `LegacyPinStore` |
+| The name upsert in `ProfileManager.refresh()` | Removed with the open-source slice (it was open-source only after R6); every build asks the store to follow instead (R3) |
+| `LocalStore.retagSpaceRowsThrowing` (made a `ProfileModel` row and retagged legacy bookmark and Pin rows after the core's Space rebind) | Removed: no caller since P2 part 1 in any build; `retagSpaceRowsBody` stays for the legacy Space rebind body (M6 reference) |
 
 What still writes or reads legacy Profile rows, and why it stays:
 
@@ -619,8 +618,8 @@ What still writes or reads legacy Profile rows, and why it stays:
 | The backup import: `profileDisplayNames(inStoreDirectory:)` and the Profile ID rewrite (`:1215`) in the imported legacy store | Yes (the user's import) | The backup flows (open point 17) |
 | The guest import (`GuestDataMigration`, reads and writes `ProfileModel`) | Only when an older guest's legacy data is imported at sign-in | The guest import (open point 17; moving a guest's data is not M5 work) |
 | The legacy deletion's row cleanup (`ProfileManager.removeLocalRows` through `pinStore.performThrowing(.profileDeleted…)`) | The call is reachable until R5; on this branch the core's adapter answers it as taken and touches nothing, so the deleted Profile's legacy row stays | The user's legacy deletion (until R5); the row it leaves is read only by a backup export made later, whose import creates no Profile for it unless a legacy Space names it |
-| The pairing reset (`profileRowIds`, `deleteProfileRowsForPairingResetThrowing`) and `PhiSpaceLocalAccess.profileCreatedAtMs` | No: only through the legacy sync engine, which is not started | The M6 reference, and the open-source build |
-| The legacy bookmark and Pin bodies (`LocalStore+Bookmark`, `LegacyPinStore`, `LocalStore+Space` rebind, `LocalStore+PinnedTabScope`) | No: behind the open-source facades | The open-source build until its guards go |
+| The pairing reset (`profileRowIds`, `deleteProfileRowsForPairingResetThrowing`) and `PhiSpaceLocalAccess.profileCreatedAtMs` | No: only through the legacy sync engine, which is not started | The M6 reference |
+| The legacy bookmark and Pin bodies (`LocalStore+Bookmark`, `LocalStore+Space` rebind, `LocalStore+PinnedTabScope`; `LegacyPinStore` and `LegacyBookmarkStore` are deleted) | No: nothing reaches them since the open-source slice | The M6 reference |
 | The store's schema (`ProfileModel` in the container) | Yes (the legacy store still opens) | The legacy store's format (M6 import source) |
 
 ## The guest's store
@@ -700,7 +699,7 @@ the legacy store (`LegacyBookmarkStore`, `Sources/LocalStorage/LegacyBookmarkSto
 reached through `LocalStore.bookmarkStore`. It is a seam, not a switch: there is no
 runtime choice, and step B2 points `bookmarkStore` at the core's adapter without a
 caller changing. `BookmarkStore.swift` names neither SwiftData nor the core, so the
-open-source build compiles it unchanged.
+hostless package and the harnesses compile it unchanged.
 
 | Reads | Legacy today | Core in B2 |
 | --- | --- | --- |
@@ -929,13 +928,13 @@ the client, never run.
 
 Step B2 (2026-11-19): the Bookmarks family moves to the core, its readers and writers
 together. Since this step nothing reachable on the branch reads or writes a bookmark row of
-the legacy store; the open-source build keeps the legacy store under its guards. The
+the legacy store; the open-source build does the same since the open-source slice ("The open-source build"). The
 inventory, call site by call site, is in [the call-site list](phi-data-core-call-sites.md#bookmarks-after-step-b2-2026-11-19).
 None of it was run; what the user sees was read from the code.
 
 | Concern | Rule |
 | --- | --- |
-| The seam | `LocalStore.bookmarkStore` answers `account.dataCore.bookmarkStore`, one `DataCoreBookmarkStore` per account made with its `AccountDataCore` and following `readModels`; the open-source build answers `LegacyBookmarkStore` (`LegacyBookmarkStore.swift`). No caller changed. The guest and an account behave the same: both are an `AccountDataCore` |
+| The seam | `LocalStore.bookmarkStore` answers `account.dataCore.bookmarkStore`, one `DataCoreBookmarkStore` per account made with its `AccountDataCore` and following `readModels`; since the open-source slice in every build (`LegacyBookmarkStore` is deleted). No caller changed. The guest and an account behave the same: both are an `AccountDataCore` |
 | Configuration | `LocalStore.defaultSpaceId` as the default Space's owner, the legacy import's localized landing titles (`LocalStore.importedFromArcFolderTitle`, `importedFromDiaFolderTitle`, now internal), `canonicalFaviconURLString` for the image guard, `AppLogWarn` for the notes (`AccountDataCore.bookmarkConfiguration`) |
 | Following the mount | A model comes on the main thread; a close sends nil from any thread, which stops the writes at once (`storeUnavailable`) and reaches the reads on the main actor; a late delivery never replaces a newer one (`DataCoreBookmarkStore.init`, delivery counter) |
 | ABI 1.35 | Panes 3 and 4 are carried (`DataCoreBookmarkExtraPanes.carried`): read from `BookmarkRow.extra_panes`, sent with `CreateBookmark` and `FolderBookmark` (only with a second page) and as the `extra_panes` patch of `EditBookmark` (none clears them); `CloneBookmarks` copies them; a pane after the fourth is dropped with a note. The rows' `source` ranks imported folders (`DataCoreBookmarkForest.sources`); the adapter keeps no bookkeeping of its own imports. `created_ms` and `updated_ms` are the facade's `createdDate` (nil for 0) and `updatedDate`, which the HTML export writes as before: the creation on every entry, the update on folders only |
@@ -959,8 +958,7 @@ What each reader shows before the first tree (and while no store is mounted):
 
 `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), the legacy
 Profile row's `bookmarkRoot` anchor and the legacy roots made for a Space only the core holds
-stay in the tree, unreachable on the branch, as the M6 import's reference and for the
-open-source build: nothing creates a legacy bookmark root any more (only the legacy
+stay in the tree, unreachable, as the M6 import's reference: nothing creates a legacy bookmark root any more (only the legacy
 `treeUpdates` did), and nothing reads `ProfileModel.bookmarkRoot` on a reachable path. What
 still touches legacy bookmark rows inside the store type, none of it reachable or with rows
 to touch on a store that the core admitted: the legacy engine's paths (not started), the
@@ -1040,7 +1038,7 @@ the snapshot's epoch advances with every change of what it read.
 
 | Part | Rule |
 | --- | --- |
-| Source | `OmniboxBookmarkSource` (`OmniboxNativeSearchSnapshot.swift`): a lock-protected copy of the bookmarks (not the folders) of every owner, each sorted by ID, nil while not loaded, with an epoch that advances at each replacement. `AccountDataCore` replaces it on the main thread at each delivery of the adapter's trees (`DataCoreBookmarkStore.trees`); `Account.localStorage` gives it to the store (`LocalStore.omniboxBookmarks`); the open-source build gives none and reads its rows |
+| Source | `OmniboxBookmarkSource` (`OmniboxNativeSearchSnapshot.swift`): a lock-protected copy of the bookmarks (not the folders) of every owner, each sorted by ID, nil while not loaded, with an epoch that advances at each replacement. `AccountDataCore` replaces it on the main thread at each delivery of the adapter's trees (`DataCoreBookmarkStore.trees`); `Account.localStorage` gives it to the store (`LocalStore.omniboxBookmarks`); since the open-source slice every build gives it |
 | Read | `readOmniboxSnapshot` reads the owner's bookmarks from the source in the same admitted job as the Pins (`OmniboxNativeSnapshotReader.readBookmarks`, the legacy entity rules and budgets); the snapshot's epoch is the writer's epoch plus the source's |
 | Selection | A bookmark is validated against the source in the admitted job, and again in the main-actor step of the same job right before the dispatch: the source is replaced on the main actor, outside the writer's queue, so only that check holds the bookmark that the dispatch acts on. A Pin is validated against the store as before |
 | Refresh | Each replacement posts `OmniboxBookmarkSource.didReplaceNotification`; the window's adapter reads again 300 ms later, as after a write of the store |
@@ -1080,7 +1078,7 @@ context crosses it. Its one implementation is the legacy store (`LegacyPinStore`
 `Sources/LocalStorage/LegacyPinStore.swift`), reached through `LocalStore.pinStore`. It is a
 seam, not a switch: step P2 points `pinStore` at the core's adapter without a caller
 changing. `PinStore.swift` names neither SwiftData nor the core (`PinnedTabScope` moved into
-it), so the open-source build and the hostless package compile it unchanged.
+it), so the hostless package and the harnesses compile it unchanged.
 
 | Read | Legacy today | Core in P2 |
 | --- | --- | --- |
@@ -1179,8 +1177,8 @@ engine's start), the follower's desired scope and the settings view's reads of t
 setting (the legacy choice, which goes with the follower in P2), the repair above, the
 backup's Profile ID remap (`AppController+UserDataBackup`, an offline rewrite of a restored
 store before it opens; open point 17), the guest import and its receipt rebind (M6
-reference, not called at sign-in), the pairing-reset counts, and the open-source build's
-`#else` Space deletion. The legacy `LocalStore` entries stay for those, for the app-hosted
+reference, not called at sign-in) and the pairing-reset counts (the open-source build's
+`#else` Space deletion is gone since the open-source slice). The legacy `LocalStore` entries stay for those, for the app-hosted
 tests and as the M6 reference.
 
 Tests: `PinFacadeTests` (hostless) drive the pure rules: the owner of a place at a scope,
@@ -1294,7 +1292,7 @@ changed between its submission and its sending.
 
 Step P2, part 1 (2026-11-19): the Pins family moves to the core, its readers and writers
 together. Since this part nothing reachable on the branch reads or writes a Pin row of the
-legacy store; the open-source build keeps the legacy store under its guards. Every call site
+legacy store; the open-source build does the same since the open-source slice ("The open-source build"). Every call site
 is in [the call-site list](phi-data-core-call-sites.md#pins-after-step-p2-2026-11-19). Built,
 never run; what the user sees was read from the code. Part 2 of P2 (2026-11-20) carries
 the Pin icon (ABI 1.37) and adopts ABI 1.36 in the Profiles ("R3: the app's side of following
@@ -1302,17 +1300,17 @@ the device", "R6: the legacy Profile rows").
 
 | Concern | Rule |
 | --- | --- |
-| The seam | `LocalStore.pinStore` answers `account.dataCore.pinStore`, one `DataCorePinStore` per account made with its `AccountDataCore` and following `readModels`, the guest's as an account's; the open-source build answers `LegacyPinStore`. No caller changed. The adapter is the one of step P1 ("The core's Pin adapter") with the additions below |
+| The seam | `LocalStore.pinStore` answers `account.dataCore.pinStore`, one `DataCorePinStore` per account made with its `AccountDataCore` and following `readModels`, the guest's as an account's, in every build since the open-source slice (`LegacyPinStore` is deleted). No caller changed. The adapter is the one of step P1 ("The core's Pin adapter") with the additions below |
 | Cold start (decision G) | The Pins family is read inside the bounded wait (`DataCoreColdStart.families`). Before its first delivery the adapter answers `pins(at:)`, `scopeState()` and `record(id:)` from the model's family as it stands, without images, so a window that a restore builds at bind matches its Pins and its tabs bound to Pins at once; the first delivery goes out before the images are read and the images follow with the next one (the coordinator asked for the restored tabs to reattach at bind; a list without images shows the Pins with their placeholder icon for the time of one image read). Without the family (a missed deadline, no mount): empty lists, `displayedScope` `.profile`, no delivery, every write `storeUnavailable` |
 | The remap (decision B) | The deliveries carry the new IDs of a scope conversion by owner, from the adapter's `ApplyPinScope`, from the core's `PinScopeApplied` event, or else by the URL rule; `BrowserState.rebindPinIdentifiers` stays the one place that rebinds the live tabs, their Chromium custom values and the AI chat. At a mount's first list the adapter reads the store's last completed conversion (`lastPinScopeConversion()`, ABI 1.36) and delivers its new IDs for the old IDs that the list no longer holds, for a host that missed the event of an earlier mount; an ID still in the list is not touched |
 | Conversions with bookmarks | The core's single commands (`ConvertBookmarksToPins`, `ConvertPinToBookmark`) through the Pin adapter; the interim two writes of B2 (decision F) and `LocalStore.enqueueBackgroundWrite(after:proceeds:)` are gone |
-| Scope choice | Settings sends `ChangePinScope` and `CancelPinScope` through the facade; the core's follower applies a choice by itself. The picker shows the core's scope, or a pending choice with the note "This change hasn’t been applied. Pinned tabs can’t be changed until it is applied or canceled." and a "Cancel Change" button (`SpacesSettingsView`, two new catalog entries). The app's temporary follower (`followPinnedTabScopeNow`, step 2a) and every read of `PinnedTabScopeMirror` are reached only in the open-source build and by the legacy engine, which is not built |
+| Scope choice | Settings sends `ChangePinScope` and `CancelPinScope` through the facade; the core's follower applies a choice by itself. The picker shows the core's scope, or a pending choice with the note "This change hasn’t been applied. Pinned tabs can’t be changed until it is applied or canceled." and a "Cancel Change" button (`SpacesSettingsView`, two new catalog entries). The app's temporary follower (`followPinnedTabScopeNow`, step 2a) and every read of `PinnedTabScopeMirror` are reached only by the legacy engine, which is not built (the follower helpers and the Settings reads are deleted with the open-source slice) |
 | A pending choice | Every Pin write waits for the choice at most two seconds, is sent once more, and is then refused `staleScope` (the coordinator's decision): the sidebar, Split and agent writes drop it and the next delivery shows the core, the Library logs it, the cross-window drops throw it. A widening whose copies differ stays pending today; the owner decided on 2026-11-19 that copies that differ only in device data (place, override title, last seen and the like) are merged by the core and copies that differ in split layout or members stay separate, as in the legacy client; that core slice is not built, so today any difference between copies at different places keeps the widening pending until the user cancels it in Settings |
 | Space deletion and rebind | The core's `DeleteSpace` and `RebindSpace` own the Space's Pins; `SpaceManager` no longer sends `spaceDeleted` or `spaceRebound` |
 | Browser migration | One `importPins` for each Profile with every Space of the run that holds the Profile's entries, after all Spaces exist, under every Space's import lock, so that the copies of an entry share a lineage and a later widening merges them, as the legacy lineage did; Spaces whose entries differ get one import each |
 | Omnibox | The Pin half reads `OmniboxPinSource` (all builds; on this branch a view of `DataCorePinSearchSource`, replaced at each delivery), with the core's scope; with both copies `readOmniboxSnapshot` reads no legacy row, and a Pin selection is validated against the copy in the job and again right before the dispatch, as a bookmark. What is left of the store in it: the admitted job on the writer's queue and the writer's epoch, which still advances with every legacy write job and is summed with the two copies' epochs |
-| The interim Space lookup | Removed (`LegacySpaceFacts`, `LocalStore.spaceFacts`, `AccountDataCore.spaceFacts`, `DataCoreSpaceRows.facts`): the legacy bookmark and Pin code reads its Space rows again, as in the open-source build, and nothing on the branch reaches it |
-| Pin repair (decision H) | `healDuplicatePinnedTabRows` runs only in the open-source build; `relineagePinnedTabThrowing` only from the legacy engine |
+| The interim Space lookup | Removed (`LegacySpaceFacts`, `LocalStore.spaceFacts`, `AccountDataCore.spaceFacts`, `DataCoreSpaceRows.facts`): the legacy bookmark and Pin code reads its Space rows again, and nothing reaches it |
+| Pin repair (decision H) | No build runs it since the open-source slice (`healDuplicatePinnedTabRows` is deleted; its body stays for the app-hosted tests); `relineagePinnedTabThrowing` only from the legacy engine |
 | The Pin icon (part 2) | The row's `customIcon` (ABI 1.37; none is the page's image) is `PinRecord.icon` (`DataCorePinIcons.icon(of:)`). `setIcon` is the core's `setPinIcon`: device-local, no operation, no stamp, nothing published; the facade's `"default"` resets it (`DataCorePinIcons.stored`). The adapter's write rules hold: a Pin that the place's delivered model does not show is refused `notFound` before sending; a set is answered once the lists show it; `unchanged` at once; a refusal (the core's: no such Pin, a pending scope choice, a Pin not shown in the actual scope, an unavailable owner, a pending repair; an invalid value, which the core throws as an invalid argument) delivers the lists again, so the sidebar's optimistic icon goes back to the store's. Each member of a split has its own icon; a transfer and a scope copy keep it, the conversions with bookmarks and the import write none (the core's rules). The seam's `carried` flag and its refusal with a note are gone |
 | A stale ID after a remap | The core resolves none (it refuses a Pin that is not shown). The legacy store's `setIcon` resolved a stale ID by lineage (`activePinnedTab(resolving:)`) because its window could keep an old ID after a conversion. Here the sidebar names the Pin by `guidInLocalDB` of its record, which `BrowserState.rebindPinIdentifiers` rebinds with the delivery that carries the remap; the adapter delivers the first lists of a new scope generation only with their remap (or after the URL rule), so a window never shows the new scope's Pins under old IDs. The legacy resolution is not needed for that. What remains: a pick made in the short time between the core's conversion and the delivery of its remap names the old ID; the adapter refuses it (`notFound`, the place no longer shows it), the lists are delivered again and the icon that the user picked springs back to the stored one, with no message; the user picks it again. Not witnessed (the timing cannot be held in a hostless test without the window) |
 
@@ -1359,8 +1357,8 @@ merge base `574c20c4`; "sync split views of three or four panes and split orient
 #362). The rules of this page hold after it: the families in the core (Spaces, Space
 themes, URL rules, the ten synced settings, Profiles: creation, rename, availability) read
 and write only the core; bookmark code goes through the bookmark facade and Pin code
-through the Pin facade; the legacy sync engine is not started; the open-source build keeps
-its legacy paths under `#else`; nothing is written to both stores. What dev brought and
+through the Pin facade; the legacy sync engine is not started; the open-source build kept
+its legacy paths under `#else` (until the open-source slice); nothing is written to both stores. What dev brought and
 what this branch does with it (choices of the implementer, not the owner's):
 
 | Dev change | On this branch |
@@ -1401,6 +1399,57 @@ advances the epoch (two mutations, each caught). Limits: built, never run. The o
 sites are app code and are witnessed by nothing. The legacy engine's new code was traced to
 have no live caller, not run.
 
+## The open-source build
+
+The open-source slice (2026-11-20; the cut O1 to O3 of the survey, the coordinator's after
+the owner's decision of 2026-11-18): the open-source build (`PhiBrowser-OpenSource`,
+configuration `OpenSource`, `PHI_OSS_BUILD`) uses the core as the other builds do, and no
+legacy store path is kept for it.
+
+| Concern | Now |
+| --- | --- |
+| Before the slice | The scheme built as the tree stood (`** BUILD SUCCEEDED **`): every file of `Sources/DataCore/` was compiled out, the legacy `#else` paths compiled, and the product already linked the `PhiDataCore` package and its 20 `phi_core_*` symbols, unused, because `PackageCollection` lists the product for every configuration |
+| The guards | No `PHI_OSS_BUILD` guard is left around the core: the whole-file guards of the 25 files of `Sources/DataCore/` and the core's guards in `SpaceManager` (49), `ProfileManager` (9), `SpacesSettingsView` (3), `LocalStore` (1), `Account` (1 of 5), `AppController` (2 of 9) and `AccountDeletionLocalDataRemoval` (1) are resolved as for the other builds, and their `#else` branches deleted; the two facade accessors moved to `AccountDataCore.swift` and answer the core in every build |
+| Guards that stay | Those for another reason, unchanged: Sparkle, Sentry, PostHog and telemetry (Sentinel consent, crash feedback, metrics off), authentication and AI (`PhiBuildCapabilities`), the debug server reset (`AppController+Debug`), the default-browser view (`AccountSettingViewController`) |
+| Linking | Nothing changed: `PackageCollection/Package.swift` resolves `PhiDataCore` from the sibling checkout `../phi-data-core/bindings/swift` for every configuration, with `PhiCore.xcframework` as a binary target; the scheme resolves it without the network. The pin check (`scripts/check_phi_data_core.py`) is the same for every build |
+| The store | The guest's core store (`users/default-account-id/core`), as Guest Mode of the other builds ("The guest's store"); the open-source build is always a guest |
+
+What the open-source build never does, and what holds it:
+
+| Rule | Where it is held |
+| --- | --- |
+| It mounts no account's store | `DataCoreAdmission.admits` (`DataCoreMountOwner.swift`): a build without sign-in (`PhiBuildCapabilities.supportsAuthentication` false) admits only the guest's owner; `AccountDataCore.admit` refuses any other as `Unavailable.mount`. The open-source build has no sign-in (`ApplicationState`), so the refusal is a second line. Hostless witness: `GuestOwnerTests.testABuildWithoutSignInMountsOnlyTheGuestsStore` |
+| It sends no request to the Phi backend | The guest's endpoint has no base URL and no token and never asks the app for one; its device-key source has no key (`DataCoreMountOwner.endpoint`, `deviceKeys`; `GuestOwnerTests.testTheGuestsEndpointAndDeviceKeyNeverAskTheAccount`). The core asks for HTTP, the device key and the invalidation stream only after `UnlockSync`, and nothing in the app calls `unlockSync()` in any build (`GuestSessionTests.testAGuestMountAsksForNothingThatSyncs` mounts a guest store and records that it asks nothing that syncs) |
+| It starts no sync and reaches no key service | No `unlockSync()` caller exists; the legacy sync engine is not started in any build ("The legacy sync engine is not started"), and its key layer is built only at sign-in, which this build has not |
+| Telemetry, authentication, AI | Their own guards, unchanged |
+
+What the hostless witnesses cover is the guest's adapter and the admission rule; that
+`AccountDataCore` uses the rule and that the open-source configuration's app is a guest
+is read from the code and witnessed by nothing that runs (the app is never run here).
+The release acceptance check of `docs/open-source-build.md` (a network capture of a
+clean launch) stays the product's check.
+
+Legacy code that stays in the tree, compiled in every build and reached by none of the
+app's paths: the legacy store's bodies (`LocalStore+Bookmark`, `LocalStore+PinnedTabScope`,
+`LocalStore+PinnedTabTransfer`, `LocalStore+Space`, `LocalStore+SpaceURLRule`), the legacy
+omnibox row reader, the legacy theme maps of `AccountUserDefaults`, the legacy sync
+engine (`Sources/Sync`), the guest import (`GuestDataMigration`) and the backup flows'
+reads of the legacy store. They stay as the M6 import's reference, for the backup and
+guest flows (open point 17), and because the hostless harnesses under `Tests/` and
+`build-scripts/` and the app-hosted tests compile them. Deleted with the slice:
+`LegacyBookmarkStore.swift`, `LegacyPinStore.swift` (with `LegacyPinStoreState` and
+`LocalStore.legacyPinState`), the app's temporary Pin scope follower in
+`PhiChromiumCoordinator` (`preparePinnedTabScopeFollow`, `followPinnedTabScopeNow`,
+`hasPinScopeFollower`, `pinScopeFollowerHasWork`), Settings' reads of
+`PinnedTabScopeMirror` (`readsScopeMirror` and its receiver), `healDuplicatePinnedTabRows`
+and its call, `ProfileManager.persistDisplayNamesToLocalStore`, and four `SpaceManager`
+helpers that only the `#else` branches called (`publishAccountDefaultSpace`,
+`syncColorHexWithTheme`, `overlaySaturationKey`, `windowBackgroundDarkSaturationKey`).
+An existing user of the open-source build has a legacy store in the guest's directory: the
+core does not mount a directory with legacy data that it never claimed (`legacyData`), so
+such a user has no Phi data in this build until the M6 import, as an account with legacy
+data on the other builds.
+
 ## Closes
 
 | When | What closes | State |
@@ -1423,16 +1472,12 @@ Machine).
   is not checked in).
 - Intel builds: the core script builds arm64 only.
 - The open-source build (`PHI_OSS_BUILD`). The owner said on 2026-11-18: "我们会公开核心库，先继续做吧"
-  (the core will be made public; the work continues first). So the open-source build is
-  to use the core as the other builds do, and no legacy store is kept for it. Still open:
-  when the core is published and under which licence (both need the owner's explicit
-  instruction; nothing is published, and nothing is pushed), and the Mac slice that
-  removes the `PHI_OSS_BUILD` guards around the core and the legacy `#else` branches,
-  which comes after the families have moved. Until then every file of
-  `Sources/DataCore/` and the core's call sites in `AppController`, `SpaceManager` and
-  `AccountDeletionLocalDataRemoval` are compiled out there and the legacy path under
-  `#else` stays, while `PackageCollection` depends on `PhiDataCore` by a local path for
-  every configuration.
+  (the core will be made public; the work continues first). Since the open-source slice
+  (2026-11-20) the open-source build uses the core as the other builds do ("The
+  open-source build"). Still open: when the core is published and under which licence
+  (both need the owner's explicit instruction; nothing is published, and nothing is
+  pushed). Until it is published, the open-source build can be made only on a machine
+  that has the core's checkout at the sibling path.
 - New source files under `Sources/` need project-file entries. The `xcodeproj` gem
   (1.27.0) rewrites about 190 unrelated lines of the project file on a plain open
   and save, so new entries are inserted as text with fixed identifiers, as the

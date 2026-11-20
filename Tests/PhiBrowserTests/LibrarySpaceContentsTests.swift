@@ -30,44 +30,6 @@ final class LibrarySpaceContentsTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
-    func testBookmarksPreserveHierarchyOrderAndSplitContentWithoutRoot() throws {
-        let context = try XCTUnwrap(store.getMainContext())
-        let root = node("root", type: .bookmarkFolder)
-        let folder = node("folder", type: .bookmarkFolder, index: 1)
-        let first = node("first", type: .bookmark, index: 0)
-        let nested = node("nested", type: .bookmark)
-        [root, folder, first, nested].forEach { context.insert($0) }
-        folder.parent = root
-        first.parent = root
-        nested.parent = folder
-        nested.secondaryUrl = URL(string: "https://secondary.example")
-        nested.secondaryTitle = "Second pane"
-        try context.save()
-
-        let manager = BookmarkManager(store: store, scope: BookmarkManagementScope(accountId: store.account.userID, profileId: "profile", spaceId: "space"))
-        let items = manager.mappedBookmarks(
-            from: LegacyBookmarkStore.tree(BookmarkOwner(profileId: "profile", spaceId: "space"),
-                                           [nested, folder, root, first]))
-        XCTAssertEqual(items.map(\.guid), ["first", "folder"])
-        XCTAssertEqual(items[1].children.map(\.guid), ["nested"])
-        XCTAssertEqual(items[1].children[0].secondaryTitle, "Second pane")
-        XCTAssertEqual(items[1].children[0].secondaryUrl.flatMap(URL.init(string:))?.host, "secondary.example")
-        XCTAssertTrue(items[1].isFolder)
-    }
-
-    func testPinnedSplitAppearsOnceAndDanglingPartnerRemainsVisible() {
-        let primary = node("primary", type: .pinnedTab, index: 0)
-        let partner = node("partner", type: .pinnedTab, index: 1)
-        let dangling = node("dangling", type: .pinnedTab, index: 2)
-        primary.splitPartnerGuid = partner.guid
-        partner.splitPartnerGuid = primary.guid
-        dangling.splitPartnerGuid = "missing"
-        let items = LibrarySpaceContents.pinnedItems([dangling, partner, primary].map(LegacyPinStore.record))
-        XCTAssertEqual(items.map(\.id), ["primary", "dangling"])
-        XCTAssertEqual(items[0].secondaryID, "partner")
-        XCTAssertNil(items[1].secondaryID)
-    }
-
     func testProfileScopedPinsRefreshAcrossCardsAndClearOnStoreClose() async throws {
         let context = try XCTUnwrap(store.getMainContext())
         let profile = ProfileModel(profileId: "profile")

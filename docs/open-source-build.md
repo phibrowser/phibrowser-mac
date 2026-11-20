@@ -1,11 +1,29 @@
 # Open-source build
 
-Last updated: 2026-08-10
+Last updated: 2026-11-20
 
 The `PhiBrowser-OpenSource` scheme builds the existing `PhiBrowser` target with
 the `OpenSource` build configuration. It is not a separate application target.
 This keeps target membership shared while applying the open-source capability
 boundary at compile time and validating the final app bundle after linking.
+
+## What a builder needs
+
+On the data core's integration branch (`integration/phi-data-core`) the open-source build
+uses the Phi data core like every other build (`docs/phi-data-core.md`, "The open-source
+build"). A builder needs, besides this repository:
+
+- The core's checkout at the sibling path `../phi-data-core`, at the revision that
+  `PackageCollection/PhiDataCore.pin.json` names, with `PhiCore.xcframework` built in it:
+  `bash scripts/setup_host_tools.sh` once and `bash scripts/test-swift-binding.sh` after
+  every change of the core's revision, both in that checkout.
+- The pin check, here, before the build: `python3 scripts/check_phi_data_core.py`. It
+  fails when the binary is missing, was built from a tree with uncommitted changes, or
+  differs from the pin. No build phase runs it yet.
+
+**The core is not public yet.** The owner decided that it will be made public; when, and
+under which licence, waits for the owner. Until then the open-source build can be made
+only where the core's checkout is available, and nothing of the core is published.
 
 ## `PHI_OSS_BUILD`
 
@@ -51,6 +69,7 @@ The flag currently changes these parts of the application:
 | Chromium telemetry | Metrics reporting is set to off by default after Chromium initializes. |
 | Native crash reporting | `SentryService.setup()` is compiled out, and the Sentry framework is removed from the final app bundle. |
 | Product analytics | PostHog setup and its launch-time snapshot are compiled out, and the PostHog resource bundle is removed from the final app bundle. |
+| Phi data | The same data core as every build, always the guest's store, which never syncs: the build mounts no account's store (`DataCoreAdmission.admits`), its endpoint has no host and no token, and nothing starts the core's sync. The legacy store's paths that this build used before 2026-11-20 are gone. |
 
 The flag defines startup and capability behavior; it does not promise that
 every source reference to an unavailable SDK is absent. Artifact requirements

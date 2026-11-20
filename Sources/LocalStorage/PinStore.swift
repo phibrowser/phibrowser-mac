@@ -97,7 +97,8 @@ struct PinRecord: Equatable, Sendable {
     /// The legacy lineage, read only by the legacy guest receipt's rebind.
     /// Internal to the core, which delivers nil.
     let lineageId: String?
-    /// Open question E (docs/phi-data-core.md): the core's rows have no dates.
+    /// The creation date (the HTML export; the core's Pin rows carry it
+    /// since ABI 1.35).
     let createdDate: Date?
 
     var isSplitMember: Bool {
@@ -322,27 +323,34 @@ enum PinWrite: Equatable, Sendable {
     /// out. The legacy store still writes such an entry's second page alone,
     /// as the runner's row-by-row writes did; the core skips the entry.
     case importPins([PinImportEntry], owners: [PinPlace])
-    /// `ConvertBookmarksToPins` of one bookmark from the sidebar: the unit is
-    /// created at `position`, then the bookmark goes. Answers the Pins' IDs at
-    /// submission.
+    /// `ConvertBookmarksToPins` of one bookmark from the sidebar. Answers the
+    /// Pins' IDs at submission. Until P2 (decision F): the core's bookmark
+    /// deletion, then the unit at `position`, the deletion undone when the unit
+    /// is not written.
     case pinBookmark(id: String, owner: BookmarkOwner, PinUnitContent, at: PinPlace, position: PinPosition)
     /// `ConvertBookmarksToPins` from the Library: the bookmarks become Pins at
-    /// `index` of the place, all in one transaction.
+    /// `index` of the place. Until P2 (decision F): the core's deletion of the
+    /// bookmarks, then the Pins in one transaction, the deletion undone when
+    /// the Pins are not written.
     case convertBookmarksToPins(ids: [String], from: BookmarkOwner, to: PinPlace, index: Int)
     /// `ConvertPinToBookmark` from the sidebar: the bookmark is created with
     /// the app's content (the live favicon), then the named Pins go (a solo
     /// Pin, or every pane of a split). Answers the bookmark's ID at
-    /// submission.
+    /// submission. Until P2 (decision F): the core's creation first, deleted
+    /// again when the Pins' removal is not taken.
     case saveAsBookmark(pinIds: [String], at: PinPlace, BookmarkContent, to: BookmarkDestination, index: Int?)
     /// `ConvertPinToBookmark` from the Library: the Pin's unit becomes one
-    /// bookmark in one transaction. Answers the bookmark's ID at submission
-    /// and the removed Pins' IDs (`affected`).
+    /// bookmark. Answers the bookmark's ID at submission and the removed Pins'
+    /// IDs (`affected`). Until P2 (decision F): the core's creation first,
+    /// deleted again when the unit's removal is not taken.
     case convertPinToBookmark(id: String, from: PinPlace, to: BookmarkDestination, index: Int)
-    /// The Pin and bookmark rows of a Space that the core deleted. None in P2:
-    /// the core's `DeleteSpace` deletes them.
+    /// The Pin rows of a Space that the core deleted (its bookmark tree went
+    /// with the core's `DeleteSpace` since step B2). None in P2: the core's
+    /// `DeleteSpace` deletes them.
     case spaceDeleted(spaceId: String)
-    /// The Pin (Space scope) and bookmark rows of a Space that the core bound
-    /// to another Profile. None in P2: the core's `RebindSpace` moves them.
+    /// The Pin rows (Space scope) of a Space that the core bound to another
+    /// Profile (its bookmark tree moved with the core's `RebindSpace` since step
+    /// B2). None in P2: the core's `RebindSpace` moves them.
     case spaceRebound(spaceId: String, profileId: String)
     /// The rows that a deleted native Profile leaves. No command in P2 while
     /// Profiles stay legacy (open point 43 of the core).

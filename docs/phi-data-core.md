@@ -263,13 +263,21 @@ themes as the read model holds them.
 | Rename, colour, icon | The old value (no optimistic value) | Republish, so an editor that shows its draft returns to the core's value | As not taken |
 | Reorder | Whatever the strip view shows of the drag | Republish: the core's order comes back | As not taken |
 | Change of Profile | The windows stay; nothing closes | The Space and its windows stay on the old Profile; the pending respawn is dropped | As not taken |
-| Change of Profile, taken | | The other slots' windows close and the visible one is respawned under the new Profile when the strip shows it, as with the legacy store; the legacy bookmarks and Pins are retagged | |
+| Change of Profile, taken | | The other slots' windows close and the visible one is respawned under the new Profile when the strip shows it, as with the legacy store; the core moved the Space's bookmarks with it, and the legacy Pins are retagged (since B2; before it the legacy bookmarks were retagged too) | |
 | Deletion | The windows already retreated (the app's order) | The Space stays in the strip (republish) | As not taken |
 | Default role | No writer in the app: the core hands the role on at a deletion | | |
 | Theme, saturation, Pure slider, palette | The optimistic value, computed by the core's rules (`DataCoreSpaceTheme.pinning`, `presenting`) | Republish: the windows take the core's theme again | As not taken |
 
 The pure decision (`DataCoreSpaceWrites.taken`: only `changed` is taken) is hostless;
 the window handling is witnessed by nothing.
+
+Bookmark writes (since step B2, "The Bookmarks family"): a structural write that the core
+does not take delivers the core's trees again, so a surface that showed its change before
+the answer returns to the core's value (after a mount's close nothing is loaded, so there is
+nothing to deliver until the next mount's first tree); a mark of
+the last seen and an image are not re-delivered; a copy of more than 1,000 rows is refused
+with an alert; the conversions with Pins undo the core's write when the legacy Pin write is
+not taken.
 
 ## The Space themes
 
@@ -354,7 +362,10 @@ Not run. What the screens show was read from the code, not seen.
 INTERIM (coordinator's decision of 2026-11-18 on open point 49 of the core's M5 plan,
 option (b); not the owner's): until Bookmarks and Pins move to the core, their legacy
 code reads the few Space facts it needs from the core, and no legacy Space row is
-written (no shadow row, no dual write). It goes when Bookmarks and Pins move.
+written (no shadow row, no dual write). It goes when Bookmarks and Pins move. **Since step
+B2 only the Pin scope's Space owners read it**; the bookmark rows below are read only by the
+legacy bookmark code, which nothing reaches, and the browser migration no longer waits for
+it ("The Bookmarks family", "The interim Space lookup after B2"). Step P2 removes it.
 
 | Part | Rule |
 | --- | --- |
@@ -367,7 +378,7 @@ written (no shadow row, no dual write). It goes when Bookmarks and Pins move.
 | `canonicalRootGuids`, `existingBookmarkRoot` | The known Spaces' roots, found read-only: the Profile's root for the default Space, otherwise the oldest tagged top-level folder. Not loaded: every tagged top-level folder counts as a root, and `existingBookmarkRoot` finds none for a non-default Space |
 | Pin scope owners | The known Spaces; not loaded: the change to the Space scope is refused (`storeUnavailable`) before anything is written |
 | Roots of a Space only the core holds | Made by the existing `bookmarkRoot(createIfNeeded: true)` path for a Space without a row: a top-level folder tagged with the Space and its Profile (and the legacy Profile row when it is missing). The legacy store gets nothing but bookmark and Pin rows, and that Profile row of the family that stays legacy |
-| A Space just created | The browser migration waits until the new Space reaches the lookup (`waitUntilKnown`, at most five seconds) before it writes into it, as the legacy creation's row was written before its writes |
+| A Space just created | Until B2 the browser migration waited until the new Space reached the lookup (`waitUntilKnown`, at most five seconds). Since B2 it waits for the core's answer to the creation instead, and the wait on the lookup is gone |
 
 ## The Spaces family
 
@@ -398,8 +409,8 @@ its first snapshot (a missed cold-start deadline) there are no Spaces and the "+
 creates none; a new Space shows at once under its real ID; a rejected creation
 disappears; a deletion that the core keeps (its windows did not leave, an import runs,
 the last Space) leaves the Space in the strip; Spaces do not sync (the engine is not
-started); the browser migration waits up to five seconds for each new Space before
-filling it. Limits: not built here and never run.
+started); the browser migration waits for the core's answer to each new Space before
+filling it (until step B2 it waited up to five seconds for the interim lookup). Limits: not built here and never run.
 
 ## The native Profile record
 
@@ -724,12 +735,12 @@ Decisions that concern Bookmarks (the coordinator's, 2026-11-18, unless marked):
 
 | | Decision | State |
 | --- | --- | --- |
-| A | (Owner) the core supports splits of two to four panes before Pins and Bookmarks move | The facade's values carry every pane (`extraPanes`); the core's rows do not yet, and the B1 adapter drops panes 3 and 4 in one place (`DataCoreBookmarkExtraPanes`) |
-| C | A creation is sent under one fixed operation without an expected revision, so its planned ID never changes and is bound at once; a revision-checked write binds to the accepted answer | The ticket's IDs; the legacy store mints them |
-| D | Imports and conversions are chunked by the app; a copy of more than 1,000 rows is refused with an alert | B2. F1 has the refusal (`tooManyRows`) and the core's row list (`cloneRows`); the legacy copy stays unbounded. **Owner question:** the refusal is a difference |
-| E | Open | The values keep the created and updated dates (the HTML export writes them); the core's rows have none. **Owner question** |
-| F | Between B2 and P2 a Library conversion writes the core first, then the legacy Pin, and undoes the core write when the Pin write fails | Interim, B2 |
-| G | Pins join the bounded wait; Bookmarks do not | B2: the manager keeps `didApplyFirstStoreDelivery` until the first tree |
+| A | (Owner) the core supports splits of two to four panes before Pins and Bookmarks move | The facade's values carry every pane (`extraPanes`); since B2 (ABI 1.35) the core's rows and commands carry panes 3 and 4 and the adapter reads and writes them (`DataCoreBookmarkExtraPanes`) |
+| C | A creation is sent under one fixed operation without an expected revision, so its planned ID never changes and is bound at once; a revision-checked write binds to the accepted answer | The ticket's IDs; the core plans them since B2 |
+| D | Imports and conversions are chunked by the app; a copy of more than 1,000 rows is refused with an alert | Done in B2: the adapter refuses (`tooManyRows`) and the window shows an alert (`BrowserState.reportBookmarkCopyTooLarge`). **Owner question:** the refusal is a difference (the legacy copy had no bound) |
+| E | Open | Answered by the core (wider splits, slice 7, ABI 1.35): the rows carry the created and updated dates, and since B2 the facade's values take them, so the HTML export writes them as before |
+| F | Between B2 and P2 a Library conversion writes the core first, then the legacy Pin, and undoes the core write when the Pin write fails | Done in B2 for the Library's two conversions and the sidebar's two ("The Bookmarks family") |
+| G | Pins join the bounded wait; Bookmarks do not | Done in B2: no tree before the first snapshot; the manager keeps `didApplyFirstStoreDelivery` false until the first tree |
 | H | No Pin repair on this branch | Pins |
 | I | Recorded only | |
 
@@ -754,7 +765,9 @@ failing chunk; the Chromium rows at the root inherit no `source` from the root (
 store's roots have none); children of an Arc bookmark that is not a folder are not
 imported (the core requires a folder as the parent).
 
-What still reads or writes bookmark rows outside the facade: the unified omnibox's reader
+Since step B2 the facade is the core's on this branch and nothing reachable reads or writes
+a legacy bookmark row ("The Bookmarks family"). What follows is the state after F1. What
+still read or wrote bookmark rows outside the facade: the unified omnibox's reader
 since the merge of `461fd42d` (see "The merge of the Mac dev line at `461fd42d`"); the Library's two
 conversions between bookmarks and Pins, one legacy transaction that holds both families,
 which go through the Pin facade since step F2 (`PinWrite.convertBookmarksToPins`,
@@ -779,11 +792,11 @@ Step B1 of the cut: the facade's second implementation, over the core.
 `DataCoreBookmarkStore` (`Sources/DataCore/DataCoreBookmarkStore.swift`) follows the
 mount's read model; its pure half (owners, rows to trees, the command of each write, the
 answers, the imported-folder rule, the extra-pane seam) is `Sources/DataCore/DataCoreBookmarks.swift`.
-**Nothing in the app uses it**: `LocalStore.bookmarkStore` still answers
-`LegacyBookmarkStore`. Step B2 makes it
-`DataCoreBookmarkStore(models: account.dataCore.readModels, configuration:)` with
-`LocalStore.defaultSpaceId`, the legacy store's localized landing titles ("Imported From
-Arc", "Imported From Dia"), `canonicalFaviconURLString` and `AppLogWarn`.
+This section is the state of step B1; **since step B2 the app uses it** (`LocalStore.bookmarkStore`
+answers `AccountDataCore.bookmarkStore`) against ABI 1.35, and what B2 changed in it (panes 3
+and 4, the rows' source and dates, answers after the trees show the write, the re-delivery of
+a refused write) is in "The Bookmarks family" below; where this section says otherwise, that
+one holds.
 
 | Read | Over the core |
 | --- | --- |
@@ -840,27 +853,18 @@ unavailable Profile, a hidden or deleted Space) is `targetNotWritable`; `STALE_R
 after the last attempt, `INVALID_STATE`, `WOULD_CYCLE`, `INVALID_ASSET` and the Pin repair
 gates are `failed` with the code's name; an ended mount is `storeUnavailable`.
 
-**Panes 3 and 4 (decision A).** The pinned core (ABI 1.33) has no member for them, so the
-adapter delivers none and drops them from a creation and an edit, with a note
-(`Configuration.note`). They are read and written in one place,
-`DataCoreBookmarkExtraPanes`, and `testExtraPanesRoundTrip` is ready and skipped while
-`carried` is false. B2 needs from the core first: the repeated pane member of
-`BookmarkRow`, the `extra` member of the second pane in `CreateBookmark`,
-`CreateFolderWithBookmarks` (and `ImportBookmarks` if an import ever carries them), and the
-`extra_panes` patch of `EditBookmark` (branch `m5-wide-splits`, a later ABI minor), with
-`CloneBookmarks` copying them; then `carried` turns true and the three functions read and
-write those members.
+**Panes 3 and 4 (decision A).** At B1 the pinned core (ABI 1.33) had no member for them, so
+the adapter delivered none and dropped them with a note. Since B2 (ABI 1.35) they are
+carried (`DataCoreBookmarkExtraPanes.carried`, `testExtraPanesRoundTrip` runs): see "The
+Bookmarks family".
 
 **Imported folders.** The core has no command for the legacy import's last step; the
 adapter computes it: at the root, the folders that are not an import's, then the imported
 browsers' folders by browser (Chrome, Arc, Dia, Safari by title, Arc also by source 3;
 equal ranks keep their order), then the bookmarks, sent as one `MoveBookmarks` of the
-folders to index 0 (the core keeps the request's order). The core's rows do not carry
-`source`, so the adapter keeps the sources of the rows that its own imports wrote. Difference:
-a top-level Arc folder that an earlier session imported and whose title is not the landing
-title is not ranked; the importer's own Arc rows land under the landing folder, so only the
-browser migration's Arc rows (at a Space's root) are affected, and only when a later import
-reorders that root. B2 can close it with `source` on `BookmarkRow` (not required).
+folders to index 0 (the core keeps the request's order). Since B2 the source is the row's
+(`BookmarkRow.source`, ABI 1.35), so an Arc folder that an earlier session or the browser
+migration imported is ranked as the legacy store ranked it; the B1 difference is closed.
 
 **Not loaded.** Bookmarks are not in the bounded wait (decision G). Until the family and
 its images are read, `tree(of:)` answers an empty tree without a root, `record(id:)` nil and
@@ -872,14 +876,8 @@ picker only the root placeholder; the agent API, scripting, the favicon backfill
 importer's backfill walk an empty tree. No model (before the mount, after its close): the
 same, and every write answers `storeUnavailable`.
 
-**The interim Space lookup after B2.** Its bookmark readers go with the legacy bookmark
-code: `importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`, `isBookmarkRoot` and
-`isSpaceRoot`, `canonicalRootGuids`, `existingBookmarkRoot` and the roots that the legacy
-store made for a Space only the core holds. Only Pins still need a fact until P2: the Space
-owners of the Pin scope (`spaceScopeOwners`, both sites in `LocalStore+PinnedTabScope.swift`:
-the change from the Profile to the Space scope and the owners at the Space scope). The
-browser migration's `waitUntilKnown` waited for the legacy root of a new Space; with the
-bookmarks in the core, B2 should wait for the Space creation's answer instead.
+**The interim Space lookup after B2.** Done as planned: see "The Bookmarks family", "The
+interim Space lookup after B2".
 
 **Other differences when B2 wires it.** A creation into a missing folder is refused
 instead of landing at the root (decision C, F1 point 3); a last seen never goes back to an
@@ -898,6 +896,149 @@ cache across a delivery, an edit and a new image, the first delivery's reads, re
 including `STALE_REVISION` exhausted, a mount that changes under a planned creation) and
 `BookmarkAdapterRuleTests` for the pure rules; thirteen mutations, each caught. Built with
 the client, never run.
+
+## The Bookmarks family
+
+Step B2 (2026-11-19): the Bookmarks family moves to the core, its readers and writers
+together. Since this step nothing reachable on the branch reads or writes a bookmark row of
+the legacy store; the open-source build keeps the legacy store under its guards. The
+inventory, call site by call site, is in [the call-site list](phi-data-core-call-sites.md#bookmarks-after-step-b2-2026-11-19).
+None of it was run; what the user sees was read from the code.
+
+| Concern | Rule |
+| --- | --- |
+| The seam | `LocalStore.bookmarkStore` answers `account.dataCore.bookmarkStore`, one `DataCoreBookmarkStore` per account made with its `AccountDataCore` and following `readModels`; the open-source build answers `LegacyBookmarkStore` (`LegacyBookmarkStore.swift`). No caller changed. The guest and an account behave the same: both are an `AccountDataCore` |
+| Configuration | `LocalStore.defaultSpaceId` as the default Space's owner, the legacy import's localized landing titles (`LocalStore.importedFromArcFolderTitle`, `importedFromDiaFolderTitle`, now internal), `canonicalFaviconURLString` for the image guard, `AppLogWarn` for the notes (`AccountDataCore.bookmarkConfiguration`) |
+| Following the mount | A model comes on the main thread; a close sends nil from any thread, which stops the writes at once (`storeUnavailable`) and reaches the reads on the main actor; a late delivery never replaces a newer one (`DataCoreBookmarkStore.init`, delivery counter) |
+| ABI 1.35 | Panes 3 and 4 are carried (`DataCoreBookmarkExtraPanes.carried`): read from `BookmarkRow.extra_panes`, sent with `CreateBookmark` and `FolderBookmark` (only with a second page) and as the `extra_panes` patch of `EditBookmark` (none clears them); `CloneBookmarks` copies them; a pane after the fourth is dropped with a note. The rows' `source` ranks imported folders (`DataCoreBookmarkForest.sources`); the adapter keeps no bookkeeping of its own imports. `created_ms` and `updated_ms` are the facade's `createdDate` (nil for 0) and `updatedDate`, which the HTML export writes as before: the creation on every entry, the update on folders only |
+| Answers | A write that changed the store is answered once the trees show it, at most two seconds (`DataCoreBookmarkMirror.delivered`), so a caller that reads the tree after the answer sees its write, as with the legacy store (the importer's and the migration's favicon backfills read it so); the next write does not wait for that |
+| Refused writes | A structural write that the core does not take (everything but a mark of the last seen and an image) delivers the core's trees again (`DataCoreBookmarkMirror.republish`), so a surface that showed its change before the answer goes back: the sidebar's manager rebuilds a tree whose rows differ and now also takes a split's layout back (`BookmarkManager.applyNonLayoutUpdates`). A copy of more than 1,000 rows is refused before it is sent (decision D) and the window shows an alert ("Couldn’t Copy Bookmarks", `BrowserState.reportBookmarkCopyTooLarge`). An import goes in chunks of at most 1,000 rows (`BookmarkImportChunking`, as since F1) |
+| Not loaded | Bookmarks are not in the bounded cold-start wait (decision G). Until the family and its images are read the adapter delivers no tree: the table below |
+
+What each reader shows before the first tree (and while no store is mounted):
+
+| Reader | Shows | With the legacy store while it loaded |
+| --- | --- | --- |
+| Sidebar, bookmark bar, bookmark manager page (`BookmarkManager`) | No bookmarks; `didApplyFirstStoreDelivery` stays false, so the sidebar's restore gate holds the restored tab list until the first tree or its timeout, and a restored split stays bound to its bookmark until the tree says whether the bookmark exists (`restoredSplitBookmarkGuidsAwaitingStore`) | The same gate; the legacy subscription delivered at once from the main context, so the gate opened in the first turns |
+| Editors' folder picker (`BookmarkFolderSource`) | The root placeholder only | The same while empty |
+| Library | No bookmarks; a drag check finds no row | The same while empty |
+| Agent API, scripting listing, favicon backfill, importer's backfill | An empty tree: no bookmarks listed, nothing asked | The same while empty |
+| Omnibox | The bookmark kind `unavailable` (not empty), Pins as before | Read from the store at once |
+| Writes decided from the tree (edit, move, delete, copy, reorder) | Refused `storeUnavailable` | Ran on the legacy rows |
+| Creations | Planned and sent; they land when the core takes them | Ran |
+
+### The legacy bookmark code now
+
+`LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), the legacy
+Profile row's `bookmarkRoot` anchor and the legacy roots made for a Space only the core holds
+stay in the tree, unreachable on the branch, as the M6 import's reference and for the
+open-source build: nothing creates a legacy bookmark root any more (only the legacy
+`treeUpdates` did), and nothing reads `ProfileModel.bookmarkRoot` on a reachable path. What
+still touches legacy bookmark rows inside the store type, none of it reachable or with rows
+to touch on a store that the core admitted: the legacy engine's paths (not started), the
+guest import and its receipt (not called), the backup flows (open point 17), the legacy
+store's schema migration of an older store, and the Profile deletion's cascade
+(`profileDeleted`, which deletes a Profile's rows without a Space and its hidden Spaces'
+rows; on this branch only Pin rows can be there).
+
+### The interim Space lookup after B2
+
+Its bookmark readers (`importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`,
+`isBookmarkRoot`, `canonicalRootGuids`, `existingBookmarkRoot`, the roots made for a Space
+only the core holds) are read only by the legacy bookmark code, which nothing reaches; they
+stay compiled because that code stays. What still reads the lookup: the Pin scope's Space
+owners (`LegacySpaceDecisions.spaceScopeOwners`, both sites in
+`LocalStore+PinnedTabScope.swift`: the change from the Profile to the Space scope, and the
+owners at the Space scope). Step P2 removes the lookup.
+
+The browser migration no longer waits for the lookup: `createSpaceReadyForContent` waits for
+the Space creation's answer (`DataCoreSpaceCreations.settled`) and gives up when the core
+did not create it (`withdrawnCoreSpaceCreations`), because the core refuses an import into a
+Space that it does not hold. The legacy Pins need no Space fact for the migration's
+`importPins`, so no lookup wait is kept (`LegacySpaceFactsSnapshot.waitUntilKnown` is gone).
+
+### A Space's deletion and a change of its Profile
+
+The core owns a Space's bookmark tree: `DeleteSpace` removes the tree with the Space (its
+rows, roots and images; the Space stays a hidden shell until the retention, core
+`docs/sync-design.md`, "Local Space deletion owner"), and `RebindSpace` moves it to the new
+Profile with the Space (its owner is the Space and its Profile). The Pin facade's
+`spaceDeleted` and `spaceRebound`, which the Space family sends after the core's answer, now
+touch only the legacy Pin rows (`LegacyPinStore.deleteSpacePinsBody`, `retagSpacePinsBody`).
+What the user sees: as before, a deleted Space's bookmarks are gone and a rebound Space keeps
+its bookmarks under the new Profile; they go or move in the core's one transaction with the
+Space instead of a second legacy write after it.
+
+### The conversions between bookmarks and Pins until P2
+
+Decision F (the coordinator's), while the bookmarks are the core's and the Pins the legacy
+store's. The four conversions keep their facade writes and their callers; the legacy
+implementation runs them as two writes (`LegacyPinStore`, `#if !PHI_OSS_BUILD`; the pure
+rules are `DataCoreBookmarkPinConversions`, hostless):
+
+1. The core's bookmark write is submitted first.
+2. The legacy Pin write is queued on the legacy writer at once, in a job that waits for the
+   core's answer (`LocalStore.enqueueBackgroundWrite(after:proceeds:)`), so every Pin write
+   submitted after it stays behind it, as before.
+3. It runs only when the core took its write; otherwise the conversion is refused and
+   nothing was written anywhere.
+4. When the Pin write is not taken (a refusal, a throw, nothing found), the core's write is
+   undone and the conversion answers the Pin write's refusal.
+
+| Conversion | Core write | Legacy write | Undo of the core write |
+| --- | --- | --- | --- |
+| Sidebar, bookmark to Pin (`pinBookmark`) | `DeleteBookmarks` of the bookmark | The unit at the anchor (`createUnitBody`), IDs answered at submission | The bookmark is created again at its parent and place (`recreations`) |
+| Library, bookmarks to Pins (`convertBookmarksToPins`) | `DeleteBookmarks` of the bookmarks (each a bookmark of the owner, or the whole conversion is refused before anything) | The Pins at the index in one transaction, as the legacy body made them: panes, titles, layout, the image on the first Pin (`insertConvertedPinsBody`) | Each bookmark created again at its parent and place, by parent then place |
+| Sidebar, Pin to bookmark (`saveAsBookmark`) | `CreateBookmark` with the app's content, ID answered at submission | The named Pins' removal (`deletePanesBody`) | The new bookmark is deleted |
+| Library, Pin to bookmark (`convertPinToBookmark`) | `CreateBookmark` of the unit as the place showed it at submission (the legacy body's content), ID answered at submission | Every row of that unit, or nothing (`deleteUnitBody`) | The new bookmark is deleted |
+
+A bookmark created again by an undo is a new row: it gets a new ID and loses its override
+title, its last seen, its creation date and its import source; its URL, title, second page,
+panes 3 and 4, layout and image are kept. A live tab that the sidebar bound to the new IDs
+stays bound to IDs that no row has, as after any refused sidebar write. What a failure between
+the two writes leaves (the app ends after the core's write and before the Pin write, or before
+the undo ran): bookmark to Pin, the bookmark is gone and no Pin was made; Pin to bookmark,
+both the new bookmark and the Pin remain. A refusal of the core answers the conversion at
+once and leaves both families as they were (before B2 the sidebar's bookmark to Pin kept the
+new Pin when the bookmark's removal failed, and the sidebar's Pin to bookmark removed the Pins
+when the bookmark was not created).
+
+### The omnibox
+
+The unified omnibox's bookmark half reads the core's bookmarks; its Pins stay legacy until
+P2. The contract holds: reads run as admitted jobs on the writer queue and never on the main
+actor, a selection revalidates in the same job before it dispatches to the main actor, and
+the snapshot's epoch advances with every change of what it read.
+
+| Part | Rule |
+| --- | --- |
+| Source | `OmniboxBookmarkSource` (`OmniboxNativeSearchSnapshot.swift`): a lock-protected copy of the bookmarks (not the folders) of every owner, each sorted by ID, nil while not loaded, with an epoch that advances at each replacement. `AccountDataCore` replaces it on the main thread at each delivery of the adapter's trees (`DataCoreBookmarkStore.trees`); `Account.localStorage` gives it to the store (`LocalStore.omniboxBookmarks`); the open-source build gives none and reads its rows |
+| Read | `readOmniboxSnapshot` reads the owner's bookmarks from the source in the same admitted job as the Pins (`OmniboxNativeSnapshotReader.readBookmarks`, the legacy entity rules and budgets); the snapshot's epoch is the writer's epoch plus the source's |
+| Selection | A bookmark is validated against the source in the admitted job, and again in the main-actor step of the same job right before the dispatch: the source is replaced on the main actor, outside the writer's queue, so only that check holds the bookmark that the dispatch acts on. A Pin is validated against the store as before |
+| Refresh | Each replacement posts `OmniboxBookmarkSource.didReplaceNotification`; the window's adapter reads again 300 ms later, as after a write of the store |
+| Not loaded | The bookmark kind is `unavailable`; a bookmark selection is refused |
+
+What the user sees differently on this branch since B2, read from the code and not seen on a
+screen: the bookmarks are the store's of the signed-in account or of the guest, so signing in
+or out shows that store's bookmarks; they sync with nothing (the core's sync is not started);
+after a launch the sidebar, the bar and the manager page show the bookmarks when the core has
+read them and their images (not inside the bounded wait), and the restore gate holds the
+restored tab list until then or until its timeout; a write that the core refuses springs
+back; a copy to another Space of more than 1,000 bookmarks and folders is refused with an
+alert; a write into a folder that is gone is refused instead of landing at the root; a bookmark
+to Pin conversion whose Pin write fails brings the bookmark back as a new row (above);
+splits of three and four panes keep panes 3 and 4 through every write; an image over 256 KiB
+is not stored and an image over 1 MiB or in BGRA is shown as none; a last seen never goes
+back to an earlier time.
+
+Witnesses: the hostless package (`BookmarkAdapterTests`, `BookmarkAdapterRuleTests`,
+`BookmarkPinConversionTests`), the omnibox store harness
+(`build-scripts/test-omnibox-local-store.sh`: the gated write, the core's bookmark half, its
+selection and its epoch) and the omnibox adapter harness (the refresh after a replacement);
+the results and the mutations are in core `docs/testing.md` ("M5: Mac, the Bookmarks family
+switched, step B2"). Witnessed by nothing: the app's call sites, the wiring in
+`AccountDataCore` and `Account`, the legacy Pin halves of the conversions and their undo, the
+sidebar manager's re-delivery, the alert, and the browser migration's wait.
 
 ## The Pin facade
 
@@ -1050,7 +1191,9 @@ admitted on the writer with a revision, and a revalidation joined to the dispatc
 routing it through them is not a small change that keeps the contract. B2 and P2 must
 move it (`LocalStore+Omnibox.swift`, `OmniboxNativeSearchSnapshot.swift`, and its caller
 `OmniboxNativeSearchAdapter.swift`) to the core's rows, with the read model's revision of
-Pins and bookmarks as the epoch.
+Pins and bookmarks as the epoch. B2 moved the bookmark half to a copy of the core's
+delivered bookmarks with an epoch of its own (`OmniboxBookmarkSource`, "The Bookmarks
+family", "The omnibox"); the Pins wait for P2.
 
 What a user of the branch sees differently after the merge, besides dev's own changes:
 the "Open new tabs at top" setting is one value for the device (the ten synced settings
@@ -1107,6 +1250,6 @@ Machine).
 | --- | --- |
 | Core | Pinned `23e6c30`, ABI 1.35, data schema 11: 32 commands and six snapshot families (Profiles, Spaces, Pins, bookmarks, URL rules, settings). The first rows of an empty account take the app's current value of the ten synced settings. A stateless call answers the IDs that a command will create. The deletion of a Space asks the app for two pieces of work (effects): to observe the Space and to take every window off it. The unlock of sync (`AccountSession.unlockSync`) asks the app for the device private key and for requests to the sync service, and reports where it stands (`onSyncStatus`). After the keys it resolves the Profiles in its reading half: it asks the app for the native Profile list (`observeProfiles`) and reads the account's Profile list and Profile keys, and it reaches `ready` for an account whose Profiles are all mapped. Once ready, the core syncs by itself in rounds: a round pulls the account's changes and then publishes what this device changed. A round starts at once after the startup, a quarter of a second after a command of the app changed something, and once a minute. For each round the core asks the app for the native Profile list again and for `POST`s of the sync command, whose answers the app hands back with their `Date` and `Retry-After` header values (`httpResponse(status:body:date:retryAfter:)`), and it names the families to read again (`onChange`). A round also asks the app to take the windows off a Space that another device deleted, through the two Space effects of a deletion. The app can ask for a round when the user asks or when it comes to the foreground (`requestSync`). The core does not create, register or adopt a Profile, and it does not yet ask for the Profile work after a pull (renaming or deleting a native Profile). Since ABI 1.7 the core has the first step of first-time setup, the keys of a new account: `createAccountKeys(show:)` asks the service whether the account has keys, asks the app to read or create the device key (`createDeviceKey`) and hands the recovery code to `show` apart from every message; `confirmRecovery(code:)` brings what the user typed again, and only then the core creates the keys with the service. Since ABI 1.8 `registerDevice(name:platform:)` registers the device with the service, checks it afresh and reads the account's data key, which it creates when the account has none. Since ABI 1.9 `reviewPairing()` and `confirmPairing()` pair the device with an account that holds nothing of another device: every Profile of the device becomes a Profile of the account, and `unlockSync` then has something to unlock. The app answers the native Profile list (`observeProfiles`) several times during a pairing. Since ABI 1.10 `joinWithRecovery(code:name:platform:)` joins an account that has keys with the recovery code that the user typed, for a device that did not create the keys and for one that the service does not know any more; the app answers `createDeviceKey` and the read of the account's keys, and `registerDevice` then registers the joined device. Since ABI 1.11 a second device is paired through the core: for an account that holds Profiles or Spaces `reviewPairing()` answers with a view of the Profiles and the Spaces of both sides and a proposal for each Profile of the device, and `confirmPairing(choices:)` takes what the user chose, or confirms the proposal without choices. Since ABI 1.12 the core has the app make a native Profile for each Profile of the account that the user chooses to have on the device (`choices.create`): it asks which candidate names the app's creation would refuse (`checkProfileNames`), asks for one Profile under the name that it chose (`createProfile`), and asks later what became of each creation (`createProfile` with `lookup`). The app must keep with each such Profile which creation it was made for and an incarnation of the physical Profile; the app's Profile executors keep both since slice S2 (see "The native Profile record"), and nothing on this branch starts a pairing through the core. Since ABI 1.13 `cancelPairing()` cancels a pairing that was staged and has not completed, which is the way out when a pairing answers `profileNotCreated` or `choicesDiffer` and the way to other choices; a new review then shows what the cancelled pairing made, and a new pairing uses it. Since ABI 1.14 `evaluatePairing(choices:)` answers the rows of the pairing wizard under the user's choices: what each Profile and each Space can be changed to, the suggested Space of the account, what a choice overwrites, and whether the choices are complete. Since ABI 1.15 `previewReplace()` answers what "use your account's data" would do: whether it is offered, the Profiles of this Mac that it removes, and the counts of the method step for this Mac and for the account. `replaceLocalData(operation:removing:)` removes this Mac's Phi data when the Profiles to remove are the ones that the user was shown, and names the native Profiles that the app then deletes. Since ABI 1.16 `inspectSetup()` answers where the setup of the account stands (the stage, which names the call that goes on, whether a step waits for the app and whether a review of the pairing waits), and `cancelJoin()` cancels a join with the recovery code that was staged and has not ended. Since ABI 1.17 `addProfile(operation:name:)` makes a new Profile through the core: the core asks the app whether its creation takes the name, to make the Profile for the operation, and for its Profile list, and then holds the Profile's row; `pendingProfileAdditions()` lists the creations that an interruption left open, and `profileGone(profile:incarnation:)` is the app's answer for a Profile that a creation made and that exists no more. The startup after it registers the new Profile with the account: the core reads and creates the Profile's key through the app's HTTP channel and completes the registration against the app's Profile list, with no new call of the app. Since ABI 1.18 a change can name no family: the steps of the startup of sync change nothing that the app reads and advance the revision, so `onChange` is then called with an empty set and that revision, which `announcedRevision` holds; a command that names it is not refused while sync starts. No code of this branch sets `onChange` yet. Since ABI 1.19 the startup of sync adopts a Profile of the account that this Mac does not have, for example one that another device added: the core asks the app to compare the Profile's name with the names of the Mac's Profiles (`compareProfileNames`; the app answers with `profileNamesCompared(profiles:same:)`, comparing as it compares the names of its Profiles, and chooses nothing), takes a Profile of the Mac with the same name or has the app make one (`checkProfileNames`, `createProfile`), and asks what became of a creation whose answer never came (`createProfile` with `lookup`). The app's duties for `createProfile` are the ones of a pairing; the executors of slice S2 carry them, and nothing on this branch starts the core's sync. Since ABI 1.20 a request of the core can have the method `PATCH` (the replacement of a Profile key envelope, which the legacy key client sends as `replaceProfileKeyEnvelope`): the app's HTTP channel must send it as it sends the others. The core asks for it when a startup of sync is ready: beside its rounds it asks for the Profile list once more, reads the key of each Profile of the account and replaces an envelope whose default flag is missing or wrong, as the legacy key client's backfill does. While sync is ready the core also registers a Profile that was made through it at once, and adopts a Profile of the account after the round that brought it, with the same requests of the app as at a startup and without a new call. Since ABI 1.21 a round asks the app to rename a native Profile (`renameProfile`): when another device renamed the Profile of the account, when two Profiles of this Mac have one name, and to give a Profile back a name that it lost to a suffix. The app renames to the name that the core asks for, adds a suffix of its own when its platform refuses that name, and answers the name that the Profile has (`profileRenamed(profile:name:)`, `profileNotRenamed()`, `profileRenameUnresolved()`); it keeps which rename of which store it ran, so that a question with `lookup` can be answered. `checkProfileNames` can name a Profile whose own name does not count as taken (`excluding`). Since ABI 1.22 a round also asks the app about a native Profile that another device deleted (`observeProfile`: present with its incarnation and whether an import runs, absent, or unavailable) and then to delete it (`deleteProfile`, answered deleted, not deleted or unknown; with `lookup` the app answers from its record and deletes nothing). For that the app has to keep 32 bytes of incarnation for every native Profile, also one that the core did not make, and a record of each deletion that it ran for the core; the legacy code keeps neither, the executors of slice S2 keep both. What the app removes together with a native Profile (windows, memories, conversations) is the app's own decision; the executor deletes as the legacy engine does for a Profile that another device deleted. Nothing on this branch starts the core's sync, so such a round does not run here. Since ABI 1.23 the core also asks the app to open the invalidation stream of the account (`openInvalidationStream` with the path and query; the app adds the bearer token and `Accept: text/event-stream`, uses no cookies and follows no redirect) and answers the head (`streamOpened`, `streamNoResponse`); the app hands the body to the core as it arrives (`streamBytes`, `streamEnded`) and closes the connection when the core says so (`onStreamClosed`) and when the mount closes. When to connect, the watchdog, the backoff and what a hint means are the core's; a hint is demand for a round. Since ABI 1.24 the core hands the hints for Chromium's own sync to the app (`onChromiumInvalidation`): the hints of Profiles of the account with their data types and the client to leave out, or a catch-up for every Profile, which says whether the user asked for it (a request for a round with the user's demand); the app passes them to `notifyPhiSyncInvalidation` as the legacy coordinator does. Unlike the legacy coordinator the core sends no catch-up at each poll. The legacy `PhiSyncInvalidation` stays in use on this branch. The app takes the core's hints since slices S3a and S3b ("Hints for Chromium's own sync"), and none comes, because nothing here starts the core's sync. The core also runs the retention sweeps by itself, in the first round after sync is ready and after a Profile was registered or adopted, as the legacy engine sweeps at its start and at the end of a mapping pause; it asks nothing of the app for them, and a sweep that removed nothing tells the app only a new revision. The core also applies a choice of the Pin scope by itself (the Pin scope follower): after the mount, after the choice, at the start of a round and at the time that it kept for a retry, as the legacy `PinScopeFollower` does; the app is told a change of the Pins and reads the new scope and its generation from the Pins. Unlike the legacy follower the core does not follow at once when a pull lands a choice of another device; it follows at the start of the next round. Since ABI 1.25 the user's rename of a Profile goes through the core (`renameLocalProfile` with an operation, the native Profile and the new name): the core observes the Profile, has the names checked and then asks the app to rename it with `renameProfile` that carries the Profile's 32-byte incarnation. With an incarnation the app renames only while the native Profile is that physical Profile, answers not renamed otherwise, and keeps the incarnation with its record of the rename for a lookup; a rename of a round carries none and is as before. The core takes a rename that a mount left open forward by itself, after the next mount and when a round starts. The app's executor answers `renameProfile` with and without an incarnation (slice S2); the app's own rename of a Profile still goes through the legacy code and not through `renameLocalProfile`. Since ABI 1.26 the core keeps when a bookmark or a Pin was last opened on this device (`markRowSeen` with the row and the time; the later time stays, nothing is synced) and shows it in the rows of the Bookmarks and Pins snapshots (`lastSeenMs`). A mark that changed a row is a change of its family: the read model reads the family again, and a command prepared before it is refused as stale, so an app that marks at every tab activation pays one family read for each. Nothing on this branch marks a row through the core; the legacy `updateLastSeen` still does it. Since ABI 1.27 one command creates a folder with its bookmarks, all or nothing (`folderWithBookmarks`; at most 1,000 bookmarks, each with the members of a single bookmark creation, favicons included); the planned IDs answer the folder's ID and each bookmark's in order, so the app can bind live tabs before it sends the command. Unlike the legacy `createDirectoryWithBookmarks` it refuses a missing parent instead of falling back to the root. Nothing on this branch sends it. Since ABI 1.28 two commands convert between bookmarks and Pins, each in one transaction, all or nothing: `bookmarksToPins` (at most 1,000 bookmarks, each stated as split or not; a split bookmark becomes a linked pair of Pins; the bookmark's favicon goes to its first Pin) and `pinToBookmark` (a Pin with its split partner becomes one bookmark; the lower Pin is the primary pane). The planned IDs answer the new rows before the command is sent. Unlike the legacy conversions the core mints the IDs and the lineage of the new Pins, and it refuses a bookmark whose stored URL is not a serialized URL. Last seen is not carried, as in the legacy code. Nothing on this branch sends them; the legacy `convertBookmarksToPinnedTabs` and `convertPinnedTabToBookmark` still do it. Since ABI 1.29 one command copies bookmark rows to a destination folder, all or nothing (`copyBookmarks`; at most 1,000 rows). The app lists the rows to copy in the tree's order and marks each folder as whole (every live descendant listed) or as a shell that holds only its listed descendants; the planned IDs answer the copies by position, which is also the mapping from each source row to its copy. The destination may be a folder of another Space or of a Space of another Profile. The copies carry what the legacy copy carries (favicons, last seen of bookmarks, override title, source). Unlike the legacy `cloneBookmarks` the core refuses the whole copy where legacy skips a row (an unknown row, a root, a row of another owner), refuses a row whose stored URL is not a serialized URL, and does not create a missing destination root or Profile row. Nothing on this branch sends it; the legacy `cloneBookmarks` still does it. Since ABI 1.30 the images of bookmarks and Pins go through two works that are not commands. The rows of the Pins and Bookmarks families say whether each pane has an image and carry the row's revision as the image tag; `readRowImages` (at most 100 rows) answers the bytes by position, never sends an image over 1 MiB (the pane is answered as too large) and may answer only a first part of the rows, which it then says. `setRowImages` (at most 100 writes, each image at most 256 KiB) writes or clears images on this device only: nothing is published, each write has its own outcome, a write can be limited to a pane that has no image and to a row whose URL is still the one the app read, and a batch that changes nothing announces nothing. A batch that changes something announces its families, so the app reads them again; the tag also moves on any other edit of the row. A Pin has one image, a bookmark one for each pane, a folder none. Unlike the legacy favicon writers the core compares URLs as exact strings, so the canonical match between a live tab and a row stays in the app. Nothing on this branch sends these works; the legacy `updateTabFavicon`, `updatePinnedTabFavicon` and the favicon backfill still do it. Since ABI 1.31 `importBookmarks` writes a browser's bookmarks in chunks of at most 1,000 rows (folders and bookmarks in the tree's order under a destination folder or the root; each row with an imported source of chromium, safari or arc; no favicons, which the app backfills with `setRowImages`). A chunk is all or nothing, except that a bookmark whose URL the core refuses is skipped and an unreadable second page is dropped; the answer names each of them. The planned IDs let a later chunk go under a folder of an earlier one, and a chunk sent again with its operation is answered from its receipt and writes nothing, so the app derives each chunk's operation from an import ID and the chunk number. Unlike the legacy writers the core keeps no partial chunk, does not reorder the root after an import, and a repeated import does not duplicate. Since ABI 1.32 `importPins` writes the Pins of a browser migration for a list of owners: every owner gets a copy of every entry, the core mints the IDs and one lineage for each entry that its copies share, and a refused entry is skipped for every owner and reported. Copies that stand at the same place collapse into one Pin when the Pin scope is widened later, as the legacy lineage does; copies at different places (an owner that already held Pins) block that widening in the core, where legacy merges them, so the app should import only into owners that hold no Pins. Nothing on this branch sends either command; the legacy `saveChromiumBookmarksToLocalStore`, `saveArcBookmarksToLocalStore` and the migration runner still do it. Since ABI 1.33 the core promises that the planned ID of a Space creation (and of its bookmark root) depends on the store and the operation only, so the app can reserve an operation, plan the ID before it knows the Space's content, and create the Space under that operation later; a repeat of the operation with other content is refused and creates nothing. The promise covers `createSpace` only. The agent-Space prewarm is to use it when the Spaces family moves (part 2); nothing on this branch uses it yet. Since ABI 1.34 a store follows the device's native Profiles by itself (the owner's decisions of 2026-11-19): right after `Ready` every mount, of an account or of the guest, asks the app for the native Profile list with the existing `observeProfiles` effect, without waiting for the answer; a native Profile that the store does not know is taken in as an ordinary Profile that is not yet mapped, a Profile that is no longer listed becomes unavailable (its Spaces show `profileAvailable` false; nothing is deleted or published), and one that is listed again becomes available again. The change is announced for the Profiles and Spaces families. An empty list is never followed; a list that the app cannot give yet, or that the store cannot follow at that moment, is asked again about ten seconds later. `addProfile` and `renameLocalProfile` follow the list before their own check instead of refusing when it differs from the store's rows. The app has to set its effect handler right after `open`, because the first effect follows `Ready` at once. Since ABI 1.35 (data schema 11; a store of an older schema is refused and kept as it is) the core holds splits of two to four panes, after the owner's decision of 2026-11-18. A pinned split of three or four Pins is a unit: `createPins` takes the panes of a unit, `setPinSplit` takes its members (a pair keeps the partner form), `deletePin` deletes the whole unit or, with `onlyThisPane`, one pane and re-forms the rest, `transferPin` moves the unit and answers the new IDs in the unit's grid order, and the Pin rows list their unit's panes. A bookmark carries panes 3 and 4 (URL and optional title) on creation, in a folder's bookmarks, as a patch of `editBookmark`, through a copy and through both conversions with Pins; the bookmark rows list them. The rows also carry the bookmark's `source` and the created and updated dates of bookmarks and Pins. After a Pin scope application the app reads the ID changes for each owner with `pinIDChanges(operation:)`; the core's own application of a choice is announced by the event `pinScopeApplied` with its operation. A conversion of bookmarks to Pins creates at most 2,000 Pins. Under this revision the members and the layout of a unit and the extra panes of a bookmark are data of this device; their sync (the wire fields of the Mac dev line at `461fd42d`) is a later slice of the core. Nothing on this branch uses these members yet: the bookmark switch (B2) and the Pin adapter and switch (P1, P2) do. The core has no page plan. Joining by approval is not in the core |
 | Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the twenty `phi_core_*` calls and has minimum macOS 14.0 |
-| Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, takes its Spaces from the read model (without the Spaces of an unavailable Profile) and writes them through the core; new Profiles and the user's rename go through the core's Profile works, and the pickers leave out the Profiles that the store holds as unavailable ("Profiles") (the legacy bookmark and Pin code reads Space facts through the interim lookup), sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
+| Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, takes its Spaces from the read model (without the Spaces of an unavailable Profile) and writes them through the core; new Profiles and the user's rename go through the core's Profile works, and the pickers leave out the Profiles that the store holds as unavailable ("Profiles"); the bookmarks are read and written through the core since step B2 ("The Bookmarks family"), and the legacy Pin code reads the Pin scope's Space owners through the interim lookup; it sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | Every Phi-owned family is still read and written by the legacy store and engine. An account without legacy data, and a guest without legacy data, also gets a core store with its first rows, which nothing reads yet. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer still runs |
+| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename and, since step B2, the bookmarks are read and written through the core; the Pins stay in the legacy store until step P2, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer still runs |

@@ -2441,9 +2441,34 @@ class BrowserState {
     private func commitBookmarkSpaceClone(_ plan: MultiSelectionSpaceTransferPlan,
                                           to targetSpace: Space) {
         guard !plan.bookmarkGuids.isEmpty else { return }
-        localStore.bookmarkStore.submit(.clone(
+        let ticket = localStore.bookmarkStore.submit(.clone(
             ids: plan.bookmarkGuids, from: bookmarkOwner,
             to: BookmarkOwner(profileId: targetSpace.profileId, spaceId: targetSpace.spaceId)))
+        // Decision D (docs/phi-data-core.md, "The Bookmarks family"): one copy
+        // takes at most 1,000 rows; a larger one is refused with an alert.
+        Task { @MainActor [weak self] in
+            guard case .refused(.tooManyRows(let limit)) = await ticket.answer().outcome else { return }
+            self?.reportBookmarkCopyTooLarge(limit: limit)
+        }
+    }
+
+    @MainActor
+    private func reportBookmarkCopyTooLarge(limit: Int) {
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString(
+            "bookmarkSpaceCopy.tooManyAlert.title",
+            value: "Couldn’t Copy Bookmarks",
+            comment: "Copy bookmarks to another Space - Alert title when the selection holds too many bookmarks and folders to copy at once")
+        alert.informativeText = String(format: NSLocalizedString(
+            "bookmarkSpaceCopy.tooManyAlert.message",
+            value: "A copy can hold at most %d bookmarks and folders. Select fewer and try again.",
+            comment: "Copy bookmarks to another Space - Alert message when the selection is too large; %d is the largest number of bookmarks and folders that one copy takes"),
+            limit)
+        if let window = windowController?.window, window.isVisible {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
     }
 
     @MainActor

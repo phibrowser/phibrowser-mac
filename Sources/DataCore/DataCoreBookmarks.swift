@@ -9,8 +9,10 @@ import PhiDataCore
 
 // The pure half of the core's bookmark adapter (docs/phi-data-core.md, "The
 // core's bookmark adapter"): owners, the rows of the Bookmarks family as the
-// facade's trees, the command of each facade write, the answers, and the rule
-// that sorts imported folders. Step B1: nothing in the app uses it yet.
+// facade's trees, the command of each facade write, the answers, the rule
+// that sorts imported folders, and the interim rule of the conversions
+// between bookmarks and Pins. Since step B2 the app's bookmarks are the
+// core's (`LocalStore.bookmarkStore`).
 
 /// An owner of a bookmark tree in the facade's and in the core's terms.
 struct DataCoreBookmarkOwners: Sendable {
@@ -56,31 +58,39 @@ struct DataCoreBookmarkOwners: Sendable {
     }
 }
 
-/// Panes 3 and 4 of a split bookmark (decision A): the one place that reads
-/// and writes them. The pinned core (ABI 1.33) has no member for them, so a
-/// row delivers none and a write drops them. Step B2 needs the core of branch
-/// `m5-wide-splits`: the repeated member of `BookmarkRow`, `extra` on the
-/// second pane of the creation commands and the `extra_panes` patch of
-/// `EditBookmark`; then `carried` becomes true and these three functions
-/// read and write those members (`DataCoreBookmarkAdapterTests`
-/// `testExtraPanesRoundTrip` is ready for it).
+/// Panes 3 and 4 of a split bookmark (decision A, ABI 1.35): the one place
+/// that reads and writes them. The core carries at most two panes after the
+/// second, only with a second pane: `BookmarkRow.extra_panes`,
+/// `extra_panes` of `CreateBookmark` and `FolderBookmark`, and the
+/// `extra_panes` patch of `EditBookmark`; `CloneBookmarks` copies them. An
+/// empty title is none, as the facade's values keep it.
 enum DataCoreBookmarkExtraPanes {
-    static let carried = false
+    static let carried = true
+    /// Panes 3 and 4.
+    static let limit = 2
 
     /// The panes after the second of a row.
     static func panes(of row: Phi_Host_V1_BookmarkRow) -> [SplitBookmarkExtraPane] {
-        []
+        row.extraPanes.map { pane in
+            SplitBookmarkExtraPane(url: pane.url, title: pane.hasTitle && !pane.title.isEmpty ? pane.title : nil)
+        }
     }
 
-    /// Writes the panes of a creation into its second pane. Whether some
-    /// were dropped.
-    static func write(_ panes: [SplitBookmarkExtraPane], into secondary: inout Phi_Host_V1_SecondaryBookmark) -> Bool {
-        !panes.isEmpty
+    /// The panes of a creation in the core's form, at most `limit`, and
+    /// whether some were dropped (a pane after the fourth).
+    static func command(_ panes: [SplitBookmarkExtraPane]) -> (panes: [Phi_Host_V1_ExtraPane], dropped: Bool) {
+        let kept = panes.prefix(limit).map { pane in
+            AccountSession.extraPane(url: DataCoreBookmarkCommands.userText(pane.url),
+                                     title: pane.title.flatMap { $0.isEmpty ? nil : $0 })
+        }
+        return (Array(kept), panes.count > limit)
     }
 
-    /// Writes an edit of the panes. Whether it was dropped.
-    static func write(_ panes: [SplitBookmarkExtraPane], into edit: inout Phi_Host_V1_EditBookmark) -> Bool {
-        true
+    /// The patch of an edit: none clears them, otherwise they are replaced.
+    static func patch(_ panes: [SplitBookmarkExtraPane]) -> (patch: Phi_Host_V1_ExtraPanesPatch, dropped: Bool) {
+        guard !panes.isEmpty else { return (.clearing, false) }
+        let command = command(panes)
+        return (.setting(command.panes), command.dropped)
     }
 }
 
@@ -102,6 +112,9 @@ enum DataCoreBookmarkImages {
 struct DataCoreBookmarkForest: Equatable {
     var trees: [BookmarkOwner: BookmarkTree]
     var records: [String: BookmarkRecord]
+    /// The import source of each row that has one (`BookmarkRow.source`, ABI
+    /// 1.35: 1 Chromium, 2 Safari, 3 Arc), which ranks imported folders.
+    var sources: [String: Int] = [:]
 
     /// The owner's tree; an owner without a root (a Profile without its
     /// default tree, a hidden or unknown Space) has an empty one.
@@ -118,7 +131,9 @@ struct DataCoreBookmarkForest: Equatable {
                       favicon: (Phi_Host_V1_BookmarkRow) -> Data? = { _ in nil }) -> DataCoreBookmarkForest {
         var stored: [BookmarkOwner: [BookmarkTree.StoredRow]] = [:]
         var places: [String: Int] = [:]
+        var sources: [String: Int] = [:]
         for row in snapshot.bookmarks {
+            if row.source != 0 { sources[row.id] = Int(row.source) }
             let owner = owners.owner(row.owner)
             let parent = row.hasParent ? row.parent : nil
             let key = parent ?? ""
@@ -138,12 +153,14 @@ struct DataCoreBookmarkForest: Equatable {
                 records[rootId] = root.record.with(parentId: nil, isRoot: true)
             }
         }
-        return DataCoreBookmarkForest(trees: trees, records: records)
+        return DataCoreBookmarkForest(trees: trees, records: records, sources: sources)
     }
 
     /// One row as the facade's value. Empty optional strings are none, as
-    /// the legacy rows store them. The core keeps no dates for the app
-    /// (open question E).
+    /// the legacy rows store them. The dates (ABI 1.35, open question E):
+    /// the creation, nil when none is known; the last write of this device,
+    /// which for a bookmark also moves with a mark of the last seen and an
+    /// image (the HTML export writes it for folders only, as before).
     static func record(_ row: Phi_Host_V1_BookmarkRow, owner: BookmarkOwner, favicon: Data?) -> BookmarkRecord {
         func text(_ has: Bool, _ value: String) -> String? { has && !value.isEmpty ? value : nil }
         let secondaryUrl = text(row.hasSecondaryURL, row.secondaryURL)
@@ -155,7 +172,7 @@ struct DataCoreBookmarkForest: Equatable {
             extraPanes: secondaryUrl == nil ? [] : DataCoreBookmarkExtraPanes.panes(of: row),
             layout: text(row.hasLayout, row.layout),
             lastSeen: row.hasLastSeenMs ? Date(timeIntervalSince1970: Double(row.lastSeenMs) / 1000) : nil,
-            favicon: favicon, createdDate: nil, updatedDate: nil)
+            favicon: favicon, createdDate: row.created, updatedDate: row.updatedMs == 0 ? nil : row.updated)
     }
 
     /// The folder a write names inside `tree`: nil for the root (the root
@@ -206,16 +223,24 @@ enum DataCoreBookmarkCommands {
     }
 
     /// The second pane of a new bookmark, or nil for a single page. A layout
-    /// and extra panes go only with a second URL, as the legacy store kept
-    /// them. `dropped` is set when extra panes could not be carried.
-    static func secondary(_ content: BookmarkContent, dropped: inout Bool) -> Phi_Host_V1_SecondaryBookmark? {
+    /// goes only with a second URL, as the legacy store kept it.
+    static func secondary(_ content: BookmarkContent) -> Phi_Host_V1_SecondaryBookmark? {
         guard let url = content.secondaryUrl else { return nil }
         var secondary = Phi_Host_V1_SecondaryBookmark()
         secondary.url = userText(url)
         if let title = content.secondaryTitle, !title.isEmpty { secondary.title = title }
         if let layout = content.layout { secondary.layout = layout }
-        if DataCoreBookmarkExtraPanes.write(content.extraPanes, into: &secondary) { dropped = true }
         return secondary
+    }
+
+    /// Panes 3 and 4 of a new bookmark: only with a second URL, as the
+    /// legacy store kept them. `dropped` is set when a pane after the fourth
+    /// could not be carried.
+    static func extraPanes(_ content: BookmarkContent, dropped: inout Bool) -> [Phi_Host_V1_ExtraPane] {
+        guard content.secondaryUrl != nil else { return [] }
+        let command = DataCoreBookmarkExtraPanes.command(content.extraPanes)
+        if command.dropped { dropped = true }
+        return command.panes
     }
 
     static func createBookmark(_ content: BookmarkContent, at destination: Phi_Host_V1_BookmarkDestination,
@@ -224,7 +249,8 @@ enum DataCoreBookmarkCommands {
         bookmark.url = userText(content.url)
         if let title = content.title { bookmark.title = title }
         bookmark.emptyTitle = .useURL
-        if let secondary = secondary(content, dropped: &dropped) { bookmark.secondary = secondary }
+        if let secondary = secondary(content) { bookmark.secondary = secondary }
+        bookmark.extraPanes = extraPanes(content, dropped: &dropped)
         if let favicon = content.favicon { bookmark.asset.encoded = favicon }
         bookmark.destination = destination
         if let index = Self.index(index) { bookmark.index = index }
@@ -239,7 +265,8 @@ enum DataCoreBookmarkCommands {
             bookmark.url = userText(content.url)
             if let title = content.title { bookmark.title = title }
             bookmark.emptyTitle = .useURL
-            if let secondary = secondary(content, dropped: &dropped) { bookmark.secondary = secondary }
+            if let secondary = secondary(content) { bookmark.secondary = secondary }
+            bookmark.extraPanes = extraPanes(content, dropped: &dropped)
             if let favicon = content.favicon { bookmark.asset.encoded = favicon }
             return bookmark
         }
@@ -281,10 +308,11 @@ enum DataCoreBookmarkCommands {
     /// the core keeps. The rules are the legacy store's: an empty title is
     /// ignored; clearing the second URL clears its title (and, in the core,
     /// its layout and image); a layout applies only to a row that has a
-    /// second URL after the edit; an icon only to a folder (the core ignores
-    /// it for a bookmark, as the legacy store did). A title alone is
-    /// `RenameBookmark`. `dropped` is set when extra panes could not be
-    /// carried.
+    /// second URL after the edit, and so do panes 3 and 4 (none clears them;
+    /// clearing the second URL clears them in the core); an icon only to a
+    /// folder (the core ignores it for a bookmark, as the legacy store did).
+    /// A title alone is `RenameBookmark`. `dropped` is set when a pane after
+    /// the fourth could not be carried.
     static func edit(_ edit: BookmarkEdit, of row: BookmarkRecord, owner: Phi_Host_V1_SpaceOwner,
                      dropped: inout Bool) -> Fill? {
         var command = Phi_Host_V1_EditBookmark()
@@ -323,11 +351,10 @@ enum DataCoreBookmarkCommands {
             changesMore = true
         }
         if let panes = edit.extraPanes, hasSecondary, panes != row.extraPanes {
-            if DataCoreBookmarkExtraPanes.write(panes, into: &command) {
-                dropped = true
-            } else {
-                changesMore = true
-            }
+            let patch = DataCoreBookmarkExtraPanes.patch(panes)
+            command.extraPanes = patch.patch
+            if patch.dropped { dropped = true }
+            changesMore = true
         }
         if let icon = edit.icon {
             command.icon = icon
@@ -448,8 +475,8 @@ struct DataCoreImportedFolders: Sendable {
     }
 
     /// The root's folders in their new order, or nil when no folder is an
-    /// import's or the order already holds. `sources` are the import sources
-    /// that the adapter knows (the core's rows do not carry them).
+    /// import's or the order already holds. `sources` are the rows' import
+    /// sources (`DataCoreBookmarkForest.sources`).
     func order(rootChildren: [BookmarkRecord], sources: [String: Int]) -> [String]? {
         let ranked = rootChildren.enumerated().compactMap { offset, row -> (rank: Int, offset: Int, id: String)? in
             guard row.isFolder, let rank = rank(title: row.title, source: sources[row.id] ?? 0) else { return nil }
@@ -460,6 +487,122 @@ struct DataCoreImportedFolders: Sendable {
         let sorted = ranked.sorted { ($0.rank, $0.offset) < ($1.rank, $1.offset) }.map(\.id)
         let folders = rootChildren.filter { $0.isFolder && !imported.contains($0.id) }.map(\.id) + sorted
         return rootChildren.prefix(folders.count).map(\.id) == folders ? nil : folders
+    }
+}
+
+/// INTERIM (decision F of open point 51 of the core's M5 plan, until step
+/// P2): the conversions between bookmarks and Pins while the bookmarks are
+/// the core's and the Pins the legacy store's. The core's bookmark write goes
+/// first; the legacy Pin write runs only when the core took it, and when the
+/// Pin write is not taken the core's write is undone: a deletion by creating
+/// the bookmarks again at their places, a creation by deleting the new
+/// bookmark. The pure rules are here; `LegacyPinStore` runs them.
+enum DataCoreBookmarkPinConversions {
+    /// What follows the core's answer.
+    enum AfterCore: Equatable {
+        case writePins
+        /// The core did not take its write: nothing was written anywhere.
+        case refused(PinWriteRefusal)
+    }
+
+    /// How the conversion ends after the Pin write.
+    enum Ending: Equatable {
+        case taken
+        /// The Pin write was not taken: the core's write is undone, and the
+        /// conversion is answered with the Pin write's refusal.
+        case undo(PinWriteRefusal)
+    }
+
+    static func afterCore(_ outcome: BookmarkWriteAnswer.Outcome) -> AfterCore {
+        switch outcome {
+        case .taken: return .writePins
+        case .refused(let refusal): return .refused(pinRefusal(refusal))
+        }
+    }
+
+    static func ending(_ outcome: PinWriteAnswer.Outcome) -> Ending {
+        switch outcome {
+        case .taken: return .taken
+        case .refused(let refusal): return .undo(refusal)
+        }
+    }
+
+    /// The bookmark facade's refusal as the Pin facade's, as the legacy
+    /// conversion answered a source or destination it could not use.
+    static func pinRefusal(_ refusal: BookmarkWriteRefusal) -> PinWriteRefusal {
+        switch refusal {
+        case .notFound, .root, .targetNotWritable: return .notFound
+        case .invalidURL: return .invalidURL
+        case .storeUnavailable: return .storeUnavailable
+        case .tooManyRows(let limit): return .failed("tooManyRows(\(limit))")
+        case .failed(let reason): return .failed(reason)
+        }
+    }
+
+    /// The bookmarks that a Library conversion names, in its order: every one
+    /// a bookmark (not a folder) of `owner`, each once; nil otherwise, as the
+    /// legacy conversion refused the whole drop.
+    static func bookmarks(_ ids: [String], owner: BookmarkOwner,
+                          record: (String) -> BookmarkRecord?) -> [BookmarkRecord]? {
+        guard !ids.isEmpty, Set(ids).count == ids.count else { return nil }
+        var found: [BookmarkRecord] = []
+        for id in ids {
+            guard let row = record(id), !row.isFolder, !row.isRoot, row.owner == owner else { return nil }
+            found.append(row)
+        }
+        return found
+    }
+
+    /// The Pin unit of a bookmark as the legacy Library conversion made it:
+    /// the first pane, then for a split the second (its title, or the
+    /// bookmark's) and panes 3 and 4 (each its title, or the bookmark's),
+    /// the layout for a split only, and the bookmark's image for the first
+    /// Pin.
+    static func unit(of bookmark: BookmarkRecord) -> (unit: PinUnitContent, favicon: Data?) {
+        var panes = [PinContent(url: bookmark.url, title: bookmark.title)]
+        if let secondaryUrl = bookmark.secondaryUrl {
+            panes.append(PinContent(url: secondaryUrl, title: bookmark.secondaryTitle ?? bookmark.title))
+            panes += bookmark.extraPanes.map { PinContent(url: $0.url, title: $0.title ?? bookmark.title) }
+        }
+        let unit = PinUnitContent(Array(panes.prefix(PinUnitContent.maximumPanes)),
+                                  layout: panes.count >= 2 ? bookmark.layout : nil)
+        return (unit, bookmark.favicon)
+    }
+
+    /// The bookmark of a Pin unit (its rows in grid order) as the legacy
+    /// Library conversion made it: the first Pin is the primary pane, the
+    /// second the second pane, the others panes 3 and 4; the layout of the
+    /// first or else the second; the first Pin's image. Nil for no rows.
+    static func bookmark(of unit: [PinRecord]) -> BookmarkContent? {
+        guard let primary = unit.first else { return nil }
+        let secondary = unit.count >= 2 ? unit[1] : nil
+        return BookmarkContent(url: primary.url, title: primary.title, secondaryUrl: secondary?.url,
+                               secondaryTitle: secondary?.title,
+                               extraPanes: unit.dropFirst(2).map { SplitBookmarkExtraPane(url: $0.url, title: $0.title) },
+                               layout: secondary == nil ? nil : (primary.layout ?? secondary?.layout),
+                               favicon: primary.favicon)
+    }
+
+    /// The undo of a deletion: the writes that create the deleted bookmarks
+    /// again at the places that `tree` shows them, in an order that keeps
+    /// their places (by parent, then by place). What a bookmark loses that
+    /// way: its ID (a new one is planned), its override title, its last seen,
+    /// its creation date and its import source.
+    static func recreations(of deleted: [BookmarkRecord], in tree: BookmarkTree) -> [BookmarkWrite] {
+        let placed = deleted.compactMap { row -> (row: BookmarkRecord, index: Int)? in
+            guard !row.isFolder, let index = tree.siblingIndex(of: row.id) else { return nil }
+            return (row, index)
+        }
+        return placed
+            .sorted { ($0.row.parentId ?? "", $0.index) < ($1.row.parentId ?? "", $1.index) }
+            .map { row, index in
+                .createBookmark(BookmarkContent(url: row.url, title: row.title, secondaryUrl: row.secondaryUrl,
+                                                secondaryTitle: row.secondaryTitle, extraPanes: row.extraPanes,
+                                                layout: row.layout, favicon: row.favicon),
+                                at: BookmarkDestination(owner: row.owner,
+                                                        parent: row.parentId.map { .folder($0) } ?? .root),
+                                index: index)
+            }
     }
 }
 #endif

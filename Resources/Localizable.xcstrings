@@ -24089,6 +24089,30 @@
         }
       }
     },
+    "bookmarkSpaceCopy.tooManyAlert.message" : {
+      "comment" : "Copy bookmarks to another Space - Alert message when the selection is too large; %d is the largest number of bookmarks and folders that one copy takes",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A copy can hold at most %d bookmarks and folders. Select fewer and try again."
+          }
+        }
+      }
+    },
+    "bookmarkSpaceCopy.tooManyAlert.title" : {
+      "comment" : "Copy bookmarks to another Space - Alert title when the selection holds too many bookmarks and folders to copy at once",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn’t Copy Bookmarks"
+          }
+        }
+      }
+    },
     "browser.addressBarMenu.clearCacheAction" : {
       "comment" : "Address bar menu - Settings submenu item to clear cache",
       "extractionState" : "extracted_with_value",

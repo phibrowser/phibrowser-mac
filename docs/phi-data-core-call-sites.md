@@ -210,19 +210,19 @@ Built, not run. Every row above, by its call site:
 | `bind` subscription and the agent orphan sweep | `DataCoreSpaceRows.updates` from `AccountDataCore.readModels`; the sweep runs at the first delivery |
 | `isProfileInUse`, cold-start repair, `boundProfileId`, `spaceId(boundTo:)`, `restoredSpaceTarget`, `handleLoginCompleted` | `storeSpaces(of:)`; `isProfileInUse` answers "in use" while not loaded |
 | `ensureDefaultSpace` | Not called: the default Space is part of the first rows |
-| `createSpace` and its callers | `DataCoreSpaceWriter.create` with the planned ID and the optimistic row; a refusal republishes the core's strip. The browser migration waits for the new Space to reach the interim lookup (`createSpaceReadyForContent`) before it writes its Bookmarks and Pins |
+| `createSpace` and its callers | `DataCoreSpaceWriter.create` with the planned ID and the optimistic row; a refusal republishes the core's strip. The browser migration waits for the new Space to reach the interim lookup (`createSpaceReadyForContent`) before it writes its Bookmarks and Pins; since B2 it waits for the core's answer to the creation instead |
 | Agent prewarm | The tree is made only with a mount and keyed by the ID planned under a reserved operation (ABI 1.33); `createSpace(spaceId:)` refuses an ID without its reservation |
 | Rename, colour, icon | `DataCoreSpaceWriter.edit` |
-| Change of Profile | `DataCoreSpaceWriter.rebind`, then `LocalStore.retagSpaceRowsThrowing` on the legacy bookmarks and Pins |
+| Change of Profile | `DataCoreSpaceWriter.rebind`, then `LocalStore.retagSpaceRowsThrowing` on the legacy bookmarks and Pins (since F2 the Pin facade's `spaceRebound`; since B2 Pins only, the core moves the bookmarks) |
 | Reorder | `DataCoreSpaceWriter.reorder(requesting:)`, completed with the strip |
 | Default role | The snapshot's `defaultSpace`; the persisted pointer and its mirror are not read |
-| Deletion and its callers | `DataCoreSpaceWriter.delete` with the Space effects, then `LocalStore.deleteSpaceOwnedRowsThrowing` |
+| Deletion and its callers | `DataCoreSpaceWriter.delete` with the Space effects, then `LocalStore.deleteSpaceOwnedRowsThrowing` (since F2 the Pin facade's `spaceDeleted`; since B2 Pins only, the core deletes the bookmarks) |
 | Remote rebind, pairing-reset deletion and rebind; coordinator `:606-653`, `:1387`; `Sources/Sync/Phi` | Unchanged legacy code, unreachable: the engine is not started (2a), and the pairing reset runs only after a legacy pairing preview, which needs the engine |
 | `ProfileManager.removeLocalRows` | `storeSpaces(of:)`; open point 47 needs no code while Profiles stay legacy: the reachable Profile deletion refuses a Profile with Spaces |
 | Migration wizard count, bookmark export's Space name (`AppController+Menu.swift:1705`), the Profile executor's import check (`DataCoreChromiumProfiles.swift:52`), the facade's `localSpaceProfileIds` | `storeSpaces(of:)` |
 | `GuestDataMigration`, backup export and import (`AppController+UserDataBackup.swift:937`, `:1178`, open point 17) | Unchanged: the guest import is not called; the backup flows read the Space rows of an imported backup's legacy store and stay undecided |
 | Space themes | Unchanged, the account's defaults (open point 48) |
-| The five legacy readers of Space rows | The interim lookup (`LocalStore.spaceFacts`), see the integration page; the engine's landing (`:2522`) is untouched and unreachable |
+| The five legacy readers of Space rows | The interim lookup (`LocalStore.spaceFacts`), see the integration page; the engine's landing (`:2522`) is untouched and unreachable. Since B2 only the Pin scope's Space owners are reachable |
 
 
 ### Synced settings inventory (2026-11-18)
@@ -370,6 +370,37 @@ adapter's answers:
 | Split bookmarks of three or four panes | Panes 3 and 4 are dropped until the core carries them (decision A); B2 waits for it |
 | The interim Space lookup (`LegacySpaceFacts`) | Its bookmark readers go; only the Pin scope's Space owners stay until P2 |
 
+### Bookmarks after step B2 (2026-11-19)
+
+Step B2 points `LocalStore.bookmarkStore` at the account's core adapter
+(`AccountDataCore.bookmarkStore`; [the integration page](phi-data-core.md#the-bookmarks-family)).
+Built, never run. Every row of the F1 inventory above, and the bookmark rows of the other
+inventories, by call site:
+
+| Site | After B2 |
+| --- | --- |
+| `BookmarkManager` reads (`treeUpdates`, the mapping), the sidebar's restore gate | The core's trees; no tree before the family and its images are read, so the gate holds until the first tree or its timeout. A refused structural write delivers the tree again; `applyNonLayoutUpdates` now also takes a split's layout back |
+| `BookmarkManager` writes (`addBookmark`, `addSplitBookmark`, `addFolder`, `addFolderWithEditing`, `addFolderFromTabStrip`, `updateFolderIcon`, `updateSplitLayout`, `updateSplitPanes`, `updateBookmark`, `removeBookmark`, `moveBookmark`, `moveBookmarks(plan)`, the live favicon) | The core's commands and works through the adapter; IDs are the core's planned IDs; a folder that is gone is refused (`notFound`) instead of the root; panes 3 and 4 are written |
+| `BrowserState.swift`: Space move, copy (`commitBookmarkSpaceClone`), selection move, multi-delete, bookmark into a new folder, tab to bookmark, group to folder | The core through the facade; the copy shows an alert when the core's bound of 1,000 rows refuses it (decision D, `reportBookmarkCopyTooLarge`) |
+| `BrowserState.swift` conversions with Pins: Pin to bookmark and Pin split to bookmark (`saveAsBookmark`), bookmark to Pin and split bookmark to Pins (`pinBookmark`) | The interim rule of decision F (`LegacyPinStore`): the core's write first, the legacy Pin write after its answer in the legacy writer's queue, the core's write undone when the Pin write is not taken |
+| `BrowserState+Bookmark.swift` (`createDirectory`, `addBookmark`, split bookmark, last seen, saved URL), `Tab+Sidebar.swift` (`addSplitBookmarkInNewFolder`) | The core through the facade; last seen is the work `MarkRowSeen` |
+| Editors (`BookmarkModel+Sidebar.swift`, `SpaceSessionController+Actions.swift`, `BookmarkManagerViewController.swift`, `LibrarySpaceManagementView.swift`) and their folder picker (`BookmarkFolderSource`), `EditPinnedTabView.swift` folder picker | The core's trees; before the first tree the picker offers the root placeholder only |
+| Library: drag checks, Space move | The core through the facade |
+| Library conversions (`convertBookmarksToPins`, `convertPinToBookmark`) | The interim rule of decision F (`LegacyPinStore`): no longer one legacy transaction |
+| Agent API (`AgentSpaceRouter+Management.swift`) | The core's trees and writes; the agent gets the core's planned IDs |
+| Scripting (`PhiScriptingService.swift`) | The core's trees, sorted by last seen |
+| Favicon backfill (`FaviconBackfill.swift`), bookmark half | `record(id:)` and the work `SetRowImages` with the app's canonical page match and the row's exact URL; an image over 256 KiB is refused |
+| Browser importer (`BrowserDataImporter.swift`), migration runner (`BrowserMigrationRunner.swift`) | `ImportBookmarks` in chunks of at most 1,000 rows, then `reorderImportedFolders` as one `MoveBookmarks` ranked by the rows' `source`; their favicon backfills read the tree after the import's answer, which comes once the tree shows the import |
+| Browser migration's new Space (`SpaceManager.createSpaceReadyForContent`) | Waits for the core's answer to the creation (`DataCoreSpaceCreations.settled`), not for the interim lookup; refused when the core did not create it |
+| Bookmark HTML export (`AppController+Menu.swift`) | The manager's tree; ADD_DATE from the row's creation date (none when unknown), LAST_MODIFIED on folders from the row's update date |
+| Unified omnibox (`LocalStore+Omnibox.swift`, `OmniboxNativeSearchSnapshot.swift`, `OmniboxNativeSearchAdapter.swift`) | The bookmark half reads `OmniboxBookmarkSource`, a copy of the core's delivered bookmarks, in the same admitted job as the legacy Pins; a bookmark selection is validated against it in the job and again right before the dispatch; each replacement advances its epoch and refreshes the snapshot. Pins stay legacy until P2 |
+| `BrowserState+Omnibox.swift` last seen of a bookmark | The facade's `markSeen`, the core's `MarkRowSeen` |
+| Space deletion and change of Profile (`SpaceManager`, the Pin facade's `spaceDeleted`, `spaceRebound`) | The core's `DeleteSpace` removes the Space's bookmark tree and `RebindSpace` moves it; the two Pin facade writes touch only legacy Pin rows |
+| Profile deletion (`ProfileManager.removeLocalRows`, `profileDeleted`) | Unchanged legacy cascade; on this branch it finds only Pin rows. The Profile's default tree stays in the core (the Profile is absent at the store's next follow; its deletion is R5) |
+| The interim Space lookup's bookmark readers (`importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`, `isBookmarkRoot`, `canonicalRootGuids`, `existingBookmarkRoot`, the roots made for a Space only the core holds) | Read only by the legacy bookmark code, which nothing reaches; `waitUntilKnown` is removed. The Pin scope's Space owners (`LocalStore+PinnedTabScope.swift`, two sites) still read the lookup until P2 |
+| `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), `ProfileModel.bookmarkRoot` | Unreachable on the branch: the M6 reference and the open-source build's path (`#if PHI_OSS_BUILD`) |
+| Engine and reset readers (`bookmarkChangesPublisher`, `phiDataCounts`), the guest import, the backup flows | Unchanged and unreachable or undecided (legacy engine not started; open point 17) |
+
 ### Profiles inventory, slice M1 (2026-11-19)
 
 Steps R1 to R4 ([the integration page](phi-data-core.md#profiles)). Every creation of
@@ -408,7 +439,7 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
 | `Tab+Sidebar.swift` `setPinnedTabIcon` | `localStore.updatePinnedTabIcon(resolving:)` | New Pin facade write `setIcon` |
 | `Tab.swift` `Tab(with:)`, `BrowserState.syncPinnedTabMetadata` | The `icon` column | `PinRecord.icon` through `Tab(pin:)` |
 | `BrowserState+Omnibox.swift` `dispatchOmniboxEntity`, `openOmniboxSplit` | `localStore.updateLastSeen` | Facade `markSeen` (Pin or bookmark facade by the entity's kind) |
-| `LocalStore+Omnibox.swift` `readOmniboxSnapshot`, `performOmniboxEntitySelection`; `OmniboxNativeSearchSnapshot.swift` (`OmniboxNativeSnapshotReader`); called by `OmniboxNativeSearchAdapter.swift` | Reads Pins, bookmarks and the Pin scope on the writer FIFO with an epoch | **Left on the legacy store** (still where Pins and bookmarks live): B2 and P2 must move it |
+| `LocalStore+Omnibox.swift` `readOmniboxSnapshot`, `performOmniboxEntitySelection`; `OmniboxNativeSearchSnapshot.swift` (`OmniboxNativeSnapshotReader`); called by `OmniboxNativeSearchAdapter.swift` | Reads Pins, bookmarks and the Pin scope on the writer FIFO with an epoch | Left on the legacy store at the merge; since B2 the bookmark half reads the core's bookmarks (`OmniboxBookmarkSource`, "Bookmarks after step B2"); P2 must move the Pins |
 | `LocalStore.enqueueBackgroundWrite` (the facades' writer) | (Not on dev) | Posts `omniboxNativeDataWillChangeNotification` and advances the omnibox epoch, as dev's writer jobs do |
 | `SpaceManager.spacesKnownForWindowAttribution` (`spaceId(boundTo:)`, `restoredSpaceTarget`, `hasNoSpace(boundTo:)`) | `account.localStorage.getAllSpaces()` | `storeSpaces(of:)`, the core's read model |
 | `ProfilesSettingsView.swift` (in-place rename, list, arrow keys), `AppController+Menu.swift` `newProfile`, `CreateSpacePanel.swift` | `profiles`, `createProfile`, `renameProfile` | `shownProfiles`, `addProfile`, `renameLocalProfile` |
@@ -433,7 +464,8 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
    store) is done for every bookmark reader and writer of the app; step F2 (the Pin
    facade) is done for every Pin reader and writer and takes the Library's two
    bookmark-and-Pin conversions; step B1 (the core's bookmark adapter, hostless and
-   not wired) is done; then the switches (B2, P1, P2).
+   not wired) is done; step B2 (the bookmark switch, 2026-11-19, built, never run) is
+   done; then P1 and P2.
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

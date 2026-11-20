@@ -96,12 +96,35 @@ final class AccountDataCore: @unchecked Sendable {
     /// the legacy Space rows, following `readModels`.
     let spaceFacts = LegacySpaceFactsSnapshot()
     private var spaceFactsFollow: AnyCancellable?
+    /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
+    /// the bookmark facade over the mounted store, following `readModels`.
+    /// `LocalStore.bookmarkStore` answers it.
+    let bookmarkStore: DataCoreBookmarkStore
+    /// The omnibox's copy of the account's bookmarks (`OmniboxBookmarkSource`),
+    /// replaced at each delivery of `bookmarkStore`'s trees.
+    let omniboxBookmarks = OmniboxBookmarkSource()
+    private var omniboxBookmarksFollow: AnyCancellable?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
         self.accountDirectory = accountDirectory
+        bookmarkStore = DataCoreBookmarkStore(models: readModels.eraseToAnyPublisher(),
+                                              configuration: Self.bookmarkConfiguration)
         spaceFactsFollow = spaceFacts.follow(readModels.eraseToAnyPublisher())
+        omniboxBookmarksFollow = bookmarkStore.trees.sink { [omniboxBookmarks] trees in
+            omniboxBookmarks.replace(trees)
+        }
     }
+
+    /// The bookmark adapter's configuration from the app: the facade's name
+    /// of the default Space, the legacy import's localized landing titles, the
+    /// canonical page match of the image guard, and the log.
+    private static let bookmarkConfiguration = DataCoreBookmarkStore.Configuration(
+        owners: DataCoreBookmarkOwners(defaultSpace: LocalStore.defaultSpaceId),
+        importedFolders: DataCoreImportedFolders(arcTitle: LocalStore.importedFromArcFolderTitle,
+                                                 diaTitle: LocalStore.importedFromDiaFolderTitle),
+        canonicalURL: { canonicalFaviconURLString($0) },
+        note: { AppLogWarn($0) })
 
     /// Whose store this is: the guest's never syncs. An account's backend is
     /// read at each admission, as before.

@@ -57,19 +57,6 @@ final class LegacySpaceDecisionTests: XCTestCase {
         XCTAssertNil(LegacySpaceDecisions.spaceScopeOwners(nil))
     }
 
-    func testAWaitForANewSpaceEndsWhenItIsKnownOrAtItsTimeout() async {
-        let snapshot = LegacySpaceFactsSnapshot(nil)
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) {
-            snapshot.replace([LegacySpaceFact(spaceId: "new", profileId: "Default")])
-        }
-        let known = await snapshot.waitUntilKnown("new", timeout: .seconds(5))
-        XCTAssertTrue(known)
-        let start = ContinuousClock.now
-        let missing = await snapshot.waitUntilKnown("other", timeout: .milliseconds(150))
-        XCTAssertFalse(missing)
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(150))
-    }
-
     func testTheSnapshotIsReadSafelyWhileItIsReplaced() {
         let snapshot = LegacySpaceFactsSnapshot()
         let rounds = 2_000

@@ -9,9 +9,9 @@ import Foundation
 import PhiDataCore
 
 /// The bookmark facade over the data core (docs/phi-data-core.md, "The core's
-/// bookmark adapter"), step B1: built and tested on real sessions, not wired.
-/// `LocalStore.bookmarkStore` still answers the legacy implementation; step B2
-/// points it here.
+/// bookmark adapter"). Since step B2 `LocalStore.bookmarkStore` answers the
+/// account's one instance (`AccountDataCore.bookmarkStore`); the open-source
+/// build keeps the legacy implementation.
 ///
 /// Reads come from the mount's read model, as trees whose images are read
 /// before they are delivered. Writes run one at a time in the order of their
@@ -20,6 +20,8 @@ import PhiDataCore
 /// submission under one operation without an expected revision (decision C),
 /// so its ticket names the IDs at once; every other command goes through the
 /// read model's write path, checked against the Bookmarks family's revision.
+/// A structural write that is not taken delivers the core's trees again, so
+/// a surface that showed its change before the answer goes back to them.
 final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
     struct Configuration: Sendable {
         var owners: DataCoreBookmarkOwners
@@ -64,33 +66,63 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
 
     let configuration: Configuration
     private let mirror: DataCoreBookmarkMirror
+    /// The forest as the mirror delivers it (nil while not loaded), for the
+    /// readers outside the main actor (`trees`).
+    private let delivered: CurrentValueSubject<DataCoreBookmarkForest?, Never>
     private var following: AnyCancellable?
 
     private let lock = NSLock()
     private var mount: Mount?
     private var queue: [Queued] = []
     private var draining = false
-    /// The import source of each row that this adapter imported: the core's
-    /// rows do not carry it, and the import folders' order needs it.
-    private var importedSources: [String: Int] = [:]
+    /// Counts the read models that `models` delivered, so that a delivery
+    /// that reaches the main actor late never replaces a newer one.
+    private var deliveries = 0
+    private var attached = 0
 
-    /// Follows the mount's current read model (`AccountDataCore.readModels`),
-    /// which publishes on the main thread.
-    @MainActor
+    /// Follows the mount's current read model (`AccountDataCore.readModels`).
+    /// A model comes on the main thread; a close sends nil from any thread,
+    /// which stops the writes at once and reaches the reads on the main actor.
+    /// It can be made on any thread.
     init(models: AnyPublisher<DataCoreReadModel?, Never>, configuration: Configuration) {
         self.configuration = configuration
-        mirror = DataCoreBookmarkMirror(owners: configuration.owners)
+        let delivered = CurrentValueSubject<DataCoreBookmarkForest?, Never>(nil)
+        self.delivered = delivered
+        mirror = DataCoreBookmarkMirror(owners: configuration.owners, delivered: delivered)
         following = models.sink { [weak self] model in
-            MainActor.assumeIsolated { self?.attach(model) }
+            guard let self else { return }
+            let sequence = self.lock.withLock { () -> Int in
+                self.deliveries += 1
+                if model == nil { self.mount = nil }
+                return self.deliveries
+            }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self.attach(model, sequence: sequence) }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.attach(model, sequence: sequence) }
+                }
+            }
         }
     }
 
     @MainActor
-    private func attach(_ model: DataCoreReadModel?) {
-        lock.withLock {
+    private func attach(_ model: DataCoreReadModel?, sequence: Int) {
+        let current = lock.withLock { () -> Bool in
+            guard sequence > attached else { return false }
+            attached = sequence
             mount = model.map { Mount(model: $0, session: $0.session, store: $0.session.mounted.store) }
+            return true
         }
+        guard current else { return }
         mirror.attach(model)
+    }
+
+    /// Every tree of the mounted store after each delivery, nil while not
+    /// loaded; sent on the main thread. The omnibox's bookmark source follows
+    /// it (`OmniboxBookmarkSource`).
+    var trees: AnyPublisher<[BookmarkOwner: BookmarkTree]?, Never> {
+        delivered.map { $0?.trees }.eraseToAnyPublisher()
     }
 
     /// Whether the Bookmarks family and its images were delivered once.
@@ -108,11 +140,14 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
 
     /// Nothing until the family is loaded with its images, then the owner's
     /// tree on subscription and after each change of it.
+    /// A structural write that was not taken delivers the tree again
+    /// (`DataCoreBookmarkMirror.republish`), equal or not.
     @MainActor
     func treeUpdates(of owner: BookmarkOwner) -> AnyPublisher<BookmarkTreeDelivery, Never> {
         mirror.forest
             .compactMap { $0?.tree(of: owner) }
             .removeDuplicates()
+            .merge(with: mirror.republished.map { $0.tree(of: owner) })
             .map { BookmarkTreeDelivery.tree($0) }
             .eraseToAnyPublisher()
     }
@@ -147,7 +182,7 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         var dropped = false
         let creation = creationFill(write, dropped: &dropped)
         if dropped {
-            configuration.note("[DataCoreBookmarkStore] panes after the second were not written: the core does not carry them yet")
+            configuration.note("[DataCoreBookmarkStore] panes after the fourth were not written: a bookmark has at most four")
         }
         var planned: Creation?
         let ticket: BookmarkWriteTicket
@@ -209,8 +244,36 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
             return queue.removeFirst()
         }) {
             let answer = await perform(next)
-            if let revision = answer.revision { mirror.written = max(mirror.written, revision) }
-            next.ticket.settle(answer.outcome, skipped: answer.skipped)
+            if case .refused = answer.outcome, Self.restoresTreeWhenRefused(next.write) { mirror.republish() }
+            guard let revision = answer.revision else {
+                next.ticket.settle(answer.outcome, skipped: answer.skipped)
+                continue
+            }
+            mirror.written = max(mirror.written, revision)
+            // A write that changed the store is answered once the trees show
+            // it (at most `catchUp`), so a caller that reads the tree after the
+            // answer sees its write, as it did with the legacy store; the
+            // next write does not wait for that.
+            let ticket = next.ticket
+            let mirror = self.mirror
+            let limit = configuration.catchUp
+            Task { @MainActor in
+                await mirror.delivered(atLeast: revision, within: limit)
+                ticket.settle(answer.outcome, skipped: answer.skipped)
+            }
+        }
+    }
+
+    /// The writes whose refusal puts the core's trees back on the surfaces
+    /// ("Refused writes" in docs/phi-data-core.md): every write that a
+    /// surface may show before its answer. A mark of the last seen and an
+    /// image are device-local caches that no surface shows ahead of the
+    /// store, and an image that the row holds already is answered as not
+    /// written, so they deliver nothing again.
+    static func restoresTreeWhenRefused(_ write: BookmarkWrite) -> Bool {
+        switch write {
+        case .markSeen, .setImage: return false
+        default: return true
         }
     }
 
@@ -233,7 +296,7 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
                 var dropped = false
                 let fill = DataCoreBookmarkCommands.edit(edit, of: row, owner: owners.spaceOwner(owner),
                                                          dropped: &dropped)
-                if dropped { self.configuration.note("[DataCoreBookmarkStore] an edit of panes after the second was dropped") }
+                if dropped { self.configuration.note("[DataCoreBookmarkStore] panes after the fourth of an edit were dropped") }
                 return fill.map { .send($0) } ?? .nothing
             }
 
@@ -309,11 +372,10 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
             }
 
         case .reorderImportedFolders(let owner):
-            let sources = lock.withLock { importedSources }
             return await checked(mount.model) { forest in
                 let tree = forest.tree(of: owner)
                 guard let order = self.configuration.importedFolders.order(
-                    rootChildren: tree.children(of: nil), sources: sources) else { return .nothing }
+                    rootChildren: tree.children(of: nil), sources: forest.sources) else { return .nothing }
                 return .send(DataCoreBookmarkCommands.move(
                     ids: order, source: owners.spaceOwner(owner),
                     destination: owners.destination(owner, .root), index: 0))
@@ -377,15 +439,10 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
                 var answer = Answer(outcome: DataCoreBookmarkAnswers.outcome(imported.outcome),
                                     revision: DataCoreBookmarkAnswers.changedRevision(imported.outcome))
                 guard answer.outcome == .taken else { return answer }
-                var sources: [String: Int] = [:]
-                for (place, row) in imported.rows.enumerated() where place < chunk.rows.count {
-                    if row.skipped {
-                        answer.skipped.append(place)
-                    } else if !row.id.isEmpty {
-                        sources[row.id] = chunk.rows[place].source
-                    }
+                // The rows carry their source (ABI 1.35); the adapter keeps none.
+                for (place, row) in imported.rows.enumerated() where place < chunk.rows.count && row.skipped {
+                    answer.skipped.append(place)
                 }
-                lock.withLock { importedSources.merge(sources) { $1 } }
                 return answer
             }
             let outcome = try await session.execute(operation: creation.operation, creation.fill)
@@ -481,9 +538,14 @@ final class DataCoreBookmarkMirror {
     let owners: DataCoreBookmarkOwners
     /// Nil while not loaded: no model, or before the family and its images
     /// were read.
-    let forest = CurrentValueSubject<DataCoreBookmarkForest?, Never>(nil)
+    let forest: CurrentValueSubject<DataCoreBookmarkForest?, Never>
+    /// The loaded forest again after a structural write that was not taken.
+    let republished = PassthroughSubject<DataCoreBookmarkForest, Never>()
     /// The highest revision that a write of the adapter answered.
     var written: Int64 = 0
+    /// The Bookmarks family's revision of the last forest built, delivered or
+    /// equal to the one before.
+    private(set) var deliveredRevision: Int64 = 0
     private(set) var imageRowsRead = 0
 
     private var model: DataCoreReadModel?
@@ -495,8 +557,25 @@ final class DataCoreBookmarkMirror {
     /// image tag: an edit of the row moves it, and the row is read again.
     private var cache: [String: (revision: Int64, image: Data?)] = [:]
 
-    init(owners: DataCoreBookmarkOwners) {
+    nonisolated init(owners: DataCoreBookmarkOwners, delivered: CurrentValueSubject<DataCoreBookmarkForest?, Never>) {
         self.owners = owners
+        forest = delivered
+    }
+
+    /// Delivers the loaded forest again; nothing while not loaded.
+    func republish() {
+        if let current = forest.value { republished.send(current) }
+    }
+
+    /// Waits until a forest of at least `revision` was built, at most
+    /// `limit`, or until the mount changes.
+    func delivered(atLeast revision: Int64, within limit: Duration) async {
+        let generation = self.generation
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: limit)
+        while deliveredRevision < revision, generation == self.generation, model?.isEnded == false, clock.now < end {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
     }
 
     func attach(_ model: DataCoreReadModel?) {
@@ -508,6 +587,7 @@ final class DataCoreBookmarkMirror {
         reading = false
         again = false
         written = 0
+        deliveredRevision = 0
         forest.send(nil)
         guard let model else { return }
         subscription = model.published
@@ -531,11 +611,13 @@ final class DataCoreBookmarkMirror {
             while let self, generation == self.generation {
                 self.again = false
                 if let snapshot = model.bookmarks {
+                    let revision = model.loadedRevision(.bookmarks) ?? 0
                     await self.readImages(snapshot, session: model.session, generation: generation)
                     guard generation == self.generation else { return }
                     let next = DataCoreBookmarkForest.build(snapshot, owners: self.owners,
                                                             favicon: { self.cache[$0.id]?.image })
                     if next != self.forest.value { self.forest.send(next) }
+                    self.deliveredRevision = max(self.deliveredRevision, revision)
                 }
                 if !self.again {
                     self.reading = false

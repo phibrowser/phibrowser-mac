@@ -214,6 +214,10 @@ final class SpaceManager: ObservableObject {
     private var coreSpaceThemes: [String: DataCoreSpaceTheme] = [:]
     /// The bound account's Space creations in flight.
     private var coreSpaceCreations = DataCoreSpaceCreations()
+    /// The Spaces whose creation the core did not take, for a caller that
+    /// waits for the creation before it writes into the Space
+    /// (`createSpaceReadyForContent`).
+    private var withdrawnCoreSpaceCreations: Set<String> = []
     /// The synced settings of the mounted store (docs/phi-data-core.md, "The
     /// synced settings"); made at the first bind (`coreSettingsMirror`).
     private var coreSettings: DataCoreSettingsMirror?
@@ -5923,8 +5927,9 @@ final class SpaceManager: ObservableObject {
                                  optimistic: { _ in },
                                  finished: { [weak self] result in
                                      // A creation that the core refused leaves the strip as the core holds it.
-                                     guard case .withdrawn = result, let self,
-                                           self.boundAccount === account else { return }
+                                     guard case .withdrawn(let withdrawn) = result, let self else { return }
+                                     self.withdrawnCoreSpaceCreations.insert(withdrawn)
+                                     guard self.boundAccount === account else { return }
                                      self.handleSpacesUpdate(self.storeSpaces(of: account))
                                  })
         }
@@ -15656,22 +15661,26 @@ extension SpaceManager {
         #endif
     }
 
-    /// Creates a Space as `createSpace` does and returns its ID once the
-    /// legacy bookmark and Pin code can write into it: on this branch when the
-    /// core's Space has reached the interim lookup (at most five seconds),
-    /// nil when it did not. For a caller that fills the Space right away (the
-    /// browser migration).
+    /// Creates a Space as `createSpace` does and returns its ID once its
+    /// content can be written into it: on this branch when the core took the
+    /// creation (the bookmarks are the core's since step B2, and the core
+    /// refuses an import into a Space that it does not hold yet), nil when it
+    /// did not. The legacy Pins need no Space fact for an import. For a caller
+    /// that fills the Space right away (the browser migration).
     @MainActor
     func createSpaceReadyForContent(name: String, colorHex: String, iconName: String,
                                     profileId: String, makeDefaultActive: Bool = true) async -> String? {
+        #if !PHI_OSS_BUILD
+        let creations = coreSpaceCreations
+        #endif
         guard let spaceId = createSpace(name: name, colorHex: colorHex, iconName: iconName,
                                         profileId: profileId, makeDefaultActive: makeDefaultActive) else {
             return nil
         }
         #if !PHI_OSS_BUILD
-        guard let account = boundAccount,
-              await account.dataCore.spaceFacts.waitUntilKnown(spaceId) else {
-            AppLogWarn("[SpaceManager] Space \(spaceId) did not reach the bookmark store in time")
+        await creations.settled(spaceId)
+        guard !withdrawnCoreSpaceCreations.contains(spaceId) else {
+            AppLogWarn("[SpaceManager] the core did not create Space \(spaceId); nothing is written into it")
             return nil
         }
         #endif

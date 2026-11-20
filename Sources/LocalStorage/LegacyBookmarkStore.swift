@@ -8,15 +8,26 @@ import Foundation
 import SwiftData
 
 extension LocalStore {
-    /// The bookmark facade of this store: the seam that step B2 points at the
-    /// data core's adapter. It has one implementation, the legacy store.
-    var bookmarkStore: BookmarkStore { LegacyBookmarkStore(store: self) }
+    /// The bookmark facade of this store's account. On the data core's
+    /// integration branch (step B2) it is the core's adapter of the account
+    /// (`AccountDataCore.bookmarkStore`), the guest's as an account's, and
+    /// nothing reachable reads or writes a legacy bookmark row; the open-source
+    /// build keeps the legacy store until its guards go.
+    var bookmarkStore: BookmarkStore {
+        #if PHI_OSS_BUILD
+        LegacyBookmarkStore(store: self)
+        #else
+        account.dataCore.bookmarkStore
+        #endif
+    }
 }
 
 /// The bookmark facade over the legacy store (step F1). Each write runs the
 /// legacy body that the old fire-and-forget entry ran, on the same FIFO writer,
 /// in one transaction that a throw rolls back. Creations mint their IDs here,
-/// before the write is queued, as the core plans them.
+/// before the write is queued, as the core plans them. Since step B2 only the
+/// open-source build uses it; on the integration branch it stays, unreachable,
+/// as the reference of the M6 import.
 final class LegacyBookmarkStore: BookmarkStore {
     private weak var store: LocalStore?
 

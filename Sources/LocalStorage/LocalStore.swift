@@ -76,6 +76,12 @@ class LocalStore {
     /// Space facts here instead of the Space rows. Set once when the account
     /// creates the store; nil in the open-source build, which reads its rows.
     var spaceFacts: (any LegacySpaceFacts)?
+    /// The data core's integration branch (step B2): the account's bookmarks
+    /// as the core delivered them, which the omnibox's snapshot reads instead
+    /// of the legacy bookmark rows (`LocalStore+Omnibox.swift`). Set once when
+    /// the account creates the store; nil in the open-source build, which
+    /// reads its rows.
+    var omniboxBookmarks: OmniboxBookmarkSource?
     private let userStorageURL: URL
     private var cancellable: AnyCancellable?
     private var writeActor: LocalStoreActor?
@@ -702,6 +708,44 @@ extension LocalStore {
                 completion(.success(try await writeActor.performThrowing(block)))
             } catch {
                 completion(.failure(error))
+            }
+        }
+    }
+
+    /// `enqueueBackgroundWrite` for a write that follows a write of another
+    /// store (the data core's integration branch: a conversion between the
+    /// core's bookmarks and the legacy Pins, docs/phi-data-core.md, "The
+    /// Bookmarks family"). The job is queued at once, so the writes submitted
+    /// after it stay behind it; in the job it first waits for `gate` (the other
+    /// store's answer), then runs `block` in one transaction when `proceeds`
+    /// says so. `completion` gets the gate's value and the result, nil when the
+    /// block did not run. Like every writer job it posts the change notice at
+    /// submission and advances the omnibox epoch.
+    func enqueueBackgroundWrite<Gate: Sendable, Result: Sendable>(
+        after gate: @escaping @Sendable () async -> Gate,
+        proceeds: @escaping @Sendable (Gate) -> Bool,
+        _ block: @escaping (ModelContext) throws -> Result,
+        completion: @escaping (Gate, Swift.Result<Result, Error>?) -> Void
+    ) {
+        guard let writeActor, let writeJobContinuation else {
+            Task {
+                let value = await gate()
+                completion(value, proceeds(value) ? .failure(LocalStoreWriteError.storeUnavailable) : nil)
+            }
+            return
+        }
+        postOmniboxNativeDataWillChange()
+        writeJobContinuation.yield {
+            await writeActor.beginOmniboxWriteJob()
+            let value = await gate()
+            guard proceeds(value) else {
+                completion(value, nil)
+                return
+            }
+            do {
+                completion(value, .success(try await writeActor.performThrowing(block)))
+            } catch {
+                completion(value, .failure(error))
             }
         }
     }

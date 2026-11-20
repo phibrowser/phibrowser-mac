@@ -7,11 +7,11 @@ import Combine
 import Foundation
 
 // The bookmark facade (docs/phi-data-core.md, "The bookmark facade"). Every
-// bookmark row the app reads or writes goes through `BookmarkStore`. Its one
-// implementation on this branch is the legacy store (`LegacyBookmarkStore`);
-// the data core's adapter replaces it in step B2 without a caller changing.
-// Nothing here names SwiftData or the core, so the open-source build compiles
-// it as it is.
+// bookmark row the app reads or writes goes through `BookmarkStore`. Since step
+// B2 its implementation on this branch is the data core's adapter
+// (`DataCoreBookmarkStore`); the open-source build keeps the legacy store
+// (`LegacyBookmarkStore`). Nothing here names SwiftData or the core, so the
+// open-source build compiles it as it is.
 
 /// A split bookmark's pane after `url` and `secondaryUrl`.
 struct SplitBookmarkExtraPane: Codable, Equatable, Hashable, Sendable {
@@ -139,7 +139,8 @@ struct BookmarkRecord: Equatable, Sendable {
     /// (`ReadRowImages`); its adapter resolves them, cached by the row's
     /// revision, before it delivers a tree.
     let favicon: Data?
-    /// Open question E (docs/phi-data-core.md): the core's rows have no dates.
+    /// The creation and the last write of this device (the core's rows
+    /// carry both since ABI 1.35); the HTML export writes them.
     let createdDate: Date?
     let updatedDate: Date?
 
@@ -254,8 +255,8 @@ struct BookmarkTree: Equatable, Sendable {
     /// The rows a copy of `ids` lists, as the legacy copy chooses them: a
     /// folder selected with some of its descendants is a shell that holds
     /// only those, a folder selected by itself is copied whole, and a row
-    /// that is not in the tree is left out. Step B2 sends this list and
-    /// refuses a list longer than `cloneLimit` (decision D).
+    /// that is not in the tree is left out. The core's adapter sends this
+    /// list and refuses a list longer than `cloneLimit` (decision D).
     func cloneRows(for ids: [String]) -> [ClonedRow] {
         let selected = Set(ids)
         var hasSelectedDescendant = Set<String>()
@@ -303,7 +304,7 @@ enum BookmarkTreeDelivery {
     case lastSeen([String: Date?])
 }
 
-/// A write, one for each core command or work that it becomes in step B2.
+/// A write, one for each core command or work that the core's adapter sends.
 /// Writes run in the order they are submitted.
 enum BookmarkWrite: Equatable, Sendable {
     /// `CreateFolder`. Answers one ID.
@@ -318,7 +319,7 @@ enum BookmarkWrite: Equatable, Sendable {
     case edit(id: String, owner: BookmarkOwner, BookmarkEdit)
     /// `MoveBookmarks` of one row inside its owner. `index` counts the
     /// siblings after the row left them (the app's drag coordinates); nil
-    /// appends. Step B2 translates it (`BookmarkMoveIndex.beforeRemoval`).
+    /// appends. The core's adapter translates it (`BookmarkMoveIndex.beforeRemoval`).
     case move(id: String, owner: BookmarkOwner, to: BookmarkParent, index: Int?)
     /// `MoveBookmarkSelection(SELECTION)`: nested rows filtered as the native
     /// drag filters them; `index` counts the siblings before the rows leave;
@@ -344,8 +345,8 @@ enum BookmarkWrite: Equatable, Sendable {
     case importBookmarks(BookmarkImportChunk, at: BookmarkDestination)
     /// The legacy import's last step: the imported browsers' folders at the
     /// root of an owner sorted by browser, ahead of the other rows. The core
-    /// has no such command; in B2 it becomes `MoveBookmarks` computed from the
-    /// tree, or it is dropped (an open question, docs/phi-data-core.md).
+    /// has no such command; the core's adapter sends `MoveBookmarks` computed
+    /// from the tree and the rows' import sources (`DataCoreImportedFolders`).
     case reorderImportedFolders(owner: BookmarkOwner)
 }
 
@@ -356,7 +357,7 @@ enum BookmarkWriteRefusal: Error, Equatable, Sendable {
     case root
     case targetNotWritable
     /// More rows than one command takes (decision D: a copy of more than
-    /// 1,000 rows is refused with an alert in step B2).
+    /// 1,000 rows is refused, and the window shows an alert).
     case tooManyRows(limit: Int)
     case storeUnavailable
     case failed(String)

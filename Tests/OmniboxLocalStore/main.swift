@@ -22,6 +22,8 @@ final class LocalStore {
     private var writeActor: LocalStoreActor?
     private var writeJobContinuation: AsyncStream<() async -> Void>.Continuation?
     private let omniboxReadAdmission = OmniboxReadAdmission()
+    /// The data core branch's copy of the core's bookmarks; nil reads the rows.
+    var omniboxBookmarks: OmniboxBookmarkSource?
 
     init() throws {
         let container = try ModelContainer(for: Schema(TabDataModelSchemaV14.models),
@@ -103,8 +105,10 @@ enum OmniboxLocalStoreTests {
         precondition(afterSelection == afterNoOp + 1,
                      "Selection must not save/advance epoch; its queued follow-up write must")
         try await facadeWrites(store, coordinator, after: afterSelection)
+        try await gatedWrites(store, coordinator)
         try await scopedSnapshot(store)
         try await splitSnapshot(store)
+        try await coreBookmarks(store)
         let _: Bool = try await store.performFinalBackgroundOperationAndClose { _ in true }
         do {
             _ = try await epoch(store, coordinator)
@@ -143,6 +147,164 @@ enum OmniboxLocalStoreTests {
         precondition(notices.value == 2, "A facade write that throws must post the change notice too")
         let after = try await epoch(store, coordinator)
         precondition(after == start + 2, "Each facade write must advance the epoch, also one that throws")
+    }
+
+    /// The data core branch's write that follows a write of the core
+    /// (`enqueueBackgroundWrite(after:)`): queued at once, so a write submitted
+    /// after it runs after it although its gate opens later; it posts the
+    /// notice at submission and advances the epoch, and a gate that says no
+    /// runs no transaction.
+    @MainActor
+    static func gatedWrites(_ store: LocalStore,
+                            _ coordinator: OmniboxNativeQueryCoordinator<UInt64>) async throws {
+        final class Latch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var opened = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+            func wait() async {
+                await withCheckedContinuation { continuation in
+                    lock.lock()
+                    if opened {
+                        lock.unlock()
+                        continuation.resume()
+                    } else {
+                        waiters.append(continuation)
+                        lock.unlock()
+                    }
+                }
+            }
+            func open() {
+                lock.lock()
+                opened = true
+                let resumed = waiters
+                waiters = []
+                lock.unlock()
+                resumed.forEach { $0.resume() }
+            }
+        }
+        final class Log: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            func add(_ line: String) { lock.withLock { lines.append(line) } }
+            var all: [String] { lock.withLock { lines } }
+        }
+        final class Count: @unchecked Sendable { var value = 0 }
+        let notices = Count()
+        let observer = NotificationCenter.default.addObserver(
+            forName: LocalStore.omniboxNativeDataWillChangeNotification, object: store, queue: nil
+        ) { _ in notices.value += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let start = try await epoch(store, coordinator)
+        let latch = Latch()
+        let log = Log()
+        let gated: (gate: Bool, ran: Bool?) = await withCheckedContinuation { continuation in
+            store.enqueueBackgroundWrite(after: { await latch.wait(); return true }, proceeds: { $0 },
+                                         { _ -> Bool in log.add("gated"); return true }) { gate, result in
+                continuation.resume(returning: (gate, (try? result?.get()) ?? nil))
+            }
+            precondition(notices.value == 1, "A gated write must post the change notice at submission")
+            store.enqueueBackgroundWrite({ _ -> Bool in log.add("after"); return true }) { _ in }
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { latch.open() }
+        }
+        precondition(gated.gate && gated.ran == true)
+        await store.performBackgroundWriteAndWait { _ in }
+        precondition(log.all == ["gated", "after"], "A write submitted after a gated write must run after it")
+        let refused: Bool = await withCheckedContinuation { continuation in
+            store.enqueueBackgroundWrite(after: { false }, proceeds: { $0 },
+                                         { _ -> Bool in fatalError("A gate that says no must run no transaction") }) { _, result in
+                continuation.resume(returning: result == nil)
+            }
+        }
+        precondition(refused)
+        let after = try await epoch(store, coordinator)
+        precondition(after == start + 4, "Every gated job advances the epoch, also one whose gate says no")
+    }
+
+    /// The data core branch: the bookmark half comes from the core's copy
+    /// (`OmniboxBookmarkSource`) in the same admitted job as the Pins; the
+    /// epoch advances with each replacement; a bookmark selection validates
+    /// against the copy; not loaded is unavailable, not empty.
+    @MainActor
+    static func coreBookmarks(_ store: LocalStore) async throws {
+        let owner = BookmarkOwner(profileId: "A", spaceId: "S")
+        func record(_ id: String, url: String, title: String, folder: Bool = false, secondary: String? = nil,
+                    extra: [SplitBookmarkExtraPane] = [], owner: BookmarkOwner = owner,
+                    parent: String? = nil) -> BookmarkRecord {
+            BookmarkRecord(id: id, parentId: parent, owner: owner, isFolder: folder, isRoot: false, title: title,
+                           overrideTitle: nil, url: url, icon: "", secondaryUrl: secondary, secondaryTitle: nil,
+                           extraPanes: extra, layout: nil, lastSeen: Date(timeIntervalSince1970: 7), favicon: nil,
+                           createdDate: nil, updatedDate: nil)
+        }
+        let source = OmniboxBookmarkSource()
+        store.omniboxBookmarks = source
+        defer { store.omniboxBookmarks = nil }
+        let coordinator: OmniboxNativeQueryCoordinator<OmniboxNativeSearchSnapshot> = store.makeOmniboxQueryCoordinator()
+        func read() async throws -> OmniboxNativeSearchSnapshot {
+            try await withCheckedThrowingContinuation { continuation in
+                let ticket = OmniboxQueryTicket(deadlineUptimeNanoseconds: UInt64.max)
+                coordinator.submit(ticket: ticket, read: {
+                    try await store.readOmniboxSnapshot(profileID: "A", spaceID: "S", ticket: ticket)
+                }, completion: { continuation.resume(with: $0.mapError { $0 as Error }) })
+            }
+        }
+        let notLoaded = try await read()
+        precondition(notLoaded.bookmarks.status == .unavailable && notLoaded.bookmarks.entities.isEmpty,
+                     "Bookmarks that are not loaded are unavailable, not empty")
+        precondition(notLoaded.pins.status == .complete, "The Pins still come from the store")
+        let tree = BookmarkTree(owner: owner, rootId: "root", rows: [
+            record("folder", url: "https://bookmark.phi/folder", title: "F", folder: true),
+            record("core-z", url: "https://example.com/z", title: "Zed", parent: "folder"),
+            record("core-a", url: "https://example.com/a", title: "Ay"),
+            record("core-file", url: "file:///tmp/x", title: "File"),
+            record("core-split", url: "https://example.com/one", title: "One", secondary: "https://example.com/two",
+                   extra: [SplitBookmarkExtraPane(url: "https://example.com/three", title: nil)]),
+        ])
+        let other = BookmarkOwner(profileId: "B", spaceId: "S")
+        source.replace([owner: tree, other: BookmarkTree(owner: other, rootId: "r2",
+                                                         rows: [record("foreign", url: "https://example.com/f",
+                                                                       title: "Foreign", owner: other)])])
+        let loaded = try await read()
+        precondition(loaded.bookmarks.status == .complete)
+        precondition(loaded.bookmarks.entities.map(\.entityID) == ["core-a", "core-split", "core-z"],
+                     "The owner's bookmarks at any depth, by ID, without folders, other pages or other owners")
+        let split = loaded.bookmarks.entities[1]
+        precondition(split.panes?.map(\.title) == ["One", "example.com", "example.com"]
+                     && split.title == "One | example.com | example.com")
+        precondition(!loaded.bookmarks.entities.contains { $0.entityID == "bookmark" },
+                     "The legacy bookmark rows are not read")
+        precondition(UInt64(loaded.mutationEpoch)! > UInt64(notLoaded.mutationEpoch)!,
+                     "A replacement of the bookmarks advances the epoch")
+        let entity = loaded.bookmarks.entities[0]
+        let ticket = OmniboxQueryTicket(deadlineUptimeNanoseconds: UInt64.max)
+        let selected = try await store.performOmniboxEntitySelection(entity, expectedEpoch: loaded.mutationEpoch,
+            expectedPinScope: loaded.pinScope, profileID: "A", spaceID: "S", ticket: ticket, dispatch: { $0 })
+        precondition(selected == entity)
+        // Another owner's selection, a changed title, and not loaded never dispatch.
+        for (profile, rows) in [("B", tree.rows), ("A", tree.rows.map {
+            $0.id == "core-a" ? record("core-a", url: "https://example.com/a", title: "Renamed") : $0 })] {
+            source.replace([owner: BookmarkTree(owner: owner, rootId: "root", rows: rows)])
+            do {
+                let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(entity,
+                    expectedEpoch: loaded.mutationEpoch, expectedPinScope: loaded.pinScope, profileID: profile,
+                    spaceID: "S", ticket: ticket, dispatch: { _ in fatalError("A stale bookmark must not dispatch") })
+                fatalError("Expected a refusal")
+            } catch OmniboxNativeQueryError.unavailable {}
+        }
+        source.replace(nil)
+        do {
+            let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(entity,
+                expectedEpoch: loaded.mutationEpoch, expectedPinScope: loaded.pinScope, profileID: "A",
+                spaceID: "S", ticket: ticket, dispatch: { _ in fatalError("Not loaded must not dispatch") })
+            fatalError("Expected a refusal")
+        } catch OmniboxNativeQueryError.unavailable {}
+        // A Pin is still validated against the store.
+        source.replace([owner: tree])
+        let pins = try await read()
+        if let pin = pins.pins.entities.first {
+            let validated = try await store.performOmniboxEntitySelection(pin, expectedEpoch: pins.mutationEpoch,
+                expectedPinScope: pins.pinScope, profileID: "A", spaceID: "S", ticket: ticket, dispatch: { $0 })
+            precondition(validated == pin)
+        }
     }
 
     @MainActor

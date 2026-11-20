@@ -7,13 +7,14 @@ import Foundation
 
 // INTERIM (docs/phi-data-core.md, "The interim Space lookup"; open point 49 of
 // the core's M5 plan). On the data core's integration branch the Spaces are the
-// core's, while Bookmarks and Pins are still the legacy store's. The legacy
-// bookmark and Pin code reads a few facts about Spaces; it gets them through
-// this lookup instead of the legacy Space rows, and no legacy Space row is
-// written. Everything here goes when Bookmarks and Pins move to the core. It
-// is compiled in every build: the legacy store uses it when it has a source,
-// and the open-source build gives it none, so it reads its Space rows as
-// before.
+// core's, while the Pins are still the legacy store's (the bookmarks are the
+// core's since step B2). The legacy Pin code reads the Space owners of the Pin
+// scope through this lookup instead of the legacy Space rows, and no legacy
+// Space row is written; step P2 removes it. The bookmark decisions below are
+// read only by the legacy bookmark code, which nothing reaches on the branch
+// since B2 and which stays as the M6 reference. It is compiled in every build:
+// the legacy store uses it when it has a source, and the open-source build
+// gives it none, so it reads its Space rows as before.
 
 /// One Space and the Profile that owns it.
 struct LegacySpaceFact: Equatable, Hashable, Sendable {
@@ -89,19 +90,5 @@ final class LegacySpaceFactsSnapshot: LegacySpaceFacts, @unchecked Sendable {
     /// Replaces the facts; nil when the Spaces are not loaded.
     func replace(_ facts: [LegacySpaceFact]?) {
         lock.withLock { self.facts = facts }
-    }
-
-    /// Waits until the facts name `spaceId`, at most `timeout`: a caller that
-    /// writes bookmarks or Pins into a Space that it just created waits for
-    /// the core's Space to reach the facts, as the legacy creation's row was
-    /// written before the caller's writes. Whether it came in time.
-    func waitUntilKnown(_ spaceId: String, timeout: Duration = .seconds(5)) async -> Bool {
-        let clock = ContinuousClock()
-        let end = clock.now.advanced(by: timeout)
-        while true {
-            if spaceFacts()?.contains(where: { $0.spaceId == spaceId }) == true { return true }
-            guard clock.now < end else { return false }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
     }
 }

@@ -165,6 +165,29 @@ final class BookmarkAdapterTests: XCTestCase {
         await harness.close()
     }
 
+    /// A write that changed the store is answered once the tree shows it, as
+    /// the legacy store's tree showed a write right after its answer (the
+    /// importer's and the migration's favicon backfills read it so).
+    func testAnAnsweredWriteIsInTheTreeAtOnce() async throws {
+        let harness = try await Harness()
+        for n in 0..<5 {
+            let created = await harness.adapter.perform(.createBookmark(
+                BookmarkContent(url: "https://seen\(n).example", title: "\(n)"), at: harness.root, index: nil))
+            XCTAssertTrue(created.isTaken)
+            XCTAssertNotNil(harness.tree.record(created.ids[0]), "write \(n)")
+            let renamed = await harness.adapter.perform(.edit(id: created.ids[0], owner: harness.owner,
+                                                              BookmarkEdit(title: "R\(n)")))
+            XCTAssertTrue(renamed.isTaken)
+            XCTAssertEqual(harness.tree.record(created.ids[0])?.title, "R\(n)")
+        }
+        let imported = await harness.adapter.importBookmarks(
+            [BookmarkImportRow(parent: nil, kind: .bookmark(url: "https://imp.example", title: "Imp", secondaryUrl: nil,
+                                                            secondaryTitle: nil, layout: nil), source: 1)],
+            at: harness.root, index: nil)
+        XCTAssertNotNil(harness.tree.record(try XCTUnwrap(imported?.ids.first)))
+        await harness.close()
+    }
+
     func testALaterWriteNeverOvertakesAnEarlierOne() async throws {
         let harness = try await Harness()
         let id = await harness.bookmark("https://example.com/x", "X")
@@ -481,7 +504,7 @@ final class BookmarkAdapterTests: XCTestCase {
         _ = await harness.folder("Safari Favorites")
         _ = await harness.folder("Other")
         // An Arc landing folder whose title is not the landing title: its
-        // source, which only the adapter knows, ranks it.
+        // source, which the row carries, ranks it.
         let arc = await adapter.importBookmarks(
             [BookmarkImportRow(parent: nil, kind: .folder(title: "Space One"), source: 3)],
             at: harness.root, index: nil)
@@ -566,20 +589,27 @@ final class BookmarkAdapterTests: XCTestCase {
         await second.close()
     }
 
-    // MARK: Extra panes (decision A)
+    // MARK: Extra panes (decision A, ABI 1.35)
 
-    func testExtraPanesAreDroppedUntilTheCoreCarriesThem() async throws {
-        XCTAssertFalse(DataCoreBookmarkExtraPanes.carried)
+    func testPanesAfterTheFourthAreDroppedWithANote() async throws {
+        XCTAssertTrue(DataCoreBookmarkExtraPanes.carried)
         let harness = try await Harness()
+        let panes = (3...5).map { SplitBookmarkExtraPane(url: "https://p\($0).example/", title: "P\($0)") }
         let answer = await harness.adapter.perform(.createBookmark(
             BookmarkContent(url: "https://one.example", title: "One", secondaryUrl: "https://two.example",
-                            extraPanes: [SplitBookmarkExtraPane(url: "https://three.example", title: "Three")]),
+                            extraPanes: panes),
             at: harness.root, index: nil))
-        XCTAssertTrue(answer.isTaken)
+        XCTAssertTrue(answer.isTaken, "\(answer)")
         let id = try XCTUnwrap(answer.ids.first)
         await harness.shows { $0.record(id) != nil }
-        XCTAssertEqual(harness.tree.record(id)?.secondaryUrl, "https://two.example")
-        XCTAssertEqual(harness.tree.record(id)?.extraPanes, [])
+        XCTAssertEqual(harness.tree.record(id)?.extraPanes, Array(panes.prefix(2)))
+        XCTAssertEqual(harness.notes.all.count, 1)
+        // Without a second page no pane after it is sent, as the legacy store kept none.
+        let single = await harness.adapter.perform(.createBookmark(
+            BookmarkContent(url: "https://solo.example", title: "Solo", extraPanes: [panes[0]]),
+            at: harness.root, index: nil))
+        XCTAssertTrue(single.isTaken, "\(single)")
+        await harness.shows { $0.record(single.ids[0])?.extraPanes == [] }
         XCTAssertEqual(harness.notes.all.count, 1)
         await harness.close()
     }
@@ -600,8 +630,230 @@ final class BookmarkAdapterTests: XCTestCase {
                                                          BookmarkEdit(extraPanes: [panes[0]])))
         XCTAssertTrue(edited.isTaken)
         await harness.shows { $0.record(id)?.extraPanes == [panes[0]] }
+        // A folder's bookmarks carry them too.
+        let folder = await harness.adapter.perform(.createFolderWithBookmarks(
+            title: "Split", at: harness.root, index: nil,
+            bookmarks: [BookmarkContent(url: "https://a.example", title: "A", secondaryUrl: "https://b.example",
+                                        extraPanes: panes)]))
+        XCTAssertTrue(folder.isTaken, "\(folder)")
+        await harness.shows { $0.record(folder.ids[1])?.extraPanes == panes }
+        // A copy keeps them.
+        let created = try await harness.store.session.execute(operation: UUID(), createSpace("Work"))
+        guard case .spaceCreated(let space)? = created.kind else { return XCTFail("\(created)") }
+        let work = BookmarkOwner(profileId: "Default", spaceId: space.id)
+        await eventually { harness.adapter.tree(of: work).rootId != nil }
+        let copy = await harness.adapter.perform(.clone(ids: [id], from: harness.owner, to: work))
+        XCTAssertTrue(copy.isTaken, "\(copy)")
+        await eventually { harness.adapter.tree(of: work).rows.first?.extraPanes == [panes[0]] }
+        // None clears them; clearing the second page clears them as well.
+        let cleared = await harness.adapter.perform(.edit(id: id, owner: harness.owner, BookmarkEdit(extraPanes: [])))
+        XCTAssertTrue(cleared.isTaken)
+        await harness.shows { $0.record(id)?.extraPanes == [] }
+        _ = await harness.adapter.perform(.edit(id: folder.ids[1], owner: harness.owner,
+                                                BookmarkEdit(secondaryUrl: .some(""))))
+        await harness.shows { $0.record(folder.ids[1])?.extraPanes == [] && $0.record(folder.ids[1])?.secondaryUrl == nil }
         XCTAssertEqual(harness.notes.all, [])
         await harness.close()
+    }
+
+    // MARK: Dates and sources (ABI 1.35)
+
+    func testRowsCarryTheirDatesAndTheirImportSource() async throws {
+        let harness = try await Harness()
+        let before = Date(timeIntervalSinceNow: -5)
+        let folder = await harness.folder("F")
+        let bookmark = await harness.bookmark("https://dated.example", "Dated")
+        let imported = await harness.adapter.importBookmarks(
+            [BookmarkImportRow(parent: nil, kind: .folder(title: "Space One"), source: 3)],
+            at: harness.root, index: nil)
+        let importedId = try XCTUnwrap(imported?.ids.first)
+        await harness.shows { $0.record(importedId) != nil && $0.record(bookmark) != nil }
+        let row = try XCTUnwrap(harness.tree.record(bookmark))
+        XCTAssertGreaterThan(try XCTUnwrap(row.createdDate), before)
+        XCTAssertGreaterThan(try XCTUnwrap(harness.tree.record(folder)?.updatedDate), before)
+        // A mark of the last seen moves a bookmark's update date, not its creation.
+        let created = row.createdDate
+        let updated = try XCTUnwrap(row.updatedDate)
+        try await Task.sleep(for: .milliseconds(5))
+        _ = await harness.adapter.perform(.markSeen(id: bookmark, at: Date()))
+        await harness.shows { ($0.record(bookmark)?.updatedDate ?? .distantPast) > updated }
+        XCTAssertEqual(harness.tree.record(bookmark)?.createdDate, created)
+        // The source is the row's: a second adapter that imported nothing ranks
+        // an Arc folder whose title is not the landing title by it.
+        let fresh = DataCoreBookmarkStore(models: Just<DataCoreReadModel?>(harness.model).eraseToAnyPublisher(),
+                                          configuration: configuration())
+        await eventually { fresh.isLoaded }
+        let sorted = await fresh.perform(.reorderImportedFolders(owner: harness.owner))
+        XCTAssertTrue(sorted.isTaken)
+        await harness.shows { $0.children(of: nil).map(\.id) == [folder, importedId, bookmark] }
+        await harness.close()
+    }
+
+    // MARK: Refused writes
+
+    func testAStructuralWriteThatIsNotTakenDeliversTheTreeAgain() async throws {
+        let harness = try await Harness()
+        let id = await harness.bookmark("https://kept.example", "Kept")
+        await harness.shows { $0.record(id) != nil }
+        var deliveries = 0
+        let subscription = harness.adapter.treeUpdates(of: harness.owner).sink { _ in deliveries += 1 }
+        await eventually { deliveries == 1 }
+        let moved = await harness.adapter.perform(.move(id: id, owner: harness.owner, to: .folder("missing"), index: nil))
+        XCTAssertEqual(moved.outcome, .refused(.notFound))
+        await eventually { deliveries == 2 }
+        // A mark of the last seen that is not taken delivers nothing again.
+        let seen = await harness.adapter.perform(.markSeen(id: "missing", at: Date()))
+        XCTAssertEqual(seen.outcome, .refused(.notFound))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(deliveries, 2)
+        XCTAssertTrue(DataCoreBookmarkStore.restoresTreeWhenRefused(.delete(ids: [], owner: harness.owner)))
+        XCTAssertFalse(DataCoreBookmarkStore.restoresTreeWhenRefused(.setImage(id: "x", image: Data(),
+                                                                                 expectedURL: nil,
+                                                                                 onlyIfMissing: false)))
+        subscription.cancel()
+        await harness.close()
+    }
+
+    /// A close sends nil from any thread: the writes stop at once and the
+    /// reads follow on the main actor; a later model is not replaced by it.
+    func testACloseFromAnotherThreadStopsTheWritesAndNeverReplacesALaterModel() async throws {
+        let models = PassthroughSubject<DataCoreReadModel?, Never>()
+        let adapter = DataCoreBookmarkStore(models: models.eraseToAnyPublisher(), configuration: configuration())
+        let owner = BookmarkOwner(profileId: "Default", spaceId: "default-space")
+        let first = try await TemporaryStore(account: "account-1")
+        try await first.writeFirstRows()
+        let firstModel = DataCoreReadModel(session: first.session)
+        firstModel.start()
+        models.send(firstModel)
+        await eventually { adapter.isLoaded }
+        // Sent from another thread while the main actor waits for it, so the
+        // reads' hop to the main actor cannot run before the submission below.
+        // (A thread of its own: `DispatchQueue.global().sync` would run the
+        // block on the main thread.)
+        let sent = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            models.send(nil)
+            sent.signal()
+        }
+        sent.wait()
+        XCTAssertTrue(adapter.isLoaded, "the reads follow on the main actor later")
+        let refused = adapter.submit(.createFolder(title: "x", at: BookmarkDestination(owner: owner, parent: .root),
+                                                   index: nil))
+        XCTAssertEqual(refused.settledAnswer?.outcome, .refused(.storeUnavailable))
+        let second = try await TemporaryStore(account: "account-2")
+        try await second.writeFirstRows()
+        let secondModel = DataCoreReadModel(session: second.session)
+        secondModel.start()
+        models.send(secondModel)
+        await eventually { adapter.isLoaded }
+        // The late nil of the other thread reached the main queue before or
+        // after: the second model stays.
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertTrue(adapter.isLoaded)
+        let taken = await adapter.perform(.createFolder(title: "y", at: BookmarkDestination(owner: owner, parent: .root),
+                                                        index: nil))
+        XCTAssertTrue(taken.isTaken, "\(taken)")
+        firstModel.end()
+        secondModel.end()
+        await first.close()
+        await second.close()
+    }
+}
+
+/// The interim conversions between bookmarks and Pins (decision F).
+final class BookmarkPinConversionTests: XCTestCase {
+    private let owner = BookmarkOwner(profileId: "P", spaceId: "S")
+
+    private func record(_ id: String, parent: String? = nil, folder: Bool = false, secondary: String? = nil,
+                        extra: [SplitBookmarkExtraPane] = [], layout: String? = nil,
+                        owner: BookmarkOwner? = nil) -> BookmarkRecord {
+        BookmarkRecord(id: id, parentId: parent, owner: owner ?? self.owner, isFolder: folder, isRoot: false,
+                       title: "T\(id)", overrideTitle: "O\(id)", url: "https://\(id).example/", icon: "",
+                       secondaryUrl: secondary, secondaryTitle: nil, extraPanes: extra, layout: layout,
+                       lastSeen: Date(timeIntervalSince1970: 9), favicon: Data(id.utf8),
+                       createdDate: Date(timeIntervalSince1970: 1), updatedDate: nil)
+    }
+
+    func testTheCoreGoesFirstAndAPinWriteThatIsNotTakenUndoesIt() {
+        typealias C = DataCoreBookmarkPinConversions
+        XCTAssertEqual(C.afterCore(.taken), .writePins)
+        XCTAssertEqual(C.afterCore(.refused(.notFound)), .refused(.notFound))
+        XCTAssertEqual(C.afterCore(.refused(.root)), .refused(.notFound))
+        XCTAssertEqual(C.afterCore(.refused(.targetNotWritable)), .refused(.notFound))
+        XCTAssertEqual(C.afterCore(.refused(.invalidURL)), .refused(.invalidURL))
+        XCTAssertEqual(C.afterCore(.refused(.storeUnavailable)), .refused(.storeUnavailable))
+        XCTAssertEqual(C.afterCore(.refused(.failed("x"))), .refused(.failed("x")))
+        XCTAssertEqual(C.ending(.taken), .taken)
+        XCTAssertEqual(C.ending(.refused(.notFound)), .undo(.notFound))
+        XCTAssertEqual(C.ending(.refused(.failed("y"))), .undo(.failed("y")))
+    }
+
+    func testALibraryConversionNamesBookmarksOfItsOwnerOnly() {
+        let rows = ["a": record("a"), "f": record("f", folder: true),
+                    "o": record("o", owner: BookmarkOwner(profileId: "P", spaceId: "other"))]
+        typealias C = DataCoreBookmarkPinConversions
+        XCTAssertEqual(C.bookmarks(["a"], owner: owner) { rows[$0] }?.map(\.id), ["a"])
+        XCTAssertNil(C.bookmarks(["a", "f"], owner: owner) { rows[$0] })
+        XCTAssertNil(C.bookmarks(["a", "o"], owner: owner) { rows[$0] })
+        XCTAssertNil(C.bookmarks(["a", "missing"], owner: owner) { rows[$0] })
+        XCTAssertNil(C.bookmarks(["a", "a"], owner: owner) { rows[$0] })
+        XCTAssertNil(C.bookmarks([], owner: owner) { rows[$0] })
+    }
+
+    func testTheContentOfEachDirectionIsTheLegacyConversions() {
+        let split = record("s", secondary: "https://two.example/",
+                           extra: [SplitBookmarkExtraPane(url: "https://three.example/", title: nil),
+                                   SplitBookmarkExtraPane(url: "https://four.example/", title: "Four")],
+                           layout: "horizontal")
+        let unit = DataCoreBookmarkPinConversions.unit(of: split)
+        XCTAssertEqual(unit.unit.panes.map(\.url),
+                       ["https://s.example/", "https://two.example/", "https://three.example/", "https://four.example/"])
+        XCTAssertEqual(unit.unit.panes.map(\.title), ["Ts", "Ts", "Ts", "Four"])
+        XCTAssertEqual(unit.unit.layout, "horizontal")
+        XCTAssertEqual(unit.favicon, Data("s".utf8))
+        let single = DataCoreBookmarkPinConversions.unit(of: record("a", layout: "horizontal"))
+        XCTAssertEqual(single.unit.panes, [PinContent(url: "https://a.example/", title: "Ta")])
+        XCTAssertNil(single.unit.layout)
+
+        func pin(_ id: String, layout: String? = nil) -> PinRecord {
+            PinRecord(id: id, owner: .profile("P"), url: "https://\(id).example/", title: "Pin \(id)", index: 0,
+                      splitPartnerId: nil, splitPaneIds: [], layout: layout, lastSeen: nil, icon: nil,
+                      favicon: Data(id.utf8), lineageId: nil, createdDate: nil)
+        }
+        let content = try? XCTUnwrap(DataCoreBookmarkPinConversions.bookmark(of: [pin("a"), pin("b", layout: "h"),
+                                                                                  pin("c")]))
+        XCTAssertEqual(content?.url, "https://a.example/")
+        XCTAssertEqual(content?.title, "Pin a")
+        XCTAssertEqual(content?.secondaryUrl, "https://b.example/")
+        XCTAssertEqual(content?.secondaryTitle, "Pin b")
+        XCTAssertEqual(content?.extraPanes, [SplitBookmarkExtraPane(url: "https://c.example/", title: "Pin c")])
+        XCTAssertEqual(content?.layout, "h")
+        XCTAssertEqual(content?.favicon, Data("a".utf8))
+        let solo = DataCoreBookmarkPinConversions.bookmark(of: [pin("x", layout: "h")])
+        XCTAssertNil(solo?.secondaryUrl)
+        XCTAssertNil(solo?.layout)
+        XCTAssertNil(DataCoreBookmarkPinConversions.bookmark(of: []))
+    }
+
+    func testTheUndoOfADeletionCreatesEachBookmarkAgainAtItsPlace() {
+        let rows = [record("x"), record("f", folder: true), record("a", parent: "f"), record("b", parent: "f"),
+                    record("c", parent: "f"), record("y")]
+        let tree = BookmarkTree(owner: owner, rootId: "root", rows: rows)
+        // Named out of order: they come back by parent, then by place.
+        let writes = DataCoreBookmarkPinConversions.recreations(of: [rows[4], rows[5], rows[2], rows[1]], in: tree)
+        XCTAssertEqual(writes.count, 3)
+        guard case .createBookmark(let first, let firstAt, let firstIndex) = writes[0],
+              case .createBookmark(_, let secondAt, let secondIndex) = writes[1],
+              case .createBookmark(_, let thirdAt, let thirdIndex) = writes[2] else { return XCTFail("\(writes)") }
+        XCTAssertEqual(firstAt, BookmarkDestination(owner: owner, parent: .root))
+        XCTAssertEqual(firstIndex, 2)
+        XCTAssertEqual(first.url, "https://y.example/")
+        XCTAssertEqual(first.title, "Ty")
+        XCTAssertEqual(first.favicon, Data("y".utf8))
+        XCTAssertEqual(secondAt, BookmarkDestination(owner: owner, parent: .folder("f")))
+        XCTAssertEqual(secondIndex, 0)
+        XCTAssertEqual(thirdAt, BookmarkDestination(owner: owner, parent: .folder("f")))
+        XCTAssertEqual(thirdIndex, 2)
     }
 }
 
@@ -649,6 +901,16 @@ final class BookmarkAdapterRuleTests: XCTestCase {
             row("c", parent: "f", folder: false, title: "C") {
                 $0.secondaryURL = "https://two.example/"
                 $0.layout = "v"
+                var three = Phi_Host_V1_ExtraPaneRow()
+                three.url = "https://three.example/"
+                three.title = ""
+                var four = Phi_Host_V1_ExtraPaneRow()
+                four.url = "https://four.example/"
+                four.title = "Four"
+                $0.extraPanes = [three, four]
+                $0.source = 3
+                $0.createdMs = 2_000
+                $0.updatedMs = 3_000
             },
             row("root2", parent: nil, folder: true, title: "Bookmarks", space: "S"),
             row("d", parent: "root2", folder: false, title: "D", space: "S"),
@@ -666,7 +928,15 @@ final class BookmarkAdapterRuleTests: XCTestCase {
         XCTAssertEqual(main.record("b")?.favicon, Data("b".utf8))
         XCTAssertNil(main.record("f")?.favicon)
         XCTAssertEqual(main.record("c")?.layout, "v")
-        XCTAssertNil(main.record("c")?.createdDate)
+        XCTAssertEqual(main.record("c")?.extraPanes,
+                       [SplitBookmarkExtraPane(url: "https://three.example/", title: nil),
+                        SplitBookmarkExtraPane(url: "https://four.example/", title: "Four")])
+        XCTAssertEqual(main.record("c")?.createdDate, Date(timeIntervalSince1970: 2))
+        XCTAssertEqual(main.record("c")?.updatedDate, Date(timeIntervalSince1970: 3))
+        // A row without dates has none.
+        XCTAssertNil(main.record("b")?.createdDate)
+        XCTAssertNil(main.record("b")?.updatedDate)
+        XCTAssertEqual(forest.sources, ["c": 3])
         XCTAssertEqual(forest.records["root"]?.isRoot, true)
         XCTAssertEqual(forest.records["root2"]?.owner, BookmarkOwner(profileId: "Default", spaceId: "S"))
         XCTAssertEqual(forest.tree(of: BookmarkOwner(profileId: "Default", spaceId: "S")).rows.map(\.id), ["d"])
@@ -713,7 +983,33 @@ final class BookmarkAdapterRuleTests: XCTestCase {
             dropped: &dropped))
         XCTAssertEqual(clear?.editBookmark.secondaryURL.kind, .clear(Phi_Host_V1_Empty()))
         XCTAssertFalse(clear?.editBookmark.hasSecondaryTitle ?? true)
+        XCTAssertFalse(clear?.editBookmark.hasExtraPanes ?? true)
         XCTAssertFalse(dropped)
+        // Panes 3 and 4 of a split: set, cleared by none, nothing for a single page.
+        let split = BookmarkRecord(id: "s", parentId: nil, owner: record.owner, isFolder: false, isRoot: false,
+                                   title: "S", overrideTitle: nil, url: "https://s.example/", icon: "",
+                                   secondaryUrl: "https://t.example/", secondaryTitle: nil,
+                                   extraPanes: [SplitBookmarkExtraPane(url: "https://u.example/", title: nil)],
+                                   layout: nil, lastSeen: nil, favicon: nil, createdDate: nil, updatedDate: nil)
+        let set = command(DataCoreBookmarkCommands.edit(
+            BookmarkEdit(extraPanes: [SplitBookmarkExtraPane(url: "v.example", title: ""),
+                                      SplitBookmarkExtraPane(url: "w.example", title: "W")]),
+            of: split, owner: owner, dropped: &dropped))
+        guard case .set(let panes)? = set?.editBookmark.extraPanes.kind else { return XCTFail("\(String(describing: set))") }
+        XCTAssertEqual(panes.panes.map(\.url.userText), ["v.example", "w.example"])
+        XCTAssertEqual(panes.panes.map(\.hasTitle), [false, true])
+        let none = command(DataCoreBookmarkCommands.edit(BookmarkEdit(extraPanes: []), of: split, owner: owner,
+                                                         dropped: &dropped))
+        XCTAssertEqual(none?.editBookmark.extraPanes.kind, .clear(Phi_Host_V1_Empty()))
+        XCTAssertNil(command(DataCoreBookmarkCommands.edit(BookmarkEdit(extraPanes: split.extraPanes), of: split,
+                                                           owner: owner, dropped: &dropped)))
+        XCTAssertNil(command(DataCoreBookmarkCommands.edit(BookmarkEdit(extraPanes: split.extraPanes), of: record,
+                                                           owner: owner, dropped: &dropped)))
+        XCTAssertFalse(dropped)
+        _ = command(DataCoreBookmarkCommands.edit(
+            BookmarkEdit(extraPanes: (0..<3).map { SplitBookmarkExtraPane(url: "p\($0).example", title: nil) }),
+            of: split, owner: owner, dropped: &dropped))
+        XCTAssertTrue(dropped)
         XCTAssertEqual(DataCoreBookmarkCommands.index(-3), 0)
         XCTAssertEqual(DataCoreBookmarkCommands.index(Int.max), Int64.max)
         XCTAssertNil(DataCoreBookmarkCommands.index(nil))
@@ -736,6 +1032,23 @@ final class BookmarkAdapterRuleTests: XCTestCase {
         XCTAssertFalse(split?.createBookmark.secondary.hasTitle ?? true)
         XCTAssertEqual(split?.createBookmark.secondary.layout, "v")
         XCTAssertFalse(split?.createBookmark.hasIndex ?? true)
+        XCTAssertFalse(dropped)
+        // Panes 3 and 4 go only with a second page.
+        let panes = [SplitBookmarkExtraPane(url: "c.example", title: "C")]
+        let wide = command(DataCoreBookmarkCommands.createBookmark(
+            BookmarkContent(url: "a.example", title: "A", secondaryUrl: "b.example", extraPanes: panes),
+            at: destination, index: nil, dropped: &dropped))
+        XCTAssertEqual(wide?.createBookmark.extraPanes.map(\.url.userText), ["c.example"])
+        XCTAssertEqual(wide?.createBookmark.extraPanes.first?.title, "C")
+        let lone = command(DataCoreBookmarkCommands.createBookmark(
+            BookmarkContent(url: "a.example", title: "A", extraPanes: panes), at: destination, index: nil,
+            dropped: &dropped))
+        XCTAssertEqual(lone?.createBookmark.extraPanes.count, 0)
+        let folder = command(DataCoreBookmarkCommands.createFolderWithBookmarks(
+            title: "F", at: destination, index: nil,
+            bookmarks: [BookmarkContent(url: "a.example", title: "A", secondaryUrl: "b.example", extraPanes: panes)],
+            dropped: &dropped))
+        XCTAssertEqual(folder?.createFolderWithBookmarks.bookmarks.first?.extraPanes.map(\.url.userText), ["c.example"])
         XCTAssertFalse(dropped)
     }
 

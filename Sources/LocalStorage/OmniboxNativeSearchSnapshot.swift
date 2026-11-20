@@ -150,15 +150,103 @@ enum OmniboxNativeSnapshotReader {
         var batchSize = 64
     }
 
+    /// Where the bookmark half comes from: the legacy rows of the context,
+    /// or the core's bookmarks of the owner (`OmniboxBookmarkSource`; nil
+    /// while not loaded).
+    enum BookmarkInput {
+        case legacy
+        case core([BookmarkRecord]?)
+    }
+
     static func read(context: ModelContext, profileID: String, spaceID: String,
                      pinScope: PinnedTabScope, epoch: UInt64, ticket: OmniboxQueryTicket,
-                     limits: Limits = Limits()) throws -> OmniboxNativeSearchSnapshot {
-        let bookmarks = try readKind(.bookmark, context: context, profileID: profileID, spaceID: spaceID,
+                     limits: Limits = Limits(), bookmarkInput: BookmarkInput = .legacy) throws -> OmniboxNativeSearchSnapshot {
+        let bookmarks: OmniboxNativeKindSnapshot
+        switch bookmarkInput {
+        case .legacy:
+            bookmarks = try readKind(.bookmark, context: context, profileID: profileID, spaceID: spaceID,
                                      pinScope: pinScope, ticket: ticket, limits: limits)
+        case .core(let rows):
+            bookmarks = try readBookmarks(rows, ticket: ticket, limits: limits)
+        }
         let pins = try readKind(.pin, context: context, profileID: profileID, spaceID: spaceID,
                                pinScope: pinScope, ticket: ticket, limits: limits)
         return OmniboxNativeSearchSnapshot(mutationEpoch: String(epoch), pinScope: pinScope.rawValue,
                                           bookmarks: bookmarks, pins: pins)
+    }
+
+    /// The bookmark half from the core's bookmarks of one owner, with the
+    /// budgets of `readKind`: unavailable while not loaded.
+    static func readBookmarks(_ rows: [BookmarkRecord]?, ticket: OmniboxQueryTicket,
+                              limits: Limits = Limits()) throws -> OmniboxNativeKindSnapshot {
+        guard let rows, limits.candidatesPerKind > 0, limits.bytesPerKind > 0, limits.batchSize > 0 else {
+            return .init(status: .unavailable, entities: [])
+        }
+        let encoder = JSONEncoder()
+        var bytes = try encoder.encode(OmniboxNativeKindSnapshot(status: .complete, entities: [])).count
+        guard bytes <= limits.bytesPerKind else {
+            return .init(status: .limitExceeded, entities: [])
+        }
+        var entities: [OmniboxNativeEntity] = []
+        var identifiers = Set<String>()
+        for row in rows {
+            try check(ticket)
+            guard let entity = bookmarkEntity(row) else { continue }
+            guard entities.count < limits.candidatesPerKind else {
+                return .init(status: .limitExceeded, entities: [])
+            }
+            guard entity.entityID.utf8.count <= limits.bytesPerKind,
+                  entity.title.utf8.count <= limits.bytesPerKind, entity.url.utf8.count <= limits.bytesPerKind else {
+                return .init(status: .limitExceeded, entities: [])
+            }
+            guard identifiers.insert(row.id).inserted else {
+                return .init(status: .unavailable, entities: [])
+            }
+            bytes += try encoder.encode(entity).count + (entities.isEmpty ? 0 : 1)
+            guard bytes <= limits.bytesPerKind else {
+                return .init(status: .limitExceeded, entities: [])
+            }
+            entities.append(entity)
+        }
+        try check(ticket)
+        return .init(status: .complete, entities: entities)
+    }
+
+    /// A bookmark selection against the core's bookmarks of the owner: the
+    /// row by ID, with the title and URL that the snapshot showed.
+    static func validateBookmark(_ expected: OmniboxNativeEntity, rows: [BookmarkRecord]?) -> OmniboxNativeEntity? {
+        guard expected.kind == .bookmark, !expected.entityID.isEmpty,
+              let matches = rows?.filter({ $0.id == expected.entityID }), matches.count == 1,
+              let actual = bookmarkEntity(matches[0]),
+              actual.title == expected.title, actual.url == expected.url else { return nil }
+        return actual
+    }
+
+    /// One of the core's bookmarks as the omnibox offers it, by the legacy
+    /// rules (`entity`, `bookmarkSplit`): an http or https page with a host;
+    /// a split of two to four panes whose every page is one, else left out.
+    static func bookmarkEntity(_ row: BookmarkRecord) -> OmniboxNativeEntity? {
+        guard !row.id.isEmpty, !row.isFolder, let url = URL(string: row.url), isEntityURL(url) else { return nil }
+        let lastSeen = row.lastSeen?.timeIntervalSince1970
+        guard let secondaryRaw = row.secondaryUrl, !secondaryRaw.isEmpty else {
+            return OmniboxNativeEntity(kind: .bookmark, entityID: row.id, title: row.displayTitle,
+                                       url: url.absoluteString, lastSeen: lastSeen)
+        }
+        guard let secondary = URL(string: secondaryRaw) else { return nil }
+        var urls: [URL] = [url, secondary]
+        var titles: [String?] = [row.displayTitle, row.secondaryTitle]
+        for extra in row.extraPanes {
+            guard let paneURL = URL(string: extra.url) else { return nil }
+            urls.append(paneURL)
+            titles.append(extra.title)
+        }
+        guard urls.count <= 4, urls.allSatisfy(isEntityURL) else { return nil }
+        let panes = zip(urls, titles).map { url, title in
+            OmniboxNativePane(title: paneTitle(title, url: url), url: url.absoluteString)
+        }
+        return OmniboxNativeEntity(kind: .bookmark, entityID: row.id,
+                                   title: panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
+                                   url: url.absoluteString, lastSeen: lastSeen, panes: panes)
     }
 
     // Call inside the same FIFO selection job that waits for synchronous dispatch.
@@ -435,5 +523,40 @@ enum OmniboxNativeSnapshotReader {
             }
         }
         return FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\.guid)])
+    }
+}
+
+/// The omnibox's bookmarks on the data core's integration branch
+/// (docs/phi-data-core.md, "The Bookmarks family"): a thread-safe copy of the
+/// bookmarks that the core's bookmark adapter delivered, by owner, replaced on
+/// the main thread at each delivery, with an epoch that advances at each
+/// replacement. The omnibox's admitted FIFO jobs read it without the main
+/// actor; nil bookmarks: not loaded. The open-source build has none and reads
+/// the legacy rows.
+final class OmniboxBookmarkSource: @unchecked Sendable {
+    /// Posted with the source as its object after each replacement; the
+    /// omnibox's sessions read their snapshot again, as after a write of the
+    /// legacy store (`LocalStore.omniboxNativeDataWillChangeNotification`).
+    static let didReplaceNotification = Notification.Name("OmniboxBookmarkSource.didReplace")
+
+    private let lock = NSLock()
+    private var epoch: UInt64 = 0
+    private var bookmarks: [BookmarkOwner: [BookmarkRecord]]?
+
+    /// Replaces the copy with the bookmarks (not the folders) of every tree,
+    /// each owner's sorted by ID; nil while the trees are not loaded.
+    func replace(_ trees: [BookmarkOwner: BookmarkTree]?) {
+        let next = trees?.mapValues { tree in tree.rows.filter { !$0.isFolder }.sorted { $0.id < $1.id } }
+        lock.withLock {
+            epoch &+= 1
+            bookmarks = next
+        }
+        NotificationCenter.default.post(name: Self.didReplaceNotification, object: self)
+    }
+
+    /// The epoch and one owner's bookmarks (nil while not loaded; an owner
+    /// without a tree has none).
+    func read(_ owner: BookmarkOwner) -> (epoch: UInt64, bookmarks: [BookmarkRecord]?) {
+        lock.withLock { (epoch, bookmarks.map { $0[owner] ?? [] }) }
     }
 }

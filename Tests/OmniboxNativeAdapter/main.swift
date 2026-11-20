@@ -46,10 +46,16 @@ final class PhiChromiumCoordinator {}
 @MainActor final class PeekState {
     @Published var peeksByOpener: [Int: Tab] = [:]
 }
+/// The data core branch's bookmark copy (`OmniboxBookmarkSource`): only its
+/// notice reaches the adapter.
+final class OmniboxBookmarkSource {
+    static let didReplaceNotification = Notification.Name("FixtureOmniboxBookmarksReplaced")
+}
 @MainActor final class LocalStore {
     static let willCloseNotification = Notification.Name("FixtureStoreWillClose")
     static let omniboxNativeDataWillChangeNotification = Notification.Name("FixtureOmniboxDataWillChange")
     let identifier = UUID()
+    let omniboxBookmarks: OmniboxBookmarkSource? = OmniboxBookmarkSource()
     let admission = OmniboxReadAdmission()
     var jobs: [@Sendable () async -> Void] = []
     var selections: [() -> Void] = []
@@ -223,6 +229,29 @@ final class PhiChromiumCoordinator {}
                      "Only the current request of the bound session records an ordinary choice")
         bridge.endNativeOmniboxSession("two", windowId: 1)
         adapter.close(reason: "window_closed")
+        await bookmarkReplacementRefreshes()
         print("OmniboxNativeAdapter: actual context/FIFO cancellation and action occupancy passed")
+    }
+
+    /// The data core branch: a replacement of the store's own bookmark copy
+    /// asks Chromium to read again, as a write does; another store's does not.
+    @MainActor static func bookmarkReplacementRefreshes() async {
+        let state = BrowserState()
+        state.focusingTab = Tab(20)
+        var refreshes = 0
+        let adapter = OmniboxNativeSearchAdapter(state: state, revoke: { _, _, _ in true },
+                                                 refresh: { _, _ in refreshes += 1; return true })
+        guard adapter.beginSession("b", profileID: "profile", targetID: 20) != nil else {
+            fatalError("A session must bind")
+        }
+        NotificationCenter.default.post(name: OmniboxBookmarkSource.didReplaceNotification,
+                                        object: OmniboxBookmarkSource())
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        precondition(refreshes == 0, "Another store's bookmarks must not refresh this window")
+        NotificationCenter.default.post(name: OmniboxBookmarkSource.didReplaceNotification,
+                                        object: state.localStore.omniboxBookmarks)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        precondition(refreshes == 1, "A replacement of the store's bookmarks must refresh the snapshot")
+        adapter.close(reason: "window_closed")
     }
 }

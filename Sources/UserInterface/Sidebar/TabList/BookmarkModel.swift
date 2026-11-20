@@ -534,6 +534,12 @@ class BookmarkManager: ObservableObject {
                 if existing.folderIconName != bookmark.folderIconName {
                     existing.folderIconName = bookmark.folderIconName
                 }
+                // A split's layout as the store holds it: also after a layout
+                // write that the store did not take, which delivers the tree
+                // again (docs/phi-data-core.md, "Refused writes").
+                if existing.layout != bookmark.layout {
+                    existing.layout = bookmark.layout
+                }
             }
             bookmark.children.forEach(traverse)
         }

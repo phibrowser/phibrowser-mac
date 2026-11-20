@@ -58,6 +58,20 @@ final class SpaceManager {
     static let shared = SpaceManager()
     func acceptsStoreAction(from: UUID?) -> Bool { true }
 }
+/// The facades' last-seen write, the only write the dispatch submits
+/// (`PinWrite.markSeen`, `BookmarkWrite.markSeen`).
+enum FacadeWrite { case markSeen(id: String, at: Date) }
+/// The Pin and the bookmark facade as the dispatch reaches them
+/// (`BrowserState.pinStore`, `LocalStore.bookmarkStore`): each records the
+/// marked IDs in the store, in the order of submission.
+final class SeenRecorder {
+    unowned let store: LocalStore
+    init(_ store: LocalStore) { self.store = store }
+    @discardableResult func submit(_ write: FacadeWrite) -> Bool {
+        if case .markSeen(let id, _) = write { store.lastSeen.append(id) }
+        return true
+    }
+}
 final class LocalStore {
     let identifier = UUID()
     let account: Account
@@ -65,7 +79,7 @@ final class LocalStore {
     var isClosedForAccountDirectoryRemoval = false
     var lastSeen: [String] = []
     init(_ account: Account) { self.account = account }
-    func updateLastSeen(_ id: String) { lastSeen.append(id) }
+    var bookmarkStore: SeenRecorder { SeenRecorder(self) }
 }
 final class Controller {
     weak var browserState: BrowserState?
@@ -135,6 +149,7 @@ final class BrowserState {
     var pinnedSplitMembers: [String]?
     var opened: [String] = []
     init(_ store: LocalStore) { localStore = store }
+    var pinStore: SeenRecorder { SeenRecorder(localStore) }
     func visiblePeek(focusingTab: Tab?) -> Bool? { peekVisible ? true : nil }
     func splitGroup(forTabId id: Int) -> Bool? { splitTabs.contains(id) ? true : nil }
     func pinnedSplitDBGuids(forPinnedTab tab: Tab) -> [String]? { pinnedSplitMembers }

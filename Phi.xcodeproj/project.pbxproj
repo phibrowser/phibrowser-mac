@@ -768,6 +768,8 @@
 		DC0A00000000000000000043 /* DataCoreBookmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000042 /* DataCoreBookmarkStore.swift */; };
 		DC0A00000000000000000045 /* DataCoreProfileWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000044 /* DataCoreProfileWriter.swift */; };
 		DC0A00000000000000000047 /* DataCoreAvailability.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000046 /* DataCoreAvailability.swift */; };
+		DC0A00000000000000000049 /* DataCorePins.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000048 /* DataCorePins.swift */; };
+		DC0A0000000000000000004B /* DataCorePinStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004A /* DataCorePinStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1675,6 +1677,8 @@
 		DC0A00000000000000000042 /* DataCoreBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreBookmarkStore.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000044 /* DataCoreProfileWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfileWriter.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000046 /* DataCoreAvailability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreAvailability.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000048 /* DataCorePins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCorePins.swift; sourceTree = "<group>"; };
+		DC0A0000000000000000004A /* DataCorePinStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCorePinStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -3486,6 +3490,8 @@
 				DC0A00000000000000000042 /* DataCoreBookmarkStore.swift */,
 				DC0A00000000000000000044 /* DataCoreProfileWriter.swift */,
 				DC0A00000000000000000046 /* DataCoreAvailability.swift */,
+				DC0A00000000000000000048 /* DataCorePins.swift */,
+				DC0A0000000000000000004A /* DataCorePinStore.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4268,6 +4274,8 @@
 				DC0A00000000000000000043 /* DataCoreBookmarkStore.swift in Sources */,
 				DC0A00000000000000000045 /* DataCoreProfileWriter.swift in Sources */,
 				DC0A00000000000000000047 /* DataCoreAvailability.swift in Sources */,
+				DC0A00000000000000000049 /* DataCorePins.swift in Sources */,
+				DC0A0000000000000000004B /* DataCorePinStore.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,

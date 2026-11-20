@@ -1034,7 +1034,10 @@ back to an earlier time.
 Witnesses: the hostless package (`BookmarkAdapterTests`, `BookmarkAdapterRuleTests`,
 `BookmarkPinConversionTests`), the omnibox store harness
 (`build-scripts/test-omnibox-local-store.sh`: the gated write, the core's bookmark half, its
-selection and its epoch) and the omnibox adapter harness (the refresh after a replacement);
+selection and its epoch, and since P1 the revalidation in the dispatch step: the writer is
+held by a gated job while the selection is queued, the main thread is held while the job
+validates, and the source is replaced before the dispatch step runs) and the omnibox adapter
+harness (the refresh after a replacement);
 the results and the mutations are in core `docs/testing.md` ("M5: Mac, the Bookmarks family
 switched, step B2"). Witnessed by nothing: the app's call sites, the wiring in
 `AccountDataCore` and `Account`, the legacy Pin halves of the conversions and their undo, the
@@ -1157,6 +1160,107 @@ the legacy owner columns, the units of a list, the index of a position, the rema
 the ticket and the protocol's defaults; eight mutations, each caught. The legacy
 implementation, the window's binding and rebind, the deliveries with a remap and every
 routed call site are app-only and witnessed by nothing. The client builds and was never run.
+
+## The core's Pin adapter (step P1, not wired)
+
+Step P1 of the cut: the Pin facade's second implementation, over the core at ABI 1.35, in
+the bookmark adapter's shape. `DataCorePinStore` (`Sources/DataCore/DataCorePinStore.swift`)
+follows the mount's read model; its pure half (owners and scopes, rows to lists, the command
+of each write, the answers, the remap rules, the icon seam, the omnibox's Pin candidates) is
+`Sources/DataCore/DataCorePins.swift`. **Nothing in the app uses it**: `LocalStore.pinStore`
+still answers `LegacyPinStore`, and nothing the user sees changes. Step P2 makes it the
+account's (`AccountDataCore`, as `bookmarkStore`) with `LocalStore.defaultSpaceId`,
+`canonicalFaviconURLString` and `AppLogWarn`.
+
+| Read | Over the core |
+| --- | --- |
+| `pins(at:)`, `pinUpdates(at:)` | The Pins family (`PinsSnapshot`) as one list per owner in the core's order (index, then ID; `PinRecord.index` is the place in it), the place's owner at the family's scope (`PinOwner.of`). `default_space` is the facade's `default-space`. A list is delivered on subscription once the family and its images are loaded, then after each change of it |
+| `PinRecord` | Title, URL, the partner of a pair, the panes of a split of three or four (`PinRow.panes`, pane order), the layout, the last seen, the creation date, the image. The lineage: none (the core's own; only the legacy guest receipt read it). The icon: none (below) |
+| `scopeState()` | The family's scope and the target of a pending choice; nil while not loaded (`displayedScope` then shows `.profile`, as the legacy reader did while unreadable) |
+| `record(id:)` | Any owner's Pin of the actual scope |
+| `images(of:)`, `PinRecord.favicon` | `ReadRowImages`, the primary pane (a Pin has one image); the cache by row and revision of the bookmark adapter: a list is delivered when the images of its changed revisions are read |
+
+| Write (`PinWrite`) | Core command | Answer |
+| --- | --- | --- |
+| `create` (one, a pair, a unit of three or four) | `CreatePins`: a pair as two entries that name each other `partner`, a unit as `panes` (`AccountSession.splitPins`), the layout on every entry; the position translated with `PinList.index(for:)` | The IDs planned at submission under one operation (decision C); an anchor that the list does not hold is `notFound` at once |
+| `edit` | `EditPin` (title, URL as typed text) | |
+| `delete` | `DeletePin` of each named row's unit, one command per unit | `affected`: the units' IDs |
+| `deletePanes` | `DeletePin(only_this_pane)` for each named row | `affected`: the named rows |
+| `move` | `TransferPin` inside the owner, index without the moving rows | |
+| `transfer` | `TransferPin`; `partner_hint` for a pair only | Across owners: `remap` keyed by the target owner, the source unit in grid order zipped with the created IDs; `affected`: the source unit |
+| `setSplit`, `setSplitLayout`, `clearSplit` | `SetPinSplit`: `partner` for a pair, `panes` for three or four, `unsplit` once for each unit; the layout `set` | |
+| `markSeen`, `setImage` | Works `MarkRowSeen`, `SetRowImages` (pane 0, the app's canonical page match, then the row's exact URL) | As the bookmark adapter |
+| `changeScope`, `cancelScope` | `ChangePinScope` from the family's scope; `CancelPinScope` of the pending choice (none pending: `notFound`) | The core's follower applies a choice by itself |
+| `applyScope` | `ApplyPinScope` of the pending choice of that scope, made first with `ChangePinScope` (with the preferred Profile and Space) when none is pending; then `ReadPinIdChanges` of its operation | `remap` by owner; when the follower applied the choice first (the command answers `STALE_SCOPE` and the family shows the scope), taken, and the new IDs come with the lists from the follower's event |
+| `importPins` | `ImportPins` once for every owner, so the copies of an entry share a lineage | The core's planned IDs reordered to the facade's order (owner by owner, each entry's first page then its second); `skipped` from the answer |
+| `pinBookmark`, `convertBookmarksToPins` | `ConvertBookmarksToPins` with each bookmark's statement from its row (`conversionStatement`: second pane and panes 3 and 4); more than 2,000 new Pins refused before sending | The Pins' planned IDs |
+| `saveAsBookmark`, `convertPinToBookmark` | `ConvertPinToBookmark`; the sidebar's live image is written on the new bookmark after it (`SetRowImages`) | The bookmark's planned ID; `affected`: the unit read at submission |
+| `spaceDeleted`, `spaceRebound`, `profileDeleted`, `profileRemovedForPairingReset` | None: `DeleteSpace` deletes a Space's Pins, `RebindSpace` moves its Space-scope Pins, an absent Profile keeps its Pins (unavailable; its deletion is R5), the pairing reset is `ReplaceLocalData` | Taken, nothing sent |
+| `setIcon` | None yet (below) | Refused `failed("icon not carried")` with a note |
+
+The rules of the bookmark adapter hold: writes run in the order of submission, each after the
+answer of the one before; a write decided from the lists waits until the model shows the
+write before it and goes through the read model's write path, checked against the Pins
+family's revision; a write that changed the store is answered once the lists show it; a
+refused structural write delivers the lists again (not a mark of the last seen or an image).
+A creation is planned from the delivered lists (it needs the scope generation), on the main
+queue; it is sent after a pending choice settled, built again from the model when that plans
+the same IDs, else as it was planned (a creation whose owner a scope application changed in
+between is then refused).
+
+**A pending scope choice** (the coordinator's decision): the core answers `STALE_SCOPE` to
+every Pin write until the choice is applied or cancelled. The adapter waits for the choice to
+settle, at most two seconds (`scopeWait`), and sends the write once more; still refused, the
+write answers `staleScope` and the caller's existing refusal path runs (the sidebar, Split and
+agent writes drop it and the next delivery shows the store, the Library logs it, the
+cross-window drops throw it, the follower's caller classifies it). A creation waits before it
+is sent, since its one operation cannot be sent again. The core's follower normally applies a
+choice at once, so the wait is short; a widening whose copies differ in device-local data can
+stay pending today, and then every Pin write of the app is refused after two seconds until the
+user cancels the choice. The owner's decision of 2026-11-19 (a widening merges such copies by
+itself, as the legacy client) is a later core slice and removes the common causes.
+
+**New IDs of a scope conversion** (decision B): the first lists of a new scope generation
+wait, at most two seconds (`remapWait`), for the conversion's IDs, from the answer of the
+adapter's own `ApplyPinScope` (`ReadPinIdChanges` of its operation) or from the core's
+`PinScopeApplied` event (`AccountSession.onPinScopeApplied`, then `ReadPinIdChanges` of the
+event's operation), and come with them as `PinDelivery.remap` of the place's owner. When
+neither came (an application that an earlier mount announced, or an event that came late),
+each subscriber rebinds by URL as the ABI 1.35 host note says (`DataCorePinRebind.byURL`): an
+ID of its earlier list that the new list lacks takes the first Pin of the new list with the
+same URL that no other ID took, and is dropped otherwise. A marked place in
+`DataCorePinMirror.deliver` takes the store's last conversion operation, which the core plans
+to read at ABI 1.36, at a mount's first lists.
+
+What has no counterpart in the core, or differs:
+
+| Item | State |
+| --- | --- |
+| The Pin icon (`PinRecord.icon`, `PinWrite.setIcon`, since the merge of `461fd42d`) | No member at ABI 1.35 (core open point 52 (b)). Isolated in `DataCorePinIcons` (`carried` false; `testPinIconRoundTrip` ready and skipped): no icon read, the write refused with a note. **P2 needs from the core first**: a device-local member of `PinRow` and a write that publishes and stamps nothing (shaped like `MarkRowSeen`), carried by the scope widening and narrowing copies and by `TransferPin` between owners as the legacy store carries it, read by the M6 import from the V14 column, and a decision whether a conversion with bookmarks keeps it; without it P2 loses every Pin icon |
+| Pin repair (`healDuplicatePinnedTabRows` at the store's open, `relineagePinnedTabThrowing`) | Dropped at P2 (decision H); the core's own repair gates answer `failed` with their code |
+| The lineage (`PinRecord.lineageId`) | None delivered; only the legacy guest receipt's rebind reads it (not called) |
+| The desired scope in the synced setting (`PinnedTabScopeMirror`) and the temporary follower | The core holds the choice and follows it; P2 removes the setting's reads and the app's follower |
+| `importPins` | The core skips an entry whose first page it refuses for every owner (the legacy store wrote its second page alone) and mints its own lineages; a skipped entry's planned IDs name no Pin |
+| `pinBookmark`, `saveAsBookmark` | The core builds the Pins from the bookmark row, and the bookmark from the Pin rows, as the Library's legacy conversions did; the sidebar's own content (the live tab's title) is not used, its live image is written after |
+| Several rows in one `delete`, `deletePanes` or `clearSplit` | One command for each unit or row, not one transaction |
+| URLs | Taken as typed text (`UrlInput.user_text`), which the core normalizes; the legacy store took the text as it was |
+| More than 2,000 Pins in one conversion | Refused before sending (`notFound`); the legacy conversion had no bound |
+| Cold start (decision G) | P2 adds the Pins family to `DataCoreColdStart.families`: a fifth read inside the 500 ms (about one row per Pin; not measured), so the list is known at bind; the adapter still delivers a list only after its images are read, so P2 decides whether the first list of a launch is delivered before its images. Until the family is loaded: `scopeState()` nil, empty lists, no delivery, every write `storeUnavailable` |
+
+**The omnibox's Pin half** (built here, wired in P2): `DataCorePinSearchSource`, a
+lock-protected copy of every owner's Pins with the scope, replaced at each delivery of the
+adapter's lists (`DataCorePinStore.forests`), with an epoch that advances at each replacement,
+as `OmniboxBookmarkSource` is for the bookmarks. `read(place)` answers the epoch, the scope and
+the place's candidates: each unit once, by its first member in sidebar order, with its panes in
+that order and the latest last seen, as the legacy reader offered them; nil while not loaded.
+
+Tests: `PinAdapterTests` on real sessions in temporary directories and `PinAdapterRuleTests`
+for the pure rules; the mutations and results are in core `docs/testing.md` ("M5: Mac, the
+core's Pin adapter, step P1"). Witnessed by nothing: the adapter's own `ApplyPinScope` that
+converts (the core's follower applies a requested choice at once, so a test reaches only the
+branch where the follower came first), the URL rule inside a delivery (the event always came
+in time; the rule itself is witnessed), and a creation whose owner a scope application
+changed between its submission and its sending.
 
 ## The merge of the Mac dev line at `461fd42d`
 

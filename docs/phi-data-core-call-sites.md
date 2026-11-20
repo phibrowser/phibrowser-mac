@@ -401,6 +401,27 @@ inventories, by call site:
 | `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), `ProfileModel.bookmarkRoot` | Unreachable on the branch: the M6 reference and the open-source build's path (`#if PHI_OSS_BUILD`) |
 | Engine and reset readers (`bookmarkChangesPublisher`, `phiDataCounts`), the guest import, the backup flows | Unchanged and unreachable or undecided (legacy engine not started; open point 17) |
 
+### Pins after step P1 (2026-11-19)
+
+Step P1 adds the core's implementation of the Pin facade, `DataCorePinStore`
+([the integration page](phi-data-core.md#the-cores-pin-adapter-step-p1-not-wired)), and changes
+no call site: every site of the F2 inventory above still reaches `LegacyPinStore` through
+`LocalStore.pinStore`. What P2 changes per site, from the adapter's answers:
+
+| Site (F2 inventory) | In P2 |
+| --- | --- |
+| The window's list, `Tab(pin:)`, the scope readers | The core's lists; nothing before the family and its images are loaded (decision G adds the family to the bounded wait); `displayedScope` `.profile` while not loaded |
+| Every Pin write of the window, the Library, the agent API, the cross-window drops | The core's commands; a write during a pending scope choice waits up to two seconds and is sent once more, then answers `staleScope` to the caller's existing refusal path |
+| Creations that bind the ticket's IDs (`bindNewPinIdentifier`, the split pin, the placeholders, the conversions, the agent API) | Unchanged: the core's planned IDs at submission |
+| Scope rebinding (`rebindPinIdentifiers`) | The remap of a delivery: from the adapter's `ApplyPinScope` or the core's `PinScopeApplied` event, else the URL rule of the ABI 1.35 host note |
+| Settings' choice, its cancel, the temporary follower (`followPinnedTabScopeNow`), `PinnedTabScopeMirror` | `ChangePinScope`, `CancelPinScope`; the core's follower applies; the app's follower and the synced setting's reads go |
+| Migration runner (`importPins` once per Space owner today) | One `importPins` for all of a Profile's Space owners, so the copies of an entry share a lineage and a later widening merges them |
+| Sidebar and Library conversions (`pinBookmark`, `convertBookmarksToPins`, `saveAsBookmark`, `convertPinToBookmark`) | The core's single commands; the interim rule of decision F (`LegacyPinStore`, `enqueueBackgroundWrite(after:proceeds:)`) goes |
+| Space deletion and rebind, Profile deletion, pairing reset (`spaceDeleted`, `spaceRebound`, `profileDeleted`, `profileRemovedForPairingReset`) | Nothing sent: the core's own |
+| `setIcon` and `PinRecord.icon` (`Tab+Sidebar.swift`, `Tab(pin:)`) | Waits for the core's device-local icon (open point 52 (b)); without it every icon is lost |
+| Pin repair, the guest receipt's lineage rebind | Dropped (decision H); not called |
+| Omnibox's Pin half | `DataCorePinSearchSource` (built in P1), read in the same admitted job as before; the interim lookup (`LegacySpaceFacts`) goes |
+
 ### Profiles inventory, slice M1 (2026-11-19)
 
 Steps R1 to R4 ([the integration page](phi-data-core.md#profiles)). Every creation of
@@ -465,7 +486,8 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
    facade) is done for every Pin reader and writer and takes the Library's two
    bookmark-and-Pin conversions; step B1 (the core's bookmark adapter, hostless and
    not wired) is done; step B2 (the bookmark switch, 2026-11-19, built, never run) is
-   done; then P1 and P2.
+   done; step P1 (the core's Pin adapter, hostless and not wired, 2026-11-19) is done;
+   then P2.
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

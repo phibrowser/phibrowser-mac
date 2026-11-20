@@ -290,6 +290,36 @@ enum OmniboxLocalStoreTests {
                 fatalError("Expected a refusal")
             } catch OmniboxNativeQueryError.unavailable {}
         }
+        // A replacement between the job's validation and the dispatch. The
+        // writer is held by a gated job, so the selection's job waits behind
+        // it; the gate opens from another thread while the main thread is
+        // held, so the job validates on the writer (the source is still the
+        // one the snapshot showed) and queues its main-actor step, which
+        // cannot run yet; the source then changes on the main thread before
+        // that step runs, and the step's own check refuses the dispatch.
+        source.replace([owner: tree])
+        let gate = DispatchSemaphore(value: 0)
+        store.enqueueBackgroundWrite(after: { await Task.detached { gate.wait() }.value; return false },
+                                     proceeds: { $0 }, { _ -> Bool in true }) { _, _ in }
+        let raced = Task { @MainActor () -> Bool in
+            do {
+                let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(entity,
+                    expectedEpoch: loaded.mutationEpoch, expectedPinScope: loaded.pinScope, profileID: "A",
+                    spaceID: "S", ticket: ticket, dispatch: { $0 })
+                return false
+            } catch OmniboxNativeQueryError.unavailable {
+                return true
+            } catch {
+                return false
+            }
+        }
+        for _ in 0..<20 { await Task.yield() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { gate.signal() }
+        Thread.sleep(forTimeInterval: 0.3)
+        source.replace([owner: BookmarkTree(owner: owner, rootId: "root", rows: tree.rows.map {
+            $0.id == "core-a" ? record("core-a", url: "https://example.com/a", title: "Changed") : $0 })])
+        let refusedAtDispatch = await raced.value
+        precondition(refusedAtDispatch, "A bookmark replaced before the dispatch step must not dispatch")
         source.replace(nil)
         do {
             let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(entity,

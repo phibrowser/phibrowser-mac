@@ -74,6 +74,13 @@ enum DataCoreProfileNames {
 /// native Profile with the record that the core's contract asks the app to
 /// keep. A record that cannot be read answers each effect's "cannot tell"
 /// form.
+///
+/// Every list that the core is answered, and every presence that an executor
+/// checks, leaves out a native Profile that the record proves this host
+/// deleted for a core (`listed`, `DataCoreProfileContents.deletedHere`): the
+/// core follows those lists, so such a Profile is absent in every store. Name
+/// checks keep the complete native list, as the app's creation and rename
+/// refuse a name that Chromium still lists.
 final class DataCoreProfiles: Sendable {
     /// The native ID of the default Profile, which no executor makes or
     /// deletes.
@@ -114,12 +121,12 @@ final class DataCoreProfiles: Sendable {
     func answer(_ effect: Phi_Host_V1_Effect) async -> Phi_Host_V1_EffectCompletion {
         switch effect.kind {
         case .observeProfiles?:
-            guard let profiles = await bridge.profiles() else { return effect.profilesUnavailable() }
+            guard let profiles = await listed()?.shown else { return effect.profilesUnavailable() }
             return effect.profilesObserved(profiles.map { (id: $0.id, name: $0.name) })
         case .checkProfileNames(let check)?:
             return await checkNames(effect, check)
         case .compareProfileNames(let compare)?:
-            guard let profiles = await bridge.profiles() else { return effect.profileNamesNotCompared() }
+            guard let profiles = await listed()?.shown else { return effect.profileNamesNotCompared() }
             let same = compare.names.filter { DataCoreProfileNames.same($0, compare.name) }
             return effect.profileNamesCompared(profiles: profiles.map { (id: $0.id, name: $0.name) }, same: same)
         case .createProfile(let create)?:
@@ -135,6 +142,32 @@ final class DataCoreProfiles: Sendable {
         }
     }
 
+    // MARK: - The native list
+
+    /// The native list as Chromium has it (`native`, which the name checks
+    /// use) and as the core is answered (`shown`): without a Profile whose
+    /// directory is the physical Profile that the record proves this host
+    /// deleted (`DataCoreProfileContents.deletedHere`). Only a basename that
+    /// such a deletion names costs a read of its directory's identity; one
+    /// whose identity cannot be read stays listed. Nil when the bridge cannot
+    /// read its list. A record that cannot be read proves no deletion, so
+    /// nothing is left out then.
+    func listed() async -> (native: [DataCoreNativeProfile], shown: [DataCoreNativeProfile])? {
+        guard let native = await bridge.profiles() else { return nil }
+        guard let contents = try? await record.read() else { return (native, native) }
+        let deleted = contents.deletedBasenames
+        guard !deleted.isEmpty else { return (native, native) }
+        var shown: [DataCoreNativeProfile] = []
+        for profile in native {
+            if deleted.contains(profile.id), let identity = await bridge.identity(of: profile.id),
+               contents.deletedHere(profile.id, identity: identity) {
+                continue
+            }
+            shown.append(profile)
+        }
+        return (native, shown)
+    }
+
     // MARK: - Names
 
     /// The candidates that the app's creation of a Profile refuses: an empty
@@ -142,14 +175,14 @@ final class DataCoreProfiles: Sendable {
     /// `excluding`, the rename of that Profile, whose own name is free.
     private func checkNames(_ effect: Phi_Host_V1_Effect,
                             _ check: Phi_Host_V1_CheckProfileNames) async -> Phi_Host_V1_EffectCompletion {
-        guard let profiles = await bridge.profiles() else { return effect.profileNamesUnavailable() }
+        guard let lists = await listed() else { return effect.profileNamesUnavailable() }
         let excluding = check.excluding.isEmpty ? nil : check.excluding
         let refused = check.candidates.filter { candidate in
             DataCoreProfileNames.trimmed(candidate).isEmpty
-                || DataCoreProfileNames.taken(candidate, in: profiles, excluding: excluding)
+                || DataCoreProfileNames.taken(candidate, in: lists.native, excluding: excluding)
                 || check.reserved.contains { DataCoreProfileNames.same($0, candidate) }
         }
-        return effect.profileNamesChecked(profiles: profiles.map { (id: $0.id, name: $0.name) }, refused: refused)
+        return effect.profileNamesChecked(profiles: lists.shown.map { (id: $0.id, name: $0.name) }, refused: refused)
     }
 
     // MARK: - The physical Profile
@@ -163,7 +196,7 @@ final class DataCoreProfiles: Sendable {
     }
 
     private func observeProfile(_ effect: Phi_Host_V1_Effect, _ basename: String) async -> Phi_Host_V1_EffectCompletion {
-        guard let profiles = await bridge.profiles() else { return effect.profileNotObserved() }
+        guard let profiles = await listed()?.shown else { return effect.profileNotObserved() }
         do {
             if profiles.contains(where: { $0.id == basename }) {
                 guard let incarnation = try await incarnation(of: basename),
@@ -229,7 +262,7 @@ final class DataCoreProfiles: Sendable {
                 try await settle(newWork(create.creation, .creation), .notCreated)
                 return effect.profileNotCreated()
             }
-            guard let profiles = await bridge.profiles() else { return effect.profileCreationUnresolved() }
+            guard let profiles = await listed()?.native else { return effect.profileCreationUnresolved() }
             let name = DataCoreProfileNames.trimmed(create.name)
             var intent = newWork(create.creation, .creation, name: name)
             if name.isEmpty || DataCoreProfileNames.taken(name, in: profiles, excluding: nil) {
@@ -259,7 +292,7 @@ final class DataCoreProfiles: Sendable {
             return effect.profileNotCreated()
         case .created?:
             guard let basename = known.basename, let made = known.incarnation,
-                  let profiles = await bridge.profiles()
+                  let profiles = await listed()?.shown
             else { return effect.profileCreationUnresolved() }
             if profiles.contains(where: { $0.id == basename }) {
                 guard let now = try await incarnation(of: basename) else {
@@ -277,7 +310,7 @@ final class DataCoreProfiles: Sendable {
             // ended before it did) cannot be tied to a Profile. One whose
             // basename was written is settled by the native list.
             guard let basename = known.basename,
-                  let profiles = await bridge.profiles(),
+                  let profiles = await listed()?.shown,
                   profiles.contains(where: { $0.id == basename }),
                   let made = try await incarnation(of: basename)
             else { return effect.profileCreationUnresolved() }
@@ -306,15 +339,15 @@ final class DataCoreProfiles: Sendable {
             if rename.lookup { return try await refuse() }
             let bound = rename.incarnation
             guard bound.isEmpty || bound.count == 32 else { return try await refuse() }
-            guard let profiles = await bridge.profiles() else { return effect.profileRenameUnresolved() }
-            guard let profile = profiles.first(where: { $0.id == rename.profile }) else { return try await refuse() }
+            guard let lists = await listed() else { return effect.profileRenameUnresolved() }
+            guard let profile = lists.shown.first(where: { $0.id == rename.profile }) else { return try await refuse() }
             guard let now = try await incarnation(of: rename.profile) else { return effect.profileRenameUnresolved() }
             // Bound to a physical Profile: only while the Profile is that one.
             if !bound.isEmpty, bound != now { return try await refuse() }
             let requested = DataCoreProfileNames.trimmed(rename.name)
             guard !requested.isEmpty else { return try await refuse() }
             let target = DataCoreProfileNames.unique(basedOn: requested) {
-                DataCoreProfileNames.taken($0, in: profiles, excluding: rename.profile)
+                DataCoreProfileNames.taken($0, in: lists.native, excluding: rename.profile)
             }
             intent.incarnation = now
             intent.name = target
@@ -344,7 +377,7 @@ final class DataCoreProfiles: Sendable {
             if known.run == record.run { return effect.profileRenameUnresolved() }
             // A rename of an earlier run can no longer run: what the native
             // Profile shows settles it, and the settlement is kept first.
-            guard let profiles = await bridge.profiles() else { return effect.profileRenameUnresolved() }
+            guard let profiles = await listed()?.shown else { return effect.profileRenameUnresolved() }
             var renamed = false
             if let profile = profiles.first(where: { $0.id == basename }), let target = known.name {
                 guard let now = try await incarnation(of: basename) else {
@@ -379,7 +412,7 @@ final class DataCoreProfiles: Sendable {
             if delete.lookup || delete.profile == Self.defaultProfile || delete.incarnation.count != 32 {
                 return try await refuse()
             }
-            guard let profiles = await bridge.profiles() else { return effect.profileDeleted(.unknown) }
+            guard let profiles = await listed()?.shown else { return effect.profileDeleted(.unknown) }
             guard profiles.contains(where: { $0.id == delete.profile }) else { return try await refuse() }
             guard let now = try await incarnation(of: delete.profile) else { return effect.profileDeleted(.unknown) }
             // Only while the Profile is the physical Profile of the
@@ -408,7 +441,7 @@ final class DataCoreProfiles: Sendable {
             // A deletion of an earlier run can no longer run: whether the
             // native list still holds the Profile of the incarnation settles
             // it, and the settlement is kept first.
-            guard let basename = known.basename, let profiles = await bridge.profiles() else {
+            guard let basename = known.basename, let profiles = await listed()?.shown else {
                 return effect.profileDeleted(.unknown)
             }
             var present = false

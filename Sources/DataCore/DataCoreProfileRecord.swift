@@ -97,6 +97,31 @@ struct DataCoreProfileContents: Codable, Equatable, Sendable {
         works.first { $0.store == store && $0.operation == operation }
     }
 
+    /// The basenames that a deletion settled `deleted` names, in any store:
+    /// the native Profiles belong to the device.
+    var deletedBasenames: Set<String> {
+        Set(works.compactMap { $0.kind == .deletion && $0.outcome == .deleted ? $0.basename : nil })
+    }
+
+    /// Whether the directory `identity` under `basename` is the physical
+    /// Profile that this host deleted for a core: a deletion settled
+    /// `deleted` names the basename and an incarnation, and the record keeps
+    /// that incarnation's physical Profile with this directory identity (its
+    /// file number and birth time). Chromium can list such a Profile again
+    /// when its deletion mark in `Local State` was lost (open point 44 of the
+    /// core's M5 plan, window (b)). A Profile made again under the basename
+    /// has a directory of its own, so another identity, and never matches;
+    /// nor does a Profile that a deletion outside the record deleted.
+    func deletedHere(_ basename: String, identity: DataCoreDirectoryIdentity) -> Bool {
+        works.contains { work in
+            guard work.kind == .deletion, work.outcome == .deleted, work.basename == basename,
+                  let incarnation = work.incarnation else { return false }
+            return profiles.contains {
+                $0.basename == basename && $0.incarnation == incarnation && $0.identity == identity
+            }
+        }
+    }
+
     /// The incarnation of the physical Profile that a listed basename names
     /// now. A directory of another identity is another physical Profile: the
     /// old one is gone, and a new incarnation is minted. Returns whether the

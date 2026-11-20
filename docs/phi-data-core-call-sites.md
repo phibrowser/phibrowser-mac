@@ -69,9 +69,9 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | Space theme, opacity, saturation, slider and palette in the account preference file | `SetSpaceTheme`, `EditSpaceOpacity`, `SetSpacePresentation`; the appearance is part of the Spaces family | Ready |
 | The default-Space role in the account preference file and its device-wide mirror | `SetDefaultSpace`; the Spaces family names the holder | Ready |
 | `ensureDefaultSpace`, the lazy Profile and root writers | `InitializeAccount`, once, for an empty account. It also takes the app's current value of the ten synced settings | Ready |
-| `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | `AccountSession.deleteSpace`. The core asks the app to observe the Space and to take every window off it (two effects, `onEffect`) and deletes the rows after the app answered that the windows left | Ready in the core. The app has no effect handler yet |
-| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); a round renames a native Profile after the account (ABI 1.21) | The user's rename has its message since ABI 1.25 (`renameLocalProfile`); the app answers its effects (slice S2) and does not send it yet |
-| `deleteProfileRowCascadeThrowing` | A round deletes a native Profile that another device deleted (ABI 1.22) | **The user's local deletion of a Profile is not in the host schema** (the core's Store has the owner, `request_local_profile_deletion`, not connected) |
+| `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | `AccountSession.deleteSpace`. The core asks the app to observe the Space and to take every window off it (two effects, `onEffect`) and deletes the rows after the app answered that the windows left | Done on this branch since step 2b: the user's deletion goes through the core (`SpaceManager` → `DataCoreSpaceWriter.delete`, `DataCoreSpaces.swift`), and the app answers the two Space effects (`DataCoreSpaceEffects`) |
+| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); the user's rename through `RenameLocalProfile` (ABI 1.25); a store follows the device's native Profiles at every mount and in both works (ABI 1.34); a round renames a native Profile after the account (ABI 1.21) | Done in slice M1 (2026-11-19): every creator of the app goes through `AddProfile` and both rename sites through `RenameLocalProfile` ([Profiles inventory, slice M1](#profiles-inventory-slice-m1-2026-11-19)). `upsertProfileDisplayNames` stays until R6 |
+| `deleteProfileRowCascadeThrowing` | A round deletes a native Profile that another device deleted (ABI 1.22) | **The user's local deletion of a Profile is not in the host schema yet**: decided by the owner on 2026-11-19 (open point 43), designed as slices K4, K5 and M2 (R5), not built. The app's deletion stays legacy until R5 |
 | `fetchBookmark*`, `bookmarksPublisher`, `getTab(by:)` | The Bookmarks family: every visible tree, parents first | Ready. Images are not listed |
 | `createBookmark*`, `createDirectory*` | `CreateBookmark`, `CreateFolder` | Ready |
 | `moveBookmark*`, `moveBookmarks*`, `moveSelectedBookmarks` | `MoveBookmarks`, `MoveBookmarkSelection` | Ready |
@@ -116,7 +116,7 @@ Each needs a decision or core work before the legacy store type can go.
 | Cold start | `SpaceManager.bind(to:)` fetches the Spaces synchronously on the main thread before Chromium starts, because the restored windows paint before a queued task would run (`SpaceManager.swift:8308` and the comment below it) | Decided by the owner on 2026-11-17: a bounded wait of about half a second, with today's behaviour on a timeout. Built: `bind` calls `AccountDataCore.openWithinDeadline()` (500 ms; Profiles, Spaces, URL rules and, since 2026-11-18, the synced settings read inside the wait), so the read model is loaded when `bind` returns in the common case ([the bounded wait](phi-data-core.md#the-cold-start-the-bounded-wait)). The legacy seed stays until the Spaces readers move (S3c). Open: a measurement on a real launch |
 | IDs of new objects | The app mints the ID of a new Space (`SpaceManager.createSpace` returns it and shows the Space at once) and a Pin row takes the GUID of its live tab (`LocalStore.createPinnedTab(guid:)`) | The core mints IDs. `AccountSession.plannedIDs` answers them before the command is sent, so a new Space can be shown under its real ID and removed on a rejection. Open: a Pin's live tab takes the planned ID, or the adapter keeps a map |
 | Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | Decided by the owner on 2026-11-17: the guest uses its own core store, which never syncs and is left behind at sign-in; moving its data into the account is not M5 work. On this branch the guest mounts that store (`DataCoreMountOwner`, see [the guest's store](phi-data-core.md#the-guests-store)) and sign-in no longer calls the legacy import, which stays as the M6 reference. Like an account's, the guest's legacy store goes when its families switch to the core |
-| Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it. The device's record of native Profiles (`Phi Native Profiles.json`) is outside `Phi/` and is not exported; the Profiles that the import makes get incarnations at their first observation |
+| Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it. The device's record of native Profiles (`Phi Native Profiles.json`) is outside `Phi/` and is not exported; the Profiles that the import makes get incarnations at their first observation. Since slice M1 the import makes its missing Profiles through `AddProfile` in the store that is mounted, which the import then replaces; the store that it puts in place follows the device at its next mount (it takes those Profiles in, and its Profiles that this device lacks are unavailable, their Spaces hidden) |
 | Time Machine | The snapshot copies the data directory; a helper restores it | The same question as the backup import |
 | Clear data and account deletion | Remove the directory and the key items | The core's control files and the session must be closed first |
 | Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Until then an account with legacy data does not run on this branch |
@@ -370,6 +370,26 @@ adapter's answers:
 | Split bookmarks of three or four panes | Panes 3 and 4 are dropped until the core carries them (decision A); B2 waits for it |
 | The interim Space lookup (`LegacySpaceFacts`) | Its bookmark readers go; only the Pin scope's Space owners stay until P2 |
 
+### Profiles inventory, slice M1 (2026-11-19)
+
+Steps R1 to R4 ([the integration page](phi-data-core.md#profiles)). Every creation of
+the app and the user's rename go through one seam each in `ProfileManager`; the native
+primitives (`createProfile`, `renameProfile`) are what the core's Profile executors call.
+
+| Site | Before | Now |
+| --- | --- | --- |
+| Settings "+" (`ProfilesSettingsView.swift:222`), the Profiles menu (`AppController+Menu.swift:1146`), the create-Space panel (`CreateSpacePanel.swift:421`), the agent's fallback Profile (`AgentSpaceManager.swift:602`), the agent API (`AgentSpaceRouter+Management.swift:499`), the browser migration (`BrowserMigrationRunner.swift:217`), the backup import's repair (`AppController+UserDataBackup.swift:1040`) | `ProfileManager.createProfile`, native | `ProfileManager.addProfile`: `AddProfile` through `DataCoreProfileWriter`; the open-source build calls the native primitive |
+| Settings rename (`ProfilesSettingsView.swift:231`), the agent API rename (`AgentSpaceRouter+Management.swift:533`) | `ProfileManager.renameProfile`, native | `ProfileManager.renameLocalProfile`: `RenameLocalProfile` for every native Profile (one that the store does not hold yet is refused until the store follows the device); the open-source build renames natively |
+| The core's `createProfile` and `renameProfile` effects (`DataCoreChromiumProfiles.swift:64`, `:72`) | The native primitives | Unchanged: the only callers of the native primitives besides the open-source build and the paths below |
+| The legacy key layer's creation (`SyncKeyController.swift:1425`, through `ProfileManager.createProfile(displayName:) async`), the legacy engine's rename (`PhiSpaceLocalAccess.swift:405`) | Native | Unchanged and not reached while the legacy engine is not started; a Profile that they make is taken in at the store's next follow |
+| The user's deletion (`ProfileDeletionFlow`, `ProfileManager.deleteProfile`) | Legacy | Unchanged until R5 (M2): the store marks the Profile absent at its next follow, the other stores at their next mount |
+| `persistDisplayNamesToLocalStore` (`upsertProfileDisplayNames`) | Legacy upsert at every refresh | Unchanged until R6 |
+| A creation that the core left open | None | `AccountDataCore` after the next mount's first data: `DataCoreProfileWriter.resumeOpenAdditions` |
+| Profile pickers: `ProfileManager.userAssignableProfiles` (create-Space panel, Spaces settings, Library, kiosk, AI and general settings, the Spaces menu, the legacy sync readers) | The native list without the agent's Profile | Also without the Profiles that the bound store holds as unavailable (R4) |
+| The Profiles settings list and selection (`ProfilesSettingsView`), the Delete Profile menu (`AppController+Menu.swift:1111`) | `ProfileManager.profiles` | `ProfileManager.shownProfiles`: without those Profiles |
+| Name checks (`displayNameExists`, the prompts, the native primitives, the executors' refusals) | The native list | Unchanged: the complete native list |
+| The Space strip and its readers (`SpaceManager.handleSpacesUpdate`, the seed at `bind`) | Every Space of the core's strip | Without the Spaces of an unavailable Profile; the default Space falls back (Q6) |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
@@ -378,6 +398,8 @@ adapter's answers:
    (`AccountDataCore`; the account deletion closes since 2026-11-17).
 2. Profiles and Spaces: `SpaceManager` reads the Spaces family and sends the Space
    commands; the appearance keys and the role leave the account preference file.
+   Profiles: a new Profile, the user's rename and following the device are done in
+   slice M1 (2026-11-19, built, never run); the user's deletion is slice M2 (R5).
 3. URL rules, then settings. **Done (2026-11-18), built by nobody yet.**
 4. Bookmarks, then Pins with the scope. Bookmarks: step F1 (the facade over the legacy
    store) is done for every bookmark reader and writer of the app; step F2 (the Pin

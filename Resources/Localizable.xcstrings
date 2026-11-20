@@ -57622,6 +57622,30 @@
         }
       }
     },
+    "profiles.rename.failure.notNow" : {
+      "comment" : "Profile rename - Error reason when the rename was not carried out and nothing changed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The profile can't be renamed right now. Please try again."
+          }
+        }
+      }
+    },
+    "profiles.rename.failure.unconfirmed" : {
+      "comment" : "Profile rename - Error reason when the rename may have started and is completed automatically later",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data."
+          }
+        }
+      }
+    },
     "profiles.delete.syncRecordFailed" : {
       "comment" : "Delete-profile error - Reason shown when the profile could not be deleted because its deletion could not be saved for sync to the user's other devices",
       "extractionState" : "extracted_with_value",

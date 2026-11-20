@@ -13,11 +13,11 @@ extension LocalStore {
     /// nil) can be attributed to a real Space row at migration time.
     static let defaultSpaceId = "default-space"
 
-    private static let defaultSpaceName = "Default"
+    static let defaultSpaceName = "Default"
     static let defaultSpaceColorHex = "#3A6FF8"
     // Keep the existing view-grid-add artwork while using the semantic asset
     // name written by the current icon chooser.
-    private static let defaultSpaceIconName = "phi:phi-icon-view-grid-add"
+    static let defaultSpaceIconName = "phi:phi-icon-view-grid-add"
 
     @MainActor
     func ensureDefaultSpace(profileId: String) {

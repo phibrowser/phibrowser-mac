@@ -30,6 +30,13 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     private var _calls: [String] = []
     var readable = true
     var importingProfiles: Set<String> = []
+    /// Chromium's creation fails: no Profile is made.
+    var createFails = false
+    /// The list cannot be read once the next creation made its Profile.
+    var unreadableAfterCreate = false
+    /// A deletion leaves the Profile's directory, as Chromium removes it
+    /// later (and never, when the mark in `Local State` was lost).
+    var deleteKeepsDirectory = false
 
     init(names: [(String, String)]) throws {
         root = FileManager.default.temporaryDirectory
@@ -60,6 +67,12 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     /// A Profile made outside the executors under a basename.
     func make(_ id: String, _ name: String) throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(id), withIntermediateDirectories: true)
+        lock.withLock { listed.append(DataCoreNativeProfile(id: id, name: name)) }
+    }
+
+    /// Chromium lists a Profile again under the directory that it has, as
+    /// after a deletion whose mark in `Local State` was lost.
+    func relist(_ id: String, _ name: String) {
         lock.withLock { listed.append(DataCoreNativeProfile(id: id, name: name)) }
     }
 
@@ -108,6 +121,15 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     func create(name: String) async -> String? {
         lock.withLock { _calls.append("create") }
         await checkpoint(.before("create"))
+        if lock.withLock({ createFails }) { return nil }
+        defer {
+            lock.withLock {
+                if unreadableAfterCreate {
+                    unreadableAfterCreate = false
+                    readable = false
+                }
+            }
+        }
         // As Chromium's counter: the next number that names no Profile.
         let id = lock.withLock { () -> String in
             while used.contains("Profile \(next)") { next += 1 }
@@ -136,7 +158,9 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     func delete(_ basename: String) async -> Bool {
         lock.withLock { _calls.append("delete") }
         await checkpoint(.before("delete"))
-        try? FileManager.default.removeItem(at: root.appendingPathComponent(basename))
+        if !lock.withLock({ deleteKeepsDirectory }) {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(basename))
+        }
         lock.withLock { listed.removeAll { $0.id == basename } }
         await checkpoint(.after("delete"))
         return true
@@ -521,6 +545,7 @@ final class LockedLines: @unchecked Sendable {
     private var _lines: [String] = []
     var lines: [String] { lock.withLock { _lines } }
     func append(_ line: String) { lock.withLock { _lines.append(line) } }
+    func removeAll() { lock.withLock { _lines.removeAll() } }
 }
 
 /// A real session of the core on a temporary store makes and renames a

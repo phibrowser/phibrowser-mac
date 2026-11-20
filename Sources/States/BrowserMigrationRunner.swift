@@ -214,7 +214,7 @@ final class BrowserMigrationRunner: ObservableObject {
         through importer: BrowserDataImporter
     ) async {
         let profileID = await withCheckedContinuation { continuation in
-            ProfileManager.shared.createProfile(displayName: planned.displayName) {
+            ProfileManager.shared.addProfile(displayName: planned.displayName) {
                 continuation.resume(returning: $0)
             }
         }

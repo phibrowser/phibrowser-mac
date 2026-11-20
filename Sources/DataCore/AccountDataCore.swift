@@ -181,15 +181,22 @@ final class AccountDataCore: @unchecked Sendable {
             await previousClose?.value
             do {
                 let session = try await AccountSession.open(request)
-                AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
+                // The effect handler comes first, before any other work of the
+                // mount: since ABI 1.34 the mount asks for the native Profile
+                // list right after `Ready`, and an effect without a handler is
+                // declined (the core asks again about ten seconds later). Only
+                // the executors are built in between, synchronously, with no
+                // wait and no hop to the main actor.
                 // The app answers the requests to the sync service, the device
                 // key, the invalidation stream, the native Profiles and the
                 // windows of a Space, and passes the hints for Chromium on.
-                // Nothing on this branch starts the core's sync, submits a
-                // Profile work or deletes a Space through the core yet, so the
-                // core asks none of them (docs/phi-data-core.md). The guest's
-                // store never syncs: its endpoint has no token and asks the
-                // app for none, and it has no device key.
+                // Nothing on this branch starts the core's sync, so the core
+                // asks only for the mount's native Profile list and for what
+                // the app's own works need: the Profile effects of a new
+                // Profile and of the user's rename, and the Space effects of a
+                // deletion (docs/phi-data-core.md). The guest's store never
+                // syncs: its endpoint has no token and asks the app for none,
+                // and it has no device key.
                 let profiles = DataCoreProfiles(record: DataCoreChromiumProfiles.record,
                                                 bridge: DataCoreChromiumProfiles(accountID: accountID),
                                                 store: session.mounted.store)
@@ -204,6 +211,7 @@ final class AccountDataCore: @unchecked Sendable {
                                               spaces: DataCoreSpaceEffects(
                                                   windows: DataCoreAppSpaceWindows(accountID: accountID)))
                 session.onEffect { effects.handle($0) }
+                AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
                 session.onChromiumInvalidation { hints.take($0) }
@@ -221,6 +229,9 @@ final class AccountDataCore: @unchecked Sendable {
                 // reads; the main thread builds the read model from them.
                 let first = await DataCoreFirstData.read(session)
                 handover.deliver(.success(first))
+                if current {
+                    Self.resumeOpenAdditions(session, accountID: accountID)
+                }
                 return session
             } catch {
                 AppLogError("[PhiDataCore] mount of account \(accountID) failed: \(error)")
@@ -240,6 +251,21 @@ final class AccountDataCore: @unchecked Sendable {
         return (task, .mounting(handover))
     }
 
+    /// Takes forward, after the mount's first data, the new Profiles that an
+    /// earlier mount left open (`ProfileManager.addProfile`,
+    /// docs/phi-data-core.md, "Profiles"). Nobody waits for them: a Profile
+    /// that the core adds now shows in the native list, one that it does not
+    /// stays out, and one that stays open is taken forward at the next mount.
+    private static func resumeOpenAdditions(_ session: AccountSession, accountID: String) {
+        Task.detached {
+            let outcomes = await DataCoreProfileWriter(session: session).resumeOpenAdditions()
+            guard !outcomes.isEmpty else { return }
+            AppLogInfo("[PhiDataCore] open new Profiles of account \(accountID) taken forward: "
+                + outcomes.map(\.logDescription).joined(separator: ", "))
+            await MainActor.run { _ = ProfileManager.shared.refresh() }
+        }
+    }
+
     /// Makes a mount's first data its read model, once, on the main actor. A
     /// mount that closed meanwhile gets none.
     @MainActor
@@ -256,7 +282,7 @@ final class AccountDataCore: @unchecked Sendable {
     }
 
     /// The read model of the current mount, or nil before it is mounted and
-    /// after it closed. No reader of the app uses it yet.
+    /// after it closed.
     var readModel: DataCoreReadModel? {
         lock.withLock { mountedReadModel }
     }

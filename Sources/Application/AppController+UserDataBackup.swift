@@ -1037,7 +1037,7 @@ extension AppController {
                 importedDisplayName: importedDisplayNames[importedProfileId]
             )
             AppLogInfo("[Debug] Phi user data import profile repair creating Chromium profile for \(importedProfileId)")
-            profileManager.createProfile(displayName: displayName) { newProfileId in
+            profileManager.addProfile(displayName: displayName) { newProfileId in
                 guard let newProfileId else {
                     failAndRollback(profileRepairError("Failed to create Chromium profile for imported profile \(importedProfileId)."))
                     return

@@ -33,8 +33,10 @@ struct ProfilesSettingsView: View {
             profileManager.refresh()
             if selectedProfileId == nil { selectInitialProfile() }
         }
-        // Keep the selection valid as the profile list changes (create/delete).
-        .onChange(of: profileManager.profiles.map(\.profileId)) { ids in
+        // Keep the selection valid as the profile list changes (create/delete,
+        // and a Profile that the data core holds as unavailable, which is not
+        // shown: `ProfileManager.shownProfiles`).
+        .onChange(of: profileManager.shownProfiles.map(\.profileId)) { ids in
             if let sel = selectedProfileId, ids.contains(sel) { return }
             selectInitialProfile()
         }
@@ -57,7 +59,7 @@ struct ProfilesSettingsView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(profileManager.profiles) { profile in
+                    ForEach(profileManager.shownProfiles) { profile in
                         profileListRow(profile)
                     }
                 }
@@ -162,7 +164,7 @@ struct ProfilesSettingsView: View {
 
     private var selectedProfile: PhiBrowserProfile? {
         guard let id = selectedProfileId else { return nil }
-        return profileManager.profiles.first(where: { $0.profileId == id })
+        return profileManager.shownProfiles.first(where: { $0.profileId == id })
     }
 
     private var canDeleteSelected: Bool {
@@ -176,8 +178,8 @@ struct ProfilesSettingsView: View {
     }
 
     private func selectInitialProfile() {
-        let preferred = profileManager.profiles.first(where: { $0.profileId == LocalStore.defaultProfileId })
-            ?? profileManager.profiles.first
+        let preferred = profileManager.shownProfiles.first(where: { $0.profileId == LocalStore.defaultProfileId })
+            ?? profileManager.shownProfiles.first
         if let profile = preferred {
             select(profile.profileId)
         } else {
@@ -217,7 +219,7 @@ struct ProfilesSettingsView: View {
 
     private func newProfile() {
         guard let name = ProfileNameFieldValidator.present(.create) else { return }
-        profileManager.createProfile(displayName: name) { newId in
+        profileManager.addProfile(displayName: name) { newId in
             if let newId { select(newId) }
         }
     }
@@ -226,7 +228,7 @@ struct ProfilesSettingsView: View {
         guard let trimmed = ProfileNameFieldValidator.present(
             .rename(currentName: profile.displayName, profileId: profile.profileId)) else { return }
         guard trimmed != profile.displayName else { return }
-        profileManager.renameProfile(profile.profileId, to: trimmed) { success, error in
+        profileManager.renameLocalProfile(profile.profileId, to: trimmed) { success, error in
             if !success {
                 let errAlert = NSAlert()
                 errAlert.messageText = NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error")

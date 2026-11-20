@@ -103,12 +103,34 @@ final class ProfileManager: ObservableObject {
     private var archiveInFlight = false
     private var nextArchiveAttempt: TimeInterval = 0
 
-    /// Profiles a user picker should offer: every profile except the agent's
-    /// auto-created fallback, which belongs to the agent (see
+    /// The native Profiles that the bound store's data core holds as
+    /// unavailable (docs/phi-data-core.md, "Profiles", R4): Chromium still
+    /// lists them, but the store does not (a deletion of this Mac whose mark
+    /// Chromium lost). Empty without a mounted store and in the open-source
+    /// build. Set by `SpaceManager` on the main thread.
+    @Published private(set) var coreUnavailableProfileIds: Set<String> = []
+
+    /// Shows what the bound store's core says of its Profiles' availability.
+    func showCoreAvailability(unavailable: Set<String>) {
+        guard unavailable != coreUnavailableProfileIds else { return }
+        coreUnavailableProfileIds = unavailable
+    }
+
+    /// The Profiles that the app shows: the native list without the Profiles
+    /// that the bound store's core holds as unavailable. The Profiles settings
+    /// list and the Delete Profile menu draw from it; name checks keep the
+    /// complete native list (`profiles`).
+    var shownProfiles: [PhiBrowserProfile] {
+        guard !coreUnavailableProfileIds.isEmpty else { return profiles }
+        return profiles.filter { !coreUnavailableProfileIds.contains($0.profileId) }
+    }
+
+    /// Profiles a user picker should offer: every shown profile except the
+    /// agent's auto-created fallback, which belongs to the agent (see
     /// `AgentSpaceManager.ensureAgentFallbackProfile`). The one list every
     /// user-facing profile picker draws from.
     var userAssignableProfiles: [PhiBrowserProfile] {
-        profiles.filter {
+        shownProfiles.filter {
             !PhiPreferences.AgentSpaces.isAgentFallbackProfile(
                 profileId: $0.profileId, displayName: $0.displayName)
         }
@@ -193,6 +215,10 @@ final class ProfileManager: ObservableObject {
     /// Creates a new on-disk profile. Completion fires on the main queue with
     /// the new profileId, or nil on failure (including an empty or duplicate
     /// name). Refreshes the published list before completion fires.
+    ///
+    /// The native primitive: the app's creators call `addProfile`, which on
+    /// the integration branch has the data core ask for this call through its
+    /// Profile executors (`DataCoreChromiumProfiles.create`).
     ///
     /// The create prompts grey out their confirm button on a live duplicate
     /// check, but that's UI state — re-check uniqueness here at submit time so a
@@ -499,6 +525,8 @@ final class ProfileManager: ObservableObject {
     /// Same submit-time guard as `createProfile`: the rename prompt greys out its
     /// confirm button live, but re-check uniqueness here so a stale list can't
     /// commit a duplicate.
+    ///
+    /// The native primitive: the user's rename goes through `renameLocalProfile`.
     func renameProfile(_ profileId: String,
                        to displayName: String,
                        completion: @escaping (Bool, String?) -> Void) {
@@ -519,6 +547,109 @@ final class ProfileManager: ObservableObject {
             }
         }
     }
+
+    // MARK: - The app's Profile creation and the user's rename
+
+    /// The one way the app makes a new Profile (docs/phi-data-core.md, "Profiles"):
+    /// Settings, the menu, the create-Space panel, the agent's fallback Profile, the
+    /// agent API, the browser migration and the backup import. Completion fires on the
+    /// main queue with the new profileId, or nil when no Profile was added.
+    ///
+    /// On the integration branch it is the data core's `AddProfile` work in the bound
+    /// account's (or the guest's) store: the core checks the name, has the app make the
+    /// native Profile through its executors (`createProfile` above) and writes the
+    /// Profile's row. Completion waits for that row, so a Space created for the Profile
+    /// next is accepted. Without a mount nothing is made. A creation that the core leaves
+    /// open fails here and is taken forward at the next mount
+    /// (`AccountDataCore`, `DataCoreProfileWriter.resumeOpenAdditions`). The open-source
+    /// build makes the native Profile directly.
+    func addProfile(displayName: String, completion: @escaping (String?) -> Void) {
+        #if !PHI_OSS_BUILD
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { @MainActor in
+            guard !trimmed.isEmpty else {
+                completion(nil)
+                return
+            }
+            guard let writer = SpaceManager.shared.coreProfileWriter() else {
+                AppLogWarn("[ProfileManager] no Profile was made: the store is not mounted")
+                completion(nil)
+                return
+            }
+            let outcome = await writer.add(name: trimmed)
+            AppLogInfo("[ProfileManager] new Profile through the core: \(outcome.logDescription)")
+            guard case .added(let profileId, _) = outcome else {
+                completion(nil)
+                return
+            }
+            self.refresh()
+            completion(profileId)
+        }
+        #else
+        createProfile(displayName: displayName, completion: completion)
+        #endif
+    }
+
+    /// The user's rename of a Profile (Settings, the agent API), with the completion of
+    /// `renameProfile`: success, or a reason the caller shows (nil for a name that is
+    /// empty or that another Profile has, as before).
+    ///
+    /// On the integration branch it is the data core's `RenameLocalProfile` work in the
+    /// bound account's (or the guest's) store, for every native Profile: the core follows
+    /// the device's native list, observes the Profile, checks the name and has the app
+    /// rename it through its executors (`renameProfile` above). A Profile that the store
+    /// does not hold yet (made outside the core and not followed since) is not renamed
+    /// until the store follows the device. Without a mount nothing is renamed. The
+    /// open-source build renames natively.
+    func renameLocalProfile(_ profileId: String,
+                            to displayName: String,
+                            completion: @escaping (Bool, String?) -> Void) {
+        #if !PHI_OSS_BUILD
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { @MainActor in
+            guard !trimmed.isEmpty else {
+                completion(false, nil)
+                return
+            }
+            guard let writer = SpaceManager.shared.coreProfileWriter() else {
+                AppLogWarn("[ProfileManager] no Profile was renamed: the store is not mounted")
+                completion(false, Self.renameNotNowText)
+                return
+            }
+            let outcome = await writer.rename(profile: profileId, to: trimmed)
+            AppLogInfo("[ProfileManager] rename of Profile \(profileId) through the core: \(outcome.logDescription)")
+            switch outcome {
+            case .renamed, .unchanged:
+                self.refresh()
+                completion(true, nil)
+            case .nameTaken:
+                completion(false, nil)
+            case .open:
+                self.refresh()
+                completion(false, Self.renameUnconfirmedText)
+            case .notRenamed, .unavailable:
+                self.refresh()
+                completion(false, Self.renameNotNowText)
+            }
+        }
+        #else
+        renameProfile(profileId, to: displayName, completion: completion)
+        #endif
+    }
+
+    #if !PHI_OSS_BUILD
+    private static var renameNotNowText: String {
+        NSLocalizedString("profiles.rename.failure.notNow",
+            value: "The profile can't be renamed right now. Please try again.",
+            comment: "Profile rename - Error reason when the rename was not carried out and nothing changed")
+    }
+
+    private static var renameUnconfirmedText: String {
+        NSLocalizedString("profiles.rename.failure.unconfirmed",
+            value: "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data.",
+            comment: "Profile rename - Error reason when the rename may have started and is completed automatically later")
+    }
+    #endif
 
     private func persistDisplayNamesToLocalStore(_ profiles: [PhiBrowserProfile]) {
         var displayNamesByProfileId: [String: String] = [:]

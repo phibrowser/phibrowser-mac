@@ -204,7 +204,9 @@ final class SpaceManager: ObservableObject {
     /// The deletions of the bound account's Spaces that the core left open.
     private var coreSpaceDeletions = DataCoreSpaceDeletions()
     /// The Space that holds the default role in the core's last delivered
-    /// strip (`DataCoreSpaceUpdate.defaultSpace`), nil before the first one.
+    /// strip (`DataCoreSpaceUpdate.defaultSpace`), nil before the first one;
+    /// the first available Space instead while the holder's Profile is
+    /// unavailable (`DataCoreSpaceFallback`, Q6).
     private var coreDefaultSpaceRole: String?
     /// Each Space's theme as the core keeps it, from the last delivery, with
     /// a theme write's value until its answer (docs/phi-data-core.md, "The
@@ -216,6 +218,19 @@ final class SpaceManager: ObservableObject {
     /// synced settings"); made at the first bind (`coreSettingsMirror`).
     private var coreSettings: DataCoreSettingsMirror?
     private var settingsCancellable: AnyCancellable?
+    /// The Spaces of the last delivered strip whose Profile is unavailable
+    /// (docs/phi-data-core.md, "Profiles", R4): `handleSpacesUpdate` leaves
+    /// them out of `spaces`, as it leaves out hidden Spaces.
+    private var coreUnavailableSpaceIds: Set<String> = []
+    /// The Profile availability of the bound store for the pickers
+    /// (`ProfileManager.showCoreAvailability`).
+    private var profileAvailabilityCancellable: AnyCancellable?
+    /// The read model's revisions (Spaces, Profiles) at which the app last
+    /// created a Space because no available Space was left (Q6), and that
+    /// Space: at most one such creation per pair of revisions and while it is
+    /// shown (`createCoreFallbackSpaceIfNeeded`).
+    private var coreFallbackDecisionKey: String?
+    private var coreFallbackSpaceId: String?
     #endif
 
     func scheduleSpacePrewarm() {
@@ -751,6 +766,8 @@ final class SpaceManager: ObservableObject {
         #if !PHI_OSS_BUILD
         settingsCancellable?.cancel()
         settingsCancellable = nil
+        profileAvailabilityCancellable?.cancel()
+        profileAvailabilityCancellable = nil
         #endif
         // Detached presentation remains readable while migration awaits import.
         // Slots and live Chromium windows must survive this transition.
@@ -8753,8 +8770,15 @@ final class SpaceManager: ObservableObject {
             self.storeSpaces(of: account)
         }
         #if !PHI_OSS_BUILD
+        // A new mount decides its own fallback Space (Q6).
+        coreFallbackDecisionKey = nil
+        coreFallbackSpaceId = nil
+        coreUnavailableSpaceIds = MainActor.assumeIsolated {
+            DataCoreAvailability.unavailableSpaces(account.dataCore.readModel?.spaces)
+        }
         coreDefaultSpaceRole = MainActor.assumeIsolated {
-            DataCoreSpaceRows.defaultSpace(account.dataCore.readModel?.spaces)
+            self.coreSpaceFallback(of: account)?.decision.defaultSpace
+                ?? DataCoreSpaceRows.defaultSpace(account.dataCore.readModel?.spaces)
         }
         coreSpaceThemes = MainActor.assumeIsolated {
             DataCoreSpaceRows.themes(account.dataCore.readModel?.spaces) ?? [:]
@@ -8771,7 +8795,13 @@ final class SpaceManager: ObservableObject {
         }
         #endif
         lastStoreSpaces = Space.reconcile(seededSpaces, with: spaces)
+        #if !PHI_OSS_BUILD
+        // The Spaces of an unavailable Profile are not shown (R4), from the
+        // seed on, as `handleSpacesUpdate` leaves them out.
+        spaces = lastStoreSpaces.filter { !coreUnavailableSpaceIds.contains($0.spaceId) }
+        #else
         spaces = lastStoreSpaces
+        #endif
         // A failed read must not replace this account's routing table with []. Rebinding the same
         // account after a suspension keeps its previous rules, which Chromium still holds. Another
         // account's rules must not route here, so they are cleared (after an unbind they already are).
@@ -8808,13 +8838,19 @@ final class SpaceManager: ObservableObject {
                     guard let self, self.boundAccount === account,
                           self.storeBindingGeneration == generation,
                           !self.isStoreBindingSuspended else { return }
-                    self.coreDefaultSpaceRole = update.defaultSpace
+                    // R4: the Spaces of an unavailable Profile are not shown,
+                    // and while the default Space's Profile is unavailable the
+                    // first available Space is the default (Q6).
+                    self.coreUnavailableSpaceIds = update.unavailable
+                    let fallback = MainActor.assumeIsolated { self.coreSpaceFallback(of: account) }
+                    self.coreDefaultSpaceRole = fallback?.decision.defaultSpace ?? update.defaultSpace
                     let themes = DataCoreSpaceRows.keepingRuntimeThemes(update.themes, from: self.coreSpaceThemes,
                                                                         isRuntime: Self.isIncognitoSpaceId)
                     let changedThemes = DataCoreSpaceRows.themeChanges(self.coreSpaceThemes, themes)
                     self.coreSpaceThemes = themes
                     self.handleSpacesUpdate(update.spaces)
                     for spaceId in changedThemes { self.themeDidChange(spaceId) }
+                    MainActor.assumeIsolated { self.createCoreFallbackSpaceIfNeeded(fallback) }
                     if !sweptOrphanedAgentSpaces {
                         sweptOrphanedAgentSpaces = true
                         self.deleteOrphanedAgentSpaces(from: update.spaces)
@@ -8868,6 +8904,21 @@ final class SpaceManager: ObservableObject {
                         let mirror = self.coreSettingsMirror()
                         mirror.follow(model)
                         mirror.deliver(registers, from: model)
+                    }
+                }
+            // R4: the pickers leave out the Profiles that the store holds as
+            // unavailable; a change of the Profiles can also leave no Profile
+            // for which a fallback Space was due (Q6).
+            self.profileAvailabilityCancellable = DataCoreAvailability
+                .profileUpdates(models: account.dataCore.readModels.eraseToAnyPublisher())
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] unavailable in
+                    guard let self, self.boundAccount === account,
+                          self.storeBindingGeneration == generation,
+                          !self.isStoreBindingSuspended else { return }
+                    ProfileManager.shared.showCoreAvailability(unavailable: unavailable)
+                    MainActor.assumeIsolated {
+                        self.createCoreFallbackSpaceIfNeeded(self.coreSpaceFallback(of: account))
                     }
                 }
             #else
@@ -9070,6 +9121,11 @@ final class SpaceManager: ObservableObject {
         MainActor.assumeIsolated {
             self.coreSettings?.follow(nil)
         }
+        // No store says anything of availability: the native list is shown.
+        profileAvailabilityCancellable?.cancel()
+        profileAvailabilityCancellable = nil
+        coreUnavailableSpaceIds = []
+        ProfileManager.shared.showCoreAvailability(unavailable: [])
         #endif
         cachedURLRules = []
         hasLoadedURLRules = false
@@ -9188,6 +9244,14 @@ final class SpaceManager: ObservableObject {
         // targets and the ^1..^9 shortcuts at once (§6.6).
         let hidden = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIds }
         if !hidden.isEmpty { updated.removeAll { hidden.contains($0.spaceId) } }
+        #if !PHI_OSS_BUILD
+        // The same filter for the Spaces of a Profile that the core holds as
+        // unavailable (docs/phi-data-core.md, "Profiles", R4). A slot that
+        // shows one is reconciled below as for a deleted Space.
+        if !coreUnavailableSpaceIds.isEmpty {
+            updated.removeAll { coreUnavailableSpaceIds.contains($0.spaceId) }
+        }
+        #endif
         // Every live Incognito Space joins the list at its runtime position —
         // after all user Spaces (in ordinal order) until it's dragged,
         // clamped in case Spaces were deleted since. Because they flow
@@ -15527,6 +15591,51 @@ extension SpaceManager {
     func coreSpaceWriter() -> DataCoreSpaceWriter? {
         guard let model = boundAccount?.dataCore.readModel, !model.isEnded else { return nil }
         return DataCoreSpaceWriter(model: model, session: model.session)
+    }
+
+    /// The writer of the bound account's (or the guest's) Profile works, nil
+    /// without a mount (docs/phi-data-core.md, "Profiles").
+    @MainActor
+    func coreProfileWriter() -> DataCoreProfileWriter? {
+        guard let model = boundAccount?.dataCore.readModel, !model.isEnded else { return nil }
+        return DataCoreProfileWriter(session: model.session)
+    }
+
+    /// The fallback decision Q6 over the account's read model
+    /// (`DataCoreSpaceFallback`), with the revisions it was taken at; nil
+    /// without a model. A Space can be the default unless it is an agent's
+    /// (`userSpaces`); a new Space never takes the agent's fallback Profile.
+    @MainActor
+    func coreSpaceFallback(of account: Account) -> (decision: DataCoreSpaceFallback, key: String)? {
+        guard let model = account.dataCore.readModel else { return nil }
+        let agentProfiles = Set(ProfileManager.shared.profiles.filter {
+            PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0.profileId, displayName: $0.displayName)
+        }.map(\.profileId))
+        let decision = DataCoreSpaceFallback.decide(
+            strip: model.spaces, profiles: model.profiles,
+            isUserSpace: { !AgentSpaceManager.isAgentSpaceModel(name: $0.name, iconName: $0.iconName,
+                                                               colorHex: $0.colorHex) },
+            excludedProfiles: agentProfiles)
+        return (decision, "\(model.spaces?.revision ?? -1)/\(model.profiles?.revision ?? -1)")
+    }
+
+    /// Creates a Space for the decided Profile when no available Space is
+    /// left (Q6), as the first rows make the default Space: once per pair of
+    /// revisions, and not while the Space it made is shown (a creation in
+    /// flight shows it at once). The new Space is the persisted active
+    /// Space, so the slots that `handleSpacesUpdate` reconciles land on it.
+    @MainActor
+    func createCoreFallbackSpaceIfNeeded(_ fallback: (decision: DataCoreSpaceFallback, key: String)?) {
+        guard let fallback, case .create(let profile) = fallback.decision,
+              coreFallbackDecisionKey != fallback.key else { return }
+        if let made = coreFallbackSpaceId, spaces.contains(where: { $0.spaceId == made }) { return }
+        coreFallbackDecisionKey = fallback.key
+        coreFallbackSpaceId = createSpace(name: LocalStore.defaultSpaceName,
+                                          colorHex: LocalStore.defaultSpaceColorHex,
+                                          iconName: LocalStore.defaultSpaceIconName,
+                                          profileId: profile)
+        AppLogInfo("[SpaceManager] no available Space was left: a Space for Profile \(profile) "
+            + (coreFallbackSpaceId == nil ? "could not be created" : "is created"))
     }
 
     /// Edits a Space's name, colour or icon through the core; the strip

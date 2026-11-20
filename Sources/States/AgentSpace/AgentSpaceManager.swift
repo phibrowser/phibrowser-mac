@@ -599,7 +599,7 @@ final class AgentSpaceManager: ObservableObject {
             completion(existing.profileId)
             return
         }
-        ProfileManager.shared.createProfile(displayName: reservedName) { newId in
+        ProfileManager.shared.addProfile(displayName: reservedName) { newId in
             if let newId {
                 PhiPreferences.AgentSpaces.agentFallbackProfileId = newId
             }

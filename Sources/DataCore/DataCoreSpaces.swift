@@ -15,6 +15,9 @@ struct DataCoreSpaceUpdate {
     let defaultSpace: String
     /// Each Space's theme (`DataCoreSpaceTheme`).
     var themes: [String: DataCoreSpaceTheme] = [:]
+    /// The Spaces whose Profile is unavailable, which the app hides
+    /// (`DataCoreAvailability.unavailableSpaces`). `spaces` holds them.
+    var unavailable: Set<String> = []
 }
 
 /// The app's Space values from the read model (docs/phi-data-core.md, "The
@@ -56,7 +59,8 @@ enum DataCoreSpaceRows {
     static func update(of model: DataCoreReadModel, store: UUID) -> DataCoreSpaceUpdate? {
         guard let strip = model.spaces, let spaces = spaces(strip, store: store) else { return nil }
         return DataCoreSpaceUpdate(spaces: spaces, defaultSpace: strip.defaultSpace,
-                                   themes: themes(strip) ?? [:])
+                                   themes: themes(strip) ?? [:],
+                                   unavailable: DataCoreAvailability.unavailableSpaces(strip))
     }
 
     /// Every loaded strip of the mount's current read model: the strip that

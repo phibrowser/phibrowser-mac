@@ -481,8 +481,9 @@ extension AgentSpaceRouter {
 
     // MARK: - Profiles
 
-    /// `agentSpace.profiles.create` — async: bridge round-trip, then reply
-    /// with the new profile id.
+    /// `agentSpace.profiles.create` — async: the store's creation of a
+    /// Profile (`ProfileManager.addProfile`), then reply with the new
+    /// profile id.
     static func handleProfilesCreate(context: ExtensionMessageContext) {
         let requestId = context.requestId
         guard let obj = json(context.payload),
@@ -495,13 +496,14 @@ extension AgentSpaceRouter {
             return
         }
         MainActor.assumeIsolated {
-            ProfileManager.shared.createProfile(displayName: name) { newId in
+            ProfileManager.shared.addProfile(displayName: name) { newId in
                 if let newId {
                     ExtensionMessaging.shared.sendResponse(
                         encode(["ok": true, "profileId": newId]), requestId: requestId)
                 } else {
-                    // createProfile fails on empty/duplicate names or a
-                    // missing bridge; the name checks are the common case.
+                    // addProfile fails on empty/duplicate names, a missing
+                    // bridge or data core mount, or a creation that the core
+                    // left open; the name checks are the common case.
                     ExtensionMessaging.shared.sendResponse(
                         failure("invalid_or_duplicate_name"), requestId: requestId)
                 }
@@ -528,7 +530,7 @@ extension AgentSpaceRouter {
                     failure("unknown_profile"), requestId: requestId)
                 return
             }
-            ProfileManager.shared.renameProfile(profileId, to: name) { success, error in
+            ProfileManager.shared.renameLocalProfile(profileId, to: name) { success, error in
                 if success {
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } else {

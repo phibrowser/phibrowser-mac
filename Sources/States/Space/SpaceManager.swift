@@ -6805,11 +6805,8 @@ final class SpaceManager: ObservableObject {
                 completion?(false)
                 return
             }
-            do {
-                try await account.localStorage.pinStore.performThrowing(.spaceDeleted(spaceId: spaceId))
-            } catch {
-                AppLogError("[SpaceManager] legacy rows of deleted Space \(spaceId) not removed: \(error)")
-            }
+            // The core deleted the Space's Pins, bookmarks and rules with it
+            // (steps B2 and P2): nothing of the Space is left in the legacy store.
             self.clearThemeRecords(forSpaceId: spaceId)
             // Publish the list without the Space before revealing pips again,
             // even if the read model has not read the deletion yet.
@@ -15818,13 +15815,8 @@ extension SpaceManager {
                     completion(false)
                     return
                 }
+                // The core moved the Space's Pins and bookmarks with it.
                 completion(true)
-                do {
-                    try await account.localStorage.pinStore.performThrowing(
-                        .spaceRebound(spaceId: spaceId, profileId: newProfileId))
-                } catch {
-                    AppLogError("[SpaceManager] legacy rows of Space \(spaceId) not retagged: \(error)")
-                }
             }
         }
     }

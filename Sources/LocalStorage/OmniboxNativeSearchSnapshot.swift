@@ -179,7 +179,14 @@ enum OmniboxNativeSnapshotReader {
     /// budgets of `readKind`: unavailable while not loaded.
     static func readBookmarks(_ rows: [BookmarkRecord]?, ticket: OmniboxQueryTicket,
                               limits: Limits = Limits()) throws -> OmniboxNativeKindSnapshot {
-        guard let rows, limits.candidatesPerKind > 0, limits.bytesPerKind > 0, limits.batchSize > 0 else {
+        try readEntities(rows.map { $0.compactMap(bookmarkEntity) }, ticket: ticket, limits: limits)
+    }
+
+    /// One kind from entities made outside the store (the core's bookmarks
+    /// and Pins), with the budgets of `readKind`: unavailable while not loaded.
+    static func readEntities(_ candidates: [OmniboxNativeEntity]?, ticket: OmniboxQueryTicket,
+                             limits: Limits = Limits()) throws -> OmniboxNativeKindSnapshot {
+        guard let rows = candidates, limits.candidatesPerKind > 0, limits.bytesPerKind > 0, limits.batchSize > 0 else {
             return .init(status: .unavailable, entities: [])
         }
         let encoder = JSONEncoder()
@@ -189,9 +196,8 @@ enum OmniboxNativeSnapshotReader {
         }
         var entities: [OmniboxNativeEntity] = []
         var identifiers = Set<String>()
-        for row in rows {
+        for entity in rows {
             try check(ticket)
-            guard let entity = bookmarkEntity(row) else { continue }
             guard entities.count < limits.candidatesPerKind else {
                 return .init(status: .limitExceeded, entities: [])
             }
@@ -199,7 +205,7 @@ enum OmniboxNativeSnapshotReader {
                   entity.title.utf8.count <= limits.bytesPerKind, entity.url.utf8.count <= limits.bytesPerKind else {
                 return .init(status: .limitExceeded, entities: [])
             }
-            guard identifiers.insert(row.id).inserted else {
+            guard identifiers.insert(entity.entityID).inserted else {
                 return .init(status: .unavailable, entities: [])
             }
             bytes += try encoder.encode(entity).count + (entities.isEmpty ? 0 : 1)
@@ -220,6 +226,36 @@ enum OmniboxNativeSnapshotReader {
               let actual = bookmarkEntity(matches[0]),
               actual.title == expected.title, actual.url == expected.url else { return nil }
         return actual
+    }
+
+    /// A Pin selection against the core's Pins that the place shows: the
+    /// candidate by ID, with the title and URL that the snapshot showed.
+    static func validatePin(_ expected: OmniboxNativeEntity, entities: [OmniboxNativeEntity]?) -> OmniboxNativeEntity? {
+        guard expected.kind == .pin, !expected.entityID.isEmpty,
+              let matches = entities?.filter({ $0.entityID == expected.entityID }), matches.count == 1,
+              matches[0].title == expected.title, matches[0].url == expected.url else { return nil }
+        return matches[0]
+    }
+
+    /// One of the core's Pin units as the omnibox offers it, by the legacy
+    /// rules (`entity`, `pinnedSplit`): a unit once, by its first member in
+    /// sidebar order, every page an http or https page with a host, else left
+    /// out; a split's panes titled by the Pin or else by the host.
+    static func pinEntity(id: String, title: String, url: String, panes: [(title: String, url: String)],
+                          lastSeen: Date?) -> OmniboxNativeEntity? {
+        guard !id.isEmpty, let first = URL(string: url), isEntityURL(first) else { return nil }
+        guard panes.count >= 2 else {
+            return OmniboxNativeEntity(kind: .pin, entityID: id, title: title, url: first.absoluteString,
+                                       lastSeen: lastSeen?.timeIntervalSince1970)
+        }
+        let urls = panes.compactMap { URL(string: $0.url) }
+        guard urls.count == panes.count, (2...4).contains(urls.count), urls.allSatisfy(isEntityURL) else { return nil }
+        let split = zip(panes, urls).map { pane, url in
+            OmniboxNativePane(title: paneTitle(pane.title, url: url), url: url.absoluteString)
+        }
+        return OmniboxNativeEntity(kind: .pin, entityID: id,
+                                   title: split.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
+                                   url: first.absoluteString, lastSeen: lastSeen?.timeIntervalSince1970, panes: split)
     }
 
     /// One of the core's bookmarks as the omnibox offers it, by the legacy
@@ -558,5 +594,39 @@ final class OmniboxBookmarkSource: @unchecked Sendable {
     /// without a tree has none).
     func read(_ owner: BookmarkOwner) -> (epoch: UInt64, bookmarks: [BookmarkRecord]?) {
         lock.withLock { (epoch, bookmarks.map { $0[owner] ?? [] }) }
+    }
+}
+
+/// The omnibox's Pins on the data core's integration branch (step P2): the
+/// core's Pins that a place shows, with the scope, as candidates of the
+/// omnibox, from the Pin adapter's copy (`DataCorePinSearchSource`), which is
+/// replaced on the main thread at each delivery with an epoch that advances
+/// at each replacement. The omnibox's admitted FIFO jobs read it without the
+/// main actor. The open-source build has none and reads the legacy rows.
+final class OmniboxPinSource: @unchecked Sendable {
+    /// Posted with the source as its object after each replacement.
+    static let didReplaceNotification = Notification.Name("OmniboxPinSource.didReplace")
+
+    struct Read: Sendable {
+        let epoch: UInt64
+        /// The Pin scope's raw value; nil while not loaded.
+        let scope: String?
+        /// Nil while not loaded.
+        let entities: [OmniboxNativeEntity]?
+    }
+
+    private let reader: @Sendable (_ profileID: String, _ spaceID: String) -> Read
+
+    init(reader: @escaping @Sendable (_ profileID: String, _ spaceID: String) -> Read) {
+        self.reader = reader
+    }
+
+    func read(profileID: String, spaceID: String) -> Read {
+        reader(profileID, spaceID)
+    }
+
+    /// Tells the windows' omnibox sessions to read again.
+    func didReplace() {
+        NotificationCenter.default.post(name: Self.didReplaceNotification, object: self)
     }
 }

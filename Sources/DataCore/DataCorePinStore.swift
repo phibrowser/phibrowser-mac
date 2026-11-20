@@ -131,14 +131,22 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
 
     // MARK: Reads
 
+    /// The delivered forest; before the first delivery of a mount, the
+    /// model's family as it stands (the bounded cold-start wait read it), so
+    /// a window made at bind shows its Pins at once; its images follow.
+    @MainActor
+    private var currentForest: DataCorePinForest? {
+        mirror.delivery.value?.forest ?? mirror.modelForest()
+    }
+
     @MainActor
     func scopeState() -> PinScopeState? {
-        mirror.delivery.value?.forest.state
+        currentForest?.state
     }
 
     @MainActor
     func pins(at place: PinPlace) -> PinList {
-        mirror.delivery.value?.forest.list(at: place) ?? .empty(place)
+        currentForest?.list(at: place) ?? .empty(place)
     }
 
     /// Nothing until the family and its images are loaded, then the place's
@@ -153,7 +161,9 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
             .compactMap { delivery -> PinDelivery? in
                 let list = delivery.forest.list(at: place)
                 var value = PinDelivery(list: list)
-                if let previous = last, previous.generation != delivery.forest.generation {
+                if last == nil {
+                    value.remap = delivery.startRemap.ids(for: list.owner).filter { !list.contains($0.key) }
+                } else if let previous = last, previous.generation != delivery.forest.generation {
                     value.remap = delivery.remapGeneration == delivery.forest.generation
                         ? delivery.remap.ids(for: list.owner)
                         : DataCorePinRebind.byURL(previous: previous.list.rows, current: list.rows)
@@ -168,7 +178,7 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
 
     @MainActor
     func record(id: String) -> PinRecord? {
-        mirror.delivery.value?.forest.records[id]
+        currentForest?.records[id]
     }
 
     func images(of ids: [String]) async -> [String: Data] {
@@ -203,7 +213,7 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
             // submits there, a caller elsewhere waits for one main-queue turn.
             var notLoaded = false
             let plan = { () -> (Creation, [String], [String])? in MainActor.assumeIsolated { () -> (Creation, [String], [String])? in
-                guard let forest = self.mirror.delivery.value?.forest else {
+                guard let forest = self.mirror.delivery.value?.forest ?? self.mirror.modelForest() else {
                     notLoaded = true
                     return nil
                 }
@@ -778,6 +788,9 @@ struct DataCorePinDelivery {
     let remap: PinIdRemap
     /// The generation that `remap` belongs to.
     let remapGeneration: Int64?
+    /// The new IDs of the store's last conversion before this mount, for a
+    /// subscriber's first list (its old IDs that the list does not hold).
+    var startRemap = PinIdRemap()
     var republished = false
 }
 
@@ -803,10 +816,16 @@ final class DataCorePinMirror {
     /// The new IDs of conversions by their revision, until a delivery of a
     /// new scope takes them.
     private var remaps: [(revision: Int64, remap: PinIdRemap)] = []
+    private var startRemap = PinIdRemap()
 
     nonisolated init(owners: DataCorePinOwners, remapWait: Duration) {
         self.owners = owners
         self.remapWait = remapWait
+    }
+
+    /// The model's Pins family without images, nil while not loaded.
+    func modelForest() -> DataCorePinForest? {
+        model?.pins.map { DataCorePinForest.build($0, owners: owners) }
     }
 
     func republish() {
@@ -840,6 +859,7 @@ final class DataCorePinMirror {
         written = 0
         deliveredRevision = 0
         remaps = []
+        startRemap = PinIdRemap()
         delivery.send(nil)
         guard let model else { return }
         let session = model.session
@@ -875,6 +895,15 @@ final class DataCorePinMirror {
                 self.again = false
                 if let snapshot = model.pins {
                     let revision = model.loadedRevision(.pins) ?? 0
+                    if self.delivery.value == nil {
+                        // The first list of a mount goes out before its images
+                        // (decision G: the restored windows match their Pins at
+                        // bind); the images follow with the next delivery.
+                        let first = DataCorePinForest.build(snapshot, owners: self.owners,
+                                                            favicon: { self.cache[$0.id]?.image })
+                        await self.deliver(first, revision: revision, generation: generation)
+                        guard generation == self.generation else { return }
+                    }
                     await self.readImages(snapshot, session: model.session, generation: generation)
                     guard generation == self.generation else { return }
                     let forest = DataCorePinForest.build(snapshot, owners: self.owners,
@@ -915,15 +944,29 @@ final class DataCorePinMirror {
                 remapGeneration = forest.generation
             }
         } else if previous == nil {
-            // ABI 1.36 (planned by the core): the store's last conversion
-            // operation, read here at a mount's first lists, gives the IDs of
-            // an application that an earlier mount announced.
+            // ABI 1.36: the store's last completed conversion, read at a
+            // mount's first lists, gives the IDs of an application that an
+            // earlier mount announced (a host that missed its event). Its old
+            // IDs that the lists no longer hold are rebound with the first
+            // list; an ID that is still there is not touched.
             remaps.removeAll()
+            startRemap = await lastConversion(generation: generation)
+            guard generation == self.generation else { return }
         }
         if previous?.forest != forest || previous == nil {
-            delivery.send(DataCorePinDelivery(forest: forest, remap: remap, remapGeneration: remapGeneration))
+            delivery.send(DataCorePinDelivery(forest: forest, remap: remap, remapGeneration: remapGeneration,
+                                              startRemap: startRemap))
         }
         deliveredRevision = max(deliveredRevision, revision)
+    }
+
+    /// The new IDs of the store's last completed scope conversion, empty
+    /// when none completed or the read failed.
+    private func lastConversion(generation: Int) async -> PinIdRemap {
+        guard let session = model?.session,
+              let last = try? await session.lastPinScopeConversion(), last.converted,
+              let changes = try? await session.pinIDChanges(operation: last.operation) else { return PinIdRemap() }
+        return DataCorePinAnswers.remap(changes, owners: owners)
     }
 
     private func readImages(_ snapshot: Phi_Host_V1_PinsSnapshot, session: AccountSession, generation: Int) async {

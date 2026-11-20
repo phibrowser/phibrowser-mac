@@ -620,18 +620,9 @@ extension LocalStore {
         }
 
         if sourceScope == .profile, targetScope == .space {
-            let profileIdsWithSpaces: Set<String>
-            if let spaceFacts {
-                // INTERIM: the core's Spaces; not loaded refuses the change.
-                guard let facts = LegacySpaceDecisions.spaceScopeOwners(spaceFacts.spaceFacts()) else {
-                    throw LocalStoreWriteError.storeUnavailable
-                }
-                profileIdsWithSpaces = Set(facts.map(\.profileId))
-            } else {
-                profileIdsWithSpaces = Set(
-                    try context.fetch(FetchDescriptor<SpaceModel>()).map(\.profileId)
-                )
-            }
+            let profileIdsWithSpaces = Set(
+                try context.fetch(FetchDescriptor<SpaceModel>()).map(\.profileId)
+            )
             for row in activeSourceRows {
                 guard let profileId = row.profileId ?? row.profile?.profileId else {
                     row.isPinnedTabDormant = false
@@ -674,14 +665,6 @@ extension LocalStore {
                 .union(sourceRows.compactMap { $0.profileId ?? $0.profile?.profileId })
             return Set(profileIds.map { PinnedTabOwner(profileId: $0, spaceId: nil) })
         case .space:
-            if let spaceFacts {
-                // INTERIM: the core's Spaces; not loaded refuses the change
-                // before anything is written.
-                guard let facts = LegacySpaceDecisions.spaceScopeOwners(spaceFacts.spaceFacts()) else {
-                    throw LocalStoreWriteError.storeUnavailable
-                }
-                return Set(facts.map { PinnedTabOwner(profileId: $0.profileId, spaceId: $0.spaceId) })
-            }
             let spaces = try context.fetch(FetchDescriptor<SpaceModel>())
             return Set(spaces.map {
                 PinnedTabOwner(profileId: $0.profileId, spaceId: $0.spaceId)

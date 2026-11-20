@@ -359,6 +359,8 @@ Not run. What the screens show was read from the code, not seen.
 
 ## The interim Space lookup
 
+**Removed in step P2** ("The Pins family"). What follows is its state until then.
+
 INTERIM (coordinator's decision of 2026-11-18 on open point 49 of the core's M5 plan,
 option (b); not the owner's): until Bookmarks and Pins move to the core, their legacy
 code reads the few Space facts it needs from the core, and no legacy Space row is
@@ -577,7 +579,13 @@ on a real session's read model, and the record's exclusion through the executors
 The app's call sites (`ProfileManager`, `SpaceManager`, the views and the menus) are
 witnessed by nothing; the client builds and was never run.
 
-Known gaps until a later core slice (each is a core or binding change; none was made):
+Known gaps until a later core slice (each is a core or binding change; none was made). State
+after P2 part 1: the core's ABI 1.36 (pinned at Mac `1f78a5f9`) closes all three on its
+side (`AccountSession.open(_:onEffect:)`, `followNativeProfiles()`, `renameLocalProfile`
+follows the device first), so the first row is closed by the pin alone; the app's adoption
+of the other two (`AccountDataCore` opening with the handler, `ProfileManager` asking the
+store to follow) is part 2 of P2, not done yet. A further gap of this branch: custom Pin
+icons are not kept until the core's ABI 1.37 member is pinned ("The Pins family").
 
 | Gap | What the user sees | What closes it |
 | --- | --- | --- |
@@ -1167,7 +1175,7 @@ Step P1 of the cut: the Pin facade's second implementation, over the core at ABI
 the bookmark adapter's shape. `DataCorePinStore` (`Sources/DataCore/DataCorePinStore.swift`)
 follows the mount's read model; its pure half (owners and scopes, rows to lists, the command
 of each write, the answers, the remap rules, the icon seam, the omnibox's Pin candidates) is
-`Sources/DataCore/DataCorePins.swift`. **Nothing in the app uses it**: `LocalStore.pinStore`
+`Sources/DataCore/DataCorePins.swift`. Since step P2 the app uses it ("The Pins family"); at P1 **nothing in the app used it**: `LocalStore.pinStore`
 still answers `LegacyPinStore`, and nothing the user sees changes. Step P2 makes it the
 account's (`AccountDataCore`, as `bookmarkStore`) with `LocalStore.defaultSpaceId`,
 `canonicalFaviconURLString` and `AppLogWarn`.
@@ -1261,6 +1269,46 @@ converts (the core's follower applies a requested choice at once, so a test reac
 branch where the follower came first), the URL rule inside a delivery (the event always came
 in time; the rule itself is witnessed), and a creation whose owner a scope application
 changed between its submission and its sending.
+
+## The Pins family
+
+Step P2, part 1 (2026-11-19): the Pins family moves to the core, its readers and writers
+together. Since this part nothing reachable on the branch reads or writes a Pin row of the
+legacy store; the open-source build keeps the legacy store under its guards. Every call site
+is in [the call-site list](phi-data-core-call-sites.md#pins-after-step-p2-2026-11-19). Built,
+never run; what the user sees was read from the code. Part 2 of P2 (the app's adoption of
+ABI 1.36's `open(_:onEffect:)` and `followNativeProfiles()`, and the legacy `ProfileModel`
+upsert of step R6) touches no Pin and is not done yet ("Known gaps" below).
+
+| Concern | Rule |
+| --- | --- |
+| The seam | `LocalStore.pinStore` answers `account.dataCore.pinStore`, one `DataCorePinStore` per account made with its `AccountDataCore` and following `readModels`, the guest's as an account's; the open-source build answers `LegacyPinStore`. No caller changed. The adapter is the one of step P1 ("The core's Pin adapter") with the additions below |
+| Cold start (decision G) | The Pins family is read inside the bounded wait (`DataCoreColdStart.families`). Before its first delivery the adapter answers `pins(at:)`, `scopeState()` and `record(id:)` from the model's family as it stands, without images, so a window that a restore builds at bind matches its Pins and its tabs bound to Pins at once; the first delivery goes out before the images are read and the images follow with the next one (the coordinator asked for the restored tabs to reattach at bind; a list without images shows the Pins with their placeholder icon for the time of one image read). Without the family (a missed deadline, no mount): empty lists, `displayedScope` `.profile`, no delivery, every write `storeUnavailable` |
+| The remap (decision B) | The deliveries carry the new IDs of a scope conversion by owner, from the adapter's `ApplyPinScope`, from the core's `PinScopeApplied` event, or else by the URL rule; `BrowserState.rebindPinIdentifiers` stays the one place that rebinds the live tabs, their Chromium custom values and the AI chat. At a mount's first list the adapter reads the store's last completed conversion (`lastPinScopeConversion()`, ABI 1.36) and delivers its new IDs for the old IDs that the list no longer holds, for a host that missed the event of an earlier mount; an ID still in the list is not touched |
+| Conversions with bookmarks | The core's single commands (`ConvertBookmarksToPins`, `ConvertPinToBookmark`) through the Pin adapter; the interim two writes of B2 (decision F) and `LocalStore.enqueueBackgroundWrite(after:proceeds:)` are gone |
+| Scope choice | Settings sends `ChangePinScope` and `CancelPinScope` through the facade; the core's follower applies a choice by itself. The picker shows the core's scope, or a pending choice with the note "This change hasn’t been applied. Pinned tabs can’t be changed until it is applied or canceled." and a "Cancel Change" button (`SpacesSettingsView`, two new catalog entries). The app's temporary follower (`followPinnedTabScopeNow`, step 2a) and every read of `PinnedTabScopeMirror` are reached only in the open-source build and by the legacy engine, which is not built |
+| A pending choice | Every Pin write waits for the choice at most two seconds, is sent once more, and is then refused `staleScope` (the coordinator's decision): the sidebar, Split and agent writes drop it and the next delivery shows the core, the Library logs it, the cross-window drops throw it. A widening whose copies differ stays pending today; the owner decided on 2026-11-19 that copies that differ only in device data (place, override title, last seen and the like) are merged by the core and copies that differ in split layout or members stay separate, as in the legacy client; that core slice is not built, so today any difference between copies at different places keeps the widening pending until the user cancels it in Settings |
+| Space deletion and rebind | The core's `DeleteSpace` and `RebindSpace` own the Space's Pins; `SpaceManager` no longer sends `spaceDeleted` or `spaceRebound` |
+| Browser migration | One `importPins` for each Profile with every Space of the run that holds the Profile's entries, after all Spaces exist, under every Space's import lock, so that the copies of an entry share a lineage and a later widening merges them, as the legacy lineage did; Spaces whose entries differ get one import each |
+| Omnibox | The Pin half reads `OmniboxPinSource` (all builds; on this branch a view of `DataCorePinSearchSource`, replaced at each delivery), with the core's scope; with both copies `readOmniboxSnapshot` reads no legacy row, and a Pin selection is validated against the copy in the job and again right before the dispatch, as a bookmark. What is left of the store in it: the admitted job on the writer's queue and the writer's epoch, which still advances with every legacy write job and is summed with the two copies' epochs |
+| The interim Space lookup | Removed (`LegacySpaceFacts`, `LocalStore.spaceFacts`, `AccountDataCore.spaceFacts`, `DataCoreSpaceRows.facts`): the legacy bookmark and Pin code reads its Space rows again, as in the open-source build, and nothing on the branch reaches it |
+| Pin repair (decision H) | `healDuplicatePinnedTabRows` runs only in the open-source build; `relineagePinnedTabThrowing` only from the legacy engine |
+| The Pin icon | Not carried yet (`DataCorePinIcons.carried` is false; `testPinIconRoundTrip` skipped): since this part a Pin's custom icon is not kept — `setIcon` is refused with a note and every Pin shows its page's image. The coordinator accepted this for the branch until the core's ABI 1.37 member is pinned; the next pin closes it by switching `static let carried = false` to `true` in `Sources/DataCore/DataCorePins.swift` and implementing `icon(of:)` and the write |
+
+What the user sees differently on this branch since P2 (read from the code, not seen on a
+screen): the Pins are the store's of the signed-in account or of the guest; nothing syncs;
+custom Pin icons are not kept; a scope change applies at once, and a widening whose copies
+differ stays pending with a note and a cancel in Settings while every Pin write is refused
+after two seconds; Pin URLs are normalized as typed text; several rows in one deletion are
+one command each; a conversion of more than 2,000 Pins is refused; an imported entry whose
+first page is refused is skipped for every owner.
+
+Witnesses: `PinAdapterTests` (P1's, and `testALaterMountReadsAtOnceAndRebindsTheLastConversion`),
+the omnibox store harness (`corePins`) and the omnibox adapter harness (the refresh after a
+Pin replacement); results in core `docs/testing.md` ("M5: Mac, the Pins family switched,
+step P2, part 1"). Witnessed by nothing: the app's call sites, the wiring in `AccountDataCore`
+and `Account`, Settings, the migration runner's one import, the first delivery before the
+images, and the Space flows without their Pin halves.
 
 ## The merge of the Mac dev line at `461fd42d`
 
@@ -1356,4 +1404,4 @@ Machine).
 | Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the twenty `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, takes its Spaces from the read model (without the Spaces of an unavailable Profile) and writes them through the core; new Profiles and the user's rename go through the core's Profile works, and the pickers leave out the Profiles that the store holds as unavailable ("Profiles"); the bookmarks are read and written through the core since step B2 ("The Bookmarks family"), and the legacy Pin code reads the Pin scope's Space owners through the interim lookup; it sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename and, since step B2, the bookmarks are read and written through the core; the Pins stay in the legacy store until step P2, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer still runs |
+| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename the bookmarks (since step B2) and the Pins (since step P2) are read and written through the core, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer still runs |

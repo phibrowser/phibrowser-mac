@@ -51,11 +51,15 @@ final class PhiChromiumCoordinator {}
 final class OmniboxBookmarkSource {
     static let didReplaceNotification = Notification.Name("FixtureOmniboxBookmarksReplaced")
 }
+final class OmniboxPinSource {
+    static let didReplaceNotification = Notification.Name("FixtureOmniboxPinsReplaced")
+}
 @MainActor final class LocalStore {
     static let willCloseNotification = Notification.Name("FixtureStoreWillClose")
     static let omniboxNativeDataWillChangeNotification = Notification.Name("FixtureOmniboxDataWillChange")
     let identifier = UUID()
     let omniboxBookmarks: OmniboxBookmarkSource? = OmniboxBookmarkSource()
+    let omniboxPins: OmniboxPinSource? = OmniboxPinSource()
     let admission = OmniboxReadAdmission()
     var jobs: [@Sendable () async -> Void] = []
     var selections: [() -> Void] = []
@@ -252,6 +256,11 @@ final class OmniboxBookmarkSource {
                                         object: state.localStore.omniboxBookmarks)
         try? await Task.sleep(nanoseconds: 450_000_000)
         precondition(refreshes == 1, "A replacement of the store's bookmarks must refresh the snapshot")
+        NotificationCenter.default.post(name: OmniboxPinSource.didReplaceNotification, object: OmniboxPinSource())
+        NotificationCenter.default.post(name: OmniboxPinSource.didReplaceNotification,
+                                        object: state.localStore.omniboxPins)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        precondition(refreshes == 2, "A replacement of the store's Pins, and only of its own, must refresh")
         adapter.close(reason: "window_closed")
     }
 }

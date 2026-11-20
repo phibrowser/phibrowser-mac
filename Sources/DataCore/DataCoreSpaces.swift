@@ -48,11 +48,6 @@ enum DataCoreSpaceRows {
         strip?.defaultSpace
     }
 
-    /// The strip as the interim lookup's facts (`LegacySpaceFacts`), nil while
-    /// it is not loaded.
-    static func facts(_ strip: DataCoreSpaceStrip?) -> [LegacySpaceFact]? {
-        strip?.spaces.map { LegacySpaceFact(spaceId: $0.id, profileId: $0.profile) }
-    }
 
     /// The model's strip as one delivery, or nil while it is not loaded.
     @MainActor
@@ -105,29 +100,6 @@ enum DataCoreSpaceRows {
     }
 }
 
-extension LegacySpaceFactsSnapshot {
-    /// INTERIM (open point 49): follows the mount's read model. Every loaded
-    /// strip replaces the facts on the main thread; no model, and a model
-    /// before its first snapshot, make them nil (not loaded).
-    func follow(_ models: AnyPublisher<DataCoreReadModel?, Never>) -> AnyCancellable {
-        models
-            .map { model -> AnyPublisher<[LegacySpaceFact]?, Never> in
-                guard let model else { return Just(nil).eraseToAnyPublisher() }
-                let published = MainActor.assumeIsolated { model.published }
-                return published
-                    .filter { $0 == .spaces }
-                    .map { _ in () }
-                    .prepend(())
-                    .map { [weak model] _ -> [LegacySpaceFact]? in
-                        guard let model else { return nil }
-                        return MainActor.assumeIsolated { DataCoreSpaceRows.facts(model.spaces) }
-                    }
-                    .eraseToAnyPublisher()
-            }
-            .switchToLatest()
-            .sink { [weak self] facts in self?.replace(facts) }
-    }
-}
 
 /// An operation reserved for a Space creation whose content is not known
 /// yet, with the Space's ID planned under it (ABI 1.33: the ID of a creation

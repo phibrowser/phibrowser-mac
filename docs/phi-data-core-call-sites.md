@@ -422,6 +422,38 @@ no call site: every site of the F2 inventory above still reaches `LegacyPinStore
 | Pin repair, the guest receipt's lineage rebind | Dropped (decision H); not called |
 | Omnibox's Pin half | `DataCorePinSearchSource` (built in P1), read in the same admitted job as before; the interim lookup (`LegacySpaceFacts`) goes |
 
+### Pins after step P2 (2026-11-19)
+
+Step P2, part 1 ([the integration page](phi-data-core.md#the-pins-family)): `LocalStore.pinStore`
+answers the account's core adapter. Built, never run. Every row of the F2 inventory:
+
+| Site (F2 inventory) | After P2 |
+| --- | --- |
+| `BrowserState` list (observer, initial load, `Tab(pin:)`, metadata, editing URL) | The core's lists; the initial load at bind reads the model's family before the first delivery (the Pins are in the bounded wait); the images follow |
+| Scope rebinding (`rebindPinIdentifiers`) | The delivery's remap from the core (own `ApplyPinScope`, `PinScopeApplied`, or the last conversion at a mount's first list), else the URL rule |
+| Library card, drags, owner checks, edit validation, scope readers | The core's lists and scope |
+| Agent API, scripting, favicon backfill (Pin half) | The core |
+| Window writes: pin, unpin, move, split, placeholders, edit, last seen, live image, cross-window drops | The core's commands; refused after two seconds while a scope choice stays pending |
+| `Tab+Sidebar.swift` `setPinnedTabIcon`, `PinRecord.icon` | Refused with a note; no icon kept until the core's ABI 1.37 member (known gap) |
+| Settings' choice and cancel (`SpacesSettingsView`) | `ChangePinScope`, `CancelPinScope`; a pending choice shown with a cancel; the temporary follower and the `PinnedTabScopeMirror` reads only under `#else` (open-source build) |
+| Coordinator mount reseed and follower (`PhiChromiumCoordinator`) | Only in `buildPhiSyncEngine` and `startPhiSyncIfReady`, which do nothing on the branch (the engine is not built) |
+| Library and sidebar conversions with bookmarks | The core's single commands; the interim decision-F writes are gone |
+| Migration runner (`importPins`) | One import per Profile with all its Spaces' owners |
+| Space deletion and rebind (`SpaceManager`) | Nothing sent: the core's own |
+| Profile deletion (`profileDeleted`), pairing reset | Taken without a command by the adapter; the core keeps an absent Profile's Pins (R5) |
+| Pin repair (`healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing`) | Open-source build and legacy engine only (decision H) |
+| Omnibox Pin half (`LocalStore+Omnibox.swift`) | `OmniboxPinSource`; no legacy row read when both copies are set |
+| Backup Profile ID remap, guest import and its receipt | Unchanged (open point 17) |
+
+What in `Sources/LocalStorage` is now unreachable on the branch (the M6 reference and the
+open-source build's path): `LegacyBookmarkStore` and `LegacyPinStore`, the bookmark and Pin
+bodies of `LocalStore+Bookmark.swift`, `LocalStore+PinnedTabScope.swift` and
+`LocalStore+PinnedTabTransfer.swift`, the Pin repair, the legacy omnibox reader of the rows
+(`OmniboxNativeSnapshotReader.read(context:)`, `validate`), the legacy Space rows and their
+bodies, and the guest import. Still reached on the branch: the store's open and its writer
+queue (the omnibox's admitted jobs, the `ProfileModel` upsert of `ProfileManager` until R6),
+the backup flows and the clear-data and account-deletion paths (open point 17).
+
 ### Profiles inventory, slice M1 (2026-11-19)
 
 Steps R1 to R4 ([the integration page](phi-data-core.md#profiles)). Every creation of
@@ -487,7 +519,7 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
    bookmark-and-Pin conversions; step B1 (the core's bookmark adapter, hostless and
    not wired) is done; step B2 (the bookmark switch, 2026-11-19, built, never run) is
    done; step P1 (the core's Pin adapter, hostless and not wired, 2026-11-19) is done;
-   then P2.
+   step P2 part 1 (the Pin switch, 2026-11-19) is done; part 2 (ABI 1.36 adoption, R6) remains.
 5. Remove `Sources/Sync` writers and the legacy store type; the compiler lists
    what is left.
 

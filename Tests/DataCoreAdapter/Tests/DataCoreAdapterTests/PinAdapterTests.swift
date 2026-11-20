@@ -235,6 +235,34 @@ final class PinAdapterTests: XCTestCase {
         await harness.close()
     }
 
+    /// Step P2: a later mount's adapter answers from the model before its first
+    /// delivery, and its first list carries the IDs of the store's last
+    /// conversion (ABI 1.36) for the old IDs that the list no longer holds.
+    func testALaterMountReadsAtOnceAndRebindsTheLastConversion() async throws {
+        let harness = try await PinHarness()
+        _ = try await harness.space("Work")
+        let unit = await harness.create(["A", "B"], layout: "vertical")
+        let image = Data("img".utf8)
+        _ = await harness.adapter.perform(.setImage(id: unit[0], image: image, expectedURL: nil, onlyIfMissing: false))
+        await harness.scope(.space)
+        let current = harness.list.rows.map(\.id)
+        XCTAssertTrue(Set(current).isDisjoint(with: unit))
+        let later = DataCorePinStore(models: Just<DataCoreReadModel?>(harness.model).eraseToAnyPublisher(),
+                                     configuration: pinConfiguration())
+        // Before any delivery: the model's family, without images yet.
+        XCTAssertEqual(later.pins(at: harness.place).rows.map(\.id), current)
+        XCTAssertEqual(later.scopeState()?.scope, .space)
+        var deliveries: [PinDelivery] = []
+        let subscription = later.pinUpdates(at: harness.place).sink { deliveries.append($0) }
+        await eventually { !deliveries.isEmpty }
+        XCTAssertEqual(Set(deliveries[0].remap.keys), Set(unit))
+        XCTAssertEqual(Set(deliveries[0].remap.values), Set(current))
+        // The images follow.
+        await eventually { later.pins(at: harness.place).rows.contains { $0.favicon == image } }
+        subscription.cancel()
+        await harness.close()
+    }
+
     func testWithoutTheNewIdsAPlaceRebindsByUrlOrDrops() {
         func pin(_ id: String, _ url: String) -> PinRecord {
             PinRecord(id: id, owner: .app, url: url, title: id, index: 0, splitPartnerId: nil, splitPaneIds: [],

@@ -109,7 +109,7 @@ struct SpacesSettingsView: View {
                 .receive(on: DispatchQueue.main)
         ) { note in
             let applied = note.userInfo?[SyncableSettings.appliedKeysUserInfoKey] as? [String] ?? []
-            guard applied.contains(PinnedTabScopeMirror.key),
+            guard Self.readsScopeMirror, applied.contains(PinnedTabScopeMirror.key),
                   let raw = UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key),
                   let scope = PinnedTabScope(rawValue: raw) else { return }
             pinnedTabScope = scope
@@ -482,13 +482,25 @@ struct SpacesSettingsView: View {
                     .themedForeground(.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if pinnedTabScopeCompletesInBackground {
+                if pinnedTabScopeCompletesInBackground, Self.readsScopeMirror {
                     Text(NSLocalizedString("settings.spaces.pinnedTabScope.completesInBackground", value: "The change will finish in the background.",
                         comment: "Spaces settings - note under the pinned tab scope picker when the new scope was saved but rearranging the pinned tabs on this Mac has not finished yet; it keeps retrying on its own"
                     ))
                     .font(.system(size: 11))
                     .themedForeground(.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                } else if pinnedTabScopeCompletesInBackground {
+                    Text(NSLocalizedString("settings.spaces.pinnedTabScope.pendingNotApplied", value: "This change hasn\u{2019}t been applied. Pinned tabs can\u{2019}t be changed until it is applied or canceled.",
+                        comment: "Spaces settings - note under the pinned tab scope picker when the chosen scope could not be applied yet (for example, copies of a pinned tab differ between Spaces); pinned tabs refuse changes meanwhile"
+                    ))
+                    .font(.system(size: 11))
+                    .themedForeground(.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button(NSLocalizedString("settings.spaces.pinnedTabScope.cancelPendingAction", value: "Cancel Change",
+                        comment: "Spaces settings - button under the pinned tab scope picker that takes back a scope change that could not be applied")) {
+                        cancelPendingPinnedTabScope()
+                    }
+                    .font(.system(size: 11))
                 }
 
                 if migrationRunIsInFlight {
@@ -599,6 +611,43 @@ struct SpacesSettingsView: View {
             return
         }
 
+        #if !PHI_OSS_BUILD
+        // The data core's integration branch (docs/phi-data-core.md, "The Pins
+        // family"): the choice is the core's (`ChangePinScope`) and the core's
+        // follower applies it; the picker then shows the core's scope, or the
+        // choice while it is still pending.
+        isChangingPinnedTabScope = true
+        pinnedTabScopeCompletesInBackground = false
+        Task { @MainActor in
+            let answer = await store.pinStore.perform(.changeScope(to: newScope))
+            isChangingPinnedTabScope = false
+            guard AccountController.shared.localDataAccount?.localStorage === store else {
+                loadPinnedTabScope()
+                return
+            }
+            guard answer.isTaken else {
+                pinnedTabScope = previousScope
+                let message: String
+                switch answer.outcome {
+                case .refused(.scopeApplicationBlocked):
+                    message = LocalStoreWriteError.migrationInFlight.localizedDescription
+                case .refused(.storeUnavailable):
+                    message = LocalStoreWriteError.storeUnavailable.localizedDescription
+                default:
+                    message = Self.pinnedTabScopeFailureMessage(.writeFailed)
+                }
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated { Self.showPinnedTabScopeFailure(message) }
+                }
+                return
+            }
+            // The follower normally applies the choice at once.
+            for _ in 0..<40 where store.pinStore.scopeState()?.pending != nil {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            loadPinnedTabScope()
+        }
+        #else
         // Key first (B-3 stage 1, design 3.1): the setting is the desired scope and the row follows it.
         // An ordinary settings edit: the debounced defaults trigger stamps and publishes it like any
         // other synced setting. A crash before the row follows leaves the key ahead, and the next
@@ -666,6 +715,27 @@ struct SpacesSettingsView: View {
                 }
             }
         }
+        #endif
+    }
+
+    /// Whether the picker reads the legacy desired-scope setting
+    /// (`PinnedTabScopeMirror`): only the open-source build; on the data
+    /// core's integration branch the core holds the choice.
+    private static var readsScopeMirror: Bool {
+        #if PHI_OSS_BUILD
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Takes back a choice of scope that the core did not apply (step P2).
+    private func cancelPendingPinnedTabScope() {
+        guard let store = AccountController.shared.localDataAccount?.localStorage else { return }
+        Task { @MainActor in
+            _ = await store.pinStore.perform(.cancelScope)
+            loadPinnedTabScope()
+        }
     }
 
     private static func pinnedTabScopeFailureMessage(_ kind: SyncPinScopeMigrationFailure.Kind) -> String {
@@ -699,6 +769,17 @@ struct SpacesSettingsView: View {
             pinnedTabScopeCompletesInBackground = false
             return
         }
+        #if !PHI_OSS_BUILD
+        // The core's scope, or its pending choice (`PinStore.scopeState`).
+        if let pending = store.pinStore.scopeState()?.pending {
+            pinnedTabScope = pending
+            pinnedTabScopeCompletesInBackground = true
+        } else {
+            pinnedTabScope = store.pinStore.displayedScope
+            pinnedTabScopeCompletesInBackground = false
+        }
+        return
+        #else
         if PhiChromiumCoordinator.shared.pinScopeFollowerHasWork(store: store),
            let raw = UserDefaults.standard.string(forKey: PinnedTabScopeMirror.key),
            let desired = PinnedTabScope(rawValue: raw) {
@@ -708,6 +789,7 @@ struct SpacesSettingsView: View {
             pinnedTabScope = store.pinStore.displayedScope
             pinnedTabScopeCompletesInBackground = false
         }
+        #endif
     }
 
     // MARK: - Selection

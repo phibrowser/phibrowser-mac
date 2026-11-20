@@ -72,11 +72,10 @@ class Account {
     lazy var localStorage: LocalStore = {
         let store = LocalStore(account: self)
         #if !PHI_OSS_BUILD
-        // INTERIM (docs/phi-data-core.md, "The interim Space lookup"): the
-        // legacy Pin code reads the core's Spaces.
-        store.spaceFacts = self.dataCore.spaceFacts
-        // The omnibox reads the core's bookmarks ("The Bookmarks family").
+        // The omnibox reads the core's bookmarks and Pins ("The Bookmarks
+        // family", "The Pins family").
         store.omniboxBookmarks = self.dataCore.omniboxBookmarks
+        store.omniboxPins = self.dataCore.omniboxPins
         #endif
         return store
     }()

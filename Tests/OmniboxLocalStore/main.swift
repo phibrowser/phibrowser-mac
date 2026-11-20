@@ -24,6 +24,7 @@ final class LocalStore {
     private let omniboxReadAdmission = OmniboxReadAdmission()
     /// The data core branch's copy of the core's bookmarks; nil reads the rows.
     var omniboxBookmarks: OmniboxBookmarkSource?
+    var omniboxPins: OmniboxPinSource?
 
     init() throws {
         let container = try ModelContainer(for: Schema(TabDataModelSchemaV14.models),
@@ -105,10 +106,10 @@ enum OmniboxLocalStoreTests {
         precondition(afterSelection == afterNoOp + 1,
                      "Selection must not save/advance epoch; its queued follow-up write must")
         try await facadeWrites(store, coordinator, after: afterSelection)
-        try await gatedWrites(store, coordinator)
         try await scopedSnapshot(store)
         try await splitSnapshot(store)
         try await coreBookmarks(store)
+        try await corePins(store)
         let _: Bool = try await store.performFinalBackgroundOperationAndClose { _ in true }
         do {
             _ = try await epoch(store, coordinator)
@@ -147,77 +148,6 @@ enum OmniboxLocalStoreTests {
         precondition(notices.value == 2, "A facade write that throws must post the change notice too")
         let after = try await epoch(store, coordinator)
         precondition(after == start + 2, "Each facade write must advance the epoch, also one that throws")
-    }
-
-    /// The data core branch's write that follows a write of the core
-    /// (`enqueueBackgroundWrite(after:)`): queued at once, so a write submitted
-    /// after it runs after it although its gate opens later; it posts the
-    /// notice at submission and advances the epoch, and a gate that says no
-    /// runs no transaction.
-    @MainActor
-    static func gatedWrites(_ store: LocalStore,
-                            _ coordinator: OmniboxNativeQueryCoordinator<UInt64>) async throws {
-        final class Latch: @unchecked Sendable {
-            private let lock = NSLock()
-            private var opened = false
-            private var waiters: [CheckedContinuation<Void, Never>] = []
-            func wait() async {
-                await withCheckedContinuation { continuation in
-                    lock.lock()
-                    if opened {
-                        lock.unlock()
-                        continuation.resume()
-                    } else {
-                        waiters.append(continuation)
-                        lock.unlock()
-                    }
-                }
-            }
-            func open() {
-                lock.lock()
-                opened = true
-                let resumed = waiters
-                waiters = []
-                lock.unlock()
-                resumed.forEach { $0.resume() }
-            }
-        }
-        final class Log: @unchecked Sendable {
-            private let lock = NSLock()
-            private var lines: [String] = []
-            func add(_ line: String) { lock.withLock { lines.append(line) } }
-            var all: [String] { lock.withLock { lines } }
-        }
-        final class Count: @unchecked Sendable { var value = 0 }
-        let notices = Count()
-        let observer = NotificationCenter.default.addObserver(
-            forName: LocalStore.omniboxNativeDataWillChangeNotification, object: store, queue: nil
-        ) { _ in notices.value += 1 }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        let start = try await epoch(store, coordinator)
-        let latch = Latch()
-        let log = Log()
-        let gated: (gate: Bool, ran: Bool?) = await withCheckedContinuation { continuation in
-            store.enqueueBackgroundWrite(after: { await latch.wait(); return true }, proceeds: { $0 },
-                                         { _ -> Bool in log.add("gated"); return true }) { gate, result in
-                continuation.resume(returning: (gate, (try? result?.get()) ?? nil))
-            }
-            precondition(notices.value == 1, "A gated write must post the change notice at submission")
-            store.enqueueBackgroundWrite({ _ -> Bool in log.add("after"); return true }) { _ in }
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { latch.open() }
-        }
-        precondition(gated.gate && gated.ran == true)
-        await store.performBackgroundWriteAndWait { _ in }
-        precondition(log.all == ["gated", "after"], "A write submitted after a gated write must run after it")
-        let refused: Bool = await withCheckedContinuation { continuation in
-            store.enqueueBackgroundWrite(after: { false }, proceeds: { $0 },
-                                         { _ -> Bool in fatalError("A gate that says no must run no transaction") }) { _, result in
-                continuation.resume(returning: result == nil)
-            }
-        }
-        precondition(refused)
-        let after = try await epoch(store, coordinator)
-        precondition(after == start + 4, "Every gated job advances the epoch, also one whose gate says no")
     }
 
     /// The data core branch: the bookmark half comes from the core's copy
@@ -299,8 +229,7 @@ enum OmniboxLocalStoreTests {
         // that step runs, and the step's own check refuses the dispatch.
         source.replace([owner: tree])
         let gate = DispatchSemaphore(value: 0)
-        store.enqueueBackgroundWrite(after: { await Task.detached { gate.wait() }.value; return false },
-                                     proceeds: { $0 }, { _ -> Bool in true }) { _, _ in }
+        store.performBackgroundWrite { _ in gate.wait() }
         let raced = Task { @MainActor () -> Bool in
             do {
                 let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(entity,
@@ -335,6 +264,64 @@ enum OmniboxLocalStoreTests {
                 expectedPinScope: pins.pinScope, profileID: "A", spaceID: "S", ticket: ticket, dispatch: { $0 })
             precondition(validated == pin)
         }
+    }
+
+    /// The data core branch after step P2: with both copies the snapshot
+    /// reads no legacy row (the store's own bookmark and Pin rows are not
+    /// offered), the Pin scope is the core's, the epoch advances with the
+    /// Pins' copy, and a Pin selection is validated against it.
+    @MainActor
+    static func corePins(_ store: LocalStore) async throws {
+        final class Copy: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = OmniboxPinSource.Read(epoch: 0, scope: nil, entities: nil)
+            func set(_ read: OmniboxPinSource.Read) { lock.withLock { value = read } }
+            var read: OmniboxPinSource.Read { lock.withLock { value } }
+        }
+        let copy = Copy()
+        store.omniboxBookmarks = OmniboxBookmarkSource()
+        store.omniboxPins = OmniboxPinSource { _, _ in copy.read }
+        defer {
+            store.omniboxBookmarks = nil
+            store.omniboxPins = nil
+        }
+        let coordinator: OmniboxNativeQueryCoordinator<OmniboxNativeSearchSnapshot> = store.makeOmniboxQueryCoordinator()
+        func read() async throws -> OmniboxNativeSearchSnapshot {
+            try await withCheckedThrowingContinuation { continuation in
+                let ticket = OmniboxQueryTicket(deadlineUptimeNanoseconds: UInt64.max)
+                coordinator.submit(ticket: ticket, read: {
+                    try await store.readOmniboxSnapshot(profileID: "A", spaceID: "S", ticket: ticket)
+                }, completion: { continuation.resume(with: $0.mapError { $0 as Error }) })
+            }
+        }
+        let empty = try await read()
+        precondition(empty.pins.status == .unavailable && empty.bookmarks.status == .unavailable,
+                     "Neither family is read from the store once both copies are there")
+        let split = OmniboxNativeSnapshotReader.pinEntity(
+            id: "core-split", title: "One | ", url: "https://example.com/one",
+            panes: [("One", "https://example.com/one"), ("", "https://example.com/two")], lastSeen: nil)
+        let solo = OmniboxNativeSnapshotReader.pinEntity(id: "core-pin", title: "Pin", url: "https://example.com/pin",
+                                                         panes: [], lastSeen: Date(timeIntervalSince1970: 4))
+        precondition(OmniboxNativeSnapshotReader.pinEntity(id: "file", title: "F", url: "file:///x", panes: [],
+                                                           lastSeen: nil) == nil)
+        precondition(split?.panes?.map(\.title) == ["One", "example.com"] && split?.title == "One | example.com")
+        copy.set(.init(epoch: 3, scope: "app", entities: [solo!, split!]))
+        let loaded = try await read()
+        precondition(loaded.pinScope == "app" && loaded.pins.status == .complete)
+        precondition(loaded.pins.entities.map(\.entityID) == ["core-pin", "core-split"])
+        precondition(!loaded.pins.entities.contains { $0.entityID == "pin" }, "The legacy Pin rows are not read")
+        precondition(UInt64(loaded.mutationEpoch)! > UInt64(empty.mutationEpoch)!)
+        let ticket = OmniboxQueryTicket(deadlineUptimeNanoseconds: UInt64.max)
+        let selected = try await store.performOmniboxEntitySelection(solo!, expectedEpoch: loaded.mutationEpoch,
+            expectedPinScope: "app", profileID: "A", spaceID: "S", ticket: ticket, dispatch: { $0 })
+        precondition(selected == solo!)
+        copy.set(.init(epoch: 4, scope: "profile", entities: [solo!]))
+        do {
+            let _: OmniboxNativeEntity = try await store.performOmniboxEntitySelection(solo!,
+                expectedEpoch: loaded.mutationEpoch, expectedPinScope: "app", profileID: "A", spaceID: "S",
+                ticket: ticket, dispatch: { _ in fatalError("A Pin of another scope must not dispatch") })
+            fatalError("Expected a refusal")
+        } catch OmniboxNativeQueryError.unavailable {}
     }
 
     @MainActor

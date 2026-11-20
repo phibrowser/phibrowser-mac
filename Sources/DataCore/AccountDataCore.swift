@@ -91,11 +91,6 @@ final class AccountDataCore: @unchecked Sendable {
     /// installed (on the main thread), nil when the mount closes. `SpaceManager`
     /// takes its Spaces from it (`DataCoreSpaceRows.updates`).
     let readModels = CurrentValueSubject<DataCoreReadModel?, Never>(nil)
-    /// INTERIM (docs/phi-data-core.md, "The interim Space lookup"): the Space
-    /// facts that the account's legacy bookmark and Pin code reads instead of
-    /// the legacy Space rows, following `readModels`.
-    let spaceFacts = LegacySpaceFactsSnapshot()
-    private var spaceFactsFollow: AnyCancellable?
     /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
     /// the bookmark facade over the mounted store, following `readModels`.
     /// `LocalStore.bookmarkStore` answers it.
@@ -104,17 +99,48 @@ final class AccountDataCore: @unchecked Sendable {
     /// replaced at each delivery of `bookmarkStore`'s trees.
     let omniboxBookmarks = OmniboxBookmarkSource()
     private var omniboxBookmarksFollow: AnyCancellable?
+    /// The account's Pins (docs/phi-data-core.md, "The Pins family"): the Pin
+    /// facade over the mounted store, following `readModels`.
+    /// `LocalStore.pinStore` answers it.
+    let pinStore: DataCorePinStore
+    /// The omnibox's copy of the account's Pins, replaced at each delivery of
+    /// `pinStore`'s lists, and the omnibox's view of it.
+    private let pinSearch: DataCorePinSearchSource
+    let omniboxPins: OmniboxPinSource
+    private var omniboxPinsFollow: AnyCancellable?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
         self.accountDirectory = accountDirectory
         bookmarkStore = DataCoreBookmarkStore(models: readModels.eraseToAnyPublisher(),
                                               configuration: Self.bookmarkConfiguration)
-        spaceFactsFollow = spaceFacts.follow(readModels.eraseToAnyPublisher())
+        pinStore = DataCorePinStore(models: readModels.eraseToAnyPublisher(), configuration: Self.pinConfiguration)
+        let pinSearch = DataCorePinSearchSource()
+        self.pinSearch = pinSearch
+        let omniboxPins = OmniboxPinSource { profileID, spaceID in
+            let read = pinSearch.read(PinPlace(profileId: profileID, spaceId: spaceID))
+            return OmniboxPinSource.Read(epoch: read.epoch, scope: read.scope?.rawValue,
+                                         entities: read.candidates?.compactMap {
+                OmniboxNativeSnapshotReader.pinEntity(id: $0.id, title: $0.title, url: $0.url, panes: $0.panes,
+                                                      lastSeen: $0.lastSeen)
+            })
+        }
+        self.omniboxPins = omniboxPins
         omniboxBookmarksFollow = bookmarkStore.trees.sink { [omniboxBookmarks] trees in
             omniboxBookmarks.replace(trees)
         }
+        omniboxPinsFollow = pinStore.forests.sink { forest in
+            pinSearch.replace(forest)
+            omniboxPins.didReplace()
+        }
     }
+
+    /// The Pin adapter's configuration from the app.
+    private static let pinConfiguration = DataCorePinStore.Configuration(
+        owners: DataCorePinOwners(defaultSpace: LocalStore.defaultSpaceId),
+        bookmarkOwners: DataCoreBookmarkOwners(defaultSpace: LocalStore.defaultSpaceId),
+        canonicalURL: { canonicalFaviconURLString($0) },
+        note: { AppLogWarn($0) })
 
     /// The bookmark adapter's configuration from the app: the facade's name
     /// of the default Space, the legacy import's localized landing titles, the

@@ -103452,6 +103452,18 @@
         }
       }
     },
+    "settings.spaces.pinnedTabScope.cancelPendingAction" : {
+      "comment" : "Spaces settings - button under the pinned tab scope picker that takes back a scope change that could not be applied",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cancel Change"
+          }
+        }
+      }
+    },
     "settings.spaces.pinnedTabScope.completesInBackground" : {
       "comment" : "Spaces settings - note under the pinned tab scope picker when the new scope was saved but rearranging the pinned tabs on this Mac has not finished yet; it keeps retrying on its own",
       "localizations" : {
@@ -103567,6 +103579,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在從其他瀏覽器移轉時無法變更。"
+          }
+        }
+      }
+    },
+    "settings.spaces.pinnedTabScope.pendingNotApplied" : {
+      "comment" : "Spaces settings - note under the pinned tab scope picker when the chosen scope could not be applied yet (for example, copies of a pinned tab differ between Spaces); pinned tabs refuse changes meanwhile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This change hasn’t been applied. Pinned tabs can’t be changed until it is applied or canceled."
           }
         }
       }

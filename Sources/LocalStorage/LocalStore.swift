@@ -70,18 +70,15 @@ class LocalStore {
     let account: Account
     /// Unique per open store, including a reopened account after rollback.
     let identifier = UUID()
-    /// INTERIM (docs/phi-data-core.md, "The interim Space lookup"; open point
-    /// 49 of the core's M5 plan): on the data core's integration branch the
-    /// Spaces are the core's, and the bookmark and Pin code below reads its
-    /// Space facts here instead of the Space rows. Set once when the account
-    /// creates the store; nil in the open-source build, which reads its rows.
-    var spaceFacts: (any LegacySpaceFacts)?
     /// The data core's integration branch (step B2): the account's bookmarks
     /// as the core delivered them, which the omnibox's snapshot reads instead
     /// of the legacy bookmark rows (`LocalStore+Omnibox.swift`). Set once when
     /// the account creates the store; nil in the open-source build, which
     /// reads its rows.
     var omniboxBookmarks: OmniboxBookmarkSource?
+    /// The same for the Pins (step P2): the omnibox reads the core's Pins and
+    /// their scope here, and with both sources set it reads no legacy row.
+    var omniboxPins: OmniboxPinSource?
     private let userStorageURL: URL
     private var cancellable: AnyCancellable?
     private var writeActor: LocalStoreActor?
@@ -198,7 +195,11 @@ class LocalStore {
             // Queue one-time duplicate-pin repair first: GUID-indexed readers can trap on existing duplicate
             // rows. Since repair is fire-and-forget, readers must also tolerate duplicate keys; both
             // protections are necessary (see healDuplicatePinnedTabRows).
+            // On the data core's integration branch the Pins are the core's and
+            // no Pin repair runs (decision H of open point 51).
+            #if PHI_OSS_BUILD
             healDuplicatePinnedTabRows()
+            #endif
         } catch {
             AppLogError("Failed to create ModelContainer: \(error)")
             container = nil
@@ -708,44 +709,6 @@ extension LocalStore {
                 completion(.success(try await writeActor.performThrowing(block)))
             } catch {
                 completion(.failure(error))
-            }
-        }
-    }
-
-    /// `enqueueBackgroundWrite` for a write that follows a write of another
-    /// store (the data core's integration branch: a conversion between the
-    /// core's bookmarks and the legacy Pins, docs/phi-data-core.md, "The
-    /// Bookmarks family"). The job is queued at once, so the writes submitted
-    /// after it stay behind it; in the job it first waits for `gate` (the other
-    /// store's answer), then runs `block` in one transaction when `proceeds`
-    /// says so. `completion` gets the gate's value and the result, nil when the
-    /// block did not run. Like every writer job it posts the change notice at
-    /// submission and advances the omnibox epoch.
-    func enqueueBackgroundWrite<Gate: Sendable, Result: Sendable>(
-        after gate: @escaping @Sendable () async -> Gate,
-        proceeds: @escaping @Sendable (Gate) -> Bool,
-        _ block: @escaping (ModelContext) throws -> Result,
-        completion: @escaping (Gate, Swift.Result<Result, Error>?) -> Void
-    ) {
-        guard let writeActor, let writeJobContinuation else {
-            Task {
-                let value = await gate()
-                completion(value, proceeds(value) ? .failure(LocalStoreWriteError.storeUnavailable) : nil)
-            }
-            return
-        }
-        postOmniboxNativeDataWillChange()
-        writeJobContinuation.yield {
-            await writeActor.beginOmniboxWriteJob()
-            let value = await gate()
-            guard proceeds(value) else {
-                completion(value, nil)
-                return
-            }
-            do {
-                completion(value, .success(try await writeActor.performThrowing(block)))
-            } catch {
-                completion(value, .failure(error))
             }
         }
     }

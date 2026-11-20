@@ -28,9 +28,12 @@ enum DataCoreColdStart {
     /// the Spaces, the URL rules of the routing cache, and the ten synced
     /// settings, so that a bind to another store shows that store's layout
     /// and theme in the windows that it builds (docs/phi-data-core.md, "The
-    /// synced settings"). Pins and bookmarks load after the bind as before;
-    /// the bookmarks can be large and nothing at bind needs them.
-    static let families: [Phi_Host_V1_Family] = [.profiles, .spaces, .rules, .settings]
+    /// synced settings"), and since step P2 the Pins (decision G), so that a
+    /// window that a restore builds at bind matches its Pins and its tabs
+    /// bound to Pins at once (`DataCorePinStore` answers from the model before
+    /// its first delivery; the images follow). The bookmarks load after the
+    /// bind: they can be large and nothing at bind needs them.
+    static let families: [Phi_Host_V1_Family] = [.profiles, .spaces, .pins, .rules, .settings]
 }
 
 /// How a bounded wait for a mount's first data ended.

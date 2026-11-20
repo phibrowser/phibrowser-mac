@@ -11,9 +11,23 @@ enum FloatingTrafficLightMetrics {
     static let leading: CGFloat = 12
     static let size: CGFloat = 16
     static let circleInset: CGFloat = 1
-    static let spacing: CGFloat = 9
-    static let width: CGFloat = size * 3 + spacing * 2
-    static let maxX: CGFloat = leading + width
+    /// The titlebar's pitch from one light to the next when there is no
+    /// window to ask: macOS 26's.
+    static let defaultPitch: CGFloat = 23
+    /// The gap between drawn lights that gives them `window`'s own pitch,
+    /// read from its close and minimize buttons: 23 pt on macOS 26, 20 pt on
+    /// macOS 14 and 15.
+    static func spacing(in window: NSWindow?) -> CGFloat {
+        var pitch = defaultPitch
+        if let close = window?.standardWindowButton(.closeButton),
+           let minimize = window?.standardWindowButton(.miniaturizeButton),
+           minimize.frame.midX - close.frame.midX > size {
+            pitch = minimize.frame.midX - close.frame.midX
+        }
+        return pitch - size
+    }
+    static func width(in window: NSWindow?) -> CGFloat { size * 3 + spacing(in: window) * 2 }
+    static func maxX(in window: NSWindow?) -> CGFloat { leading + width(in: window) }
     /// Height of the right-sidebar layout's top band, which carries the
     /// native lights on its centre line.
     static let bandHeight: CGFloat = 32
@@ -49,6 +63,15 @@ final class FloatingTrafficLightsView: NSView {
     private var isGroupHovered = false {
         didSet {
             dotViews.forEach { $0.isGroupHovered = isGroupHovered }
+            updateOptionKeyTracking()
+        }
+    }
+    private var modifierMonitor: Any?
+    /// Option is held over the lights: the zoom light offers to zoom the
+    /// window instead of entering full screen, as the titlebar's does.
+    private(set) var isOptionKeyHeld = false {
+        didSet {
+            dotViews.forEach { $0.isOptionKeyHeld = isOptionKeyHeld }
         }
     }
 
@@ -56,7 +79,7 @@ final class FloatingTrafficLightsView: NSView {
         let stack = NSStackView(views: dotViews)
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = FloatingTrafficLightMetrics.spacing
+        stack.spacing = FloatingTrafficLightMetrics.spacing(in: nil)
         return stack
     }()
 
@@ -75,6 +98,7 @@ final class FloatingTrafficLightsView: NSView {
     deinit {
         stopObservingWindowState()
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
+        if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
         hideWorkItem?.cancel()
     }
 
@@ -100,6 +124,21 @@ final class FloatingTrafficLightsView: NSView {
         if placement == .topBand { updateStripFromPointer() }
     }
 
+    /// Watches the Option key only while the pointer is over the lights.
+    private func updateOptionKeyTracking() {
+        let tracks = placement == .sidebarHeader && isGroupHovered
+        if tracks, modifierMonitor == nil {
+            modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                self?.isOptionKeyHeld = event.modifierFlags.contains(.option)
+                return event
+            }
+        } else if !tracks, let monitor = modifierMonitor {
+            NSEvent.removeMonitor(monitor)
+            modifierMonitor = nil
+        }
+        isOptionKeyHeld = tracks && NSEvent.modifierFlags.contains(.option)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         isGroupHovered = true
         if placement == .topBand { updateStripFromPointer() }
@@ -112,6 +151,9 @@ final class FloatingTrafficLightsView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if placement == .sidebarHeader {
+            stackView.spacing = FloatingTrafficLightMetrics.spacing(in: window)
+        }
         if placement == .topBand, pointerMonitor == nil, window != nil {
             pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
                 guard let self, event.window === self.window else { return event }
@@ -416,6 +458,11 @@ private final class FloatingTrafficLightDotView: NSView {
             drawingView.isGroupHovered = isGroupHovered
         }
     }
+    var isOptionKeyHeld = false {
+        didSet {
+            drawingView.showsZoomInPlaceGlyph = role == .zoom && isOptionKeyHeld
+        }
+    }
     var isWindowActive = true {
         didSet {
             drawingView.isWindowActive = isWindowActive
@@ -488,18 +535,18 @@ private final class FloatingTrafficLightDotView: NSView {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else {
             return
         }
-        performWindowButtonAction()
+        performWindowButtonAction(optionKeyHeld: event.modifierFlags.contains(.option))
     }
 
     override func accessibilityPerformPress() -> Bool {
         guard isControlEnabled else {
             return false
         }
-        performWindowButtonAction()
+        performWindowButtonAction(optionKeyHeld: false)
         return true
     }
 
-    private func performWindowButtonAction() {
+    private func performWindowButtonAction(optionKeyHeld: Bool) {
         guard let window else {
             return
         }
@@ -515,6 +562,12 @@ private final class FloatingTrafficLightDotView: NSView {
             return
         }
 
+        // The titlebar's zoom button zooms instead of entering full screen
+        // when Option is held. A forwarded click carries no modifier keys.
+        if role == .zoom, optionKeyHeld {
+            window.zoom(nil)
+            return
+        }
         button.performClick(nil)
     }
 }
@@ -522,6 +575,12 @@ private final class FloatingTrafficLightDotView: NSView {
 private final class FloatingTrafficLightDrawingView: NSView {
     private let role: FloatingTrafficLightRole
     var isGroupHovered = false {
+        didSet {
+            needsDisplay = true
+        }
+    }
+    /// Draws the zoom light's plus, shown while Option is held.
+    var showsZoomInPlaceGlyph = false {
         didSet {
             needsDisplay = true
         }
@@ -618,8 +677,14 @@ private final class FloatingTrafficLightDrawingView: NSView {
             path.move(to: NSPoint(x: rect.minX + 3.8, y: rect.midY))
             path.line(to: NSPoint(x: rect.maxX - 3.8, y: rect.midY))
         case .zoom:
-            drawZoomGlyph(in: rect, color: color)
-            return
+            guard showsZoomInPlaceGlyph else {
+                drawZoomGlyph(in: rect, color: color)
+                return
+            }
+            path.move(to: NSPoint(x: rect.minX + 3.8, y: rect.midY))
+            path.line(to: NSPoint(x: rect.maxX - 3.8, y: rect.midY))
+            path.move(to: NSPoint(x: rect.midX, y: rect.minY + 3.8))
+            path.line(to: NSPoint(x: rect.midX, y: rect.maxY - 3.8))
         }
 
         path.stroke()

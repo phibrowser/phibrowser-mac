@@ -116,6 +116,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         }
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         spacesStripHostingView = hostingView
+        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak stripGeometry] sitsInControlRow in
+            stripGeometry?.sitsInControlRow = sitsInControlRow
+            self?.updateHeaderHeight()
+        }
         headerView.mountSpaceSwitch(hostingView)
         spacesStripRowView = hostingView
         updateHeaderHeight()
@@ -328,6 +332,13 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
             super.scrollWheel(with: event)
             return
         }
+    }
+
+    /// Mouse back/forward side buttons over the panel switch Space,
+    /// mirroring the docked sidebar.
+    func handleSideButtonSpaceSwitch(_ event: NSEvent) -> Bool {
+        guard createSpaceOverlay == nil, let step = sideButtonSpaceStep(for: event) else { return false }
+        return activateAdjacentSpace(by: step, state: state)
     }
 
     deinit {
@@ -857,9 +868,9 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         guard active else { return }
 
         pinnedTabViewController.$contentHeight
-            .combineLatest(state.$isDraggingTab)
+            .combineLatest(state.$isDraggingTab, pinnedTabViewController.$isEmptyDropZoneRevealed)
             .debounce(for: .seconds(0.01), scheduler: DispatchQueue.main)
-            .sink { [weak self] newHeight, dragging in
+            .sink { [weak self] newHeight, dragging, _ in
                 self?.updateFavoriteHeight(newHeight, isDragging: dragging)
             }
             .store(in: &contentCancellables)
@@ -886,7 +897,9 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // bases leave 3pt under the last header row, as the docked one does.
         let base: CGFloat = showInSidebar ? 79 : 35
         let spacesBandHeight = SidebarHeaderView.spaceSwitchBandHeight(addressInSidebar: showInSidebar)
-        let headerHeight = base + (spacesEnabled ? spacesBandHeight : 0)
+        // A row moved up into the control row adds no height of its own.
+        let reservesSpacesBand = spacesEnabled && !headerView.spaceSwitchSitsInControlRow
+        let headerHeight = base + (reservesSpacesBand ? spacesBandHeight : 0)
         headerHeightConstraint?.update(offset: headerHeight)
     }
 
@@ -1063,7 +1076,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     private func updateFavoriteHeight(_ newHeight: CGFloat, isDragging: Bool = false) {
         let clampedHeight: CGFloat
-        if newHeight < 20 && isDragging {
+        if newHeight < 20 && pinnedTabViewController.isEmptyDropZoneRevealed {
             clampedHeight = 100
         } else {
             clampedHeight = newHeight

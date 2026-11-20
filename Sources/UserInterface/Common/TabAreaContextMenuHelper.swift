@@ -9,10 +9,13 @@ final class TabAreaContextMenuHelper: NSObject {
 
     private weak var browserState: BrowserState?
     private let isHorizontalLayout: Bool
+    /// Holds the button-visibility preferences the submenus toggle.
+    private let defaults: UserDefaults
 
-    init(browserState: BrowserState, isHorizontalLayout: Bool = false) {
+    init(browserState: BrowserState, isHorizontalLayout: Bool = false, defaults: UserDefaults = .standard) {
         self.browserState = browserState
         self.isHorizontalLayout = isHorizontalLayout
+        self.defaults = defaults
     }
 
     func populate(_ menu: NSMenu) {
@@ -89,6 +92,15 @@ final class TabAreaContextMenuHelper: NSObject {
         }
 
         menu.addItem(.separator())
+        if !isHorizontalLayout {
+            let topButtonsItem = NSMenuItem(
+                title: NSLocalizedString("common.tabAreaContextMenu.topButtonsSubmenu", value: "Top Buttons", comment: "Tab area context menu - Submenu to choose which buttons the sidebar header shows"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            topButtonsItem.submenu = buildTopButtonsSubmenu()
+            menu.addItem(topButtonsItem)
+        }
         let buttonsItem = NSMenuItem(
             title: isHorizontalLayout
                 ? NSLocalizedString("common.tabAreaContextMenu.toolbarButtonsSubmenu", value: "Toolbar Buttons", comment: "Tab strip context menu - Submenu to choose which buttons the top bar shows in the Comfortable layout")
@@ -156,10 +168,33 @@ final class TabAreaContextMenuHelper: NSObject {
     @objc private func toggleButtonVisibility(_ sender: NSMenuItem) {
         guard let rawValue = sender.representedObject as? String,
               let setting = PhiPreferences.GeneralSettings(rawValue: rawValue) else { return }
-        UserDefaults.standard.set(!setting.loadValue(), forKey: setting.rawValue)
+        defaults.set(!setting.loadValue(from: defaults), forKey: setting.rawValue)
     }
 
     // MARK: - Private
+
+    /// The sidebar header's buttons. Search Tabs is listed only in the layout
+    /// whose header shows it, and Back, Forward and Reload only in the one
+    /// whose header holds them.
+    private func buildTopButtonsSubmenu() -> NSMenu {
+        typealias Setting = PhiPreferences.GeneralSettings
+        var entries: [(Setting, String)] = []
+        if browserState?.layoutMode == .performance {
+            entries.append((.sidebarHeaderShowsBack,
+                            NSLocalizedString("common.tabAreaContextMenu.topButtons.back", value: "Back", comment: "Tab area context menu - Top Buttons submenu item that shows or hides the sidebar header's Back button")))
+            entries.append((.sidebarHeaderShowsForward,
+                            NSLocalizedString("common.tabAreaContextMenu.topButtons.forward", value: "Forward", comment: "Tab area context menu - Top Buttons submenu item that shows or hides the sidebar header's Forward button")))
+            entries.append((.sidebarHeaderShowsReload,
+                            NSLocalizedString("common.tabAreaContextMenu.topButtons.reload", value: "Reload", comment: "Tab area context menu - Top Buttons submenu item that shows or hides the sidebar header's Reload button")))
+        }
+        if browserState?.layoutMode == .balanced {
+            entries.append((.sidebarHeaderShowsSearchTabs,
+                            NSLocalizedString("common.tabAreaContextMenu.topButtons.searchTabs", value: "Search Tabs", comment: "Tab area context menu - Top Buttons submenu item that shows or hides the sidebar header's Search Tabs button")))
+        }
+        entries.append((.sidebarHeaderShowsSidebarToggle,
+                        NSLocalizedString("common.tabAreaContextMenu.topButtons.sidebarToggle", value: "Toggle Sidebar", comment: "Tab area context menu - Top Buttons submenu item that shows or hides the sidebar header's button that shows or hides the sidebar")))
+        return buildToggleSubmenu(entries)
+    }
 
     private func buildButtonsSubmenu() -> NSMenu {
         typealias Setting = PhiPreferences.GeneralSettings
@@ -179,6 +214,10 @@ final class TabAreaContextMenuHelper: NSObject {
                             NSLocalizedString("common.tabAreaContextMenu.bottomButtons.feedback", value: "Feedback", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the feedback button")))
         }
 
+        return buildToggleSubmenu(entries)
+    }
+
+    private func buildToggleSubmenu(_ entries: [(PhiPreferences.GeneralSettings, String)]) -> NSMenu {
         let submenu = NSMenu()
         for (setting, title) in entries {
             let item = NSMenuItem(
@@ -188,7 +227,7 @@ final class TabAreaContextMenuHelper: NSObject {
             )
             item.representedObject = setting.rawValue
             item.target = self
-            item.state = setting.loadValue() ? .on : .off
+            item.state = setting.loadValue(from: defaults) ? .on : .off
             submenu.addItem(item)
         }
         return submenu

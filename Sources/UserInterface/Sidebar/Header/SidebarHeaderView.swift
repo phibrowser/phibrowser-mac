@@ -22,6 +22,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     private lazy var cancellables = Set<AnyCancellable>()
     private var sidebarButtonLeftConstraint: Constraint?
     private var upgradeButtonLeftConstraint: Constraint?
+    private var searchTabsButtonRightConstraint: Constraint?
     private var addressViewHeightConstraint: Constraint?
     private var spaceSwitchTopConstraint: Constraint?
     static func controlRowTopOffset(
@@ -79,6 +80,15 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     /// The mounted Spaces-switch row (owned by the sidebar view controller);
     /// the header positions it and toggles its visibility with the feature flag.
     private weak var spaceSwitchView: NSView?
+    /// The Spaces-switch row sits in the control row instead of its own row:
+    /// in the Balanced and Performance layouts, once the user has hidden
+    /// every button that row holds (the Update button does not count; the
+    /// row starts after it). Its owner reclaims the row's height and
+    /// right-aligns the strip's icons while this is true.
+    private(set) var spaceSwitchSitsInControlRow = false
+    /// Called when `spaceSwitchSitsInControlRow` changes.
+    var onSpaceSwitchPlacementChanged: ((Bool) -> Void)?
+    private var spaceSwitchControlRowLeading: CGFloat?
     /// Last-applied switch visibility, so the toggle observer only remakes
     /// constraints when the master Spaces flag actually flips.
     private var spaceSwitchVisible: Bool?
@@ -96,6 +106,8 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
 
     private var isFloating: Bool = false
     private lazy var floatingTrafficLightsView = FloatingTrafficLightsView(browserState: browserState)
+    /// The drawn lights take the window's own pitch once the header is in it.
+    private var floatingTrafficLightsWidthConstraint: Constraint?
     
     private lazy var sidebarButton: HoverableButtonNSView = {
         let config = HoverableButtonConfig(image: .leftSidebarToggle,
@@ -269,15 +281,19 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }
     
     private weak var browserState: BrowserState?
-    
-    init(state: BrowserState?, isFloating: Bool = false) {
+    /// Holds the header-button preferences the sidebar's context menu writes.
+    private let defaults: UserDefaults
+
+    init(state: BrowserState?, isFloating: Bool = false, defaults: UserDefaults = .standard) {
         self.browserState = state
         self.isFloating = isFloating
+        self.defaults = defaults
         super.init(frame: .zero)
         setupViews()
     }
-    
+
     required init?(coder: NSCoder) {
+        self.defaults = .standard
         super.init(coder: coder)
         setupViews()
     }
@@ -313,14 +329,14 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             floatingTrafficLightsView.snp.makeConstraints { make in
                 make.leading.equalToSuperview().offset(FloatingTrafficLightMetrics.leading)
                 make.centerY.equalTo(sidebarButton)
-                make.size.equalTo(NSSize(width: FloatingTrafficLightMetrics.width,
-                                         height: FloatingTrafficLightMetrics.size))
+                floatingTrafficLightsWidthConstraint = make.width.equalTo(FloatingTrafficLightMetrics.width(in: nil)).constraint
+                make.height.equalTo(FloatingTrafficLightMetrics.size)
             }
         }
 
         searchTabsButton.snp.makeConstraints { make in
             make.centerY.equalTo(sidebarButton)
-            make.right.equalTo(sidebarButton.snp.left).offset(-2)
+            searchTabsButtonRightConstraint = make.right.equalTo(sidebarButton.snp.left).offset(-2).constraint
             make.size.equalTo(NSSize(width: 24, height: 24))
         }
 
@@ -402,6 +418,8 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 addressViewHeightConstraint = make.height.equalTo(addressViewHeight).constraint
             }
         } else {
+            spaceSwitchControlRowLeading = nil
+            setSpaceSwitchSitsInControlRow(false)
             view.snp.remakeConstraints { make in
                 make.leading.trailing.equalToSuperview()
                 make.top.equalTo(stackView.snp.bottom)
@@ -428,10 +446,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         AppLogDebug("[SidebarHeader] updateLayoutVisibility showInSidebar=\(showInSidebar) inPlaceholder=\(inPlaceholder)")
 
         // Default layout: navigation buttons and address bar in sidebar.
-        // Hide the back/forward/reload stack when in placeholder mode (no tab
-        // to act on). Address bar visibility is delegated to SideAddressBar's
-        // own placeholder-mode sink (blanks the text field).
-        stackView.isHidden = !showInSidebar || inPlaceholder
+        // The back/forward/reload stack is hidden by
+        // `updateNavigationButtonsVisibility`, which this method ends with.
+        // Address bar visibility is delegated to SideAddressBar's own
+        // placeholder-mode sink (blanks the text field).
         addressView.isHidden = !showInSidebar
 
         // Update addressView height constraint
@@ -504,6 +522,26 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             }
             .store(in: &cancellables)
 
+        // The header buttons the user hides from the sidebar's context menu.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in }
+            .prepend(())
+            .map { [defaults] _ in
+                [PhiPreferences.GeneralSettings.sidebarHeaderShowsSearchTabs,
+                 .sidebarHeaderShowsSidebarToggle,
+                 .sidebarHeaderShowsBack,
+                 .sidebarHeaderShowsForward,
+                 .sidebarHeaderShowsReload].map { $0.loadValue(from: defaults) }
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                updateUpgradeAndSidebarVisibility(layoutMode: self.browserState?.layoutMode ?? .performance)
+            }
+            .store(in: &cancellables)
+
         browserState.$layoutMode
             .receive(on: DispatchQueue.main)
             .sink {  [weak self] mode in
@@ -549,7 +587,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             if browserState?.isInFullScreenMode == true {
                 return 0
             }
-            return FloatingTrafficLightMetrics.maxX
+            return FloatingTrafficLightMetrics.maxX(in: window)
         }
         return windowButtonMaxX(button: .zoomButton)
             ?? windowButtonMaxX(button: .closeButton)
@@ -576,6 +614,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     /// Updates the left constraint for `sidebarButton` based on the right edge of the leading chrome.
     private func updateSidebarButtonLeftConstraint() {
         observeFrameChanges(zoomButton: isFloating ? nil : window?.standardWindowButton(.zoomButton))
+        floatingTrafficLightsWidthConstraint?.update(offset: FloatingTrafficLightMetrics.width(in: window))
         guard let x = leadingChromeMaxX() else {
             AppLogDebug("[SidebarHeader] updateSidebarButtonLeftConstraint maxX=nil (window buttons unavailable)")
             return
@@ -820,21 +859,104 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         updateUpgradeAndSidebarVisibility(layoutMode: browserState?.layoutMode ?? .performance)
     }
 
+    /// Shows the back, forward, and reload buttons the user keeps. The stack
+    /// closes up around hidden ones, and hides whole in the placeholder
+    /// shell (no tab to act on) or once none is left.
+    private func updateNavigationButtonsVisibility(layoutMode: LayoutMode) {
+        typealias Setting = PhiPreferences.GeneralSettings
+        backButton.isHidden = !Setting.sidebarHeaderShowsBack.loadValue(from: defaults)
+        forwardButton.isHidden = !Setting.sidebarHeaderShowsForward.loadValue(from: defaults)
+        refreshStopButtonContainer.isHidden = !Setting.sidebarHeaderShowsReload.loadValue(from: defaults)
+        let inPlaceholder = browserState?.isInPlaceholderMode ?? false
+        stackView.isHidden = !isSidebarLayout(layoutMode) || inPlaceholder || !keepsNavigationButton
+    }
+
+    /// Whether the user keeps any of back, forward, and reload.
+    private var keepsNavigationButton: Bool {
+        !(backButton.isHidden && forwardButton.isHidden && refreshStopButtonContainer.isHidden)
+    }
+
     private func updateUpgradeAndSidebarVisibility(layoutMode: LayoutMode) {
-        sidebarButton.isHidden = false
+        updateNavigationButtonsVisibility(layoutMode: layoutMode)
+        let showsSidebarToggle = PhiPreferences.GeneralSettings.sidebarHeaderShowsSidebarToggle.loadValue(from: defaults)
+        sidebarButton.isHidden = !showsSidebarToggle
         searchTabsButton.isHidden = layoutMode != .balanced
+            || !PhiPreferences.GeneralSettings.sidebarHeaderShowsSearchTabs.loadValue(from: defaults)
+        // Search Tabs sits just before the sidebar button, and takes its
+        // place when the user hides it.
+        searchTabsButtonRightConstraint?.update(offset: showsSidebarToggle ? -2 : Self.sidebarButtonWidth)
 
         let upgradeLeftOffset = upgradeButtonLeftOffset(layoutMode: layoutMode)
         upgradeButtonLeftConstraint?.update(offset: upgradeLeftOffset)
         upgradeButton.isHidden = availableUpdateVersion == nil
             || !hasRoomForUpgradeButton(layoutMode: layoutMode, leftOffset: upgradeLeftOffset)
+        updateSpaceSwitchPlacement(layoutMode: layoutMode)
+    }
+
+    /// Moves the Spaces-switch row up into the control row once the user has
+    /// hidden every button in it, and back into its own row when one returns.
+    /// In Performance the row also holds back, forward, and reload, so those
+    /// must be hidden too. The Update button comes and goes with the
+    /// sidebar's width, so it never decides the row: the Spaces row starts
+    /// after it instead, and a resize never changes the header's height.
+    private func updateSpaceSwitchPlacement(layoutMode: LayoutMode) {
+        guard let view = spaceSwitchView, spaceSwitchVisible == true else { return }
+        let inControlRow = layoutMode != .comfortable
+            && sidebarButton.isHidden && searchTabsButton.isHidden
+            && !holdsNavigationButtons(layoutMode: layoutMode)
+        if inControlRow {
+            let leading = spaceSwitchControlRowLeadingOffset(layoutMode: layoutMode)
+            guard !spaceSwitchSitsInControlRow || spaceSwitchControlRowLeading != leading else { return }
+            spaceSwitchControlRowLeading = leading
+            spaceSwitchTopConstraint = nil
+            view.snp.remakeConstraints { make in
+                make.leading.equalToSuperview().offset(leading)
+                make.trailing.equalToSuperview()
+                make.centerY.equalTo(sidebarButton)
+                make.height.equalTo(SpacesStripView.sidebarHeight)
+            }
+        } else {
+            guard spaceSwitchSitsInControlRow else { return }
+            spaceSwitchControlRowLeading = nil
+            view.snp.remakeConstraints { make in
+                make.leading.trailing.equalToSuperview()
+                spaceSwitchTopConstraint = make.top.equalTo(stackView.snp.bottom)
+                    .offset(Self.spaceSwitchTopOffset(addressInSidebar: isSidebarLayout(layoutMode))).constraint
+                make.height.equalTo(SpacesStripView.sidebarHeight)
+            }
+        }
+        setSpaceSwitchSitsInControlRow(inControlRow)
+    }
+
+    /// Whether the control row keeps a back, forward, or reload button. The
+    /// placeholder shell does not count: it hides the stack for a moment, and
+    /// the Spaces row should not jump with it.
+    private func holdsNavigationButtons(layoutMode: LayoutMode) -> Bool {
+        isSidebarLayout(layoutMode) && keepsNavigationButton
+    }
+
+    /// Where the Spaces row starts in the control row: after the leading
+    /// chrome, or after the Update button while it shows. The docked header
+    /// reuses the traffic-light offset `updateSidebarButtonLeftConstraint`
+    /// keeps current, so a width change measures no window buttons.
+    private func spaceSwitchControlRowLeadingOffset(layoutMode: LayoutMode) -> CGFloat {
+        let chromeLeading = isFloating ? (leadingChromeMaxX() ?? 0) + 10 : sidebarButtonLeftOffset
+        guard !upgradeButton.isHidden else { return chromeLeading }
+        let upgradeMaxX = upgradeButtonLeftOffset(layoutMode: layoutMode) + Self.upgradeButtonSize.width
+        return max(chromeLeading, upgradeMaxX + Self.upgradeButtonSpacing)
+    }
+
+    private func setSpaceSwitchSitsInControlRow(_ sits: Bool) {
+        guard spaceSwitchSitsInControlRow != sits else { return }
+        spaceSwitchSitsInControlRow = sits
+        onSpaceSwitchPlacementChanged?(sits)
     }
 
     /// Performance keeps the sidebar button after the traffic lights, so
     /// Update follows it; elsewhere the sidebar button sits at the trailing
     /// edge and Update takes the slot after the traffic lights.
     private func upgradeButtonLeftOffset(layoutMode: LayoutMode) -> CGFloat {
-        guard isSidebarLayout(layoutMode) else { return sidebarButtonLeftOffset }
+        guard isSidebarLayout(layoutMode), !sidebarButton.isHidden else { return sidebarButtonLeftOffset }
         return sidebarButtonLeftOffset + Self.sidebarButtonWidth + Self.upgradeButtonSpacing
     }
 

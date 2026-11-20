@@ -84,7 +84,8 @@ extension BrowserState {
     /// pinned records, the live tabs and their Chromium custom values, and the
     /// AI chat that follows a tab's identifier. Fed by the answers of a
     /// transfer between owners and of a scope application (the delivery that
-    /// carries its new rows), never by a guess.
+    /// carries its new rows), never by a guess. A live tab is rebound through
+    /// `setBinding`, the one entry for a tab's binding.
     func rebindPinIdentifiers(_ newIdByOld: [String: String]) {
         for (oldId, newId) in newIdByOld where oldId != newId {
             migrateAIChatTab(fromIdentifier: oldId, toIdentifier: newId)
@@ -93,8 +94,7 @@ extension BrowserState {
                 installPinImageWriter(on: record, id: newId)
             }
             for liveTab in tabs where liveTab.guidInLocalDB == oldId {
-                liveTab.guidInLocalDB = newId
-                liveTab.webContentWrapper?.updateTabCustomValue(newId)
+                setBinding(newId, for: liveTab)
             }
         }
     }

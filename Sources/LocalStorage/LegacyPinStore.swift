@@ -167,7 +167,8 @@ final class LegacyPinStore: PinStore {
         return PinRecord(id: model.guid, owner: owner, url: model.url.absoluteString, title: model.title,
                          index: model.index, splitPartnerId: model.splitPartnerGuid,
                          splitPaneIds: model.decodedSplitPaneGuids, layout: model.layout,
-                         lastSeen: model.lastSeen, favicon: model.favicon,
+                         lastSeen: model.lastSeen, icon: model.icon == "default" ? nil : model.icon,
+                         favicon: model.favicon,
                          lineageId: model.pinLineageId ?? model.guid, createdDate: model.createdDate)
     }
 
@@ -352,6 +353,20 @@ final class LegacyPinStore: PinStore {
                 guard let row = try Self.pinRow(id, in: context) else { return .notTaken }
                 row.lastSeen = date
                 row.updatedDate = date
+                return .taken
+            }
+
+        case .setIcon(let id, let place, let icon):
+            // As `updatePinnedTabIcon(resolving:)`: the row of the place's
+            // owner, also one that a scope application replaced.
+            return run(store) { store, context in
+                guard let row = try store.activePinnedTab(resolving: id, profileId: place.profileId,
+                                                          spaceId: place.spaceId, in: context) else {
+                    return .notTaken
+                }
+                guard row.icon != icon else { return .taken }
+                row.icon = icon
+                row.updatedDate = Date()
                 return .taken
             }
 

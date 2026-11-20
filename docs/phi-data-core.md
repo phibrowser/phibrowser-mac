@@ -566,6 +566,14 @@ on a real session's read model, and the record's exclusion through the executors
 The app's call sites (`ProfileManager`, `SpaceManager`, the views and the menus) are
 witnessed by nothing; the client builds and was never run.
 
+Known gaps until a later core slice (each is a core or binding change; none was made):
+
+| Gap | What the user sees | What closes it |
+| --- | --- | --- |
+| A native Profile that the store has not followed yet (made outside the core and not followed since) cannot be renamed | The rename is refused with "The profile can't be renamed right now. Please try again." until the store follows the device (its next Profile work or mount) | The core follows the native list before it refuses `RenameLocalProfile` of a Profile that it does not hold |
+| The first follow of the device's Profile list after a mount comes about ten seconds late | For about ten seconds after a mount a Profile that came back stays hidden and one that left stays shown | The Swift binding takes the effect handler with `open`, or holds effects until one is set, so the mount's first `observeProfiles` is not declined |
+| No host work makes the store follow the device at once | A Profile that the legacy deletion removed, or that was made outside the core, shows its old state until the store's next Profile work or mount | A host work such as the planned `followNativeProfiles()`, called when `ProfileManager` first reads a complete list and whenever its set of IDs changes |
+
 Limits: a store shows its last-known availability until it follows the device, about
 ten seconds after a mount (the binding's race) or at the next Profile work; in that
 time a Profile that came back stays hidden and one that left stays shown, and a native
@@ -746,7 +754,8 @@ failing chunk; the Chromium rows at the root inherit no `source` from the root (
 store's roots have none); children of an Arc bookmark that is not a folder are not
 imported (the core requires a folder as the parent).
 
-What still reads or writes bookmark rows outside the facade: the Library's two
+What still reads or writes bookmark rows outside the facade: the unified omnibox's reader
+since the merge of `461fd42d` (see "The merge of the Mac dev line at `461fd42d`"); the Library's two
 conversions between bookmarks and Pins, one legacy transaction that holds both families,
 which go through the Pin facade since step F2 (`PinWrite.convertBookmarksToPins`,
 `convertPinToBookmark`), as do the sidebar's conversions, whose bookmark half is the
@@ -909,7 +918,8 @@ it), so the open-source build and the hostless package compile it unchanged.
 | `images(of:)`, and `PinRecord.favicon` in every list | The row's `favicon` | `ReadRowImages`, cached by the row's revision before a list is delivered |
 
 `PinRecord` keeps the pane list of a split of three or four (`splitPaneIds`, decision A), the
-layout, the last-seen time, the image, and two legacy-only members: the lineage (read only by
+layout, the last-seen time, the image, the icon the user picked on this device (`icon`, nil
+for the page's favicon; since the merge of `461fd42d`), and two legacy-only members: the lineage (read only by
 the legacy guest receipt's rebind) and the created date (the HTML export; open question E).
 `PinList.units(of:)` groups the rows into units as the Library showed them.
 
@@ -923,6 +933,7 @@ the legacy guest receipt's rebind) and the created date (the HTML export; open q
 | `transfer` (between places) | `transferPinnedTabBody`; the new IDs in the answer's remap | `TransferPin` (`Created` answer) |
 | `setSplit`, `clearSplit`, `setSplitLayout` | `updatePinnedSplitBody`, `clearPinnedSplitBody`, `updatePinnedSplitLayoutBody` | `SetPinSplit` |
 | `markSeen`, `setImage` | what `updateLastSeen` and `updatePinnedTabFavicon` / `updateTabFavicon` did, Pins only | works `MarkRowSeen`, `SetRowImages` |
+| `setIcon` (since the merge of `461fd42d`) | what `updatePinnedTabIcon(resolving:)` does: the row of the place's owner, the `icon` column, not published | None yet: a device-local member of the core's Pin row and its write, shaped like `MarkRowSeen` (core open point 52) |
 | `changeScope`, `cancelScope` | the synced setting written, and written back unless it moved on | `ChangePinScope`, `CancelPinScope` |
 | `applyScope` | `changePinnedTabScope`, which now answers the replaced IDs by owner | `ApplyPinScope` (the core's follower) |
 | `importPins` (entries for a list of owners) | `createPinnedTabBody` per page with the planner's lineage, the pair linked, one transaction | `ImportPins` |
@@ -989,7 +1000,8 @@ Pin repair (decision H) stays behind the legacy implementation and is not in the
 `healDuplicatePinnedTabRows` at the store's open, `relineagePinnedTabThrowing` (only the
 legacy engine calls it).
 
-What still reads or writes Pin rows outside the facade: the legacy engine's paths under
+What still reads or writes Pin rows outside the facade: the unified omnibox's reader since the
+merge of `461fd42d` (see "The merge of the Mac dev line at `461fd42d`"), the legacy engine's paths under
 `Sources/Sync` and its change signal (`pinnedTabChangesPublisher`, subscribed only at the
 engine's start), the follower's desired scope and the settings view's reads of the synced
 setting (the legacy choice, which goes with the follower in P2), the repair above, the
@@ -1004,6 +1016,53 @@ the legacy owner columns, the units of a list, the index of a position, the rema
 the ticket and the protocol's defaults; eight mutations, each caught. The legacy
 implementation, the window's binding and rebind, the deliveries with a remap and every
 routed call site are app-only and witnessed by nothing. The client builds and was never run.
+
+## The merge of the Mac dev line at `461fd42d`
+
+On 2026-11-19 this branch merged the Mac dev line at `461fd42d` (49 commits after the
+merge base `574c20c4`; "sync split views of three or four panes and split orientation",
+#362). The rules of this page hold after it: the families in the core (Spaces, Space
+themes, URL rules, the ten synced settings, Profiles: creation, rename, availability) read
+and write only the core; bookmark code goes through the bookmark facade and Pin code
+through the Pin facade; the legacy sync engine is not started; the open-source build keeps
+its legacy paths under `#else`; nothing is written to both stores. What dev brought and
+what this branch does with it (choices of the implementer, not the owner's):
+
+| Dev change | On this branch |
+| --- | --- |
+| Wire sync of wider splits and split orientation (`461fd42d`): `PhiBookmarkEntity.split_extra_panes` 16 and `split_layout` 17, `PhiPinTabEntity.split_pane_uuids` 14 and `split_layout` 15, with the legacy engine's encoding, merge, landing (`applyPinSplitPanesBody`, `applyPinSplitLayoutBody`, `updateBookmarkBody(layout:)`) and publication | Merged as legacy engine code that does not run: its only callers are the engine's landing and projection (`applyPinSyncBatchThrowing` and the bookmark batch through `PhiPinnedTabLocalAccess` and `PhiBookmarkLocalAccess`, reached only from `PhiSyncEngine`), and nothing builds the engine (`buildPhiSyncEngine` has no caller). It stays as the M6 reference and as the reference for the core's slice of these fields (core open point 52) |
+| A window's own pinned-split writes held as in flight (`pinnedSplitWritesInFlight`, `461fd42d`): the open split wins only while its own write is in flight; otherwise it follows the store and adopts a landed orientation | Kept. The marks follow every membership write of the window, which on this branch is a Pin facade write: `persistPinnedSplit` (`setSplit`), `updatePinnedSplitLayout` (`setSplitLayout`, layout only), and every facade write that links a unit (`create` of a unit, `pinBookmark`, the `deletePanes` that relinks the rest), through `patchPinnedSplitInMemory`. Dev marked the same writes through its legacy `persistPinnedSplit` |
+| One entry for a tab's binding (`setBinding`, `5e90e343`) | The branch's binding sites use it: `rebindPinIdentifiers` (live tabs), `bindNewPinIdentifier`, the unpin of an open Pin, the bookmark-to-Pin conversion |
+| A tab with a stale binding is pinned as a new record (`de19a7e4`) | Already so: the facade's `create` makes a row from the tab's content, never from its binding |
+| Custom icons for pinned tabs (`91740002`): the local `icon` column, not synced | Through the Pin facade: `PinRecord.icon`, `PinWrite.setIcon` (the legacy body of `updatePinnedTabIcon(resolving:)`), `Tab(pin:)` takes the icon. The legacy implementation keeps dev's behaviour, the scope copies included. Gap: the core's Pin rows have no icon (core open point 52) |
+| A new synced setting, `newTabsAtTop` (`5590a1d1`), in `SyncableSettings` | Device-wide app state until the core has an eleventh setting: read and written in `UserDefaults.standard` as on dev, not in `DataCoreSettings.keys`, so the settings mirror neither sends nor follows it (the mirror's keys are the core's ten). Unlike the ten it does not switch with the signed-in account. Gap: core open point 52 |
+| The unified omnibox (`92ba12c5`, `df77cf4a`, `13f47f02`): Chromium ranks Pins and bookmarks that `OmniboxNativeSnapshotReader` reads from the legacy store | Left reading the legacy store, where Pins and bookmarks still live (below). Its last-seen writes go through the facades (`markSeen` of the Pin or the bookmark facade by the entity's kind). Every facade write (`LocalStore.enqueueBackgroundWrite`) tells the omnibox that the store will change and advances its epoch, as dev's writer jobs do, so a facade write invalidates its snapshot |
+| Windows on a Profile that no Space uses are closed (`b0b3cd4c`), with the Spaces known for a window's attribution (`spacesKnownForWindowAttribution`) | The known Spaces come from the bound store's read model (`storeSpaces(of:)`), not from the legacy `getAllSpaces()` that dev reads |
+| In-place rename in Settings (`5e8905b4`) | Kept: the Profiles list shows `shownProfiles` (also for the arrow keys), a new Profile goes through `addProfile` and the rename through `renameLocalProfile`; the Space rename goes through `SpaceManager.renameSpace`, the core's path |
+| New-Profile prompt (`ProfileNameFieldValidator.presentCreate`) | Kept; the menu, the create-Space panel and Settings create through `addProfile` |
+
+The omnibox reader's contract, and why it is not moved now: its reads and its selection
+run as admitted jobs on the legacy store's writer FIFO, in the writer's context and never on
+the main thread; the selection revalidates the chosen entity against the persisted rows in
+that same job and then dispatches on the main actor; every write job advances an epoch
+that a query and a selection compare. The facades have no read of that kind (a read
+admitted on the writer with a revision, and a revalidation joined to the dispatch), so
+routing it through them is not a small change that keeps the contract. B2 and P2 must
+move it (`LocalStore+Omnibox.swift`, `OmniboxNativeSearchSnapshot.swift`, and its caller
+`OmniboxNativeSearchAdapter.swift`) to the core's rows, with the read model's revision of
+Pins and bookmarks as the epoch.
+
+What a user of the branch sees differently after the merge, besides dev's own changes:
+the "Open new tabs at top" setting is one value for the device (the ten synced settings
+follow the account); a Pin's custom icon and the omnibox work as on dev, on the legacy
+rows; nothing of wider splits syncs, as nothing syncs on this branch.
+
+Witness: dev's harness of the omnibox's store path (`build-scripts/test-omnibox-local-store.sh`,
+which compiles the writer methods extracted from `LocalStore.swift`) has one more case on
+this branch: a facade write, taken or thrown, posts the change notice at submission and
+advances the epoch (two mutations, each caught). Limits: built, never run. The other routed
+sites are app code and are witnessed by nothing. The legacy engine's new code was traced to
+have no live caller, not run.
 
 ## Closes
 

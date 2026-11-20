@@ -102,6 +102,7 @@ enum OmniboxLocalStoreTests {
         let afterSelection = try await epoch(store, coordinator)
         precondition(afterSelection == afterNoOp + 1,
                      "Selection must not save/advance epoch; its queued follow-up write must")
+        try await facadeWrites(store, coordinator, after: afterSelection)
         try await scopedSnapshot(store)
         try await splitSnapshot(store)
         let _: Bool = try await store.performFinalBackgroundOperationAndClose { _ in true }
@@ -110,6 +111,38 @@ enum OmniboxLocalStoreTests {
             fatalError("Closed store must reject read")
         } catch OmniboxNativeQueryError.unavailable {}
         print("OmniboxLocalStore: read/write/selection/close integration passed")
+    }
+
+    /// The bookmark and Pin facades' writer (`enqueueBackgroundWrite`, the
+    /// integration branch `integration/phi-data-core`) is a writer job like the
+    /// others: it posts the change notice when it is submitted and advances the
+    /// epoch, also for a write that throws.
+    @MainActor
+    static func facadeWrites(_ store: LocalStore,
+                             _ coordinator: OmniboxNativeQueryCoordinator<UInt64>,
+                             after start: UInt64) async throws {
+        final class Count: @unchecked Sendable { var value = 0 }
+        let notices = Count()
+        let observer = NotificationCenter.default.addObserver(
+            forName: LocalStore.omniboxNativeDataWillChangeNotification, object: store, queue: nil
+        ) { _ in notices.value += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let taken: Bool = try await withCheckedThrowingContinuation { continuation in
+            store.enqueueBackgroundWrite({ _ in true }) { continuation.resume(with: $0) }
+        }
+        precondition(taken)
+        precondition(notices.value == 1, "A facade write must post the change notice at submission")
+        do {
+            let _: Bool = try await withCheckedThrowingContinuation { continuation in
+                store.enqueueBackgroundWrite({ _ -> Bool in throw Refusal.expected }) {
+                    continuation.resume(with: $0)
+                }
+            }
+            fatalError("Expected the facade write to throw")
+        } catch Refusal.expected {}
+        precondition(notices.value == 2, "A facade write that throws must post the change notice too")
+        let after = try await epoch(store, coordinator)
+        precondition(after == start + 2, "Each facade write must advance the epoch, also one that throws")
     }
 
     @MainActor

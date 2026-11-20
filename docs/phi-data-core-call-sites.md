@@ -390,6 +390,34 @@ primitives (`createProfile`, `renameProfile`) are what the core's Profile execut
 | Name checks (`displayNameExists`, the prompts, the native primitives, the executors' refusals) | The native list | Unchanged: the complete native list |
 | The Space strip and its readers (`SpaceManager.handleSpacesUpdate`, the seed at `bind`) | Every Space of the core's strip | Without the Spaces of an unavailable Profile; the default Space falls back (Q6) |
 
+### The merge of the dev line at `461fd42d` (2026-11-19)
+
+Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes
+a family that this branch moved or put behind a facade
+([the integration page](phi-data-core.md#the-merge-of-the-mac-dev-line-at-461fd42d)). Found by
+comparing the legacy store calls (`localStore.`, `localStorage.`) outside `Sources/LocalStorage`
+and `Sources/Sync` before and after the merge, and by reading dev's added lines that name a
+store, a Space, a URL rule, a setting, a theme or a Profile.
+
+| Site (after the merge) | Dev | Now |
+| --- | --- | --- |
+| `BrowserState+Split.swift` `persistPinnedSplit`, `updatePinnedSplitLayout` | `localStore.updatePinnedSplit`, `updatePinnedSplitLayout`, and the in-flight mark | Pin facade `setSplit`, `setSplitLayout`; the mark kept (in `patchPinnedSplitInMemory` for every write that links a unit, in `updatePinnedSplitLayout` for the layout alone) |
+| `BrowserState.swift` `clearPinnedSplitPartnerReference` | `clearPinnedSplit` and `persistPinnedSplit` of the rest (store writes) | In memory only, as before the merge; the store's half is the facade's `deletePanes`, which relinks the rest; the rest is marked in flight |
+| `BrowserState.swift` unpin of an open Pin, `bindNewPinIdentifier`, the bookmark-to-Pin conversion; `BrowserState+PinnedTabScope.swift` `rebindPinIdentifiers` | `localStore.removePinnedTab`, `moveOrCreatePinnedTab` with a stand-in, then `setBinding` | Facade `deletePanes`, `create`, `pinBookmark`, `transfer` as before; the live tab through `setBinding` |
+| `BrowserState+PinnedTabTransfer.swift` cross-window drop | `localStore.transferPinnedTab`, rebind per mapping | Facade `transfer`, rebind in `rebindPinIdentifiers`, as before |
+| `Tab+Sidebar.swift` `setPinnedTabIcon` | `localStore.updatePinnedTabIcon(resolving:)` | New Pin facade write `setIcon` |
+| `Tab.swift` `Tab(with:)`, `BrowserState.syncPinnedTabMetadata` | The `icon` column | `PinRecord.icon` through `Tab(pin:)` |
+| `BrowserState+Omnibox.swift` `dispatchOmniboxEntity`, `openOmniboxSplit` | `localStore.updateLastSeen` | Facade `markSeen` (Pin or bookmark facade by the entity's kind) |
+| `LocalStore+Omnibox.swift` `readOmniboxSnapshot`, `performOmniboxEntitySelection`; `OmniboxNativeSearchSnapshot.swift` (`OmniboxNativeSnapshotReader`); called by `OmniboxNativeSearchAdapter.swift` | Reads Pins, bookmarks and the Pin scope on the writer FIFO with an epoch | **Left on the legacy store** (still where Pins and bookmarks live): B2 and P2 must move it |
+| `LocalStore.enqueueBackgroundWrite` (the facades' writer) | (Not on dev) | Posts `omniboxNativeDataWillChangeNotification` and advances the omnibox epoch, as dev's writer jobs do |
+| `SpaceManager.spacesKnownForWindowAttribution` (`spaceId(boundTo:)`, `restoredSpaceTarget`, `hasNoSpace(boundTo:)`) | `account.localStorage.getAllSpaces()` | `storeSpaces(of:)`, the core's read model |
+| `ProfilesSettingsView.swift` (in-place rename, list, arrow keys), `AppController+Menu.swift` `newProfile`, `CreateSpacePanel.swift` | `profiles`, `createProfile`, `renameProfile` | `shownProfiles`, `addProfile`, `renameLocalProfile` |
+| `SpacesSettingsView.swift` in-place rename | `SpaceManager.renameSpace` | Unchanged call; the core's path |
+| `ProfileDetailSettingsView.swift` data links | `SpaceManager.spaces` | Unchanged; the core's strip |
+| `GeneralSettingView.swift`, `BrowserState.swift:301`, `TabSectionController.swift` (`newTabsAtTop`) | A synced setting in `UserDefaults.standard` | Device-wide app state, not in `DataCoreSettings.keys`; the mirror ignores it (gap: core open point 52) |
+| `CommandDispatcher.swift` layout shortcut | `saveLayoutMode` | Unchanged; the settings mirror sends the change, as for every writer of the ten |
+| `PhiSyncEngine.swift`, `PinKind.swift`, `BookmarkKind.swift`, the two local-access files, `LocalStore+PinnedTabScope.swift` (`applyPinSplitPanesBody`, `applyPinSplitLayoutBody`), `LocalStore+Bookmark.swift` (landing with `layout:`) | The wire sync of wider splits | Merged, not reached: only the engine calls them, and the engine is not built |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind

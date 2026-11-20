@@ -1098,6 +1098,7 @@ extension Tab {
         // App-scoped rows have no Profile owner.
         self.allowsProfileScopedFaviconPersistence = pin.owner.profileId?.isEmpty == false
         self.storedTitle = pin.title
+        self.pinnedIcon = pin.icon
         self.pinnedLineageId = pin.lineageId
         self.pinnedUrl = pin.url
         self.pinnedCreatedDate = pin.createdDate

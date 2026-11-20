@@ -528,8 +528,7 @@ extension Tab: ContextMenuRepresentable {
     private func setPinnedTabIcon(_ icon: String, in state: BrowserState?) {
         guard let state, let guid = guidInLocalDB,
               let pinnedTab = state.pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else { return }
-        state.localStore.updatePinnedTabIcon(
-            resolving: guid, profileId: state.profileId, spaceId: state.spaceId, icon: icon)
+        state.pinStore.submit(.setIcon(id: guid, at: state.pinPlace, icon: icon))
         let value = icon == "default" ? nil : icon
         pinnedTab.pinnedIcon = value
         pinnedIcon = value

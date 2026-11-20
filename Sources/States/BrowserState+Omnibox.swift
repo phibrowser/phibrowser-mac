@@ -149,7 +149,11 @@ extension BrowserState {
         // A successful bridge call can synchronously rebind or close this
         // surface. Only current state receives follow-up native housekeeping.
         if isBindingCurrent(), currentOmniboxNativeScope() == binding.scope {
-            localStore.updateLastSeen(entity.entityID)
+            // Last seen through the family's facade (the works `MarkRowSeen`).
+            switch entity.kind {
+            case .pin: pinStore.submit(.markSeen(id: entity.entityID, at: Date()))
+            case .bookmark: localStore.bookmarkStore.submit(.markSeen(id: entity.entityID, at: Date()))
+            }
             clearMultiSelection()
             if case .focus(let tabID) = action, let tab = tabs.first(where: { $0.guid == tabID }) {
                 focuseTab(tab)
@@ -242,7 +246,7 @@ extension BrowserState {
                       guard let id = tab.guidInLocalDB, members.contains(id) else { return false }
                       return tab.windowId != windowId || tab.groupToken != nil || tabsAwaitingSplit.contains(tab.guid)
                   }) else { return false }
-            members.forEach { localStore.updateLastSeen($0) }
+            members.forEach { pinStore.submit(.markSeen(id: $0, at: Date())) }
             clearMultiSelection()
             openPinnedSplit(dbGuids: members, focusGuid: nil)
             return true

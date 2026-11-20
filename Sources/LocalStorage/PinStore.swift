@@ -85,6 +85,11 @@ struct PinRecord: Equatable, Sendable {
     let splitPaneIds: [String]
     let layout: String?
     let lastSeen: Date?
+    /// The icon the user picked for this Pin on this device (a picker value,
+    /// for example `"emoji:1F680"`); nil shows the page's favicon. Not synced.
+    /// The core's rows have no such member yet: a device-local Pin member and
+    /// its write wait for a core slice (open point 52 of the core's M5 plan).
+    let icon: String?
     /// The row's image. The core keeps images apart from the rows
     /// (`ReadRowImages`); its adapter resolves them, cached by the row's
     /// revision, before it delivers a list.
@@ -292,6 +297,12 @@ enum PinWrite: Equatable, Sendable {
     case setSplitLayout(ids: [String], layout: String)
     /// The work `MarkRowSeen`.
     case markSeen(id: String, at: Date)
+    /// The icon the user picked for a Pin on this device, or `"default"` for
+    /// the page's favicon; not published. A place resolves a row that a scope
+    /// application replaced in that place's owner, as `edit` does. No core
+    /// member yet: in P2 a device-local write of the Pin row, shaped like
+    /// `MarkRowSeen` (open point 52 of the core's M5 plan).
+    case setIcon(id: String, at: PinPlace, icon: String)
     /// The work `SetRowImages`. `expectedURL` limits the write to a row whose
     /// URL is still that page; `onlyIfMissing` to a row without an image.
     case setImage(id: String, image: Data, expectedURL: String?, onlyIfMissing: Bool)

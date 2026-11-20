@@ -18,7 +18,7 @@ final class PinFacadeTests: XCTestCase {
 
     private func pin(_ id: String, index: Int, partner: String? = nil, panes: [String] = []) -> PinRecord {
         PinRecord(id: id, owner: .profile("profile"), url: "https://\(id).example/", title: id, index: index,
-                  splitPartnerId: partner, splitPaneIds: panes, layout: nil, lastSeen: nil, favicon: nil,
+                  splitPartnerId: partner, splitPaneIds: panes, layout: nil, lastSeen: nil, icon: nil, favicon: nil,
                   lineageId: nil, createdDate: nil)
     }
 

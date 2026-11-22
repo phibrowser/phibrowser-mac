@@ -170,6 +170,20 @@ enum AccountDeletionLocalDataRemoval {
         } catch {
             AppLogWarn("🗑️ [AccountDeletion] Failed to remove the sync device key")
         }
+        // The candidate and replaced keys that an interrupted rotation of the
+        // data core left (step A7b) go too, by the same store type.
+        removeRotationKeys(DataCoreKeychainDeviceKeys(accountID: auth0Sub))
+    }
+
+    /// Deletes the rotation items of `store`'s account; a failure is logged
+    /// and does not stop the deletion's finalize, as for the device key.
+    static func removeRotationKeys(_ store: DataCoreDeviceKeyStore) {
+        do {
+            let removed = try store.removeRotationItems()
+            AppLogInfo("🗑️ [AccountDeletion] Rotation keys removed: \(removed)")
+        } catch {
+            AppLogWarn("🗑️ [AccountDeletion] Failed to remove the rotation keys")
+        }
     }
 
     /// Deletes the "Phi Safe Storage" keychain item (Chromium's profile

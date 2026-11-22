@@ -809,6 +809,26 @@ struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeyStore {
     func retire(reference: String) throws {
         try delete(oldItem(reference))
     }
+
+    @discardableResult
+    func removeRotationItems() throws -> Int {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: Self.service,
+                                    kSecUseDataProtectionKeychain as String: true,
+                                    kSecReturnAttributes as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitAll]
+        query[kSecAttrSynchronizable as String] = false
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return 0 }
+        guard status == errSecSuccess, let items = out as? [[String: Any]] else {
+            throw DeviceKeyStoreError.keychainFailure(status)
+        }
+        let rotation = items.compactMap { $0[kSecAttrAccount as String] as? String }
+            .filter { $0.hasPrefix("\(active):candidate:") || $0.hasPrefix("\(active):old:") }
+        for account in rotation { try delete(account) }
+        return rotation.count
+    }
 }
 
 extension Account {

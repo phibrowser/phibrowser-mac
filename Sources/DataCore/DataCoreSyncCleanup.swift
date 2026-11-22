@@ -24,6 +24,11 @@ protocol DataCoreDeviceKeyStore: DataCoreDeviceKeySource {
     func hasOld(reference: String) throws -> Bool
     /// Deletes the replaced key.
     func retire(reference: String) throws
+    /// Deletes every candidate and every replaced key of this account that a
+    /// rotation left, under any reference; the active key stays. Answers how
+    /// many were deleted. The account deletion calls it.
+    @discardableResult
+    func removeRotationItems() throws -> Int
 }
 
 /// The core's handover of the new device key (`AccountSession.takeDeviceKey`).

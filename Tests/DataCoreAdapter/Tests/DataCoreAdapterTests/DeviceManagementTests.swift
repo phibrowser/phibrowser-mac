@@ -59,6 +59,17 @@ final class MemoryKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
 
     func retire(reference: String) throws { lock.withLock { _ = olds.removeValue(forKey: reference) } }
 
+    func removeRotationItems() throws -> Int {
+        lock.withLock {
+            let count = candidates.count + olds.count
+            candidates.removeAll()
+            olds.removeAll()
+            return count
+        }
+    }
+
+    var candidateCount: Int { lock.withLock { candidates.count } }
+
     var activeKey: Curve25519.KeyAgreement.PrivateKey? { lock.withLock { active } }
     var oldCount: Int { lock.withLock { olds.count } }
 }
@@ -267,6 +278,23 @@ final class DeviceManagementTests: XCTestCase {
         XCTAssertTrue(removed.available)
         XCTAssertTrue(removed.barrierIntact)
         XCTAssertTrue(removed.receipt)
+    }
+
+    /// The account deletion's removal of what an interrupted rotation left:
+    /// every candidate and replaced key goes, the active key stays to the
+    /// deletion's own removal.
+    func testTheRotationItemsOfAnInterruptedRotationAreRemoved() throws {
+        let active = Curve25519.KeyAgreement.PrivateKey()
+        let store = MemoryKeyStore(active: active)
+        try store.stage(reference: "op-1", raw: Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+        try store.activate(reference: "op-1")
+        try store.stage(reference: "op-2", raw: Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+        XCTAssertEqual(store.oldCount, 1)
+        XCTAssertEqual(store.candidateCount, 2)
+        XCTAssertEqual(try store.removeRotationItems(), 3)
+        XCTAssertEqual(store.oldCount, 0)
+        XCTAssertEqual(store.candidateCount, 0)
+        XCTAssertNotNil(store.activeKey)
     }
 
     func testTheRecordAndTheArtifactsOfThisBranch() throws {

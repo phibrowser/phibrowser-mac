@@ -112,6 +112,9 @@ final class AccountDataCore: @unchecked Sendable {
     private let pinSearch: DataCorePinSearchSource
     let omniboxPins: OmniboxPinSource
     private var omniboxPinsFollow: AnyCancellable?
+    /// The launch snapshot's mirror of the sync state (C1,
+    /// `DataCoreLaunchAnalytics`).
+    private var launchMirror: DataCoreSyncStatusObservation?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -136,6 +139,9 @@ final class AccountDataCore: @unchecked Sendable {
         omniboxPinsFollow = pinStore.forests.sink { forest in
             pinSearch.replace(forest)
             omniboxPins.didReplace()
+        }
+        launchMirror = syncStatus.observe { state in
+            if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
         }
         // Step A4: the app's activation and the Mac's wake ask the mount for a
         // round (`.foreground`, which also lets an unlock that waits try again),
@@ -184,6 +190,7 @@ final class AccountDataCore: @unchecked Sendable {
             do {
                 let start = try await session.unlockSync()
                 AppLogInfo("[PhiDataCore] account \(accountID) unlock (\(reason)): \(start)")
+                if let paired = DataCoreLaunchAnalytics.paired(start) { DataCoreLaunchAnalytics.record(paired: paired) }
             } catch {
                 AppLogWarn("[PhiDataCore] account \(accountID) could not ask to unlock (\(reason)): \(error)")
             }
@@ -436,6 +443,9 @@ final class AccountDataCore: @unchecked Sendable {
         guard current else { return }
         model.start(first: first)
         readModels.send(model)
+        // A store that never syncs (the guest's, the open-source build's) is
+        // not paired, for the launch snapshot (C1).
+        if !syncAllowed { DataCoreLaunchAnalytics.record(paired: false) }
         // Step A4: a paired store starts its sync; any other answers
         // `notEnrolled` and asks nothing.
         startSync(reason: "mount")

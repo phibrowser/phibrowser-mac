@@ -1487,12 +1487,9 @@ final class SyncKeyController {
         let base = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? NSLocalizedString("sync.pairing.unnamedProfileName", value: "Profile", comment: "Sync setup - name given to a local profile created for an account profile that has no name")
             : raw
-        guard nameExists(base) else { return base }
-        for suffix in 2...50 {
-            let candidate = "\(base) (\(suffix))"
-            if !nameExists(candidate) { return candidate }
-        }
-        return "\(base) (\(UUID().uuidString.prefix(4)))"
+        // The suffix rule lives with the data core's Profiles, which stay
+        // when step A9 removes this type.
+        return DataCoreProfileNames.unique(basedOn: base, exists: nameExists)
     }
 
     /// Once per pull round: compare the account's profile list against this

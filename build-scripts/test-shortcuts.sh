@@ -11,6 +11,13 @@ root, output = map(Path, sys.argv[1:])
 classes = ['ShortcutConfigurationTests', 'ShortcutInventoryTests']
 count = sum(len(re.findall(r'^    func test\w+\(', (root / 'Tests/PhiBrowserTests' / (name + '.swift')).read_text(), re.M)) for name in classes)
 assert count > 0
+# The keycap presentation of a key (`ShortcutsKey.keycapTokens`) lives with the
+# app's custom shortcuts, which need the whole app; its extension is
+# self-contained, so it is extracted as it stands.
+custom = (root / 'Sources/UserInterface/Preferences/Shortcuts/Shortcuts+Custom.swift').read_text()
+start = custom.index('extension ShortcutsKey {\n    private var displayModifiers')
+end = custom.index('\n}\n', start) + 3
+(output / 'ShortcutKeycaps.swift').write_text('import AppKit\n\n' + custom[start:end])
 (output / 'main.swift').write_text('''import XCTest
 import Foundation
 let suite = XCTestSuite(name: "Shortcut model tests")
@@ -33,5 +40,6 @@ xcrun swiftc -swift-version 5 -D SHORTCUTS_HOSTLESS_TESTS \
   "$task_root/Sources/UserInterface/Preferences/Shortcuts/ShortcutInventory.swift" \
   "$task_root/Tests/PhiBrowserTests/ShortcutConfigurationTests.swift" \
   "$task_root/Tests/PhiBrowserTests/ShortcutInventoryTests.swift" \
+  "$task_build/ShortcutKeycaps.swift" \
   "$task_build/main.swift" -o "$task_build/tests"
 "$task_build/tests" "$@"

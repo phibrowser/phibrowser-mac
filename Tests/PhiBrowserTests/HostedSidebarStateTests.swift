@@ -944,11 +944,14 @@ final class HostedSidebarStateTests: XCTestCase {
                     }
                 }
 
+                // The open-source build has no Sparkle and no update control.
+                #if !PHI_OSS_BUILD
                 NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: nil)
                 await drainPresentationUpdates()
                 assertClearance()
                 NotificationCenter.default.post(name: .sparkleDidDownloadUpdate, object: nil,
                     userInfo: ["displayVersion": "1.2.3"])
+                #endif
                 await drainPresentationUpdates()
                 assertClearance()
                 let update = controls[2]
@@ -959,7 +962,9 @@ final class HostedSidebarStateTests: XCTestCase {
                 }
             }
         }
+        #if !PHI_OSS_BUILD
         NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: nil)
+        #endif
     }
 
     func testComfortableSpacePickerTracksNativeTrafficLightsWithTenPointGap() throws {

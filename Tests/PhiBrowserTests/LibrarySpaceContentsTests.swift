@@ -63,13 +63,14 @@ final class LibrarySpaceContentsTests: XCTestCase {
     func testScopedManagerReusesBookmarkObjectsAndClearsOnClose() async throws {
         try seedSpaces()
         let manager = BookmarkManager(store: store, scope: scope("a", "p"))
-        manager.addFolder(title: "Folder", guid: "folder")
+        // The manager answers the new folder's ID (the caller no longer names it).
+        let folderID = try XCTUnwrap(manager.addFolder(title: "Folder")?.ids.first)
         await settleStore()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "folder"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: folderID))
         folder.isExpanded = true
         manager.addBookmark(title: "Saved", url: "https://saved.example", to: folder)
         await settleStore()
-        XCTAssertTrue(manager.bookmark(withGuid: "folder") === folder)
+        XCTAssertTrue(manager.bookmark(withGuid: folderID) === folder)
         XCTAssertTrue(folder.isExpanded)
         XCTAssertEqual(folder.children.first?.title, "Saved")
         let child = try XCTUnwrap(folder.children.first)
@@ -90,11 +91,11 @@ final class LibrarySpaceContentsTests: XCTestCase {
         try seedSpaces()
         let source = BookmarkManager(store: store, scope: scope("a", "p"))
         let target = BookmarkManager(store: store, scope: scope("b", "q"))
-        source.addFolder(title: "Source", guid: "source-folder")
-        target.addFolder(title: "Target", guid: "target-folder")
+        let sourceID = try XCTUnwrap(source.addFolder(title: "Source")?.ids.first)
+        let targetID = try XCTUnwrap(target.addFolder(title: "Target")?.ids.first)
         await settleStore()
-        let sourceFolder = try XCTUnwrap(source.bookmark(withGuid: "source-folder"))
-        let targetFolder = try XCTUnwrap(target.bookmark(withGuid: "target-folder"))
+        let sourceFolder = try XCTUnwrap(source.bookmark(withGuid: sourceID))
+        let targetFolder = try XCTUnwrap(target.bookmark(withGuid: targetID))
         source.addSplitBookmark(title: "Pair", primaryURL: "https://one.example", secondaryURL: "https://two.example",
             secondaryTitle: "Two", layout: .horizontal, to: sourceFolder)
         target.addBookmark(title: "Existing", url: "https://existing.example", to: targetFolder)
@@ -116,20 +117,20 @@ final class LibrarySpaceContentsTests: XCTestCase {
     func testScopedTransferRejectsCyclesAndStaleSourceScope() async throws {
         try seedSpaces()
         let manager = BookmarkManager(store: store, scope: scope("a", "p"))
-        manager.addFolder(title: "Parent", guid: "parent")
+        let parentID = try XCTUnwrap(manager.addFolder(title: "Parent")?.ids.first)
         await settleStore()
-        let parent = try XCTUnwrap(manager.bookmark(withGuid: "parent"))
-        manager.addFolder(title: "Child", to: parent, guid: "child")
+        let parent = try XCTUnwrap(manager.bookmark(withGuid: parentID))
+        let childID = try XCTUnwrap(manager.addFolder(title: "Child", to: parent)?.ids.first)
         await settleStore()
-        store.moveBookmarks(["parent"], sourceProfileId: "p", toSpaceId: "a", targetProfileId: "p",
-                            sourceSpaceId: "a", targetParentId: "child", destinationIndex: 0)
+        store.moveBookmarks([parentID], sourceProfileId: "p", toSpaceId: "a", targetProfileId: "p",
+                            sourceSpaceId: "a", targetParentId: childID, destinationIndex: 0)
         await settleStore()
-        XCTAssertEqual(manager.rootFolder.children.map(\.guid), ["parent"])
-        XCTAssertEqual(parent.children.map(\.guid), ["child"])
-        store.moveBookmarks(["parent"], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "q", sourceSpaceId: "wrong")
+        XCTAssertEqual(manager.rootFolder.children.map(\.guid), [parentID])
+        XCTAssertEqual(parent.children.map(\.guid), [childID])
+        store.moveBookmarks([parentID], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "q", sourceSpaceId: "wrong")
         await settleStore()
-        XCTAssertNotNil(manager.bookmark(withGuid: "parent"))
-        XCTAssertEqual(store.getTab(by: "parent")?.spaceId, "a")
+        XCTAssertNotNil(manager.bookmark(withGuid: parentID))
+        XCTAssertEqual(store.getTab(by: parentID)?.spaceId, "a")
     }
 
     func testLibraryMoveDetachesBookmarksInEveryMatchingWindow() async throws {
@@ -209,9 +210,9 @@ final class LibrarySpaceContentsTests: XCTestCase {
         defer { UserDefaults.standard.set(layout, forKey: PhiPreferences.GeneralSettings.layoutModeKey) }
         try seedSpaces()
         let contents = LibrarySpaceContents(store: store, space: space("a", profileID: "p"))
-        contents.bookmarkManager.addFolder(title: "Folder", guid: "folder")
+        let folderID = try XCTUnwrap(contents.bookmarkManager.addFolder(title: "Folder")?.ids.first)
         await settleStore()
-        let folder = try XCTUnwrap(contents.bookmarkManager.bookmark(withGuid: "folder"))
+        let folder = try XCTUnwrap(contents.bookmarkManager.bookmark(withGuid: folderID))
         contents.bookmarkManager.addSplitBookmark(title: "Pair", primaryURL: "https://one.example",
             secondaryURL: "https://two.example", secondaryTitle: "Two", layout: .horizontal, to: folder)
         contents.bookmarkManager.addBookmark(title: "Single", url: "https://single.example", to: folder)
@@ -276,7 +277,7 @@ final class LibrarySpaceContentsTests: XCTestCase {
         try seedSpaces()
         let space = space("a", profileID: "p")
         let contents = LibrarySpaceContents(store: store, space: space)
-        contents.bookmarkManager.addFolder(title: "Preserved", guid: "preserved")
+        let preservedID = try XCTUnwrap(contents.bookmarkManager.addFolder(title: "Preserved")?.ids.first)
         store.createPinnedTab(guid: "old-pin", url: "https://old.example", title: "Old", profileId: "p", spaceId: "a")
         store.createPinnedTab(guid: "new-pin", url: "https://new.example", title: "New", profileId: "q", spaceId: "b")
         store.createPinnedTab(guid: "new-pin-2", url: "https://second.example", title: "Second", profileId: "q", spaceId: "b")
@@ -313,7 +314,7 @@ final class LibrarySpaceContentsTests: XCTestCase {
         XCTAssertFalse(replacement === original)
         XCTAssertEqual(replacement.outlineView(NSOutlineView(), numberOfChildrenOfItem: nil), 1)
         let folder = try XCTUnwrap(replacement.outlineView(NSOutlineView(), child: 0, ofItem: nil) as? Bookmark)
-        XCTAssertEqual(folder.guid, "preserved")
+        XCTAssertEqual(folder.guid, preservedID)
         XCTAssertEqual(folder.profileId, "q")
         XCTAssertEqual(replacement.collectionView(NSCollectionView(), numberOfItemsInSection: 1), 2)
     }

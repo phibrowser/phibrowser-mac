@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import PhiDataCore
 
 /// Whether a delete confirmation must say that the deletion also reaches the
 /// user's other synced devices: this Mac is paired and the object has a sync
@@ -71,65 +72,85 @@ enum SpaceDeletionConfirmation {
     }
 }
 
-/// The single delete-Profile flow shared by Settings and the app menu:
-/// confirmation, the post-modal in-use re-check, the deletion and its failure alert.
+/// The single delete-Profile flow shared by Settings and the app menu (step R5,
+/// docs/phi-data-core.md, "The user's deletion of a Profile (R5)"): the core's
+/// preview, a refusal known then with its reason or the one confirmation that
+/// lists the Profile's Spaces and what each holds, then the core's deletion
+/// (`DataCoreProfileDeletions`), which deletes the Spaces first and the native
+/// Profile last through the app's effect executors. Nothing here deletes a
+/// native Profile.
 @MainActor
 enum ProfileDeletionFlow {
+    /// Whether the Profile has an open deletion in the mounted store.
+    static func isBeingDeleted(_ profileId: String) -> Bool {
+        AccountController.shared.localDataAccount?.dataCore.profileDeletions.open.contains(profileId) ?? false
+    }
+
+    static var beingDeletedLabel: String {
+        NSLocalizedString("settings.profiles.beingDeletedStatus", value: "Being deleted",
+                          comment: "Profiles settings - tag for a profile whose deletion is open")
+    }
+
     static func confirmAndDelete(_ profile: PhiBrowserProfile) {
         guard profile.profileId != LocalStore.defaultProfileId else { return }
-        let alert = NSAlert()
-        alert.messageText = String(
-            format: NSLocalizedString("settings.profiles.deleteConfirmation.title", value: "Delete profile \u{201C}%@\u{201D}?", comment: "Title of the delete-profile confirmation"),
-            profile.displayName
-        )
-        // §9.4: deliberately fail-OPEN plus a warning rather than fail-closed.
-        // `blocksProfileDeletion` answers false until the account's Spaces have
-        // been drained once, and on a long-offline or long-ARK-locked Mac a
-        // fail-closed prompt might never clear.
-        //
-        // Gated on account Space sync being live for this Mac as well, and not on
-        // the drain flag alone: `hasDrainedFullReplay` is a per-process cache the
-        // engine pushes back after every table write, so with no engine at all
-        // (signed out, the Spaces feature off, or this Mac removed from sync,
-        // which also empties the table) it stays false forever and the warning
-        // would mention "the Spaces in your account" on a Mac that has no
-        // account Spaces (seen after "Remove from sync", 2026-10-12).
-        let showsNotDrainedWarning = showsNotDrainedWarning(
-            spacesEnabled: PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue(),
-            loggedIn: LoginController.shared.isLoggedin(),
-            paired: ProfilePairingGate.shared.isPaired,
-            drained: PhiSpaceSyncState.shared.hasDrainedFullReplay)
-        alert.informativeText = informativeText(
-            showsSyncedDevicesNote: SyncedDeletionNotice.appliesToProfile(profile.profileId),
-            showsNotDrainedWarning: showsNotDrainedWarning
-        )
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // Re-check AFTER the modal: the delete control was validated before it
-        // opened, and a Space can be bound to this profile while the
-        // confirmation sits on screen (background work — the agent surface
-        // included — keeps running under runModal). Nothing below this guard
-        // re-checks: neither ProfileManager nor the Chromium bridge knows
-        // about Space bindings.
-        guard !SpaceManager.shared.isProfileInUse(profile.profileId) else {
-            presentFailure(NSLocalizedString("settings.profiles.deleteFailure.inUseBySpace", value: "A Space is using this profile. Delete that Space or change its profile first.",
-                comment: "Body of the profile-delete error when a Space became bound to the profile before the deletion ran"
-            ))
+        guard let core = AccountController.shared.localDataAccount?.dataCore,
+              let session = core.readModel?.session else {
+            presentFailure(DataCoreProfileDeletionText.message(.unavailable, spaceName: { $0 }) ?? "")
             return
         }
-        ProfileManager.shared.deleteProfile(profile.profileId, sync: .userAction) { success, failure in
-            guard !success else { return }
-            switch failure {
-            case .sync(.intentNotSaved):
-                presentFailure(syncRecordFailedMessage)
-            case .reason(let reason?):
-                presentFailure(reason)
-            case .reason(nil), nil:
-                presentFailure(NSLocalizedString("settings.profiles.deleteFailure.unknownError", value: "Unknown error", comment: "Fallback profile-delete error reason"))
+        let deletions = core.profileDeletions
+        Task { @MainActor in
+            let preview: Phi_Host_V1_ProfileDeletionPreview
+            do {
+                preview = try await deletions.preview(profile.profileId, works: session)
+            } catch {
+                presentFailure(DataCoreProfileDeletionText.message(.failed, spaceName: { $0 }) ?? "")
+                return
             }
+            let names = Dictionary(preview.spaces.map { ($0.space, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let spaceName = { (id: String) in names[id].flatMap { $0.isEmpty ? nil : $0 } ?? id }
+            // A refusal that the core knows now is shown instead of the
+            // confirmation.
+            guard preview.refusal == .unspecified else {
+                presentFailure(DataCoreProfileDeletionText.refusal(
+                    preview.refusal, space: preview.refusedSpace.isEmpty ? nil : spaceName(preview.refusedSpace)))
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = String(
+                format: NSLocalizedString("settings.profiles.deleteConfirmation.title", value: "Delete profile \u{201C}%@\u{201D}?", comment: "Title of the delete-profile confirmation"),
+                profile.displayName
+            )
+            alert.informativeText = DataCoreProfileDeletionText.summary(preview) + "\n\n"
+                + informativeText(showsSyncedDevicesNote: SyncedDeletionNotice.appliesToProfile(profile.profileId),
+                                  showsNotDrainedWarning: false)
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"))
+            alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            var answer = await deletions.delete(profile.profileId, spaces: preview.spaces.map(\.space),
+                                                open: preview.hasOpen ? preview.open : nil, works: session)
+            // "Still open": Try again sends the same work.
+            while answer == .unresolved || answer == .unavailable,
+                  retry(DataCoreProfileDeletionText.message(answer, spaceName: spaceName) ?? "") {
+                answer = await deletions.retry(profile.profileId, works: session)
+            }
+            if answer != .unresolved, answer != .unavailable,
+               let message = DataCoreProfileDeletionText.message(answer, spaceName: spaceName) {
+                presentFailure(message)
+            }
+            ProfileManager.shared.refresh()
         }
+    }
+
+    /// The alert of an open deletion with Try again; whether the user chose it.
+    private static func retry(_ message: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("settings.profiles.deleteFailure.title", value: "Couldn't delete profile", comment: "Title of the profile-delete error")
+        alert.informativeText = message
+        alert.addButton(withTitle: NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button"))
+        alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// The not-yet-drained warning (§9.4) is about this Mac's view of the account's

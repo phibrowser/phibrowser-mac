@@ -582,6 +582,22 @@ The open-source build uses the core like the other builds ([the integration page
 | Native Profile deletion during the replace | — | Only the core's `ObserveProfile` and `DeleteProfile` effects through the existing executor (`DataCoreProfiles`, bridge `ProfileManager.deleteProfile(_, sync: .remoteTombstone)`); the app deletes nothing by the answer |
 | Legacy `PairingWizardViewModel.replaceLocal`, `PhiLocalDataReset`, `SyncPairingLocalResetMarker`, `ProfileManager.deleteProfile(_, sync: .pairingReset)` | Not reached since A2 | Not reached; their wording and catalog keys are reused, their types are not |
 
+### R5, the user's deletion of a Profile (core ABI 1.45, 2026-11-22)
+
+[The user's deletion of a Profile (R5)](phi-data-core.md#the-users-deletion-of-a-profile-r5).
+
+| Site | Before | Now |
+| --- | --- | --- |
+| Settings → Profiles, − (`ProfilesSettingsView.deleteSelected` → `ProfileDeletionFlow.confirmAndDelete`) | Enabled only for a Profile that no Space uses and that the legacy engine did not block; `ProfileManager.deleteProfile(_, sync: .userAction)` | Enabled for every Profile but the default one; the core's preview, one confirmation, `DataCoreProfileDeletions.delete` (`deleteLocalProfile`) |
+| Spaces menu → Delete Profile (`AppController.deleteSelectedProfile`, its validation and the submenu's labels) | As Settings; "— in use by a Space" | The same flow; "— being deleted" for an open deletion |
+| `ProfileManager.deleteProfile(_, sync: .userAction)` | The user's deletion | No caller |
+| `ProfileManager.deleteProfile(_, sync: .remoteTombstone)` via `DataCoreChromiumProfiles.delete` | The core's `DeleteProfile` of a round | Also the user's deletion's `DeleteProfile`, bound to the incarnation |
+| `ProfileManager.deleteProfile(_, sync: .pairingReset)` (`PhiChromiumCoordinator.pairingResetLocalAccess`) | Legacy replace | Not reached (legacy builder, no caller since A2) |
+| `ProfileManager.deleteProfile(…, removeMemories: false, archiveConversations: false)` (`AppController+UserDataBackup.rollbackCreatedChromiumProfiles`) | Rollback of an import | Not reached: "Import Phi User Data" is refused by guard I1 |
+| Chromium bridge `deleteProfile:` | Called by `ProfileManager` only | Unchanged; no Chromium UI path into Swift was found (Chromium's own WebUI not checked, no Chromium change) |
+| `DataCoreProfiles.observeProfile` | `present` with `importing` | Also `agent` (`DataCoreProfileBridge.agent`, app: `DataCoreAppReplaceHost.agentTaskRuns`) |
+| `AccountDataCore.install` | — | `profileDeletions.resume` at each mount (accounts, the guest, the open-source build) |
+
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
 Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes

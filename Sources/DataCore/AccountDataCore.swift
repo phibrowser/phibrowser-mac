@@ -568,7 +568,30 @@ final class AccountDataCore: @unchecked Sendable {
         // `REPLACED` for resumes at each mount (the removal of its native
         // Profiles goes on without the setup sheet).
         resumePendingReplace()
+        // Step R5: the user's deletions of Profiles that are open resume at
+        // each mount, also for the guest's store and the open-source build
+        // (the deletion is local work).
+        let deletions = profileDeletions
+        let session = first.session
+        Task { @MainActor in await deletions.resume(works: session) }
     }
+
+    /// The user's deletions of Profiles of this account's store (step R5): the
+    /// open ones and the app's record `core/profile-deletions.json`.
+    @MainActor
+    var profileDeletions: DataCoreProfileDeletions {
+        if let made = madeProfileDeletions { return made }
+        let accountID = accountID
+        let made = DataCoreProfileDeletions(
+            record: DataCoreProfileDeletionRecord(fileURL: accountDirectory
+                .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
+                .appendingPathComponent(DataCoreProfileDeletionRecord.fileName)),
+            note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
+        madeProfileDeletions = made
+        return made
+    }
+
+    @MainActor private var madeProfileDeletions: DataCoreProfileDeletions?
 
     /// The host duties and the record of "use your account's data" for the
     /// setup flow of this account's mount.

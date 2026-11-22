@@ -4,6 +4,18 @@
     "" : {
 
     },
+    "app.spacesMenu.deleteProfile.beingDeletedLabel" : {
+      "comment" : "Spaces menu - Delete Profile row label for a profile whose deletion is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%@ — being deleted"
+          }
+        }
+      }
+    },
     "app.timeMachineRestore.unavailable.message" : {
       "comment" : "Time Machine restore - Alert message when this version refuses a restore",
       "extractionState" : "extracted_with_value",
@@ -60,6 +72,402 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Importing Phi user data isn’t available in this version"
+          }
+        }
+      }
+    },
+    "settings.profiles.beingDeletedStatus" : {
+      "comment" : "Profiles settings - tag for a profile whose deletion is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Being deleted"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.bookmarks" : {
+      "comment" : "Delete-profile confirmation - a count of what a Space or the profile holds; %lld is the number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld bookmarks"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.emptySpace" : {
+      "comment" : "Delete-profile confirmation - a Space of the profile that holds nothing; %@ is its name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%@” (empty)"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.folders" : {
+      "comment" : "Delete-profile confirmation - a count of what a Space or the profile holds; %lld is the number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld folders"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.noSpaces" : {
+      "comment" : "Delete-profile confirmation - the profile has no Spaces",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile has no Spaces."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.pins" : {
+      "comment" : "Delete-profile confirmation - a count of what a Space or the profile holds; %lld is the number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld pinned tabs"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.profilePins" : {
+      "comment" : "Delete-profile confirmation - a count of what a Space or the profile holds; %lld is the number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld pinned tabs of the profile"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.resume" : {
+      "comment" : "Delete-profile confirmation - the profile's deletion is open and the button continues it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deleting this profile was started before and isn’t finished. Delete continues it."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.rules" : {
+      "comment" : "Delete-profile confirmation - a count of what a Space or the profile holds; %lld is the number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld URL rules"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.space" : {
+      "comment" : "Delete-profile confirmation - a Space of the profile and what it holds; %1$@ is its name, %2$@ the counts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@”: %2$@"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteConfirmation.spaces" : {
+      "comment" : "Delete-profile confirmation - lead-in to the list of the profile's Spaces that are deleted",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Its Spaces are deleted first, with everything in them:"
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.failed" : {
+      "comment" : "Delete-profile error - the work could not be sent or failed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi couldn’t start or finish deleting the profile. Try again."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.notDeleted" : {
+      "comment" : "Delete-profile error - the native profile was not deleted",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The profile’s Spaces were deleted, but the profile itself couldn’t be removed from this Mac. Try deleting it again."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.operationReused" : {
+      "comment" : "Delete-profile error - the operation names other work",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This deletion collided with other work. Nothing was changed. Try deleting the profile again."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.unavailable" : {
+      "comment" : "Delete-profile error - the app could not observe the profile or a Space",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi couldn’t check the profile or one of its Spaces right now. Nothing was deleted in this step. Try again in a moment."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.unresolved" : {
+      "comment" : "Delete-profile error - the deletion is open; the user can retry",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deleting the profile is still open: Phi didn’t get an answer in time. Try again to continue it."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteFailure.windowsStayed" : {
+      "comment" : "Delete-profile error - the windows of one of the profile's Spaces did not leave; %@ is the Space",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The windows of “%@” couldn’t be closed, so the profile wasn’t deleted. Close them and try again."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.absent" : {
+      "comment" : "Delete-profile refusal - the profile is absent on this device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile isn’t on this Mac any more. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.agentRunning" : {
+      "comment" : "Delete-profile refusal - an agent works in the profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "An agent is working in this profile. Try again when it’s finished. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.cleanupPending" : {
+      "comment" : "Delete-profile refusal - a cleanup of the sync setup is pending",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A change to this Mac’s sync setup is still being finished. Try again when it’s done. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.defaultProfile" : {
+      "comment" : "Delete-profile refusal - the default profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The default profile can’t be deleted."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.deletionOpen" : {
+      "comment" : "Delete-profile refusal - another deletion of the profile is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile is already being deleted. Nothing else was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.importing" : {
+      "comment" : "Delete-profile refusal - an import runs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "An import into this profile is running. Try again when it’s finished. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.lastProfile" : {
+      "comment" : "Delete-profile refusal - no other profile is available",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This is the only profile left on this Mac, so it can’t be deleted."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.noOtherSpace" : {
+      "comment" : "Delete-profile refusal - no user Space of another available profile would be left",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No Space of another profile would be left. Create a Space in another profile first. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.notEnrolled" : {
+      "comment" : "Delete-profile refusal - a mapped profile or Space without enrollment",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile belongs to your sync account, but this Mac isn’t set up for sync. Set up sync first. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.notFound" : {
+      "comment" : "Delete-profile refusal - the store has no such profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile no longer exists. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.other" : {
+      "comment" : "Delete-profile refusal - a reason this version does not know",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile can’t be deleted now. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.renameOpen" : {
+      "comment" : "Delete-profile refusal - a rename waits for its answer",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A rename of this profile isn’t finished yet. Try again in a moment. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.setupOpen" : {
+      "comment" : "Delete-profile refusal - a pairing or profile registration is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync setup is in progress. Finish or cancel it first. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.spaceNotDeletable" : {
+      "comment" : "Delete-profile refusal - a Space of the profile the core never deletes; %@ is the Space",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Space “%@” of this profile can’t be deleted, so the profile can’t be either. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.spacesChanged" : {
+      "comment" : "Delete-profile refusal - a Space that the user did not confirm",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The profile’s Spaces changed while you confirmed. Delete it again to see them. Nothing was changed."
+          }
+        }
+      }
+    },
+    "settings.profiles.deleteRefused.syncPending" : {
+      "comment" : "Delete-profile refusal - sync work waits",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is still finishing changes to this profile. Try again in a moment. Nothing was changed."
           }
         }
       }

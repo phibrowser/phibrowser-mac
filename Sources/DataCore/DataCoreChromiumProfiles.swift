@@ -58,6 +58,14 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
         }
     }
 
+    /// An agent task in a Space of the Profile, the check of the replace's
+    /// duties (`DataCoreAppReplaceHost.agentTaskRuns`): every task of
+    /// `AgentSpaceManager`, running or persistent, whose Space belongs to the
+    /// Profile.
+    func agent(_ basename: String) async -> Bool? {
+        await DataCoreAppReplaceHost(accountID: accountID).agentTaskRuns(spaces: [], profiles: [basename])
+    }
+
     func create(name: String) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async {

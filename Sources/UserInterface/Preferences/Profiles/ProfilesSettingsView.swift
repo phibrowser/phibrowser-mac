@@ -178,7 +178,9 @@ struct ProfilesSettingsView: View {
             SettingsDefaultBadge()
         }
         Spacer(minLength: 4)
-        Text(count == 0
+        Text(ProfileDeletionFlow.isBeingDeleted(profile.profileId)
+             ? ProfileDeletionFlow.beingDeletedLabel
+             : count == 0
              ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
              : Self.spaceCountLabel(count))
             .font(.system(size: 11))
@@ -232,13 +234,11 @@ struct ProfilesSettingsView: View {
     }
 
     private var canDeleteSelected: Bool {
-        guard let profile = selectedProfile,
-              profile.profileId != LocalStore.defaultProfileId else { return false }
-        // Local references AND account references: once Spaces sync, a Profile
-        // referenced only by a Space that lives on another Mac would look
-        // deletable (§9.4).
-        guard !spaceManager.isProfileInUse(profile.profileId) else { return false }
-        return !PhiSpaceSyncState.shared.blocksProfileDeletion(localProfileId: profile.profileId)
+        // Step R5 (docs/phi-data-core.md): the core deletes the Profile's
+        // Spaces with it and names every refusal in the preview, so a Profile
+        // in use by a Space is deletable; only the default Profile is not.
+        guard let profile = selectedProfile else { return false }
+        return profile.profileId != LocalStore.defaultProfileId
     }
 
     private func selectInitialProfile() {

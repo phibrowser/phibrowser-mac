@@ -706,6 +706,9 @@ final class SyncDevice {
     let record: DataCoreCleanupRecord
     let chromiumKeys = DataCoreChromiumKeys(notify: {})
     let notes = CleanupNotes()
+    /// Step R5: the windows of the Space effects (`observeSpace`, `hideSpace`),
+    /// kept across a relaunch.
+    let windows: FakeWindows
 
     /// A new device, or with `reopening` the same device after a relaunch: its
     /// store, native Profiles, records and key, mounted anew without first
@@ -717,6 +720,7 @@ final class SyncDevice {
         let store = directory.appendingPathComponent("store", isDirectory: true)
         try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         fake = try earlier?.fake ?? FakeProfiles(names: names)
+        windows = earlier?.windows ?? FakeWindows()
         var request = Phi_Host_V1_OpenRequest()
         request.controlDirectory = try CoreClient.resolvedPath(store)
         request.backendIdentity = "staging"
@@ -737,6 +741,7 @@ final class SyncDevice {
                                   deviceKeys: keys,
                                   streamTransport: DataCoreURLSessionStreams(configuration: FakeKeyService.configuration()),
                                   profiles: profiles,
+                                  spaces: DataCoreSpaceEffects(windows: windows, deadline: .seconds(2)),
                                   cleanup: DataCoreCleanupEffects(record: record,
                                                                   artifacts: DataCoreBranchSyncArtifacts(keys: chromiumKeys),
                                                                   keys: keys, handover: session,

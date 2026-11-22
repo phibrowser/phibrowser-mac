@@ -135,6 +135,13 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
         return DataCoreDirectoryIdentity.read(root.appendingPathComponent(basename, isDirectory: true))
     }
 
+    /// Profiles in which an agent works.
+    var agentProfiles: Set<String> = []
+
+    func agent(_ basename: String) async -> Bool? {
+        lock.withLock { agentProfiles.contains(basename) }
+    }
+
     func importing(_ basename: String) async -> Bool? {
         lock.withLock { importingProfiles.contains(basename) }
     }

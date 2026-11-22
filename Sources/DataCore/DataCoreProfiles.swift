@@ -23,6 +23,10 @@ protocol DataCoreProfileBridge: Sendable {
     /// Whether an import into a Space of the Profile runs; nil when the app
     /// cannot say.
     func importing(_ basename: String) async -> Bool?
+    /// Whether an agent works in a Space of the Profile, running or
+    /// persistent (ABI 1.45, `ProfilePresent.agent`); nil when the app cannot
+    /// say.
+    func agent(_ basename: String) async -> Bool?
     /// Makes a native Profile with this name; its basename, or nil when
     /// none was made.
     func create(name: String) async -> String?
@@ -200,9 +204,11 @@ final class DataCoreProfiles: Sendable {
         do {
             if profiles.contains(where: { $0.id == basename }) {
                 guard let incarnation = try await incarnation(of: basename),
-                      let importing = await bridge.importing(basename)
+                      let importing = await bridge.importing(basename),
+                      let agent = await bridge.agent(basename)
                 else { return effect.profileNotObserved() }
-                return effect.profilePresent(profile: basename, incarnation: incarnation, importing: importing)
+                return effect.profilePresent(profile: basename, incarnation: incarnation, importing: importing,
+                                             agent: agent)
             }
             // Absent only by the record's proof: it kept the incarnation, and
             // the native list holds no Profile under that basename.

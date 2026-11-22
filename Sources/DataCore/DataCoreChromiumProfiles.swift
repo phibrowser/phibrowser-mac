@@ -19,7 +19,8 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
     /// directories, `Local State` and the app's `Phi/` subtree; clear-data,
     /// account deletion and a restore treat it as one unit.
     private static var userDataDirectory: URL {
-        URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true)
+        DataCoreTestIsolation.userDataDirectory(
+            URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true))
     }
 
     /// The record of this device: one owner for every account's mount.

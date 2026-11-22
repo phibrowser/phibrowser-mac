@@ -59,14 +59,19 @@ final class AccountDataCore: @unchecked Sendable {
         if let existing = registry[account.userID] {
             return existing
         }
+        // In a process that hosts XCTest the directory is a temporary one
+        // (step T, `DataCoreTestIsolation`).
         let created = AccountDataCore(accountID: account.userID,
-                                      accountDirectory: account.userDataStorage)
+                                      accountDirectory: DataCoreTestIsolation.accountDirectory(
+                                          account.userDataStorage, accountID: account.userID))
         registry[account.userID] = created
         return created
     }
 
     private let accountID: String
-    private let accountDirectory: URL
+    /// The account's directory that holds the core's claim and store
+    /// (`users/<ID>`, or its stand-in in a test run).
+    let accountDirectory: URL
     private let lock = NSLock()
     private var opening: Task<AccountSession, Error>?
     /// The hand-over of the running mount's first data (`DataCoreColdStart`).
@@ -95,6 +100,8 @@ final class AccountDataCore: @unchecked Sendable {
     /// "The sync status"); `notStarted` without a mount and for a store that is
     /// not paired.
     let syncStatus = DataCoreSyncStatusFeed()
+    /// The core's reduced report of the current mount's sync (step A7a).
+    let syncReport = DataCoreSyncReportFeed()
     /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
     /// the bookmark facade over the mounted store, following `readModels`.
     /// `LocalStore.bookmarkStore` answers it.
@@ -115,6 +122,13 @@ final class AccountDataCore: @unchecked Sendable {
     /// The launch snapshot's mirror of the sync state (C1,
     /// `DataCoreLaunchAnalytics`).
     private var launchMirror: DataCoreSyncStatusObservation?
+    /// The Chromium passphrases of this account's mount (step A6), in memory
+    /// only; `getPhiProfileSyncInfo` reads them.
+    let chromiumKeys = DataCoreChromiumKeys(
+        notify: { DispatchQueue.main.async { ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?() } },
+        note: { AppLogInfo($0) })
+    /// Asks for the passphrases again when the unlock reaches `ready`.
+    private var keysOnReady: DataCoreSyncStatusObservation?
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -142,6 +156,10 @@ final class AccountDataCore: @unchecked Sendable {
         }
         launchMirror = syncStatus.observe { state in
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
+        }
+        keysOnReady = syncStatus.observe { [weak self] state in
+            guard state == .ready else { return }
+            Task { @MainActor in self?.refreshChromiumKeys() }
         }
         // Step A4: the app's activation and the Mac's wake ask the mount for a
         // round (`.foreground`, which also lets an unlock that waits try again),
@@ -194,6 +212,18 @@ final class AccountDataCore: @unchecked Sendable {
             } catch {
                 AppLogWarn("[PhiDataCore] account \(accountID) could not ask to unlock (\(reason)): \(error)")
             }
+        }
+    }
+
+    /// Asks the mount for the Chromium passphrases of the device's Profiles
+    /// again (step A6): when the unlock reaches `ready` and whenever the core
+    /// says that what the app may hold changed. Never for the guest or the
+    /// open-source build.
+    @MainActor
+    func refreshChromiumKeys() {
+        guard syncAllowed, let model = readModel else { return }
+        chromiumKeys.refresh(model.session) { [weak model] in
+            model?.profiles?.profiles.map(\.id) ?? []
         }
     }
 
@@ -324,6 +354,7 @@ final class AccountDataCore: @unchecked Sendable {
         let number = mountNumber
         liveMount = number
         syncStatus.begin(mount: number)
+        syncReport.begin(mount: number)
         let previousClose = closing
         let accountID = accountID
         let handover = DataCoreMountHandoff<DataCoreFirstData> { [weak self] first in
@@ -375,6 +406,13 @@ final class AccountDataCore: @unchecked Sendable {
                 let syncStatus = syncStatus
                 session.onSyncStatus { syncStatus.take($0, mount: number) }
                 if let status = session.syncStatus { syncStatus.take(status, mount: number) }
+                let syncReport = syncReport
+                session.onSyncReport { syncReport.take($0, mount: number) }
+                if let report = session.syncReport { syncReport.take(report, mount: number) }
+                // Step A6: what the app may hold changed; ask again.
+                session.onChromiumKeysChanged { [weak self] in
+                    Task { @MainActor in self?.refreshChromiumKeys() }
+                }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
@@ -540,6 +578,9 @@ final class AccountDataCore: @unchecked Sendable {
         mountedReadModel = nil
         readModels.send(nil)
         syncStatus.end()
+        syncReport.end()
+        // Step A6: no passphrase outlives its mount.
+        chromiumKeys.dropAll()
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {

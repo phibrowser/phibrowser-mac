@@ -38,6 +38,7 @@ private let capture: [Phi_Host_V1_EditSetting] = [
     DataCoreSettingRows.edit(.appearance, .integer(2)),
     DataCoreSettingRows.edit(.theme, .text("ocean")),
     DataCoreSettingRows.edit(.selectionTint, .boolean(false)),
+    DataCoreSettingRows.edit(.newTabsAtTop, .boolean(true)),
 ]
 
 private func settingValues(_ edits: [Phi_Host_V1_EditSetting]) -> [Phi_Host_V1_SettingKey: DataCoreSettingValue] {
@@ -182,7 +183,7 @@ final class SyncedSettingsTests: XCTestCase {
         let edits: [(Phi_Host_V1_SettingKey, DataCoreSettingValue)] = [
             (.alwaysShowBookmarkBar, .boolean(false)), (.layoutMode, .text("performance")),
             (.autoPictureInPictureMode, .text("off")), (.appearance, .integer(1)),
-            (.theme, .text("forest")), (.selectionTint, .boolean(true)),
+            (.theme, .text("forest")), (.selectionTint, .boolean(true)), (.newTabsAtTop, .boolean(false)),
         ]
         for (key, value) in edits {
             let outcome = try await writer.editSetting(key, value)
@@ -299,7 +300,7 @@ final class SyncedSettingsTests: XCTestCase {
         // The capture is taken; the app changes a value before the rows come.
         try await store.writeFirstRows(preferences: capture)
         cache.values[.alwaysShowBookmarkBar] = .boolean(false)
-        await eventually { self.registers(model)?.keys.count == 10 }
+        await eventually { self.registers(model)?.keys.count == 11 }
         let sent = mirror.deliver(try XCTUnwrap(registers(model)), from: model)
         // The cache keeps the app's value and sends it.
         XCTAssertTrue(cache.stores.isEmpty)

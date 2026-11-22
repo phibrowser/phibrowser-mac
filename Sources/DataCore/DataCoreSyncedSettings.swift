@@ -31,13 +31,14 @@ struct DataCoreSettingRegisters: Equatable, Sendable {
 enum DataCoreSettingRows {
     typealias Key = Phi_Host_V1_SettingKey
 
-    /// The ten ordinary keys in the core's key order. The Pin scope and the
+    /// The eleven ordinary keys in the core's key order (`newTabsAtTop` since
+    /// ABI 1.41). The Pin scope and the
     /// default-Space role are not among them: the Pins and the Spaces carry
     /// those.
     static let ordinary: [Key] = [
         .openNewTabPageOnCmdT, .alwaysShowURLPath, .alwaysShowBookmarkBar,
         .showBookmarkBarOnNewTabPage, .suppressCloseIncognitoSpaceWarning, .layoutMode,
-        .autoPictureInPictureMode, .appearance, .theme, .selectionTint,
+        .autoPictureInPictureMode, .appearance, .theme, .selectionTint, .newTabsAtTop,
     ]
 
     static func value(_ row: Phi_Host_V1_SettingRow) -> DataCoreSettingValue? {

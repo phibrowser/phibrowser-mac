@@ -770,6 +770,10 @@
 		DC0A0000000000000000004D /* DataCoreSyncStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004C /* DataCoreSyncStatus.swift */; };
 		DC0A00000000000000000051 /* DataCoreSyncSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000050 /* DataCoreSyncSetup.swift */; };
 		DC0A00000000000000000055 /* DataCoreLaunchAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000054 /* DataCoreLaunchAnalytics.swift */; };
+		DC0A00000000000000000057 /* DataCoreChromiumKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */; };
+		DC0A00000000000000000059 /* DataCoreSyncReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000058 /* DataCoreSyncReport.swift */; };
+		DC0A0000000000000000005B /* DataCoreDataGuards.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005A /* DataCoreDataGuards.swift */; };
+		DC0A0000000000000000005D /* DataCoreTestIsolation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005C /* DataCoreTestIsolation.swift */; };
 		DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000052 /* DataCoreSetupView.swift */; };
 		DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */; };
 /* End PBXBuildFile section */
@@ -1681,6 +1685,10 @@
 		DC0A0000000000000000004C /* DataCoreSyncStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncStatus.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000050 /* DataCoreSyncSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncSetup.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000054 /* DataCoreLaunchAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreLaunchAnalytics.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreChromiumKeys.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000058 /* DataCoreSyncReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncReport.swift; sourceTree = "<group>"; };
+		DC0A0000000000000000005A /* DataCoreDataGuards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreDataGuards.swift; sourceTree = "<group>"; };
+		DC0A0000000000000000005C /* DataCoreTestIsolation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreTestIsolation.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000052 /* DataCoreSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSetupView.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncPaneView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -3498,6 +3506,10 @@
 				DC0A0000000000000000004C /* DataCoreSyncStatus.swift */,
 				DC0A00000000000000000050 /* DataCoreSyncSetup.swift */,
 				DC0A00000000000000000054 /* DataCoreLaunchAnalytics.swift */,
+				DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */,
+				DC0A00000000000000000058 /* DataCoreSyncReport.swift */,
+				DC0A0000000000000000005A /* DataCoreDataGuards.swift */,
+				DC0A0000000000000000005C /* DataCoreTestIsolation.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4282,6 +4294,10 @@
 				DC0A0000000000000000004D /* DataCoreSyncStatus.swift in Sources */,
 				DC0A00000000000000000051 /* DataCoreSyncSetup.swift in Sources */,
 				DC0A00000000000000000055 /* DataCoreLaunchAnalytics.swift in Sources */,
+				DC0A00000000000000000057 /* DataCoreChromiumKeys.swift in Sources */,
+				DC0A00000000000000000059 /* DataCoreSyncReport.swift in Sources */,
+				DC0A0000000000000000005B /* DataCoreDataGuards.swift in Sources */,
+				DC0A0000000000000000005D /* DataCoreTestIsolation.swift in Sources */,
 				DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */,
 				DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,

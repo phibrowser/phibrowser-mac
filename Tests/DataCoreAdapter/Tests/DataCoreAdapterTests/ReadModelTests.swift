@@ -55,6 +55,7 @@ final class TemporaryStore {
                 captured(.appearance) { $0.integer = 0 },
                 captured(.theme) { $0.text = "default" },
                 captured(.selectionTint) { $0.boolean = true },
+                captured(.newTabsAtTop) { $0.boolean = false },
             ]
         }
         guard case .changed? = outcome.kind else {
@@ -106,7 +107,7 @@ final class ReadModelTests: XCTestCase {
         XCTAssertEqual(model.spaces?.defaultSpace, "default-space")
         XCTAssertEqual(model.profiles?.profiles,
                        [DataCoreProfileValue(id: "Default", displayName: "Person 1", available: true)])
-        await eventually { model.settings?.settings.count == 10 }
+        await eventually { model.settings?.settings.count == 11 }
         model.end()
         await store.close()
     }

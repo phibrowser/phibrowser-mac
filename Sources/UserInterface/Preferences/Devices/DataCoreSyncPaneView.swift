@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import PhiDataCore
 import SwiftUI
 
 /// Settings → Sync on the data core's integration branch (docs/phi-data-core.md,
@@ -23,6 +24,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
 
     @Published private(set) var account: Account = .signedOut
     @Published private(set) var state: DataCoreSyncState = .notStarted
+    /// The core's report of the mount's sync (step A7a); nil before its
+    /// first report.
+    @Published private(set) var report: Phi_Host_V1_SyncReport?
+    private var reportObservation: DataCoreSyncStatusObservation?
     /// The setup that the pane shows in a sheet, while it shows it.
     @Published var setup: DataCoreSetupFlow?
     private var observation: DataCoreSyncStatusObservation?
@@ -45,6 +50,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
     func stop() {
         observation?.cancel()
         observation = nil
+        reportObservation?.cancel()
+        reportObservation = nil
         if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
         accountObserver = nil
     }
@@ -52,7 +59,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Whether the setup can begin: an account's mount that may sync and is
     /// not syncing yet.
     var canSetUp: Bool {
-        guard account == .signedIn, state == .notStarted || state == .needsJoin else { return false }
+        guard account == .signedIn,
+              state == .notStarted || state == .needsJoin || report?.setupRequired == true else { return false }
         return boundCore?.setupWorks != nil
     }
 
@@ -73,9 +81,20 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
 
+    /// The report's lines (step A7a), with the time as the pane shows it.
+    var reportLines: DataCoreSyncReportLines? {
+        guard let report, state != .notStarted else { return nil }
+        return DataCoreSyncReportLines.make(report) { date in
+            DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .short)
+        }
+    }
+
     private func bind() {
         observation?.cancel()
         observation = nil
+        reportObservation?.cancel()
+        reportObservation = nil
+        report = nil
         boundCore = nil
         setup = nil
         guard PhiBuildCapabilities.supportsAuthentication else {
@@ -93,6 +112,11 @@ final class DataCoreSyncPaneModel: ObservableObject {
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.state = state }
+            }
+        }
+        reportObservation = signedIn.dataCore.syncReport.observe { [weak self] report in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.report = report }
             }
         }
     }
@@ -133,7 +157,14 @@ struct DataCoreSyncPaneView: View {
                             }
                         }
                     }
-                    if model.state == .notStarted || model.state == .needsJoin {
+                    if let lines = model.reportLines {
+                        SettingsDetailCard {
+                            row(lines.problem ?? lines.status ?? model.state.title, detail: lines.lastSuccess) {
+                                EmptyView()
+                            }
+                        }
+                    }
+                    if model.state == .notStarted || model.state == .needsJoin || model.report?.setupRequired == true {
                         SettingsDetailCard {
                             row(NSLocalizedString("sync.core.setUp.title", value: "Set up sync on this Mac",
                                                   comment: "Sync settings - title of the row that sets up sync on this Mac"),

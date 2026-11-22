@@ -71,6 +71,19 @@ extension AppController {
 
     @MainActor
     @objc func importUserDataFromBackup(_ sender: Any?) {
+        // Guard I1 (docs/phi-data-core.md, "The data folder guards (G)").
+        guard DataCoreDataGuards.importsUserData else {
+            let refused = NSAlert()
+            refused.messageText = NSLocalizedString("app.userDataImport.unavailable.title",
+                value: "Importing Phi user data isn’t available in this version",
+                comment: "User data import - Alert title when this version refuses an import")
+            refused.informativeText = NSLocalizedString("app.userDataImport.unavailable.message",
+                value: "Phi now keeps your data in a new format that an archive can’t be restored into yet. Nothing was changed.",
+                comment: "User data import - Alert message when this version refuses an import")
+            refused.alertStyle = .informational
+            refused.runModal()
+            return
+        }
         let confirm = NSAlert()
         confirm.messageText = NSLocalizedString("app.userDataImport.confirmation.title", value: "Import Phi User Data?", comment: "User data import - Confirmation alert title before replacing Phi user data from zip")
         confirm.informativeText = NSLocalizedString("app.userDataImport.confirmation.message", value: "This replaces the Phi user data folder with the archive and restarts Phi. Save your work first.", comment: "User data import - Confirmation alert body warning data replacement and relaunch")
@@ -163,10 +176,18 @@ extension AppController {
             AuthManager.shared.clearLocalCredentials()
             LoginController.shared.phase = .login
         }
-        // Last step before terminating: any defaults write after the
-        // preferences domain is dropped would resurrect it in cfprefsd.
-        UserDataRemoval.beginRemoval(of: .currentProduct)
-        NSApp.terminate(nil)
+        // The data core's mounts close first, with a bounded wait, as the
+        // account deletion closes them (guard C1, docs/phi-data-core.md,
+        // "The data folder guards (G)"); a close that takes longer goes on
+        // and writes into the folder that is moved aside.
+        Task { @MainActor in
+            let closed = await AccountDataCore.closeAll(within: DataCoreDataGuards.closeBeforeClearing)
+            AppLogInfo("[Manage User Data] data core mounts closed before clearing: \(closed)")
+            // Last step before terminating: any defaults write after the
+            // preferences domain is dropped would resurrect it in cfprefsd.
+            UserDataRemoval.beginRemoval(of: .currentProduct)
+            NSApp.terminate(nil)
+        }
     }
 
     @MainActor
@@ -223,13 +244,26 @@ extension AppController {
             )
         }
 
-        let stack = NSStackView(views: [browserCheckbox, aiCheckbox])
+        var views: [NSView] = [browserCheckbox]
+        if !DataCoreDataGuards.backsUpBrowserData {
+            // Guard E3: say why the browser data cannot be chosen.
+            let note = NSTextField(wrappingLabelWithString: NSLocalizedString(
+                "app.userDataExport.browserDataUnavailable.coreNote",
+                value: "Browser data can’t be backed up in this version. AI data can.",
+                comment: "User data export - Note under the disabled browser data checkbox"))
+            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            note.textColor = .secondaryLabelColor
+            views.append(note)
+        }
+        views.append(aiCheckbox)
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320,
+                                             height: DataCoreDataGuards.backsUpBrowserData ? 64 : 88))
         container.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
@@ -243,7 +277,9 @@ extension AppController {
     @MainActor
     private func performPhiUserDataBackupExport() -> Bool {
         let fm = FileManager.default
-        let browserDataAvailable = Self.isDirectory(
+        // Guard E3 (docs/phi-data-core.md, "The data folder guards (G)"):
+        // the browser data stays out of the archive on this branch.
+        let browserDataAvailable = DataCoreDataGuards.backsUpBrowserData && Self.isDirectory(
             at: URL(
                 fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(),
                 isDirectory: true

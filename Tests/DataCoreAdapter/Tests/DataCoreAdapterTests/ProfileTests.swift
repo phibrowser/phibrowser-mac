@@ -601,6 +601,7 @@ final class ProfileSessionTests: XCTestCase {
                 captured(.appearance) { $0.integer = 0 },
                 captured(.theme) { $0.text = "default" },
                 captured(.selectionTint) { $0.boolean = true },
+                captured(.newTabsAtTop) { $0.boolean = false },
             ]
         }
         guard case .changed? = rows.kind else { return XCTFail("\(rows)") }

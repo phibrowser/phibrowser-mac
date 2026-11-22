@@ -24,6 +24,9 @@ enum DataCoreSettings {
         (PhiPreferences.ThemeSettings.userAppearanceChoice.rawValue, .appearance),
         (PhiPreferences.ThemeSettings.currentThemeId.rawValue, .theme),
         (PhiPreferences.ThemeSettings.selectionTintEnabled.rawValue, .selectionTint),
+        // ABI 1.41, the eleventh (owner's decision of 2026-11-22): it follows
+        // the account like the other ten.
+        (PhiPreferences.GeneralSettings.newTabsAtTop.rawValue, .newTabsAtTop),
     ]
 
     /// The app's current value of every ordinary setting: the capture that
@@ -84,7 +87,7 @@ enum DataCoreSettings {
         return legacy
     }
 
-    /// The ten values' `UserDefaults` places as the cache of the mounted
+    /// The eleven values' `UserDefaults` places as the cache of the mounted
     /// store's settings. They are read and written as the legacy registry
     /// reads and writes them (`SyncableSettings`), and a write is told as
     /// the legacy engine told a pulled value: the readers that follow
@@ -119,7 +122,7 @@ enum DataCoreSettings {
     /// values writes their `UserDefaults` place (the settings views through
     /// `@AppStorage`, the menus, onboarding, `ThemeManager`), so the mirror
     /// watches the places instead of each writer: after every change of the
-    /// defaults it compares the ten values with the core's and sends what
+    /// defaults it compares the eleven values with the core's and sends what
     /// differs (`DataCoreSettingsMirror.cacheChanged`).
     @MainActor
     static func makeMirror(_ defaults: UserDefaults = .standard) -> DataCoreSettingsMirror {

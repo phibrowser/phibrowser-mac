@@ -1,0 +1,65 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+import PhiDataCore
+import XCTest
+@testable import DataCoreAdapter
+
+/// Step A7a: the pane's lines for the core's reduced sync report.
+final class SyncReportTests: XCTestCase {
+    private func report(_ fill: (inout Phi_Host_V1_SyncReport) -> Void) -> Phi_Host_V1_SyncReport {
+        var report = Phi_Host_V1_SyncReport()
+        report.problem = .none
+        fill(&report)
+        return report
+    }
+
+    private func lines(_ report: Phi_Host_V1_SyncReport) -> DataCoreSyncReportLines {
+        DataCoreSyncReportLines.make(report) { "T\(Int($0.timeIntervalSince1970))" }
+    }
+
+    func testBeforeTheFirstSuccessOfThisLaunchNoTimeIsClaimed() {
+        let first = lines(report { _ in })
+        XCTAssertNil(first.status)
+        XCTAssertNil(first.problem)
+        XCTAssertTrue(first.lastSuccess.contains("since Phi started"), first.lastSuccess)
+        XCTAssertEqual(lines(report { $0.roundRunning = true }).status, "Syncing…")
+        let done = lines(report { $0.lastSuccessMs = 1_700_000_000_000 })
+        XCTAssertEqual(done.status, "Up to date")
+        XCTAssertEqual(done.lastSuccess, "Last successful sync on this Mac: T1700000000")
+        XCTAssertEqual(lines(report { $0.lastSuccessMs = 1_700_000_000_000; $0.roundRunning = true }).status, "Syncing…")
+    }
+
+    func testEachProblemHasItsMessageAndTheUnnamedOneItsCount() {
+        let categories: [Phi_Host_V1_SyncProblem] = [.offline, .serviceError, .notSignedIn, .deviceRemoved,
+                                                      .deviceKeyMissing, .resetRequired, .unnamedFailure]
+        var messages: Set<String> = []
+        for problem in categories {
+            let shown = lines(report { $0.problem = problem; $0.failedRounds = 4; $0.lastSuccessMs = 1 })
+            let message = try? XCTUnwrap(shown.problem, "\(problem)")
+            XCTAssertNil(shown.status, "\(problem): a problem is not up to date")
+            if let message { messages.insert(message) }
+        }
+        XCTAssertEqual(messages.count, categories.count)
+        XCTAssertTrue(lines(report { $0.problem = .unnamedFailure; $0.failedRounds = 4 }).problem?.contains("4") == true)
+        XCTAssertNil(lines(report { $0.problem = .none }).problem)
+        XCTAssertTrue(lines(report { $0.problem = .deviceRemoved; $0.setupRequired = true }).setupRequired)
+        XCTAssertFalse(lines(report { $0.problem = .offline }).setupRequired)
+    }
+
+    func testAClosedMountTakesItsReportWithIt() {
+        let feed = DataCoreSyncReportFeed()
+        feed.begin(mount: 1)
+        feed.take(report { $0.roundRunning = true }, mount: 1)
+        XCTAssertEqual(feed.report?.roundRunning, true)
+        feed.take(report { $0.problem = .offline }, mount: 2)
+        XCTAssertEqual(feed.report?.problem, Phi_Host_V1_SyncProblem.none)
+        feed.end()
+        XCTAssertNil(feed.report)
+        feed.take(report { $0.problem = .offline }, mount: 1)
+        XCTAssertNil(feed.report)
+    }
+}

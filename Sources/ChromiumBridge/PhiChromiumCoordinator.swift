@@ -2479,18 +2479,22 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// thread. Mirror `showCrashPage`'s assert-and-skip convention rather than
     /// trapping if it ever arrives off-main.
     ///
-    /// On the data core's integration branch it answers nil for every Profile
-    /// (step A2): the legacy key layer is not built, and the core hands the
-    /// passphrase out only from step A6 (the owner's decision of 2026-11-22,
-    /// the secret-buffer channel). Until then Chromium's own sync of every
-    /// Profile stays locked on this branch.
+    /// On the data core's integration branch it answers from the core (step
+    /// A6): the passphrase that the signed-in account's mount holds for the
+    /// Profile in memory (`AccountDataCore.chromiumKeys`), with the Profile of
+    /// the account from the same answer, in the legacy layer's keys. Nil for
+    /// the guest, the open-source build and a Profile without a held
+    /// passphrase.
     @objc(getPhiProfileSyncInfo:)
     func getPhiProfileSyncInfo(_ profileId: String) -> [String: Any]? {
         guard Thread.isMainThread else {
             assertionFailure("getPhiProfileSyncInfo off the main thread")
             return nil
         }
-        return nil
+        guard PhiBuildCapabilities.supportsAuthentication, !ApplicationState.shared.isGuest,
+              let account = AccountController.shared.account,
+              let info = account.dataCore.chromiumKeys.info(for: profileId) else { return nil }
+        return ["uuid": info.accountProfile, "passphrase": info.passphrase]
     }
 
     func showLoginUI() {

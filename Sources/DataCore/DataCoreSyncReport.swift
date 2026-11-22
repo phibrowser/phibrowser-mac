@@ -1,0 +1,128 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+import PhiDataCore
+
+/// The lines that the Sync pane shows for the core's reduced sync report
+/// (ABI 1.40; docs/phi-data-core.md, "The sync report (step A7a)"). The
+/// core keeps the time of the last success per mount only, so before the
+/// first success of this launch the pane says that none has finished since
+/// Phi started instead of claiming a time. The wording is the legacy pane's
+/// where a line means the same.
+struct DataCoreSyncReportLines: Equatable, Sendable {
+    /// "Up to date" or "Syncing…"; nil while a problem stands.
+    var status: String?
+    /// When the last round of this launch finished, or that none has.
+    var lastSuccess: String
+    /// The current problem, in the user's words.
+    var problem: String?
+    /// The device must be set up again: the pane offers the setup.
+    var setupRequired: Bool
+
+    static func make(_ report: Phi_Host_V1_SyncReport, time: (Date) -> String) -> DataCoreSyncReportLines {
+        let lastSuccess = report.hasLastSuccessMs
+            ? String(format: NSLocalizedString("sync.status.lastSuccessAt", value: "Last successful sync on this Mac: %@",
+                                               comment: "Sync status - last successful sync time"),
+                     time(Date(timeIntervalSince1970: TimeInterval(report.lastSuccessMs) / 1000)))
+            : NSLocalizedString("sync.core.report.noSuccessYet",
+                                value: "No sync has finished since Phi started. The time of the last sync isn’t kept between launches.",
+                                comment: "Sync settings - before the first finished sync of this launch")
+        let problem = message(report.problem, failedRounds: report.failedRounds)
+        var status: String?
+        if problem == nil {
+            status = report.roundRunning
+                ? NSLocalizedString("sync.status.syncing", value: "Syncing…", comment: "Sync status - a round runs")
+                : report.hasLastSuccessMs
+                    ? NSLocalizedString("sync.status.upToDate", value: "Up to date", comment: "Sync status - everything synced")
+                    : nil
+        }
+        return DataCoreSyncReportLines(status: status, lastSuccess: lastSuccess, problem: problem,
+                                       setupRequired: report.setupRequired)
+    }
+
+    /// The message of a problem category; nil when there is none.
+    static func message(_ problem: Phi_Host_V1_SyncProblem, failedRounds: UInt32) -> String? {
+        switch problem {
+        case .none, .unspecified, .UNRECOGNIZED(_):
+            return nil
+        case .offline:
+            return NSLocalizedString("sync.status.offline", value: "Offline — changes will sync when connected",
+                                     comment: "Sync status - offline")
+        case .serviceError:
+            return NSLocalizedString("sync.status.pause.failure.serverError", value: "The sync service returned an error.",
+                                     comment: "Sync status - the sync service answered with an error")
+        case .notSignedIn:
+            return NSLocalizedString("sync.status.pause.failure.signInExpired", value: "Your sign-in needs to be renewed.",
+                                     comment: "Sync status - the sync service refused the sign-in")
+        case .deviceRemoved:
+            return NSLocalizedString("sync.core.report.deviceRemoved",
+                                     value: "This Mac was removed from your account’s sync. Set it up again to sync.",
+                                     comment: "Sync settings - the service no longer knows this Mac")
+        case .deviceKeyMissing:
+            return NSLocalizedString("sync.core.status.deviceKeyMissing", value: "This Mac’s sync key is missing",
+                                     comment: "Sync settings - status when this Mac's private sync key is not available")
+        case .resetRequired:
+            return NSLocalizedString("sync.status.problem.resetRequired", value: "Sync needs to be reset",
+                                     comment: "Sync status - the account was reset elsewhere")
+        case .unnamedFailure:
+            return String(format: NSLocalizedString("sync.core.report.unnamedFailure",
+                                                    value: "Sync didn’t finish %lld times in a row. Phi keeps trying.",
+                                                    comment: "Sync settings - rounds that failed for a reason this Mac cannot name"),
+                          Int64(failedRounds))
+        }
+    }
+}
+
+/// The latest sync report of one account's mounts, for the Sync pane, with
+/// the same mount rule as `DataCoreSyncStatusFeed`: a mount that closes
+/// takes its report with it. Any thread.
+final class DataCoreSyncReportFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var mount: Int?
+    private var current: Phi_Host_V1_SyncReport?
+    private var observers: [UUID: @Sendable (Phi_Host_V1_SyncReport?) -> Void] = [:]
+
+    init() {}
+
+    var report: Phi_Host_V1_SyncReport? { lock.withLock { current } }
+
+    func begin(mount number: Int) { set(nil, mount: number, begins: true) }
+
+    func take(_ report: Phi_Host_V1_SyncReport, mount number: Int) { set(report, mount: number, begins: false) }
+
+    func end() {
+        let notify = lock.withLock { () -> [@Sendable (Phi_Host_V1_SyncReport?) -> Void] in
+            mount = nil
+            guard current != nil else { return [] }
+            current = nil
+            return Array(observers.values)
+        }
+        notify.forEach { $0(nil) }
+    }
+
+    func observe(_ observer: @escaping @Sendable (Phi_Host_V1_SyncReport?) -> Void) -> DataCoreSyncStatusObservation {
+        let id = UUID()
+        let now = lock.withLock { () -> Phi_Host_V1_SyncReport? in
+            observers[id] = observer
+            return current
+        }
+        observer(now)
+        return DataCoreSyncStatusObservation { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { _ = self.observers.removeValue(forKey: id) }
+        }
+    }
+
+    private func set(_ report: Phi_Host_V1_SyncReport?, mount number: Int, begins: Bool) {
+        let notify = lock.withLock { () -> [@Sendable (Phi_Host_V1_SyncReport?) -> Void] in
+            if begins { mount = number } else if mount != number { return [] }
+            guard current != report else { return [] }
+            current = report
+            return Array(observers.values)
+        }
+        notify.forEach { $0(report) }
+    }
+}

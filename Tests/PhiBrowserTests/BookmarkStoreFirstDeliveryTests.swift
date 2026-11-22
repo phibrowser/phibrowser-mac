@@ -15,6 +15,8 @@ import XCTest
 @MainActor
 final class BookmarkStoreFirstDeliveryTests: XCTestCase {
     private var tempDirectories: [URL] = []
+    /// The core-backed stores of the test (step T), closed in `tearDown`.
+    private var cores: [CoreBackedStore] = []
     private var originalLayoutRawValue: String?
 
     override func setUpWithError() throws {
@@ -42,11 +44,18 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    override func tearDown() async throws {
+        for core in cores { await core.close() }
+        cores.removeAll()
+        try await super.tearDown()
+    }
+
     /// A profile with no bookmarks still resolves the signal. The older
     /// "initial data loaded" notion keyed on the first NON-EMPTY tree, which
     /// never arrives here — a gate built on that would hold forever.
-    func testEmptyBookmarkStoreStillResolvesFirstDelivery() throws {
-        let state = try makeState(in: try makeStore())
+    @MainActor
+    func testEmptyBookmarkStoreStillResolvesFirstDelivery() async throws {
+        let state = try makeState(in: try await makeCore().store)
         XCTAssertFalse(state.bookmarkManager.didApplyFirstStoreDelivery)
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.didApplyFirstStoreDelivery
@@ -55,8 +64,9 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
 
     /// Incognito never subscribes to the store at all, so the signal has to
     /// start satisfied rather than wait on a delivery that cannot come.
-    func testIncognitoResolvesFirstDeliveryWithoutSubscribing() throws {
-        let store = try makeStore()
+    @MainActor
+    func testIncognitoResolvesFirstDeliveryWithoutSubscribing() async throws {
+        let store = try await makeCore().store
         let state = BrowserState(windowId: 9,
                                  localStore: store,
                                  profileId: "Default",
@@ -68,9 +78,10 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
     /// has already re-projected `normalTabs`, so a consumer that paints on
     /// the signal shows the post-absorption list instead of the one it
     /// replaces.
-    func testFirstDeliveryFiresAfterBookmarkBackedTabLeavesNormalTabs() throws {
-        let store = try makeStore()
-        let bookmarkGuid = "bookmark-first-delivery"
+    @MainActor
+    func testFirstDeliveryFiresAfterBookmarkBackedTabLeavesNormalTabs() async throws {
+        let core = try await makeCore()
+        let store = core.store
 
         // Seed through one window so the row exists before the window under
         // test subscribes — that window's first delivery then carries it.
@@ -78,12 +89,9 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
         XCTAssertTrue(waitUntil {
             seedState.bookmarkManager.didApplyFirstStoreDelivery
         })
-        store.createBookmark(url: "https://bookmark.example",
-                             title: "Bookmark",
-                             profileId: seedState.profileId,
-                             parentId: nil,
-                             guid: bookmarkGuid,
-                             spaceId: seedState.spaceId)
+        // Seeded through the core; the core gives the bookmark its ID.
+        let bookmarkGuid = try await core.addBookmark(url: "https://bookmark.example", title: "Bookmark",
+                                                      profileId: seedState.profileId, spaceId: seedState.spaceId)
         XCTAssertTrue(waitUntil {
             seedState.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         })
@@ -116,15 +124,15 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: bookmarkGuid)).isOpened)
     }
 
-    private func makeStore() throws -> LocalStore {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        tempDirectories.append(directory)
-        return LocalStore(account: Account(userID: UUID().uuidString),
-                          storeDirectoryURL: directory)
+    /// A store whose bookmarks live in a mounted core store (step T).
+    @MainActor
+    private func makeCore() async throws -> CoreBackedStore {
+        let core = try await CoreBackedStore.make()
+        cores.append(core)
+        return core
     }
 
+    @MainActor
     private func makeState(in store: LocalStore) throws -> BrowserState {
         let state = BrowserState(windowId: 7, localStore: store, profileId: "Default")
         // `bookmarkManager` is lazy; the subscription only starts once it is
@@ -133,6 +141,7 @@ final class BookmarkStoreFirstDeliveryTests: XCTestCase {
         return state
     }
 
+    @MainActor
     private func waitUntil(timeout: TimeInterval = 2,
                            condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)

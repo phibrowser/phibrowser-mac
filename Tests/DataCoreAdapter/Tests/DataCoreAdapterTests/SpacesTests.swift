@@ -38,6 +38,7 @@ private func writeFirstRowsWithTwoProfiles(_ store: TemporaryStore) async throws
             captured(.appearance) { $0.integer = 0 },
             captured(.theme) { $0.text = "default" },
             captured(.selectionTint) { $0.boolean = true },
+            captured(.newTabsAtTop) { $0.boolean = false },
         ]
     }
     guard case .changed? = outcome.kind else { return XCTFail("first rows: \(outcome)") }

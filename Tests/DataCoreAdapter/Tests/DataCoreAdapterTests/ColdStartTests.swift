@@ -119,7 +119,7 @@ final class ColdStartTests: XCTestCase {
             XCTAssertEqual(model.spaces?.defaultSpace, "default-space")
             XCTAssertEqual(model.profiles?.profiles.map(\.id), ["Default"])
             XCTAssertNotNil(model.rules)
-            XCTAssertEqual(model.settings?.settings.count, 10)
+            XCTAssertEqual(model.settings?.settings.count, 11)
             // The others load after the bind.
             XCTAssertFalse(model.isLoaded(.bookmarks))
         }

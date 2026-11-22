@@ -901,6 +901,14 @@ class LoginController {
             showDeferredGuestCleanupAlert()
             return
         }
+        // Guard of open point 17 (docs/phi-data-core.md, "The data folder
+        // guards (G)"): an account whose directory the data core claimed is
+        // never written by the legacy import; the journal and the guest's
+        // data stay as they are.
+        guard DataCoreDataGuards.guestRecoveryMayWriteTarget(accountDirectory: targetAccount.userDataStorage) else {
+            AppLogWarn("🔐 [GuestMigration] Pending cleanup left: the target account's data is in the data core")
+            return
+        }
 
         do {
             let receipt = try await GuestDataMigrationCoordinator.migrate(

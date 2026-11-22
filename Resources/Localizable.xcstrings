@@ -4,6 +4,66 @@
     "" : {
 
     },
+    "app.timeMachineRestore.unavailable.message" : {
+      "comment" : "Time Machine restore - Alert message when this version refuses a restore",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. The backup is kept; nothing was changed."
+          }
+        }
+      }
+    },
+    "app.timeMachineRestore.unavailable.title" : {
+      "comment" : "Time Machine restore - Alert title when this version refuses a restore",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Restoring this backup isn’t available in this version"
+          }
+        }
+      }
+    },
+    "app.userDataExport.browserDataUnavailable.coreNote" : {
+      "comment" : "User data export - Note under the disabled browser data checkbox",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Browser data can’t be backed up in this version. AI data can."
+          }
+        }
+      }
+    },
+    "app.userDataImport.unavailable.message" : {
+      "comment" : "User data import - Alert message when this version refuses an import",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi now keeps your data in a new format that an archive can’t be restored into yet. Nothing was changed."
+          }
+        }
+      }
+    },
+    "app.userDataImport.unavailable.title" : {
+      "comment" : "User data import - Alert title when this version refuses an import",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Importing Phi user data isn’t available in this version"
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },
@@ -116563,6 +116623,42 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "A profile this Mac can’t read"
+          }
+        }
+      }
+    },
+    "sync.core.report.deviceRemoved" : {
+      "comment" : "Sync settings - the service no longer knows this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac was removed from your account’s sync. Set it up again to sync."
+          }
+        }
+      }
+    },
+    "sync.core.report.noSuccessYet" : {
+      "comment" : "Sync settings - before the first finished sync of this launch",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No sync has finished since Phi started. The time of the last sync isn’t kept between launches."
+          }
+        }
+      }
+    },
+    "sync.core.report.unnamedFailure" : {
+      "comment" : "Sync settings - rounds that failed for a reason this Mac cannot name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync didn’t finish %lld times in a row. Phi keeps trying."
           }
         }
       }

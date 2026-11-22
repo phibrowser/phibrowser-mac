@@ -515,6 +515,19 @@ The open-source build uses the core like the other builds ([the integration page
 | `ProfilePairingGate.shared.isPaired` (`SyncedDeletionNotice`) | The legacy enrollment | Never configured: false |
 | Keychain device key | Legacy unlock, registration, rotation, self-removal; the core's source | The core's source and the account deletion only |
 
+### The start of sync, steps A3 and A4 (2026-11-22)
+
+[The first-time setup](phi-data-core.md#the-first-time-setup-step-a3) and [unlock and rounds](phi-data-core.md#unlock-and-rounds-step-a4).
+
+| Site | Before | Now |
+| --- | --- | --- |
+| Settings → Sync, "Set up sync on this device" (`DataCoreSyncPaneModel.setUp`) | Disabled (A2) | Opens `DataCoreSetupView` over `DataCoreSetupFlow` with the mount's works (`AccountDataCore.setupWorks`) while the state is "Sync is off" or "This Mac isn’t set up for sync" |
+| Settings → Sync, Sync Now (`DataCoreSyncPaneModel.syncNow`) | None (A1) | `AccountDataCore.requestSync(.user)` while the state is "Sync is on" |
+| `AccountDataCore.install` (every mount) | — | `startSync(reason: "mount")`: `unlockSync`; `notEnrolled` for a store that is not paired |
+| The setup's `onPaired` | — | `startSync(reason: "setup")` |
+| `NSApplication.didBecomeActiveNotification`, `NSWorkspace.didWakeNotification` (observed by each `AccountDataCore`) | The legacy engine's foreground and wake catch-ups (not started since step 2a) | `requestSync(.foreground)` of a mounted account store |
+| Guest and open-source build | — | None of the above: `DataCoreSyncStart.allowed` is false |
+
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
 Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes

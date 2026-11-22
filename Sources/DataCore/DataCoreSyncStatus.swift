@@ -13,8 +13,8 @@ import PhiDataCore
 /// success, no round in progress, no problem and no counts, so nothing here
 /// claims them ("On" is not "Up to date").
 enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
-    /// No unlock was asked of this mount (nothing on this branch asks yet), or
-    /// no mount.
+    /// No unlock runs for this mount (a store that is not paired, the guest,
+    /// the open-source build), or no mount.
     case notStarted
     case unlocking
     case resolving

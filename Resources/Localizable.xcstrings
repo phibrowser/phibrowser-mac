@@ -116231,6 +116231,378 @@
         }
       }
     },
+    "sync.core.detail.needsJoin" : {
+      "comment" : "Sync settings - detail when this Mac must be set up for sync",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nothing is synced until this Mac is set up again."
+          }
+        }
+      }
+    },
+    "sync.core.detail.notSignedIn" : {
+      "comment" : "Sync settings - detail when the sync service refused the sign-in",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sign in again to sync."
+          }
+        }
+      }
+    },
+    "sync.core.detail.notStarted" : {
+      "comment" : "Sync settings - detail when sync was not started on this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nothing is synced from or to this Mac."
+          }
+        }
+      }
+    },
+    "sync.core.detail.ready" : {
+      "comment" : "Sync settings - detail when sync runs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Changes are sent and received automatically."
+          }
+        }
+      }
+    },
+    "sync.core.detail.starting" : {
+      "comment" : "Sync settings - detail while sync starts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync starts when this is done."
+          }
+        }
+      }
+    },
+    "sync.core.detail.stopped" : {
+      "comment" : "Sync settings - detail when sync ended and needs a new setup",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nothing is synced until this Mac is set up again."
+          }
+        }
+      }
+    },
+    "sync.core.detail.waiting" : {
+      "comment" : "Sync settings - detail after a failed attempt",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The last attempt didn’t finish. Phi tries again by itself."
+          }
+        }
+      }
+    },
+    "sync.core.setUp.title" : {
+      "comment" : "Sync settings - title of the row that sets up sync on this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set up sync on this Mac"
+          }
+        }
+      }
+    },
+    "sync.core.setup.cancel" : {
+      "comment" : "Sync setup - button that leaves the setup",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "sync.core.setup.close" : {
+      "comment" : "Sync setup - button that closes the finished setup",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "sync.core.setup.done.message" : {
+      "comment" : "Sync setup - message when this Mac's setup is finished",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac now syncs with your account."
+          }
+        }
+      }
+    },
+    "sync.core.setup.done.title" : {
+      "comment" : "Sync setup - title when this Mac's setup is finished",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is set up"
+          }
+        }
+      }
+    },
+    "sync.core.setup.introduction" : {
+      "comment" : "Sync setup - introduction of the setup of an account without sync keys",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Bring your Spaces, bookmarks, pinned tabs and settings to your other devices. First you save a recovery code."
+          }
+        }
+      }
+    },
+    "sync.core.setup.problem.busy" : {
+      "comment" : "Sync setup - error when another step of the setup still runs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Setup is still busy with an earlier step. Try again in a moment."
+          }
+        }
+      }
+    },
+    "sync.core.setup.problem.deviceKey" : {
+      "comment" : "Sync setup - error when this Mac's private sync key is missing or changed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac’s sync key isn’t available. Try again; if it keeps failing, restart Phi."
+          }
+        }
+      }
+    },
+    "sync.core.setup.problem.profiles" : {
+      "comment" : "Sync setup - error when the profile list could not be read",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi couldn’t read this Mac’s profiles yet. Try again in a moment."
+          }
+        }
+      }
+    },
+    "sync.core.setup.stop.accountHoldsData" : {
+      "comment" : "Sync setup - stop page when the account holds data of another device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account already holds data from another device. This version can’t combine it with this Mac’s data yet. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.setup.stop.joinRequired" : {
+      "comment" : "Sync setup - stop page when another device made the account's sync keys",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account is already set up for sync on another device. This version can’t add this Mac to it yet. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.setup.stop.joined" : {
+      "comment" : "Sync setup - stop page when an earlier join of this Mac was not finished",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac began to join your account’s sync earlier. This version can’t finish that yet. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.setup.stop.revoked" : {
+      "comment" : "Sync setup - stop page when the service removed this Mac from the account",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac was removed from your account’s sync. This version can’t add it again yet. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.setup.stop.title" : {
+      "comment" : "Sync setup - title when the setup needs a later version",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac can’t be set up in this version yet"
+          }
+        }
+      }
+    },
+    "sync.core.status.deviceKeyMissing" : {
+      "comment" : "Sync settings - status when this Mac's private sync key is not available",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac’s sync key is missing"
+          }
+        }
+      }
+    },
+    "sync.core.status.needsJoin" : {
+      "comment" : "Sync settings - status when this Mac is not or no longer part of the account's sync",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac isn’t set up for sync"
+          }
+        }
+      }
+    },
+    "sync.core.status.notSignedIn" : {
+      "comment" : "Sync settings - status when the sync service refused the account's sign-in",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your sign-in wasn’t accepted"
+          }
+        }
+      }
+    },
+    "sync.core.status.notStarted" : {
+      "comment" : "Sync settings - status when sync was not started on this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is off on this Mac"
+          }
+        }
+      }
+    },
+    "sync.core.status.ready" : {
+      "comment" : "Sync settings - status when sync runs on this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is on"
+          }
+        }
+      }
+    },
+    "sync.core.status.resolving" : {
+      "comment" : "Sync settings - status while this Mac's profiles are matched with the account's",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Preparing your profiles…"
+          }
+        }
+      }
+    },
+    "sync.core.status.stopped" : {
+      "comment" : "Sync settings - status when sync stopped because this Mac's setup changed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync stopped"
+          }
+        }
+      }
+    },
+    "sync.core.status.unlocking" : {
+      "comment" : "Sync settings - status while this Mac and its keys are checked with the account",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Connecting to your account…"
+          }
+        }
+      }
+    },
+    "sync.core.status.waiting" : {
+      "comment" : "Sync settings - status after a failed attempt, retried automatically",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync will try again"
+          }
+        }
+      }
+    },
+    "sync.core.unsupported" : {
+      "comment" : "Sync settings - shown in a build without sign-in",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync isn’t available in this build."
+          }
+        }
+      }
+    },
     "sync.devices.approve" : {
       "comment" : "Devices settings - button that approves a device waiting to join",
       "localizations" : {

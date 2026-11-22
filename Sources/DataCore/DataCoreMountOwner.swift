@@ -50,8 +50,8 @@ enum DataCoreMountOwner: Equatable, Sendable {
         }
     }
 
-    /// Whether the store may ever sync. Nothing on this branch starts the
-    /// core's sync for anyone yet; for the guest nothing ever may.
+    /// Whether the store may ever sync: an account's store, paired with the
+    /// core's setup (`DataCoreSyncStart`); for the guest nothing ever may.
     var syncs: Bool {
         if case .account = self { return true }
         return false

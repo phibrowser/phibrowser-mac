@@ -768,6 +768,8 @@
 		DC0A00000000000000000049 /* DataCorePins.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000048 /* DataCorePins.swift */; };
 		DC0A0000000000000000004B /* DataCorePinStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004A /* DataCorePinStore.swift */; };
 		DC0A0000000000000000004D /* DataCoreSyncStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004C /* DataCoreSyncStatus.swift */; };
+		DC0A00000000000000000051 /* DataCoreSyncSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000050 /* DataCoreSyncSetup.swift */; };
+		DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000052 /* DataCoreSetupView.swift */; };
 		DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */; };
 /* End PBXBuildFile section */
 
@@ -1676,6 +1678,8 @@
 		DC0A00000000000000000048 /* DataCorePins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCorePins.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000004A /* DataCorePinStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCorePinStore.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000004C /* DataCoreSyncStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncStatus.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000050 /* DataCoreSyncSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncSetup.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000052 /* DataCoreSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSetupView.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncPaneView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -3416,6 +3420,7 @@
 				F5D71320854F15DA33B8D7BA /* DevicesSettingView.swift */,
 				500D8A44ACCDE44A010C744F /* DevicesSettingHostingViewController.swift */,
 				DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */,
+				DC0A00000000000000000052 /* DataCoreSetupView.swift */,
 				EDF82DF0F474098FBD4C76D0 /* DevicesSettingViewController.swift */,
 				6659B55999DDEAA24DB5AC0D /* DevicesRemoveDeviceModel.swift */,
 			);
@@ -3489,6 +3494,7 @@
 				DC0A00000000000000000048 /* DataCorePins.swift */,
 				DC0A0000000000000000004A /* DataCorePinStore.swift */,
 				DC0A0000000000000000004C /* DataCoreSyncStatus.swift */,
+				DC0A00000000000000000050 /* DataCoreSyncSetup.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -4271,6 +4277,8 @@
 				DC0A00000000000000000049 /* DataCorePins.swift in Sources */,
 				DC0A0000000000000000004B /* DataCorePinStore.swift in Sources */,
 				DC0A0000000000000000004D /* DataCoreSyncStatus.swift in Sources */,
+				DC0A00000000000000000051 /* DataCoreSyncSetup.swift in Sources */,
+				DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */,
 				DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,

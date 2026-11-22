@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import AppKit
 import Combine
 import CryptoKit
 import Foundation
@@ -91,8 +92,8 @@ final class AccountDataCore: @unchecked Sendable {
     /// takes its Spaces from it (`DataCoreSpaceRows.updates`).
     let readModels = CurrentValueSubject<DataCoreReadModel?, Never>(nil)
     /// Where the core's sync of the current mount stands (docs/phi-data-core.md,
-    /// "The sync status"); `notStarted` without a mount. Nothing on this branch
-    /// asks the core to unlock yet, so no status comes.
+    /// "The sync status"); `notStarted` without a mount and for a store that is
+    /// not paired.
     let syncStatus = DataCoreSyncStatusFeed()
     /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
     /// the bookmark facade over the mounted store, following `readModels`.
@@ -135,6 +136,75 @@ final class AccountDataCore: @unchecked Sendable {
         omniboxPinsFollow = pinStore.forests.sink { forest in
             pinSearch.replace(forest)
             omniboxPins.didReplace()
+        }
+        // Step A4: the app's activation and the Mac's wake ask the mount for a
+        // round (`.foreground`, which also lets an unlock that waits try again),
+        // as the legacy engine's foreground and wake catch-ups did. Without a
+        // mount that may sync they ask nothing.
+        syncTriggers = [
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                   object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestSync(.foreground, reason: "activation") }
+            },
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                              object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestSync(.foreground, reason: "wake") }
+            },
+        ]
+    }
+
+    /// The observers of `init`'s sync triggers.
+    private var syncTriggers: [NSObjectProtocol] = []
+
+    /// Whether this account's store may set up and unlock the core's sync
+    /// (step A4, `DataCoreSyncStart.allowed`): an account's store in a build
+    /// with sign-in, never the guest's and never the open-source build.
+    var syncAllowed: Bool {
+        DataCoreSyncStart.allowed(owner, buildSupportsAuthentication: PhiBuildCapabilities.supportsAuthentication)
+    }
+
+    /// The works of the first-time setup of the current mount (step A3); nil
+    /// without a mount or for a store that never syncs.
+    @MainActor
+    var setupWorks: DataCoreSetupWorks? {
+        guard syncAllowed else { return nil }
+        return readModel?.session
+    }
+
+    /// Asks the mount to unlock the core's sync (step A4): after each mount and
+    /// after a setup paired this Mac. A store that is not paired answers
+    /// `notEnrolled` and asks nothing; a paired one reports its progress
+    /// through `syncStatus`, and once it is ready the core syncs in rounds by
+    /// itself. Nothing for the guest or the open-source build.
+    @MainActor
+    func startSync(reason: String) {
+        guard syncAllowed, let session = readModel?.session else { return }
+        let accountID = accountID
+        Task.detached {
+            do {
+                let start = try await session.unlockSync()
+                AppLogInfo("[PhiDataCore] account \(accountID) unlock (\(reason)): \(start)")
+            } catch {
+                AppLogWarn("[PhiDataCore] account \(accountID) could not ask to unlock (\(reason)): \(error)")
+            }
+        }
+    }
+
+    /// Asks the mount for a round now (step A4): `.user` for Sync now,
+    /// `.foreground` at the app's activation and the Mac's wake. The answer
+    /// says only whether the rounds run. Nothing for the guest or the
+    /// open-source build.
+    @MainActor
+    func requestSync(_ demand: Phi_Host_V1_SyncDemand, reason: String) {
+        guard syncAllowed, let session = readModel?.session else { return }
+        let accountID = accountID
+        Task.detached {
+            do {
+                let outcome = try await session.requestSync(demand)
+                AppLogInfo("[PhiDataCore] account \(accountID) round asked (\(reason)): \(outcome)")
+            } catch {
+                AppLogWarn("[PhiDataCore] account \(accountID) could not ask for a round (\(reason)): \(error)")
+            }
         }
     }
 
@@ -273,10 +343,11 @@ final class AccountDataCore: @unchecked Sendable {
                 // The app answers the requests to the sync service, the device
                 // key, the invalidation stream, the native Profiles and the
                 // windows of a Space, and passes the hints for Chromium on.
-                // Nothing on this branch starts the core's sync, so the core
-                // asks only for the mount's native Profile list and for what
-                // the app's own works need: the Profile effects of a new
-                // Profile and of the user's rename, and the Space effects of a
+                // The setup (step A3) and the unlock and rounds of a paired
+                // account's store (step A4) ask for the sync service and the
+                // device key; every mount asks for its native Profile list,
+                // and the app's own works for the Profile effects of a new
+                // Profile and of the user's rename and the Space effects of a
                 // deletion (docs/phi-data-core.md). The guest's store never
                 // syncs: its endpoint has no token and asks the app for none,
                 // and it has no device key.
@@ -365,6 +436,9 @@ final class AccountDataCore: @unchecked Sendable {
         guard current else { return }
         model.start(first: first)
         readModels.send(model)
+        // Step A4: a paired store starts its sync; any other answers
+        // `notEnrolled` and asks nothing.
+        startSync(reason: "mount")
     }
 
     /// The read model of the current mount, or nil before it is mounted and

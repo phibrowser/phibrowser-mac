@@ -367,7 +367,7 @@ account's mount instead of the legacy status.
 | Source | `AccountSession.onSyncStatus` and `syncStatus` of each mount, set right after the effect handler (`AccountDataCore`); `AccountDataCore.syncStatus` (`DataCoreSyncStatusFeed`) keeps the latest state of the current mount, starts every mount at `notStarted`, and forgets it when the mount closes; a status of an earlier mount is not taken |
 | States | The eight of the core (`DataCoreSyncState`: unlocking, resolving, ready, waiting, needsJoin, notSignedIn, deviceKeyMissing, stopped) and `notStarted` before the first, each with its own line in the pane ("Sync is off on this Mac", "Connecting to your account…", "Preparing your profiles…", "Sync is on", "Sync will try again", "This Mac isn’t set up for sync", "Your sign-in wasn’t accepted", "This Mac’s sync key is missing", "Sync stopped") |
 | Not shown | What the core does not report yet: the time of the last success, a round in progress, problems, counts per kind, "Sync now" and its progress, the devices of the account. "Sync is on" claims no "up to date". The owner's decision of 2026-11-22 puts a reduced status (the last success, a round in progress, the category of a problem, a reset required) into the core; the pane takes it when it exists |
-| On this branch now | Nothing asks the core to unlock (step A4), so the state is always `notStarted`: "Sync is off on this Mac — Nothing is synced from or to this Mac" |
+| On this branch now | Since step A4 every mount of an account asks to unlock; a store that is not paired stays at "Sync is off on this Mac — Nothing is synced from or to this Mac", a paired one shows the core's states |
 | Signed out, open-source build | "Sign in to sync across devices" with Sign in; the open-source build (no sign-in) says "Sync isn’t available in this build." |
 
 Witnesses: `SyncStatusTests` (the mapping of every status, the feed's mounts, a mount that was
@@ -385,7 +385,7 @@ the tree and compiles; step A9 removes it.
 | `SyncKeyController` and what it owns (`SyncKeyStack`, `AccountKeyManager`, `ProfileKeyManager`, `DeviceApprovalService`, the Space mapping manager, `ProfilePairingGate`'s enrollment) | Not built: `PhiChromiumCoordinator.buildSyncKeyControllerIfNeeded()` answers nil; the legacy build is `buildLegacySyncKeyController()`, which nothing calls. `ensureSyncKeyControllerAndUnlock` (sign-in, launch) and the Devices pane therefore unlock nothing |
 | Silent unlock, `resolveMappings`, Profile registration (`PUT /keys/v1/profiles/…`), the default-flag backfill (`PATCH`), auto-create | Not reached |
 | Approve, deny, remove this Mac, reset, reconfigure, the device list | Not offered: the pane is `DataCoreSyncPaneView` ("The sync status"); the legacy pane (`DevicesSettingView`, `DevicesSettingViewModel`, `DevicesRemoveDeviceModel`) is not shown |
-| The setup and pairing wizard | Not opened: the pane's "Set up sync on this device" is shown disabled with "Setting up sync isn’t available in this version yet." until step A3 (the smallest honest state, the implementer's choice) |
+| The setup and pairing wizard | Not opened; until step A3 the pane's "Set up sync on this device" was disabled, since A3 it opens the core's setup ("The first-time setup") |
 | The debug menu's "Force Reset Account Sync Data…" (legacy key client, revokes devices) | Not offered on this branch (`AppController+Debug.swift`); the function stays |
 | `getPhiProfileSyncInfo` (Chromium's pull of a Profile's sync UUID and passphrase) | Answers nil for every Profile until step A6 |
 | The Keychain device key (`com.phibrowser.sync.device-key`) | Read and created only by the core's source (`DataCoreKeychainDeviceKeys`, when the core asks; nothing asks before step A3), and deleted by the account deletion (`AccountDeletionLocalDataRemoval.removeSyncDeviceKey`); no legacy code rotates or deletes it |
@@ -413,6 +413,84 @@ optional chain on nil. What remains of legacy sync code on reachable paths: the 
 `SyncKeyController.uniqueDisplayName` (`DataCoreProfiles`), `SyncedDeletionNotice` reading the
 unconfigured gate, and the launch snapshot of the legacy telemetry (`SyncLaunchAnalytics.snapshotProperties`,
 values that the key layer cached in the defaults before A2).
+
+## The first-time setup (step A3)
+
+Step A3 (2026-11-22): this Mac sets up sync for an account that holds no keys, over the
+core's works (ABI 1.38; `AccountSession.inspectSetup`, `createAccountKeys(show:)`,
+`confirmRecovery`, `registerDevice(name:platform:)`, `reviewPairing`, `confirmPairing`).
+The flow is `DataCoreSetupFlow` (`Sources/DataCore/DataCoreSyncSetup.swift`), its pages are
+`DataCoreSetupView` in a sheet of Settings → Sync, opened by "Set up sync on this device"
+while the core's state is "Sync is off" or "This Mac isn’t set up for sync". The page plan is
+the app's (core open point 24): the legacy wizard's wording (its catalog keys) where a page
+means the same; no legacy view, view model or key code is used.
+
+| Page | When | Then |
+| --- | --- | --- |
+| Checking | The flow asks where the setup stands (`inspectSetup`) | By the stage, below |
+| Set up sync (introduction; "Set up sync", Continue) | Stage `notBegun` | Continue: `createAccountKeys` makes the keys in memory and hands out their recovery code; nothing is written or sent |
+| Save your recovery code (the legacy page's wording, Copy, "I've saved it") | Keys `recoveryCode`, also stage `recoveryCode` of this mount | "I've saved it" closes the page and drops the code |
+| Confirm your recovery code (field, Submit; Back with its hint while this mount's core still holds the code) | After the code page; stage `confirmRecovery` of an earlier mount (typed once, the code is not shown again) | Submit: `confirmRecovery`; a wrong code stays on the page with "Check your recovery code and try again." and sends nothing; Back asks the core for the same code again |
+| Working | Confirmed, then `registerDevice` (name `Host.current().localizedName`, platform `macos`), `reviewPairing`, `confirmPairing()` | `nothingToChoose` is confirmed without choices; `paired` |
+| Sync is set up ("This Mac now syncs with your account.", Done) | `paired`, also stage `paired`, `keysConfirmed` and `pairingStaged` that finish | The app asks the mount to unlock (step A4) |
+| This Mac can’t be set up in this version yet | Keys made by another device (`joinRequired`, at the start or after the code when another device made keys meanwhile), an earlier join (`joined`), a removed Mac (`revoked`), an account that holds data of another device (`choicesRequired`) | "Nothing was changed." No join starts; a review that waits writes nothing; steps A5 and later |
+| Something went wrong (Try again) | `notSignedIn` ("Sign in again to continue setting up sync."), `unavailable` ("Couldn’t connect to sync…"), a missing or changed device key, `busy`, Profiles not readable, an answer this flow does not expect | Try again asks where the setup stands; a setup that an earlier mount left goes on where it stands |
+
+Cancel closes the sheet at any page; the flow and every page value are dropped. A setup
+that was interrupted is resumed from where the core says it stands at the next open of the
+sheet (its stages `recoveryCode`, `confirmRecovery`, `keysConfirmed`, `pairingStaged`).
+
+**Where the recovery code lives.** The core generates it with the keys and keeps it in memory
+with them while the mount lasts (nothing is written before the confirmation). It leaves the
+core once per `createAccountKeys` call through the secret buffer
+(`phi_core_take_secret_v1`), and the binding calls `show` with those bytes and wipes and frees
+the buffer when `show` returns. `show` makes a Swift `String`, which lives only in the page
+value `DataCoreSetupPage.recoveryCode` of the flow and in the sheet's `Text` while that page
+shows. "I've saved it", Cancel, closing Settings and an account change (`bind` drops the
+flow) replace that value, and the string is released; a Swift string is released, not
+zeroed. Back asks the core again. The typed code is the view's `@State` field, cleared at
+Submit, Back and Cancel; `confirmRecovery(String)` copies it to bytes that the binding wipes,
+and the core wipes its own copy. The code is never written to defaults, a file or the
+pasteboard by the app; Copy puts it on the pasteboard only when the user presses it, as the
+legacy page does. The flow logs page names only (`DataCoreSetupPage.logName`) and the type of
+a failed work's error; the new files have no `print`, `os_log`, Sentry breadcrumb or analytics
+call. A crash report of the process could contain its memory; that is not excluded.
+
+The open-source build and the guest never set up sync: `AccountDataCore.setupWorks` is nil
+unless `DataCoreSyncStart.allowed` (an account's store in a build with sign-in), and the pane
+offers no setup without it.
+
+## Unlock and rounds (step A4)
+
+Step A4 (2026-11-22): a paired store syncs.
+
+| Concern | Rule |
+| --- | --- |
+| Unlock | `AccountDataCore.startSync` calls `unlockSync` after every mount (`install`) and after the setup paired this Mac. A store that is not paired answers `notEnrolled` and asks nothing; a paired one reports through `syncStatus` (step A1) and syncs in rounds once ready. The app answers what the unlock and the rounds ask with the effect executors that every mount already has (the sync service, the device key, the native Profiles, the Space windows, the invalidation stream) and passes the Chromium hints on |
+| Who | Only when `DataCoreSyncStart.allowed`: an account's store in a build with sign-in. The guest's store and the open-source build never call `unlockSync`, `requestSync` or a setup work |
+| Sync Now | Shown in Settings → Sync while the state is "Sync is on": `requestSync(.user)`. The core reports no round, so the button shows no progress or result |
+| What starts a round | The core's own schedule (at once after the startup, a quarter of a second after a command that changed something, once a minute, a hint of the invalidation stream, its Profile maintenance); Sync Now; the app's activation and the Mac's wake (`requestSync(.foreground)`, which also lets an unlock that waits try again), as the legacy engine's foreground and wake catch-ups did |
+| What does not | The legacy engine's local-change subscriptions (a command starts a round), its network-path and connectivity observers (the core retries on its own schedule, and activation retries), its Profile mapping pause and loader (the core's Profile maintenance), its Pin scope follower and its invalidation coordinator (the core's own), the settings debounce (settings are commands). A change of Chromium's Profile list asks the store to follow (R3), not for a round |
+| Sign-out, account switch, account deletion | The mount closes as before; the rounds end with it |
+
+**Not ready for users.** A4 makes the branch sync, but these are still missing, and what a
+round meanwhile does with data of that kind that another client wrote:
+
+| Missing | Meanwhile |
+| --- | --- |
+| The user's deletion of a Profile (R5: core K4, K5, Mac M2) | This Mac's deletion stays legacy: the native Profile goes and the store marks it absent at its next follow; no tombstone is published, so other devices keep the Profile. Another device's deletion arrives in a round and is carried out through the Profile effects (ABI 1.22) |
+| The eleventh setting `newTabsAtTop` | This Mac does not publish it. Another client's value is an unknown setting key, which the core keeps: "preserve unknown setting keys and top-level unknown bytes" (core `docs/sync-design.md:564`), "Keep unknown settings/fields on round trips" (core `docs/architecture.md:470`) |
+| The wire fields of the wider splits (core slice not built) | Units of three and four and bookmark panes 3 and 4 are this device's data; their members, layout and extra panes are not published, so other devices see no wider split. Another client's fields are unknown fields of the Pin and bookmark entities, which the documents say the core keeps (`docs/sync-design.md:944-966`, `docs/architecture.md:470`); the same documents say that owned projections "can lose unknown fields before the merge" and that the target runtime carries them (`docs/architecture.md:600-604`). Whether the runtime does so today was not checked against the core's code |
+| The inbound acceptance version (approved, not implemented) | The core keeps refused live input in its raw ledger and replans it (`docs/sync-design.md:1154-1175`); what an earlier legacy client refused is not delivered again. An account set up on this branch has no such history |
+| The Chromium passphrase (A6) | Rounds are not affected; Chromium's own sync stays locked |
+| Device management (A7) | Rounds are not affected; no device list, removal, reset or reconfigure |
+| The join (A5) | Only the Mac that made the account's keys syncs through the core; another device of the account would join through a legacy client's key layer and sync with the legacy engine, two clients of different kinds on one account, which only the coordinated cutover allows |
+
+What only a run with a real test account can show (this machine never runs the app, and the
+tests use no network, credential or real account): that the service takes the core's account,
+device, domain-key and Profile-key requests; that the real sync service takes the first rounds'
+pulls and commits; the invalidation stream; the Chromium hints; the sheet's pages on screen; the
+pane's status while it changes.
 
 ## The interim Space lookup
 
@@ -1500,8 +1578,8 @@ What the open-source build never does, and what holds it:
 | Rule | Where it is held |
 | --- | --- |
 | It mounts no account's store | `DataCoreAdmission.admits` (`DataCoreMountOwner.swift`): a build without sign-in (`PhiBuildCapabilities.supportsAuthentication` false) admits only the guest's owner; `AccountDataCore.admit` refuses any other as `Unavailable.mount`. The open-source build has no sign-in (`ApplicationState`), so the refusal is a second line. Hostless witness: `GuestOwnerTests.testABuildWithoutSignInMountsOnlyTheGuestsStore` |
-| It sends no request to the Phi backend | The guest's endpoint has no base URL and no token and never asks the app for one; its device-key source has no key (`DataCoreMountOwner.endpoint`, `deviceKeys`; `GuestOwnerTests.testTheGuestsEndpointAndDeviceKeyNeverAskTheAccount`). The core asks for HTTP, the device key and the invalidation stream only after `UnlockSync`, and nothing in the app calls `unlockSync()` in any build (`GuestSessionTests.testAGuestMountAsksForNothingThatSyncs` mounts a guest store and records that it asks nothing that syncs) |
-| It starts no sync and reaches no key service | No `unlockSync()` caller exists; the legacy sync engine is not started in any build ("The legacy sync engine is not started"), and since step A2 the legacy key layer is not built in any build |
+| It sends no request to the Phi backend | The guest's endpoint has no base URL and no token and never asks the app for one; its device-key source has no key (`DataCoreMountOwner.endpoint`, `deviceKeys`; `GuestOwnerTests.testTheGuestsEndpointAndDeviceKeyNeverAskTheAccount`). The core asks for HTTP, the device key and the invalidation stream only after `UnlockSync`, and the app calls `unlockSync`, `requestSync` and the setup works only when `DataCoreSyncStart.allowed`, never for the guest or in the open-source build (`SyncSetupFlowTests.testOnlyAnAccountStoreOfABuildWithSignInSetsUpOrUnlocks`; `GuestSessionTests.testAGuestMountAsksForNothingThatSyncs` mounts a guest store and records that it asks nothing that syncs) |
+| It starts no sync and reaches no key service | `unlockSync`, `requestSync` and the setup works are called only when `DataCoreSyncStart.allowed` (an account's store in a build with sign-in), which the open-source build never is; the legacy sync engine is not started in any build ("The legacy sync engine is not started"), and since step A2 the legacy key layer is not built in any build |
 | Telemetry, authentication, AI | Their own guards, unchanged |
 
 What the hostless witnesses cover is the guest's adapter and the admission rule; that
@@ -1572,4 +1650,4 @@ Machine).
 | Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the twenty `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, takes its Spaces from the read model (without the Spaces of an unavailable Profile) and writes them through the core; new Profiles and the user's rename go through the core's Profile works, and the pickers leave out the Profiles that the store holds as unavailable ("Profiles"); the bookmarks are read and written through the core since step B2 ("The Bookmarks family"), and the legacy Pin code reads the Pin scope's Space owners through the interim lookup; it sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename the bookmarks (since step B2) and the Pins (since step P2) are read and written through the core, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. No code calls `unlockSync` or a step of the setup, so the core asks for none of these yet. The legacy engine is not started, so nothing syncs Phi data on the branch; the legacy key layer is not built since step A2 and Chromium's own sync gets no passphrase until step A6 |
+| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename the bookmarks (since step B2) and the Pins (since step P2) are read and written through the core, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. Since steps A3 and A4 the app sets up an account that holds no keys and unlocks a paired store after each mount, so a paired account syncs through the core ("The first-time setup", "Unlock and rounds"; not ready for users). The legacy engine is not started; the legacy key layer is not built since step A2 and Chromium's own sync gets no passphrase until step A6 |

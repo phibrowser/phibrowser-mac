@@ -6,11 +6,12 @@
 import SwiftUI
 
 /// Settings → Sync on the data core's integration branch (docs/phi-data-core.md,
-/// "The sync status"): the core's sync state of the signed-in account's mount
-/// and the entry to setting up sync. The legacy pane (`DevicesSettingView`)
-/// and the legacy key layer behind it are not used on this branch. What the
-/// core does not report yet (the time of the last success, a round in
-/// progress, problems, counts, the devices of the account) is not shown.
+/// "The sync status"): the core's sync state of the signed-in account's mount,
+/// the first-time setup of an account that holds no keys (step A3) and Sync
+/// now (step A4). The legacy pane (`DevicesSettingView`) and the legacy key
+/// layer behind it are not used on this branch. What the core does not report
+/// yet (the time of the last success, a round in progress, problems, counts,
+/// the devices of the account) is not shown.
 @MainActor
 final class DataCoreSyncPaneModel: ObservableObject {
     enum Account: Equatable {
@@ -22,8 +23,11 @@ final class DataCoreSyncPaneModel: ObservableObject {
 
     @Published private(set) var account: Account = .signedOut
     @Published private(set) var state: DataCoreSyncState = .notStarted
+    /// The setup that the pane shows in a sheet, while it shows it.
+    @Published var setup: DataCoreSetupFlow?
     private var observation: DataCoreSyncStatusObservation?
     private var accountObserver: NSObjectProtocol?
+    private var boundCore: AccountDataCore?
 
     init() {}
 
@@ -45,9 +49,35 @@ final class DataCoreSyncPaneModel: ObservableObject {
         accountObserver = nil
     }
 
+    /// Whether the setup can begin: an account's mount that may sync and is
+    /// not syncing yet.
+    var canSetUp: Bool {
+        guard account == .signedIn, state == .notStarted || state == .needsJoin else { return false }
+        return boundCore?.setupWorks != nil
+    }
+
+    /// The setup row's Set up: opens the setup sheet.
+    func setUp() {
+        guard canSetUp, let core = boundCore, let works = core.setupWorks else { return }
+        let flow = DataCoreSetupFlow(works: works, deviceName: Host.current().localizedName ?? "Mac",
+                                     note: { AppLogInfo($0) },
+                                     onPaired: { [weak core] in core?.startSync(reason: "setup") })
+        setup = flow
+        Task { await flow.start() }
+    }
+
+    /// Closes the setup sheet. The flow, and with it a recovery code that a page
+    /// still held, is dropped.
+    func closeSetup() { setup = nil }
+
+    /// Sync now: asks the mount for a round.
+    func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
+
     private func bind() {
         observation?.cancel()
         observation = nil
+        boundCore = nil
+        setup = nil
         guard PhiBuildCapabilities.supportsAuthentication else {
             account = .unsupported
             state = .notStarted
@@ -59,6 +89,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
             return
         }
         account = .signedIn
+        boundCore = signedIn.dataCore
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.state = state }
@@ -85,29 +116,34 @@ struct DataCoreSyncPaneView: View {
                         row(NSLocalizedString("sync.settings.signIn", value: "Sign in to sync across devices",
                                               comment: "Sync settings signed out explanation"),
                             detail: nil) {
-                            Button(NSLocalizedString("sync.settings.signInAction", value: "Sign in",
+                            button(NSLocalizedString("sync.settings.signInAction", value: "Sign in",
                                                      comment: "Sync settings sign in action")) {
                                 LoginController.shared.showLoginWindow()
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                     }
                 case .signedIn:
                     SettingsDetailCard {
-                        row(model.state.title, detail: model.state.detail) { EmptyView() }
+                        row(model.state.title, detail: model.state.detail) {
+                            if model.state == .ready {
+                                button(NSLocalizedString("sync.status.syncNow", value: "Sync Now",
+                                                         comment: "Sync settings - button that asks this Mac to sync all content now")) {
+                                    model.syncNow()
+                                }
+                            }
+                        }
                     }
-                    SettingsDetailCard {
-                        row(NSLocalizedString("sync.core.setUp.title", value: "Set up sync on this Mac",
-                                              comment: "Sync settings - title of the row that sets up sync on this Mac"),
-                            detail: NSLocalizedString("sync.core.setUp.unavailable",
-                                value: "Setting up sync isn’t available in this version yet.",
-                                comment: "Sync settings - shown while this build cannot set up sync")) {
-                            Button(NSLocalizedString("sync.devices.setUp", value: "Set up sync on this device",
-                                                     comment: "Devices settings - button that starts sync setup on this device")) {}
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(true)
+                    if model.state == .notStarted || model.state == .needsJoin {
+                        SettingsDetailCard {
+                            row(NSLocalizedString("sync.core.setUp.title", value: "Set up sync on this Mac",
+                                                  comment: "Sync settings - title of the row that sets up sync on this Mac"),
+                                detail: nil) {
+                                button(NSLocalizedString("sync.devices.setUp", value: "Set up sync on this device",
+                                                         comment: "Devices settings - button that starts sync setup on this device")) {
+                                    model.setUp()
+                                }
+                                .disabled(!model.canSetUp)
+                            }
                         }
                     }
                 }
@@ -120,6 +156,17 @@ struct DataCoreSyncPaneView: View {
         .frame(width: 680, height: 561)
         .onAppear { model.start() }
         .onDisappear { model.stop() }
+        .sheet(isPresented: Binding(get: { model.setup != nil }, set: { if !$0 { model.closeSetup() } })) {
+            if let flow = model.setup {
+                DataCoreSetupView(flow: flow, onClose: { model.closeSetup() })
+            }
+        }
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
     }
 
     private func row<Control: View>(_ title: String, detail: String?,

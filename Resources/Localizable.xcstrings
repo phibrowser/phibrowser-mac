@@ -116315,6 +116315,258 @@
         }
       }
     },
+    "sync.core.join.cancelled.deviceStays" : {
+      "comment" : "Sync setup - after a cancelled join whose device the service keeps",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac doesn’t sync. It still appears in your account’s list of devices; this version can’t remove it from there yet."
+          }
+        }
+      }
+    },
+    "sync.core.join.cancelled.message" : {
+      "comment" : "Sync setup - after a cancelled join that left nothing at the service",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac doesn’t sync. Nothing was changed in your account."
+          }
+        }
+      }
+    },
+    "sync.core.join.cancelled.title" : {
+      "comment" : "Sync setup - title after this Mac's join was cancelled",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Setup was cancelled"
+          }
+        }
+      }
+    },
+    "sync.core.join.notice.message" : {
+      "comment" : "Sync setup - notice before this Mac joins an account; removed at the release",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account is already set up for sync on another device. This version of Phi is a pre-release: use it only with a test account, not with the account that holds your everyday data."
+          }
+        }
+      }
+    },
+    "sync.core.join.notice.title" : {
+      "comment" : "Sync setup - title of the notice before this Mac joins an account",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This is a pre-release version"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.addSpaceAsNew" : {
+      "comment" : "Sync setup Space matching - a Space of this Mac becomes a new Space of the account",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Add as new"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.createProfile" : {
+      "comment" : "Sync setup pairing - make a new profile on this Mac for an account profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Add to this Mac"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.newProfileName" : {
+      "comment" : "Sync setup - name of a new profile made for an account profile without a name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Profile"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.notOnThisMac" : {
+      "comment" : "Sync setup pairing - an account profile that no profile of this Mac stands for",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not on this Mac"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.note.incomplete" : {
+      "comment" : "Sync setup pairing - note when the choices are not complete",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Choose a match for every row to finish."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.note.profileNotCreated" : {
+      "comment" : "Sync setup pairing - note after a profile the pairing asked for was not made",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A profile for your account couldn’t be made on this Mac. Check your choices and try again."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.note.refused" : {
+      "comment" : "Sync setup pairing - note when the core refused a choice",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "That choice isn’t possible. Choose another one."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.note.reviewedAgain" : {
+      "comment" : "Sync setup pairing - note after the account changed and was reviewed again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account changed while you chose. Here is what it holds now; check your choices again."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.overwrite.default" : {
+      "comment" : "Sync setup review - the default value of a Space field",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Default"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.overwrite.field.opacity" : {
+      "comment" : "Sync setup review - Space field name: the Space opacity",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opacity"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.review.accountSpaces" : {
+      "comment" : "Sync setup - last pairing step: account Spaces that come to this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld Spaces of your account come to this Mac with the first sync."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.review.nothingOverwritten" : {
+      "comment" : "Sync setup - last pairing step when no Space of this Mac is overwritten",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your choices replace nothing on this Mac. Finish to start syncing."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.review.overwritten" : {
+      "comment" : "Sync setup - last pairing step listing what the chosen account Spaces overwrite",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "These Spaces of this Mac take the account’s values. Their bookmarks, pinned tabs and rules are replaced by the account’s Space."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.review.title" : {
+      "comment" : "Sync setup - title of the last pairing step",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Review and finish"
+          }
+        }
+      }
+    },
+    "sync.core.pairing.skipped" : {
+      "comment" : "Sync setup pairing - note when entities of the account could not be read",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Some of your account’s data couldn’t be read, so it isn’t listed here."
+          }
+        }
+      }
+    },
+    "sync.core.pairing.unnamedProfile" : {
+      "comment" : "Sync setup pairing - an account profile whose name this Mac cannot read",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A profile this Mac can’t read"
+          }
+        }
+      }
+    },
     "sync.core.setUp.title" : {
       "comment" : "Sync settings - title of the row that sets up sync on this Mac",
       "extractionState" : "extracted_with_value",
@@ -116411,6 +116663,18 @@
         }
       }
     },
+    "sync.core.setup.problem.profileUnresolved" : {
+      "comment" : "Sync setup - error when the outcome of a profile creation for the pairing is not known yet",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi couldn’t tell yet whether a new profile for your account was made on this Mac. Try again."
+          }
+        }
+      }
+    },
     "sync.core.setup.problem.profiles" : {
       "comment" : "Sync setup - error when the profile list could not be read",
       "extractionState" : "extracted_with_value",
@@ -116419,42 +116683,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Phi couldn’t read this Mac’s profiles yet. Try again in a moment."
-          }
-        }
-      }
-    },
-    "sync.core.setup.stop.accountHoldsData" : {
-      "comment" : "Sync setup - stop page when the account holds data of another device",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Your account already holds data from another device. This version can’t combine it with this Mac’s data yet. Nothing was changed."
-          }
-        }
-      }
-    },
-    "sync.core.setup.stop.joinRequired" : {
-      "comment" : "Sync setup - stop page when another device made the account's sync keys",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Your account is already set up for sync on another device. This version can’t add this Mac to it yet. Nothing was changed."
-          }
-        }
-      }
-    },
-    "sync.core.setup.stop.joined" : {
-      "comment" : "Sync setup - stop page when an earlier join of this Mac was not finished",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "This Mac began to join your account’s sync earlier. This version can’t finish that yet. Nothing was changed."
           }
         }
       }

@@ -40,6 +40,7 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     }
 
     static var requests: [String] { lock.withLock { log } }
+    static var profileIDs: [String] { lock.withLock { profiles } }
     static var bodies: [Data] { lock.withLock { Array(held.values) } }
 
     static func configuration() -> URLSessionConfiguration {
@@ -130,18 +131,73 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
 }
 
 /// Scripted answers of the setup works, for the states that a synthetic
-/// service cannot produce (busy, a changed device key, a pairing with choices).
+/// service cannot produce (busy, a changed device key, a stale pairing).
 final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
     var stage: Phi_Host_V1_SetupStage = .notBegun
     var busy = false
     var keys: Phi_Host_V1_AccountKeysState = .recoveryCode
     var code = "ABCDE-FGHJK-MNPQR-STVWX"
     var recovery: Phi_Host_V1_RecoveryOutcome = .confirmed
+    var joinCode = "QRSTV-WXYZA-BCDEF-GHJKM"
+    var joinAnswer: Phi_Host_V1_JoinOutcome = .joined
     var registration: Phi_Host_V1_DeviceRegistrationOutcome = .registered
-    var review: Phi_Host_V1_PairingReviewState = .nothingToChoose
-    var pairing: Phi_Host_V1_PairingOutcome = .paired
+    /// The reviews, in order; the last one repeats.
+    var reviews: [Phi_Host_V1_PairingReview] = [ScriptedSetupWorks.review(.nothingToChoose)]
+    /// The confirmations, in order; the last one repeats.
+    var pairings: [Phi_Host_V1_PairingOutcome] = [.paired]
+    var evaluation: Phi_Host_V1_PairingEvaluationState = .evaluated
+    var pairingCancellation: Phi_Host_V1_PairingCancellationOutcome = .nothingStaged
+    var joinCancellation: Phi_Host_V1_JoinCancellationOutcome = .cancelled
+    var deviceRegistered = true
     private(set) var calls: [String] = []
     private(set) var typed: [String] = []
+    private(set) var confirmedChoices: [Phi_Host_V1_PairingChoices?] = []
+    private var reviewed = 0
+    private var confirmed = 0
+
+    static func review(_ state: Phi_Host_V1_PairingReviewState,
+                       view: Phi_Host_V1_PairingView = Phi_Host_V1_PairingView()) -> Phi_Host_V1_PairingReview {
+        var review = Phi_Host_V1_PairingReview()
+        review.state = state
+        if state == .choicesRequired { review.view = view }
+        return review
+    }
+
+    /// A view with the default Profile fixed to the account's, a second Profile
+    /// proposed as new, an account Profile that can be made here, and a Space.
+    static var view: Phi_Host_V1_PairingView {
+        var view = Phi_Host_V1_PairingView()
+        var main = Phi_Host_V1_PairingLocalProfile()
+        main.id = "Default"
+        main.name = "Person 1"
+        main.isDefault = true
+        main.accountProfile = "acct-default"
+        main.fixed = true
+        var second = Phi_Host_V1_PairingLocalProfile()
+        second.id = "Profile 5"
+        second.name = "Work"
+        second.registerNew = Phi_Host_V1_Empty()
+        view.profiles = [main, second]
+        for (id, name) in [("acct-default", "Person 1"), ("acct-work", "Work"), ("acct-play", "Play")] {
+            var account = Phi_Host_V1_PairingAccountProfile()
+            account.id = id
+            account.name = name
+            account.isDefault = id == "acct-default"
+            account.creatable = id == "acct-play"
+            view.accountProfiles.append(account)
+        }
+        var space = Phi_Host_V1_PairingLocalSpace()
+        space.id = "space-1"
+        space.profile = "Default"
+        space.name = "Reading"
+        view.spaces = [space]
+        var accountSpace = Phi_Host_V1_PairingAccountSpace()
+        accountSpace.id = "acct-space"
+        accountSpace.profile = "acct-default"
+        accountSpace.name = "Reading"
+        view.accountSpaces = [accountSpace]
+        return view
+    }
 
     func inspectSetup() async throws -> Phi_Host_V1_SetupState {
         calls.append("inspect")
@@ -168,6 +224,14 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
         return recovery
     }
 
+    func joinWithRecovery(_ code: String, name: String, platform: String) async throws -> Phi_Host_V1_JoinOutcome {
+        calls.append("join")
+        typed.append(code)
+        if joinAnswer == .joined, code != joinCode { return .wrongCode }
+        if joinAnswer == .joined { stage = .joined }
+        return joinAnswer
+    }
+
     func registerDevice(name: String, platform: String) async throws -> Phi_Host_V1_DeviceRegistrationOutcome {
         calls.append("register \(platform)")
         return registration
@@ -175,14 +239,64 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
 
     func reviewPairing() async throws -> Phi_Host_V1_PairingReview {
         calls.append("review")
-        var answer = Phi_Host_V1_PairingReview()
-        answer.state = review
+        defer { reviewed += 1 }
+        return reviews[min(reviewed, reviews.count - 1)]
+    }
+
+    func evaluatePairing(choices: Phi_Host_V1_PairingChoices) async throws -> Phi_Host_V1_PairingEvaluation {
+        calls.append("evaluate")
+        var answer = Phi_Host_V1_PairingEvaluation()
+        answer.state = evaluation
+        var options = Phi_Host_V1_PairingOptions()
+        for profile in Self.view.profiles {
+            var row = Phi_Host_V1_PairingProfileOptions()
+            row.profile = profile.id
+            row.fixed = profile.fixed
+            if profile.fixed { row.accountProfile = "acct-default" }
+            row.options = profile.fixed ? ["acct-default"] : ["acct-work"]
+            options.profiles.append(row)
+        }
+        var play = Phi_Host_V1_PairingAccountProfileOptions()
+        play.accountProfile = "acct-play"
+        play.creatable = true
+        options.accountProfiles = [play]
+        var space = Phi_Host_V1_PairingSpaceOptions()
+        space.space = "space-1"
+        space.options = ["acct-space"]
+        space.suggestion = "acct-space"
+        options.spaces = [space]
+        options.complete = true
+        answer.options = options
         return answer
     }
 
     func confirmPairing(choices: Phi_Host_V1_PairingChoices?) async throws -> Phi_Host_V1_PairingOutcome {
         calls.append(choices == nil ? "pair" : "pair with choices")
-        return pairing
+        confirmedChoices.append(choices)
+        defer { confirmed += 1 }
+        let outcome = pairings[min(confirmed, pairings.count - 1)]
+        if outcome == .paired { stage = .paired }
+        return outcome
+    }
+
+    func cancelPairing() async throws -> Phi_Host_V1_PairingCancellationOutcome {
+        calls.append("cancelPairing")
+        if pairingCancellation == .cancelled, stage == .pairingStaged { stage = .joined }
+        return pairingCancellation
+    }
+
+    func cancelJoin() async throws -> Phi_Host_V1_JoinCancellation {
+        calls.append("cancelJoin")
+        var answer = Phi_Host_V1_JoinCancellation()
+        // The core's order: a staged pairing first.
+        if stage == .pairingStaged {
+            answer.outcome = .pairingStaged
+            return answer
+        }
+        answer.outcome = joinCancellation
+        answer.deviceRegistered = deviceRegistered
+        if joinCancellation == .cancelled { stage = .joinRequired }
+        return answer
     }
 }
 
@@ -200,7 +314,7 @@ private final class Lines: @unchecked Sendable {
     var all: [String] { lock.withLock { values } }
 }
 
-/// Step A3: the first-time setup's pages over scripted answers.
+/// Steps A3 and A5: the setup's pages over scripted answers.
 @MainActor
 final class SyncSetupFlowTests: XCTestCase {
     private func flow(_ works: ScriptedSetupWorks, notes: Lines = Lines(),
@@ -226,7 +340,6 @@ final class SyncSetupFlowTests: XCTestCase {
         // The code is gone with its page: nothing of the flow holds it.
         XCTAssertEqual(setup.page, .confirmCode(wrongCode: false, canShowAgain: true))
         XCTAssertFalse(kept(setup).contains(works.code), kept(setup))
-        // Back asks the core again for the same code.
         await setup.showCodeAgain()
         XCTAssertEqual(setup.page, .recoveryCode(works.code))
         setup.codeSaved()
@@ -237,10 +350,125 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertEqual(pairedCount, 1)
         XCTAssertEqual(works.calls, ["inspect", "createKeys", "createKeys", "confirm", "confirm", "register macos",
                                      "review", "pair"])
-        // No line of the log carries the code.
         XCTAssertFalse(notes.all.isEmpty)
         XCTAssertFalse(notes.all.contains { $0.contains(works.code) }, "\(notes.all)")
         XCTAssertFalse(kept(setup).contains(works.code))
+    }
+
+    /// Step A5: keys that another device made lead to the notice, before any
+    /// join is sent; the account's code joins, a wrong one stays on its page;
+    /// the pairing with choices sends exactly the rows.
+    func testAnAccountOfAnotherDeviceIsJoinedAfterTheNoticeAndPairedWithTheChosenRows() async throws {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+        let notes = Lines()
+        var pairedCount = 0
+        let setup = flow(works, notes: notes, paired: { pairedCount += 1 })
+        await setup.start()
+        await setup.begin()
+        XCTAssertEqual(setup.page, .joinNotice)
+        XCTAssertFalse(works.calls.contains("join"))
+        // The code page is not reached past the notice.
+        await setup.join(works.joinCode)
+        XCTAssertFalse(works.calls.contains("join"))
+        setup.noticeAccepted()
+        XCTAssertEqual(setup.page, .joinCode(wrongCode: false))
+        await setup.join("WRONG")
+        XCTAssertEqual(setup.page, .joinCode(wrongCode: true))
+        await setup.join(works.joinCode)
+        XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
+        // The typed codes are in no stored value of the flow and in no log line.
+        XCTAssertFalse(kept(setup).contains(works.joinCode))
+        XCTAssertFalse(notes.all.contains { $0.contains(works.joinCode) || $0.contains("WRONG") })
+        // The proposal, the evaluation's suggestion, then the user's rows.
+        let draft = try XCTUnwrap(setup.pairing)
+        XCTAssertEqual(draft.profiles["Default"], .accountProfile("acct-default"))
+        XCTAssertEqual(draft.spaces["space-1"], .accountSpace("acct-space"))
+        await setup.choose(profile: "Profile 5", .accountProfile("acct-work"))
+        await setup.choose(accountProfile: "acct-play", .create)
+        await setup.choose(space: "space-1", .addAsNew)
+        setup.pairingContinue()
+        XCTAssertEqual(setup.page, .pairing(.spaces, note: nil))
+        setup.pairingContinue()
+        XCTAssertEqual(setup.page, .pairing(.review, note: nil))
+        await setup.confirmPairing()
+        XCTAssertEqual(setup.page, .done)
+        XCTAssertEqual(pairedCount, 1)
+        let sent = try XCTUnwrap(works.confirmedChoices.last ?? nil)
+        XCTAssertEqual(sent.profiles.map(\.profile), ["Default", "Profile 5"])
+        XCTAssertEqual(sent.profiles.map(\.accountProfile), ["acct-default", "acct-work"])
+        XCTAssertEqual(sent.create, ["acct-play"])
+        XCTAssertEqual(sent.spaces.map(\.space), ["space-1"])
+        XCTAssertEqual(sent.spaces.first?.target, .addAsNew(Phi_Host_V1_Empty()))
+        XCTAssertEqual(works.calls.filter { $0 == "join" }.count, 2)
+    }
+
+    /// A stale pairing is reviewed again and never confirmed with the old rows:
+    /// `choicesDiffer` cancels the staged pairing first; `nothingReviewed`
+    /// reviews; `profileNotCreated` cancels and reviews.
+    func testAStaleReviewIsReviewedAgainBeforeItIsConfirmed() async {
+        for (outcome, cancels) in [(Phi_Host_V1_PairingOutcome.choicesDiffer, true), (.nothingReviewed, false),
+                                   (.profileNotCreated, true)] {
+            let works = ScriptedSetupWorks()
+            works.stage = .joined
+            works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+            works.pairings = [outcome, .paired]
+            let setup = flow(works)
+            await setup.start()
+            setup.pairingContinue()
+            setup.pairingContinue()
+            await setup.confirmPairing()
+            let expected: DataCorePairingNote = outcome == .profileNotCreated ? .profileNotCreated : .reviewedAgain
+            XCTAssertEqual(setup.page, .pairing(.profiles, note: expected), "\(outcome)")
+            let afterConfirm = Array(works.calls.drop { $0 != "pair with choices" }.dropFirst())
+            XCTAssertEqual(afterConfirm.prefix(cancels ? 2 : 1),
+                           cancels ? ["cancelPairing", "review"] : ["review"], "\(outcome) \(works.calls)")
+            XCTAssertEqual(works.confirmedChoices.count, 1, "\(outcome): confirmed again without a new review")
+        }
+    }
+
+    /// Cancel: a staged pairing first, then the join; what stays at the
+    /// service is said.
+    func testACancelledJoinCancelsThePairingFirstAndSaysWhatStays() async {
+        for stays in [true, false] {
+            let works = ScriptedSetupWorks()
+            works.stage = .pairingStaged
+            works.pairingCancellation = .cancelled
+            works.deviceRegistered = stays
+            works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+            let setup = flow(works)
+            await setup.start()
+            XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
+            let closes = await setup.cancel()
+            XCTAssertFalse(closes)
+            XCTAssertEqual(setup.page, .cancelled(deviceStays: stays))
+            XCTAssertEqual(Array(works.calls.suffix(3)), ["inspect", "cancelPairing", "cancelJoin"])
+            // The next start is a new attempt: the notice again.
+            await setup.start()
+            XCTAssertEqual(setup.page, .joinNotice)
+        }
+        // Without a join, Cancel only closes.
+        let works = ScriptedSetupWorks()
+        let setup = flow(works)
+        await setup.start()
+        let closes = await setup.cancel()
+        XCTAssertTrue(closes)
+        XCTAssertFalse(works.calls.contains("cancelJoin"))
+    }
+
+    /// An interrupted join or pairing goes on where the core says it stands,
+    /// without the notice again (it was shown before the join was sent).
+    func testAnInterruptedJoinResumesWithoutTheNotice() async {
+        for stage in [Phi_Host_V1_SetupStage.joined, .pairingStaged] {
+            let works = ScriptedSetupWorks()
+            works.stage = stage
+            works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+            let setup = flow(works)
+            await setup.start()
+            XCTAssertEqual(setup.page, .pairing(.profiles, note: nil), "\(stage)")
+            XCTAssertEqual(Array(works.calls.prefix(3)), ["inspect", "register macos", "review"])
+        }
     }
 
     func testEachStageOfTheSetupHasItsPage() async {
@@ -248,8 +476,8 @@ final class SyncSetupFlowTests: XCTestCase {
             (.notBegun, .introduction),
             (.recoveryCode, .recoveryCode("ABCDE-FGHJK-MNPQR-STVWX")),
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)),
-            (.keysConfirmed, .done), (.pairingStaged, .done), (.paired, .done),
-            (.joined, .stop(.joined)), (.joinRequired, .stop(.joinRequired)), (.revoked, .stop(.revoked)),
+            (.keysConfirmed, .done), (.pairingStaged, .done), (.paired, .done), (.joined, .done),
+            (.joinRequired, .joinNotice), (.revoked, .stop(.revoked)),
             (.unspecified, .problem(.failed)),
         ]
         for (stage, page) in cases {
@@ -266,7 +494,7 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertEqual(setup.page, .problem(.busy))
     }
 
-    func testEachAnswerOfTheKeysTheCodeTheRegistrationAndThePairingHasAPage() async {
+    func testEachAnswerOfTheKeysTheCodeTheJoinTheRegistrationAndThePairingHasAPage() async {
         func begun(_ configure: (ScriptedSetupWorks) -> Void) async -> DataCoreSetupPage {
             let works = ScriptedSetupWorks()
             configure(works)
@@ -281,7 +509,7 @@ final class SyncSetupFlowTests: XCTestCase {
         }
         let keys: [(Phi_Host_V1_AccountKeysState, DataCoreSetupPage)] = [
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)), (.confirmed, .done),
-            (.joinRequired, .stop(.joinRequired)), (.notSignedIn, .problem(.notSignedIn)),
+            (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
         ]
@@ -290,7 +518,7 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(result, page, "keys \(state)")
         }
         let recovery: [(Phi_Host_V1_RecoveryOutcome, DataCoreSetupPage)] = [
-            (.joinRequired, .stop(.joinRequired)), (.notSignedIn, .problem(.notSignedIn)),
+            (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.deviceKeyChanged, .problem(.deviceKeyChanged)), (.busy, .problem(.busy)),
             (.unspecified, .problem(.failed)),
@@ -300,7 +528,7 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(result, page, "recovery \(outcome)")
         }
         let registration: [(Phi_Host_V1_DeviceRegistrationOutcome, DataCoreSetupPage)] = [
-            (.joinRequired, .stop(.joinRequired)), (.revoked, .stop(.revoked)),
+            (.joinRequired, .joinNotice), (.revoked, .stop(.revoked)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
@@ -310,39 +538,43 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(result, page, "registration \(outcome)")
         }
         let review: [(Phi_Host_V1_PairingReviewState, DataCoreSetupPage)] = [
-            (.paired, .done), (.choicesRequired, .stop(.accountHoldsData)),
-            (.profilesUnavailable, .problem(.profilesUnavailable)), (.notSignedIn, .problem(.notSignedIn)),
-            (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
-            (.deviceKeyChanged, .problem(.deviceKeyChanged)), (.busy, .problem(.busy)),
-            (.registerDevice, .problem(.failed)), (.profileUnresolved, .problem(.failed)),
-            (.profileNotCreated, .problem(.failed)),
+            (.paired, .done), (.profilesUnavailable, .problem(.profilesUnavailable)),
+            (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
+            (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
+            (.busy, .problem(.busy)), (.registerDevice, .problem(.failed)),
+            (.profileUnresolved, .problem(.profileUnresolved)), (.profileNotCreated, .problem(.failed)),
         ]
         for (state, page) in review {
-            let result = await begun { $0.review = state }
+            let result = await begun { $0.reviews = [ScriptedSetupWorks.review(state)] }
             XCTAssertEqual(result, page, "review \(state)")
         }
         let pairing: [(Phi_Host_V1_PairingOutcome, DataCoreSetupPage)] = [
-            (.choicesRequired, .stop(.accountHoldsData)), (.profilesUnavailable, .problem(.profilesUnavailable)),
+            (.profilesUnavailable, .problem(.profilesUnavailable)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.nothingReviewed, .problem(.failed)), (.choicesRefused, .problem(.failed)),
         ]
         for (outcome, page) in pairing {
-            let result = await begun { $0.pairing = outcome }
+            let result = await begun { $0.pairings = [outcome] }
             XCTAssertEqual(result, page, "pairing \(outcome)")
         }
-    }
-
-    /// A pairing with choices is A5's: this version confirms only a review
-    /// that has nothing to choose, and never sends choices.
-    func testAnAccountThatHoldsDataOfAnotherDeviceIsNotPaired() async {
-        let works = ScriptedSetupWorks()
-        works.stage = .keysConfirmed
-        works.review = .choicesRequired
-        let setup = flow(works)
-        await setup.start()
-        XCTAssertEqual(setup.page, .stop(.accountHoldsData))
-        XCTAssertEqual(works.calls, ["inspect", "register macos", "review"])
+        // The join's answers, past the notice.
+        let joins: [(Phi_Host_V1_JoinOutcome, DataCoreSetupPage)] = [
+            (.noAccountKeys, .joinNotice), (.notJoinable, .joinNotice),
+            (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
+            (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
+            (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
+        ]
+        for (outcome, page) in joins {
+            let works = ScriptedSetupWorks()
+            works.stage = .joinRequired
+            works.joinAnswer = outcome
+            let setup = flow(works)
+            await setup.start()
+            setup.noticeAccepted()
+            await setup.join(works.joinCode)
+            XCTAssertEqual(setup.page, page, "join \(outcome)")
+        }
     }
 
     func testOnlyAnAccountStoreOfABuildWithSignInSetsUpOrUnlocks() {
@@ -354,32 +586,67 @@ final class SyncSetupFlowTests: XCTestCase {
     }
 }
 
-/// Steps A3 and A4 on a real session, with the app's own executors in front of
-/// the synthetic service.
-final class SyncSetupSessionTests: ProfileMountTestCase {
-    private func mount(keys: MemoryDeviceKeys) async throws -> (AccountSession, DataCoreEffects) {
-        let fake = try FakeProfiles(names: [("Default", "Person 1")])
-        let first = try await mountWithFirstRows(fake)
-        await first.close()
+/// One device of the synthetic account: its own store, native Profiles and
+/// key, with the app's own executors in front of the synthetic service.
+final class SyncDevice {
+    let directory: URL
+    let fake: FakeProfiles
+    let session: AccountSession
+    let effects: DataCoreEffects
+
+    init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey) async throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-core-sync-device-\(UUID().uuidString)", isDirectory: true)
+        let store = directory.appendingPathComponent("store", isDirectory: true)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        fake = try FakeProfiles(names: names)
+        var request = Phi_Host_V1_OpenRequest()
+        request.controlDirectory = try CoreClient.resolvedPath(store)
+        request.backendIdentity = "staging"
+        request.accountStorageID = "synthetic-account"
+        request.dataFile = "data.sqlite"
+        request.noLegacySource = true
         let relay = DataCoreEffectRelay()
-        let session = try await AccountSession.open(try request(), onEffect: { relay.handle($0) })
-        let profiles = DataCoreProfiles(record: DataCoreProfileRecord(fileURL: record), bridge: fake,
-                                        store: session.mounted.store)
-        let effects = DataCoreEffects(answers: session, endpoint: endpoint(),
-                                      transport: DataCoreURLSessionTransport(configuration: FakeKeyService.configuration()),
-                                      deviceKeys: keys,
-                                      streamTransport: DataCoreURLSessionStreams(configuration: FakeKeyService.configuration()),
-                                      profiles: profiles)
-        relay.attach { effects.handle($0) }
-        return (session, effects)
+        session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
+        let profiles = DataCoreProfiles(record: DataCoreProfileRecord(
+                                            fileURL: directory.appendingPathComponent(DataCoreProfileRecord.fileName)),
+                                        bridge: fake, store: session.mounted.store)
+        effects = DataCoreEffects(answers: session, endpoint: endpoint(),
+                                  transport: DataCoreURLSessionTransport(configuration: FakeKeyService.configuration()),
+                                  deviceKeys: MemoryDeviceKeys(key: key),
+                                  streamTransport: DataCoreURLSessionStreams(configuration: FakeKeyService.configuration()),
+                                  profiles: profiles)
+        relay.attach { [effects] in effects.handle($0) }
+        let natives = (await fake.profiles() ?? []).map { native -> Phi_Host_V1_NativeProfile in
+            var profile = Phi_Host_V1_NativeProfile()
+            profile.id = native.id
+            profile.name = native.name
+            return profile
+        }
+        let rows = try await session.execute(operation: UUID()) {
+            $0.initializeAccount.profiles = natives
+            $0.initializeAccount.owner = "Default"
+            $0.initializeAccount.rootTitle = "Bookmarks"
+            $0.initializeAccount.preferences = ProfileMountTestCase.preferences
+        }
+        guard case .changed? = rows.kind else { throw CocoaError(.featureUnsupported) }
     }
 
+    func close() async {
+        effects.closeStreams()
+        _ = try? await session.close()
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+/// Steps A3 to A5 on real sessions against the synthetic service.
+final class SyncSetupSessionTests: XCTestCase {
     @MainActor
     func testANewAccountIsSetUpPairedAndUnlockedAndAsksForARound() async throws {
         FakeKeyService.reset()
         let key = Curve25519.KeyAgreement.PrivateKey()
-        let (session, effects) = try await mount(keys: MemoryDeviceKeys(key: key))
-        // Before any setup an unlock has nothing to unlock and asks nothing.
+        let device = try await SyncDevice(names: [("Default", "Person 1")], key: key)
+        let session = device.session
         let early = try await session.unlockSync()
         XCTAssertEqual(early, .notEnrolled)
         XCTAssertTrue(FakeKeyService.requests.isEmpty)
@@ -399,13 +666,11 @@ final class SyncSetupSessionTests: ProfileMountTestCase {
         await setup.confirm(code)
         XCTAssertEqual(setup.page, .done, "\(FakeKeyService.requests)")
         XCTAssertEqual(paired, 1)
-        // What the service holds carries neither the code nor the device key.
         for body in FakeKeyService.bodies {
             XCTAssertNil(body.range(of: Data(code.utf8)))
             XCTAssertNil(body.range(of: key.rawRepresentation))
         }
         XCTAssertFalse(notes.all.contains { $0.contains(code) })
-        // A4: the unlock reaches ready and the rounds run.
         let feed = DataCoreSyncStatusFeed()
         feed.begin(mount: 1)
         session.onSyncStatus { feed.take($0, mount: 1) }
@@ -420,32 +685,117 @@ final class SyncSetupSessionTests: ProfileMountTestCase {
                       "\(FakeKeyService.requests)")
         let foreground = try await session.requestSync(.foreground)
         XCTAssertEqual(foreground, .requested)
-        effects.closeStreams()
-        _ = try await session.close()
+        await device.close()
     }
 
+    /// Step A5 on real sessions: a first device makes the account with two
+    /// Profiles; a second device sees the notice before anything of the join
+    /// is sent, a wrong code sends nothing that changes the account, the
+    /// account's code joins, the review shows both sides, the confirmation
+    /// maps its default Profile and adopts the account's "Work" with its own
+    /// "Work", and the second device unlocks to ready. A cancel at the pairing
+    /// page and the resume are shown on the way.
     @MainActor
-    func testAnAccountWhoseKeysAnotherDeviceMadeStopsAndWritesNothing() async throws {
-        FakeKeyService.reset(accountKeys: Data(#"{"recovery_salt":"AAAAAAAAAAAAAAAAAAAAAA==","kdf_version":"hkdf-sha256-v1","kdf_params":{},"recovery_ark_envelope":"AAAAAAAAAAAAAAAAAAAAAA=="}"#.utf8))
-        let (session, effects) = try await mount(keys: MemoryDeviceKeys(key: Curve25519.KeyAgreement.PrivateKey()))
-        let setup = DataCoreSetupFlow(works: session, deviceName: "Synthetic Mac")
-        await setup.start()
-        await setup.begin()
-        XCTAssertEqual(setup.page, .stop(.joinRequired), "\(FakeKeyService.requests)")
-        XCTAssertFalse(FakeKeyService.requests.contains { !$0.hasPrefix("GET ") }, "\(FakeKeyService.requests)")
-        effects.closeStreams()
-        _ = try await session.close()
+    func testASecondDeviceJoinsAfterTheNoticeAndPairsWithOneProfileMappedAndOneAdopted() async throws {
+        FakeKeyService.reset()
+        let first = try await SyncDevice(names: [("Default", "Person 1"), ("Profile 1", "Work")],
+                                         key: Curve25519.KeyAgreement.PrivateKey())
+        let made = DataCoreSetupFlow(works: first.session, deviceName: "First Mac")
+        await made.start()
+        await made.begin()
+        guard case .recoveryCode(let code) = made.page else { return XCTFail("\(made.page)") }
+        made.codeSaved()
+        await made.confirm(code)
+        XCTAssertEqual(made.page, .done, "\(FakeKeyService.requests)")
+        await first.close()
+        let accountProfiles = FakeKeyService.profileIDs
+        XCTAssertEqual(accountProfiles.count, 2)
+
+        let secondKey = Curve25519.KeyAgreement.PrivateKey()
+        let second = try await SyncDevice(names: [("Default", "Person 1"), ("Profile 5", "Work")], key: secondKey)
+        let notes = Lines()
+        let join = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", note: { notes.add($0) })
+        await join.start()
+        XCTAssertEqual(join.page, .introduction)
+        let before = FakeKeyService.requests.count
+        await join.begin()
+        XCTAssertEqual(join.page, .joinNotice)
+        // Only the read that found the account's keys.
+        XCTAssertEqual(Array(FakeKeyService.requests.dropFirst(before)), ["GET /keys/v1/account"])
+        join.noticeAccepted()
+        let beforeWrong = FakeKeyService.requests.count
+        await join.join("not the code")
+        XCTAssertEqual(join.page, .joinCode(wrongCode: true))
+        XCTAssertFalse(FakeKeyService.requests.dropFirst(beforeWrong).contains { !$0.hasPrefix("GET ") },
+                       "\(FakeKeyService.requests)")
+        await join.join(code)
+        XCTAssertEqual(join.page, .pairing(.profiles, note: nil), "\(FakeKeyService.requests)")
+        let draft = try XCTUnwrap(join.pairing)
+        XCTAssertEqual(Set(draft.view.profiles.map(\.id)), ["Default", "Profile 5"])
+        XCTAssertEqual(draft.view.accountProfiles.count, 2)
+        print("Second device's review: \(draft.view.profiles.map { "\($0.id)->\($0.proposal.map { "\($0)" } ?? "-")" }), "
+              + "options \(String(describing: draft.options?.profiles.map { "\($0.profile)->\($0.selection.map { "\($0)" } ?? "-")" }))")
+
+        // Cancel at the pairing page: no pairing staged, the join cancelled,
+        // the registered device stays at the service.
+        let closes = await join.cancel()
+        XCTAssertFalse(closes)
+        XCTAssertEqual(join.page, .cancelled(deviceStays: true))
+        // A new attempt: the notice again, then the join.
+        await join.start()
+        XCTAssertEqual(join.page, .joinNotice)
+        join.noticeAccepted()
+        await join.join(code)
+        XCTAssertEqual(join.page, .pairing(.profiles, note: nil))
+        // An interrupted pairing: a new flow goes on from the core's stage.
+        let resumed = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", note: { notes.add($0) })
+        await resumed.start()
+        XCTAssertEqual(resumed.page, .pairing(.profiles, note: nil))
+        // The default Profile is mapped by the review; "Profile 5" is set to
+        // become a Profile of its own, then adopts the account's "Work" from
+        // the account's row.
+        guard case .accountProfile? = resumed.pairing?.profiles["Default"] else {
+            return XCTFail("\(String(describing: resumed.pairing?.profiles))")
+        }
+        let work = try XCTUnwrap(resumed.pairing?.view.accountProfiles.first { $0.name == "Work" }?.id)
+        await resumed.choose(profile: "Profile 5", .registerNew)
+        XCTAssertEqual(resumed.pairing?.options?.accountProfiles.first { $0.accountProfile == work }?.adopters,
+                       ["Profile 5"], "\(String(describing: resumed.pairing?.options))")
+        await resumed.choose(accountProfile: work, .adoptedBy("Profile 5"))
+        XCTAssertEqual(resumed.pairing?.choices.accountProfiles.map(\.adoptedBy), ["Profile 5"])
+        XCTAssertEqual(resumed.pairing?.options?.complete, true, "\(String(describing: resumed.pairing?.options))")
+        resumed.pairingContinue()
+        if case .pairing(.spaces, _) = resumed.page { resumed.pairingContinue() }
+        XCTAssertEqual(resumed.page, .pairing(.review, note: nil))
+        await resumed.confirmPairing()
+        XCTAssertEqual(resumed.page, .done, "\(FakeKeyService.requests)")
+        // The account still holds its two Profiles: nothing was registered anew.
+        XCTAssertEqual(FakeKeyService.profileIDs, accountProfiles)
+        // The typed code is in no log line and in nothing that the service holds.
+        XCTAssertFalse(notes.all.contains { $0.contains(code) || $0.contains("not the code") })
+        for body in FakeKeyService.bodies {
+            XCTAssertNil(body.range(of: Data(code.utf8)))
+            XCTAssertNil(body.range(of: secondKey.rawRepresentation))
+        }
+        // The second device unlocks to ready.
+        let feed = DataCoreSyncStatusFeed()
+        feed.begin(mount: 1)
+        second.session.onSyncStatus { feed.take($0, mount: 1) }
+        let start = try await second.session.unlockSync()
+        XCTAssertEqual(start, .started)
+        await waitUntil(seconds: 15) { feed.state == .ready }
+        XCTAssertEqual(feed.state, .ready)
+        await second.close()
     }
 
     @MainActor
     func testAServiceThatCannotBeReachedIsAProblemWithARetry() async throws {
         FakeKeyService.reset(offline: true)
-        let (session, effects) = try await mount(keys: MemoryDeviceKeys(key: Curve25519.KeyAgreement.PrivateKey()))
-        let setup = DataCoreSetupFlow(works: session, deviceName: "Synthetic Mac")
+        let device = try await SyncDevice(names: [("Default", "Person 1")], key: Curve25519.KeyAgreement.PrivateKey())
+        let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac")
         await setup.start()
         await setup.begin()
         XCTAssertEqual(setup.page, .problem(.unavailable))
-        effects.closeStreams()
-        _ = try await session.close()
+        await device.close()
     }
 }

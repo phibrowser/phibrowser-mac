@@ -274,35 +274,157 @@ final class PinAdapterTests: XCTestCase {
         XCTAssertEqual(DataCorePinRebind.byURL(previous: [pin("a", "https://gone/")], current: current), [:])
     }
 
+    /// A write during a pending scope choice (the coordinator's decision):
+    /// refused as stale, it waits for the choice and is sent once more; the
+    /// second answer stands. Since ABI 1.38 no state that host commands reach
+    /// in one store leaves a choice pending: a widening merges copies that
+    /// differ in device data, two round trips with a rename each (the core's
+    /// `OccupiedIdentity` witness) need a second replica, and `Alias` needs
+    /// imported legacy rows, which a test cannot write (the mount refuses an
+    /// edited store, `RECOVERY_REQUIRED`). So the rule is witnessed on its
+    /// own seam, with the core's answers scripted; the core's real
+    /// `STALE_SCOPE` and the model's pending choice are witnessed by nothing
+    /// at this pin (`PinAdapterRuleTests` covers the mapping of the refusal).
     func testAWriteDuringAPendingChoiceWaitsAndIsSentAgainOrAnswersStaleScope() async throws {
-        let harness = try await PinHarness(scopeWait: .milliseconds(400))
+        // Still pending after the wait: sent once more, and the second
+        // refusal is the answer.
+        var sent = 0
+        var waited = 0
+        let refused = await DataCorePinStore.sentOnceMoreAfterAScopeChoice(
+            waits: true, isStale: { $0 == "stale" }, wait: { waited += 1 }, send: { () -> String in
+                sent += 1
+                return "stale"
+            })
+        XCTAssertEqual(refused, "stale")
+        XCTAssertEqual(sent, 2)
+        XCTAssertEqual(waited, 1)
+        // Settled during the wait (another writer cancelled the choice): sent
+        // again and taken.
+        sent = 0
+        waited = 0
+        let taken = await DataCorePinStore.sentOnceMoreAfterAScopeChoice(
+            waits: true, isStale: { $0 == "stale" }, wait: { waited += 1 }, send: { () -> String in
+                sent += 1
+                return sent == 1 ? "stale" : "taken"
+            })
+        XCTAssertEqual(taken, "taken")
+        XCTAssertEqual(sent, 2)
+        XCTAssertEqual(waited, 1)
+        // Not stale: sent once, no wait.
+        sent = 0
+        waited = 0
+        let first = await DataCorePinStore.sentOnceMoreAfterAScopeChoice(
+            waits: true, isStale: { $0 == "stale" }, wait: { waited += 1 }, send: { () -> String in
+                sent += 1
+                return "taken"
+            })
+        XCTAssertEqual(first, "taken")
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(waited, 0)
+        // A write that does not wait (the scope's own works): the first
+        // refusal stands.
+        sent = 0
+        let unwaited = await DataCorePinStore.sentOnceMoreAfterAScopeChoice(
+            waits: false, isStale: { $0 == "stale" }, wait: { waited += 1 }, send: { () -> String in
+                sent += 1
+                return "stale"
+            })
+        XCTAssertEqual(unwaited, "stale")
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(waited, 0)
+    }
+
+    /// ABI 1.38: a widening merges copies of one Pin that differ only in data
+    /// of this device (place and icon here). The merged Pin keeps one copy's
+    /// place and icon; both old IDs map to its ID, and each window's delivery
+    /// carries the old ID it showed.
+    func testAWideningMergesCopiesThatDifferInPlaceAndIconAndRemapsBothToOnePin() async throws {
+        let harness = try await PinHarness()
         await harness.scope(.space)
         let work = try await harness.space("Work")
-        // Copies of one entry at different places block the widening, so the
-        // choice stays pending.
-        _ = await harness.create(["First"])
+        _ = await harness.create(["Before"])
         let imported = await harness.adapter.perform(.importPins(
             [PinImportEntry(primary: PinContent(url: "https://shared.example/", title: "Shared"), secondary: nil,
                             layout: nil, lineageKey: "k", secondaryLineageKey: nil)],
             owners: [harness.place, work]))
         XCTAssertTrue(imported.isTaken, "\(imported)")
-        let changed = await harness.adapter.perform(.changeScope(to: .profile))
-        XCTAssertTrue(changed.isTaken)
-        await eventually { harness.adapter.scopeState()?.pending == .profile }
-        // Still pending after the wait: the facade's refusal.
-        let refused = await harness.adapter.perform(.edit(id: imported.ids[0], at: harness.place, PinEdit(title: "X")))
-        XCTAssertEqual(refused.outcome, .refused(.staleScope))
-        // Settled during the wait (another writer cancels the choice): sent
-        // again and taken.
-        let edit = harness.adapter.submit(.edit(id: imported.ids[0], at: harness.place, PinEdit(title: "Y")))
-        try await Task.sleep(for: .milliseconds(100))
-        let pending = try XCTUnwrap(harness.model.pins?.pending)
-        let cancelled = try await harness.store.session.execute(operation: UUID(),
-                                                                 DataCorePinCommands.cancelScope(pending))
-        XCTAssertTrue(DataCoreSpaceWrites.taken(cancelled), "\(cancelled)")
-        let taken = await edit.answer()
-        XCTAssertTrue(taken.isTaken, "\(taken)")
-        XCTAssertEqual(harness.list.record(imported.ids[0])?.title, "Y")
+        let home = imported.ids[0], away = imported.ids[1]
+        // Different places: the copy in the default Space follows "Before",
+        // the one in Work is first. Different icons: only Work's has one.
+        XCTAssertEqual(harness.list.record(home)?.index, 1)
+        XCTAssertEqual(harness.adapter.pins(at: work).record(away)?.index, 0)
+        let icon = await harness.adapter.perform(.setIcon(id: away, at: work, icon: "emoji:1F680"))
+        XCTAssertTrue(icon.isTaken, "\(icon)")
+        var homeDeliveries: [PinDelivery] = []
+        var awayDeliveries: [PinDelivery] = []
+        let homeSubscription = harness.adapter.pinUpdates(at: harness.place).sink { homeDeliveries.append($0) }
+        let awaySubscription = harness.adapter.pinUpdates(at: work).sink { awayDeliveries.append($0) }
+        await eventually { !homeDeliveries.isEmpty && !awayDeliveries.isEmpty }
+        await harness.scope(.profile)
+        await eventually { homeDeliveries.contains { !$0.remap.isEmpty } && awayDeliveries.contains { !$0.remap.isEmpty } }
+        // One Pin for both copies.
+        let shared = harness.list.rows.filter { $0.title == "Shared" }
+        XCTAssertEqual(shared.count, 1, "\(harness.list.rows)")
+        let merged = try XCTUnwrap(shared.first)
+        XCTAssertEqual(harness.titles().count, 2)
+        // Both old IDs to the merged Pin; each window learns its own.
+        let homeRemap = try XCTUnwrap(homeDeliveries.last { !$0.remap.isEmpty }?.remap)
+        let awayRemap = try XCTUnwrap(awayDeliveries.last { !$0.remap.isEmpty }?.remap)
+        XCTAssertEqual(homeRemap[home], merged.id)
+        XCTAssertEqual(awayRemap[away], merged.id)
+        XCTAssertEqual(Set(homeRemap.values).intersection([merged.id]), [merged.id])
+        // One copy's device data, place and icon together: the representative
+        // is the first source in the core's order (here no owner was
+        // preferred, so the owner order decides).
+        let keptWork = merged.icon == "emoji:1F680"
+        XCTAssertTrue(merged.icon == nil || keptWork, "\(String(describing: merged.icon))")
+        print("The merged Pin kept the device data of the copy in \(keptWork ? "Work" : "the default Space"); "
+            + "index \(merged.index)")
+        homeSubscription.cancel()
+        awaySubscription.cancel()
+        await harness.close()
+    }
+
+    /// ABI 1.38: copies of a unit of three whose third member differs in
+    /// content in one Space. The members whose copies agree merge and keep
+    /// their unit; the differing copy of the third member is a Pin of its own,
+    /// without a split. A pair whose second pane differs is different content
+    /// as a whole (the partner is part of the merge key): both pairs stay.
+    func testAWideningLeavesAMemberWhoseCopiesDifferWithoutItsSplit() async throws {
+        let harness = try await PinHarness()
+        await harness.scope(.profile)
+        let work = try await harness.space("Work")
+        _ = await harness.create(["A", "B", "C"], layout: "grid")
+        _ = await harness.create(["Left", "Right"], layout: "vertical")
+        // Narrowing copies both units into each Space; Work's copies change.
+        await harness.scope(.space)
+        let workRows = harness.adapter.pins(at: work).rows
+        let c = try XCTUnwrap(workRows.first { $0.title == "C" }?.id)
+        let right = try XCTUnwrap(workRows.first { $0.title == "Right" }?.id)
+        for (id, title) in [(c, "Changed"), (right, "Other")] {
+            let renamed = await harness.adapter.perform(.edit(id: id, at: work, PinEdit(title: title)))
+            XCTAssertTrue(renamed.isTaken, "\(renamed)")
+        }
+        await harness.scope(.profile)
+        let rows = harness.list.rows
+        print("After the widening: \(rows.map { "\($0.title) panes=\($0.splitPaneIds.count) partner=\($0.splitPartnerId != nil)" })")
+        XCTAssertEqual(rows.map(\.title).sorted(), ["A", "B", "C", "Changed", "Left", "Left", "Other", "Right"])
+        // The unit of three: A and B merged, with one copy of the third member.
+        let unit = try XCTUnwrap(rows.first { $0.title == "A" }?.splitPaneIds)
+        XCTAssertEqual(unit.count, 3)
+        let members = rows.filter { unit.contains($0.id) }
+        XCTAssertEqual(Set(members.map(\.title)).intersection(["A", "B"]), ["A", "B"])
+        let third = try XCTUnwrap(members.first { $0.title != "A" && $0.title != "B" })
+        XCTAssertTrue(["C", "Changed"].contains(third.title))
+        // The other copy of the third member: a Pin without a split.
+        let alone = try XCTUnwrap(rows.first { ["C", "Changed"].contains($0.title) && $0.id != third.id })
+        XCTAssertTrue(alone.splitPaneIds.isEmpty)
+        XCTAssertNil(alone.splitPartnerId)
+        XCTAssertNil(alone.layout)
+        // The pairs: two, each with its own partner.
+        let lefts = rows.filter { $0.title == "Left" }
+        XCTAssertEqual(Set(lefts.compactMap { left in rows.first { $0.id == left.splitPartnerId }?.title }),
+                       ["Right", "Other"])
         await harness.close()
     }
 

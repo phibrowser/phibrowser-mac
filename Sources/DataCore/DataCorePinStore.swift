@@ -613,7 +613,9 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
     @MainActor
     private func scoped(_ model: DataCoreReadModel, waitsForScope: Bool = true,
                         _ decide: @escaping (DataCorePinForest) -> Decision) async -> Checked {
-        for attempt in 1...2 {
+        /// One sending, and whether the core refused it as stale for a
+        /// pending scope choice.
+        func send() async -> (checked: Checked, stale: Bool) {
             var decision: Decision?
             var operation: UUID?
             let outcome: Phi_Host_V1_Outcome?
@@ -631,25 +633,38 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
                     return nil
                 }, optimistic: { op, _ in operation = op })
             } catch DataCoreReadModel.WriteError.ended {
-                return Checked(outcome: .refused(.storeUnavailable))
+                return (Checked(outcome: .refused(.storeUnavailable)), false)
             } catch {
-                return Checked(outcome: .refused(.failed(String(describing: error))))
-            }
-            if waitsForScope, attempt == 1, DataCorePinAnswers.isStaleScope(outcome) {
-                await waitForScope(model)
-                continue
+                return (Checked(outcome: .refused(.failed(String(describing: error)))), false)
             }
             guard let outcome else {
-                if case .refuse(let refusal)? = decision { return Checked(outcome: .refused(refusal)) }
-                return Checked(outcome: .taken)
+                if case .refuse(let refusal)? = decision { return (Checked(outcome: .refused(refusal)), false) }
+                return (Checked(outcome: .taken), false)
             }
             var created: [String]?
             if case .created(let ids)? = outcome.kind { created = ids.ids }
-            return Checked(outcome: DataCorePinAnswers.outcome(outcome),
-                           revision: DataCorePinAnswers.changedRevision(outcome), created: created,
-                           operation: operation)
+            return (Checked(outcome: DataCorePinAnswers.outcome(outcome),
+                            revision: DataCorePinAnswers.changedRevision(outcome), created: created,
+                            operation: operation),
+                    DataCorePinAnswers.isStaleScope(outcome))
         }
-        return Checked(outcome: .refused(.staleScope))
+        return await Self.sentOnceMoreAfterAScopeChoice(waits: waitsForScope, isStale: { $0.stale },
+                                                        wait: { await self.waitForScope(model) },
+                                                        send: send).checked
+    }
+
+    /// The rule of a write during a pending scope choice (the coordinator's
+    /// decision): a sending that the core refuses as stale waits until no
+    /// choice is pending (`wait`, at most `scopeWait`) and is sent once more;
+    /// the second answer stands, a second refusal included. Without `waits`
+    /// the first answer stands.
+    static func sentOnceMoreAfterAScopeChoice<Result>(waits: Bool, isStale: (Result) -> Bool,
+                                                      wait: () async -> Void,
+                                                      send: () async -> Result) async -> Result {
+        let first = await send()
+        guard waits, isStale(first) else { return first }
+        await wait()
+        return await send()
     }
 
     /// Several commands, one for each named row that still needs one, in

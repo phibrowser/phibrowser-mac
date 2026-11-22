@@ -90,6 +90,10 @@ final class AccountDataCore: @unchecked Sendable {
     /// installed (on the main thread), nil when the mount closes. `SpaceManager`
     /// takes its Spaces from it (`DataCoreSpaceRows.updates`).
     let readModels = CurrentValueSubject<DataCoreReadModel?, Never>(nil)
+    /// Where the core's sync of the current mount stands (docs/phi-data-core.md,
+    /// "The sync status"); `notStarted` without a mount. Nothing on this branch
+    /// asks the core to unlock yet, so no status comes.
+    let syncStatus = DataCoreSyncStatusFeed()
     /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
     /// the bookmark facade over the mounted store, following `readModels`.
     /// `LocalStore.bookmarkStore` answers it.
@@ -242,6 +246,7 @@ final class AccountDataCore: @unchecked Sendable {
         mountNumber += 1
         let number = mountNumber
         liveMount = number
+        syncStatus.begin(mount: number)
         let previousClose = closing
         let accountID = accountID
         let handover = DataCoreMountHandoff<DataCoreFirstData> { [weak self] first in
@@ -289,6 +294,9 @@ final class AccountDataCore: @unchecked Sendable {
                                               spaces: DataCoreSpaceEffects(
                                                   windows: DataCoreAppSpaceWindows(accountID: accountID)))
                 relay.attach { effects.handle($0) }
+                let syncStatus = syncStatus
+                session.onSyncStatus { syncStatus.take($0, mount: number) }
+                if let status = session.syncStatus { syncStatus.take(status, mount: number) }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
@@ -447,6 +455,7 @@ final class AccountDataCore: @unchecked Sendable {
         mountedReadModel?.end()
         mountedReadModel = nil
         readModels.send(nil)
+        syncStatus.end()
         let previousClose = closing
         let accountID = accountID
         let task = Task<Void, Never>.detached {

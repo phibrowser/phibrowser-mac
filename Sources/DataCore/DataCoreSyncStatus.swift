@@ -1,0 +1,173 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+import PhiDataCore
+
+/// Where the core's sync of the mounted store stands, as the app shows it
+/// (docs/phi-data-core.md, "The sync status"): the eight states of the core's
+/// unlock (`AccountSession.onSyncStatus`, ABI 1.38) and `notStarted` before
+/// the first one. The core reports nothing else yet: no time of the last
+/// success, no round in progress, no problem and no counts, so nothing here
+/// claims them ("On" is not "Up to date").
+enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
+    /// No unlock was asked of this mount (nothing on this branch asks yet), or
+    /// no mount.
+    case notStarted
+    case unlocking
+    case resolving
+    case ready
+    case waiting
+    case needsJoin
+    case notSignedIn
+    case deviceKeyMissing
+    case stopped
+
+    init(_ status: Phi_Host_V1_SyncStatus?) {
+        switch status {
+        case .unlocking?: self = .unlocking
+        case .resolving?: self = .resolving
+        case .ready?: self = .ready
+        case .waiting?: self = .waiting
+        case .needsJoin?: self = .needsJoin
+        case .notSignedIn?: self = .notSignedIn
+        case .deviceKeyMissing?: self = .deviceKeyMissing
+        case .stopped?: self = .stopped
+        case nil, .unspecified?, .UNRECOGNIZED(_)?: self = .notStarted
+        }
+    }
+
+    /// The status line of the Sync pane.
+    var title: String {
+        switch self {
+        case .notStarted:
+            NSLocalizedString("sync.core.status.notStarted", value: "Sync is off on this Mac",
+                              comment: "Sync settings - status when sync was not started on this Mac")
+        case .unlocking:
+            NSLocalizedString("sync.core.status.unlocking", value: "Connecting to your account…",
+                              comment: "Sync settings - status while this Mac and its keys are checked with the account")
+        case .resolving:
+            NSLocalizedString("sync.core.status.resolving", value: "Preparing your profiles…",
+                              comment: "Sync settings - status while this Mac's profiles are matched with the account's")
+        case .ready:
+            NSLocalizedString("sync.core.status.ready", value: "Sync is on",
+                              comment: "Sync settings - status when sync runs on this Mac")
+        case .waiting:
+            NSLocalizedString("sync.core.status.waiting", value: "Sync will try again",
+                              comment: "Sync settings - status after a failed attempt, retried automatically")
+        case .needsJoin:
+            NSLocalizedString("sync.core.status.needsJoin", value: "This Mac isn’t set up for sync",
+                              comment: "Sync settings - status when this Mac is not or no longer part of the account's sync")
+        case .notSignedIn:
+            NSLocalizedString("sync.core.status.notSignedIn", value: "Your sign-in wasn’t accepted",
+                              comment: "Sync settings - status when the sync service refused the account's sign-in")
+        case .deviceKeyMissing:
+            NSLocalizedString("sync.core.status.deviceKeyMissing", value: "This Mac’s sync key is missing",
+                              comment: "Sync settings - status when this Mac's private sync key is not available")
+        case .stopped:
+            NSLocalizedString("sync.core.status.stopped", value: "Sync stopped",
+                              comment: "Sync settings - status when sync stopped because this Mac's setup changed")
+        }
+    }
+
+    /// The line under the status.
+    var detail: String {
+        switch self {
+        case .notStarted:
+            NSLocalizedString("sync.core.detail.notStarted", value: "Nothing is synced from or to this Mac.",
+                              comment: "Sync settings - detail when sync was not started on this Mac")
+        case .unlocking, .resolving:
+            NSLocalizedString("sync.core.detail.starting", value: "Sync starts when this is done.",
+                              comment: "Sync settings - detail while sync starts")
+        case .ready:
+            NSLocalizedString("sync.core.detail.ready", value: "Changes are sent and received automatically.",
+                              comment: "Sync settings - detail when sync runs")
+        case .waiting:
+            NSLocalizedString("sync.core.detail.waiting", value: "The last attempt didn’t finish. Phi tries again by itself.",
+                              comment: "Sync settings - detail after a failed attempt")
+        case .needsJoin:
+            NSLocalizedString("sync.core.detail.needsJoin", value: "Nothing is synced until this Mac is set up again.",
+                              comment: "Sync settings - detail when this Mac must be set up for sync")
+        case .notSignedIn:
+            NSLocalizedString("sync.core.detail.notSignedIn", value: "Sign in again to sync.",
+                              comment: "Sync settings - detail when the sync service refused the sign-in")
+        case .deviceKeyMissing, .stopped:
+            NSLocalizedString("sync.core.detail.stopped", value: "Nothing is synced until this Mac is set up again.",
+                              comment: "Sync settings - detail when sync ended and needs a new setup")
+        }
+    }
+}
+
+/// The latest sync state of one account's mounts, for the Sync pane. A mount
+/// that closes takes its state with it: a later mount starts at `notStarted`,
+/// and a status of an earlier mount that comes late is not taken. Any thread.
+final class DataCoreSyncStatusFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var mount: Int?
+    private var current = DataCoreSyncState.notStarted
+    private var observers: [UUID: @Sendable (DataCoreSyncState) -> Void] = [:]
+
+    init() {}
+
+    var state: DataCoreSyncState { lock.withLock { current } }
+
+    /// A mount begins: its state is `notStarted` until its first status.
+    func begin(mount number: Int) { set(.notStarted, mount: number, begins: true) }
+
+    /// A status of mount `number`.
+    func take(_ status: Phi_Host_V1_SyncStatus, mount number: Int) {
+        set(DataCoreSyncState(status), mount: number, begins: false)
+    }
+
+    /// The mount closed.
+    func end() {
+        let notify = lock.withLock { () -> [@Sendable (DataCoreSyncState) -> Void] in
+            mount = nil
+            guard current != .notStarted else { return [] }
+            current = .notStarted
+            return Array(observers.values)
+        }
+        notify.forEach { $0(.notStarted) }
+    }
+
+    /// Calls `observer` with the state now and at each change, on the thread
+    /// of the change; the returned token removes it.
+    func observe(_ observer: @escaping @Sendable (DataCoreSyncState) -> Void) -> DataCoreSyncStatusObservation {
+        let id = UUID()
+        let now = lock.withLock { () -> DataCoreSyncState in
+            observers[id] = observer
+            return current
+        }
+        observer(now)
+        return DataCoreSyncStatusObservation { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { _ = self.observers.removeValue(forKey: id) }
+        }
+    }
+
+    private func set(_ state: DataCoreSyncState, mount number: Int, begins: Bool) {
+        let notify = lock.withLock { () -> [@Sendable (DataCoreSyncState) -> Void] in
+            if begins { mount = number } else if mount != number { return [] }
+            guard current != state else { return [] }
+            current = state
+            return Array(observers.values)
+        }
+        notify.forEach { $0(state) }
+    }
+}
+
+/// Removes an observer of `DataCoreSyncStatusFeed` when cancelled or released.
+final class DataCoreSyncStatusObservation: @unchecked Sendable {
+    private var cancelAction: (() -> Void)?
+
+    init(_ cancel: @escaping () -> Void) { cancelAction = cancel }
+
+    func cancel() {
+        cancelAction?()
+        cancelAction = nil
+    }
+
+    deinit { cancel() }
+}

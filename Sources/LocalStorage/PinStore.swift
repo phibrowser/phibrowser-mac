@@ -87,9 +87,8 @@ struct PinRecord: Equatable, Sendable {
     let layout: String?
     let lastSeen: Date?
     /// The icon the user picked for this Pin on this device (a picker value,
-    /// for example `"emoji:1F680"`); nil shows the page's favicon. Not synced.
-    /// The core's rows have no such member yet: a device-local Pin member and
-    /// its write wait for a core slice (open point 52 of the core's M5 plan).
+    /// for example `"emoji:1F680"`); nil shows the page's favicon. Not synced:
+    /// the core keeps it as device-local data of the Pin row (ABI 1.37).
     let icon: String?
     /// The row's image. The core keeps images apart from the rows
     /// (`ReadRowImages`); its adapter resolves them, cached by the row's

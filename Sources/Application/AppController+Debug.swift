@@ -132,13 +132,10 @@ extension AppController {
         clearDataMenuItem.submenu = clearDataSubmenu
         debugMenu.addItem(clearDataMenuItem)
 
-        #if DEBUG && !PHI_OSS_BUILD // destructive server call: internal debug builds only
-        let resetSyncItem = NSMenuItem(title: "Force Reset Account Sync Data…",
-                                       action: #selector(debugForceResetAccountSync(_:)),
-                                       keyEquivalent: "")
-        resetSyncItem.target = self
-        debugMenu.addItem(resetSyncItem)
-        #endif
+        // "Force Reset Account Sync Data…" (`debugForceResetAccountSync`) is not
+        // offered on the data core's integration branch (step A2): it is legacy
+        // key code that revokes devices at the key service, and only the core
+        // talks to that service here.
         
         let sendCardItem = NSMenuItem(
             title: "Send Test Notification Card",

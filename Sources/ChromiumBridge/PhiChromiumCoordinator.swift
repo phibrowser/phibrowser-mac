@@ -316,8 +316,20 @@ import SwiftUI
     /// Builds `syncKeyController` on first call if an account is signed in;
     /// no-op if it already exists. Does not kick the silent unlock — callers
     /// that also need that should go through `ensureSyncKeyControllerAndUnlock()`.
+    ///
+    /// On the data core's integration branch (step A2, docs/phi-data-core.md,
+    /// "The legacy key layer is not built") it builds nothing: the core owns the
+    /// account's keys, and two key layers must not act for one account. The
+    /// legacy build stays below, unreachable, until step A9 removes it.
     @MainActor
     private func buildSyncKeyControllerIfNeeded() -> SyncKeyController? {
+        nil
+    }
+
+    /// The legacy key layer's build (see `buildSyncKeyControllerIfNeeded()`).
+    /// Unreachable on the data core's integration branch.
+    @MainActor
+    private func buildLegacySyncKeyController() -> SyncKeyController? {
         guard !nativeSyncCleanupInProgress, let account = AccountController.shared.account else { return nil }
         let stack = SyncKeyStack.make(accountId: account.userID)
         // The pairing-reset resume marker (docs/sync.md, "Replacing this Mac's data at pairing"):
@@ -2465,16 +2477,19 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// Hot path: Chromium pulls per-profile sync info synchronously on the UI
     /// thread. Mirror `showCrashPage`'s assert-and-skip convention rather than
     /// trapping if it ever arrives off-main.
+    ///
+    /// On the data core's integration branch it answers nil for every Profile
+    /// (step A2): the legacy key layer is not built, and the core hands the
+    /// passphrase out only from step A6 (the owner's decision of 2026-11-22,
+    /// the secret-buffer channel). Until then Chromium's own sync of every
+    /// Profile stays locked on this branch.
     @objc(getPhiProfileSyncInfo:)
     func getPhiProfileSyncInfo(_ profileId: String) -> [String: Any]? {
         guard Thread.isMainThread else {
             assertionFailure("getPhiProfileSyncInfo off the main thread")
             return nil
         }
-        return MainActor.assumeIsolated {
-            guard let info = syncKeyController?.profileSyncInfo(forProfileId: profileId) else { return nil }
-            return ["uuid": info.uuid, "passphrase": info.passphrase]
-        }
+        return nil
     }
 
     func showLoginUI() {

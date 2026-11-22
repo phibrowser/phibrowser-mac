@@ -8,6 +8,7 @@ import Combine
 import CryptoKit
 import Foundation
 import PhiDataCore
+import Security
 
 /// The data core of one account on the integration branch
 /// (docs/phi-data-core.md).
@@ -129,10 +130,16 @@ final class AccountDataCore: @unchecked Sendable {
         note: { AppLogInfo($0) })
     /// Asks for the passphrases again when the unlock reaches `ready`.
     private var keysOnReady: DataCoreSyncStatusObservation?
+    /// The app's durable record of a cleanup of this store (step A7b): the
+    /// barrier of `quiesceSync`, the artifact receipts and a pending work.
+    let cleanupRecord: DataCoreCleanupRecord
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
         self.accountDirectory = accountDirectory
+        cleanupRecord = DataCoreCleanupRecord(fileURL: accountDirectory
+            .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
+            .appendingPathComponent("sync-cleanup.json"))
         bookmarkStore = DataCoreBookmarkStore(models: readModels.eraseToAnyPublisher(),
                                               configuration: Self.bookmarkConfiguration)
         pinStore = DataCorePinStore(models: readModels.eraseToAnyPublisher(), configuration: Self.pinConfiguration)
@@ -158,8 +165,14 @@ final class AccountDataCore: @unchecked Sendable {
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
         }
         keysOnReady = syncStatus.observe { [weak self] state in
-            guard state == .ready else { return }
-            Task { @MainActor in self?.refreshChromiumKeys() }
+            guard state == .ready, let self else { return }
+            // A new enrollment reached ready: a barrier of an earlier cleanup
+            // ends here (step A7b).
+            if self.cleanupRecord.barrierHeld {
+                try? self.cleanupRecord.update { $0.barrier = nil; $0.receipts = [] }
+                AppLogInfo("[PhiDataCore] account \(self.accountID): cleanup barrier released at ready")
+            }
+            Task { @MainActor in self.refreshChromiumKeys() }
         }
         // Step A4: the app's activation and the Mac's wake ask the mount for a
         // round (`.foreground`, which also lets an unlock that waits try again),
@@ -221,10 +234,59 @@ final class AccountDataCore: @unchecked Sendable {
     /// open-source build.
     @MainActor
     func refreshChromiumKeys() {
-        guard syncAllowed, let model = readModel else { return }
+        guard syncAllowed, !cleanupRecord.barrierHeld, let model = readModel else { return }
         chromiumKeys.refresh(model.session) { [weak model] in
             model?.profiles?.profiles.map(\.id) ?? []
         }
+    }
+
+    /// The barrier of `quiesceSync` (step A7b): drops the Chromium
+    /// passphrases, which tells Chromium, and closes the invalidation stream
+    /// of this mount. The record's barrier keeps them stopped.
+    private func quiesceSync() {
+        chromiumKeys.dropAll()
+        lock.withLock { effects }?.closeStreams()
+    }
+
+    /// The account's devices (ABI 1.42); nil without a mount that may sync.
+    func listDevices() async -> Phi_Host_V1_AccountDevices? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        return try? await session.listDevices()
+    }
+
+    /// Sends a cleanup work (ABI 1.43) and keeps a `pending` answer's mode in
+    /// the record, so that the next mount sends the same work again; any
+    /// other answer of that mode clears it. Nil without a mount that may sync.
+    func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async -> Phi_Host_V1_SyncCleanup? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        let answer: Phi_Host_V1_SyncCleanup
+        do {
+            switch mode {
+            case .removeThisDevice: answer = try await session.removeThisDevice()
+            case .resetAccountSyncData: answer = try await session.resetAccountSyncData()
+            case .reconfigure: answer = try await session.reconfigureSync()
+            case .unspecified, .UNRECOGNIZED(_): return nil
+            }
+        } catch {
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup could not be sent: \(type(of: error))")
+            return nil
+        }
+        let pending: Int? = switch answer.outcome {
+        case .pending: answer.mode.rawValue
+        case .otherPending: answer.mode.rawValue
+        case .busy: (try? cleanupRecord.read())?.pending
+        default: nil
+        }
+        try? cleanupRecord.update { $0.pending = pending }
+        AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
+        return answer
+    }
+
+    /// The cleanup that the record keeps as pending, sent again.
+    func resumePendingCleanup() {
+        guard syncAllowed, let raw = (try? cleanupRecord.read())?.pending,
+              let mode = Phi_Host_V1_SyncCleanupMode(rawValue: raw) else { return }
+        Task.detached { [weak self] in _ = await self?.runCleanup(mode) }
     }
 
     /// Asks the mount for a round now (step A4): `.user` for Sync now,
@@ -233,7 +295,7 @@ final class AccountDataCore: @unchecked Sendable {
     /// open-source build.
     @MainActor
     func requestSync(_ demand: Phi_Host_V1_SyncDemand, reason: String) {
-        guard syncAllowed, let session = readModel?.session else { return }
+        guard syncAllowed, !cleanupRecord.barrierHeld, let session = readModel?.session else { return }
         let accountID = accountID
         Task.detached {
             do {
@@ -401,7 +463,14 @@ final class AccountDataCore: @unchecked Sendable {
                                               streamTransport: DataCoreURLSessionStreams(),
                                               profiles: profiles,
                                               spaces: DataCoreSpaceEffects(
-                                                  windows: DataCoreAppSpaceWindows(accountID: accountID)))
+                                                  windows: DataCoreAppSpaceWindows(accountID: accountID)),
+                                              cleanup: owner.syncs ? DataCoreCleanupEffects(
+                                                  record: cleanupRecord,
+                                                  artifacts: DataCoreBranchSyncArtifacts(keys: chromiumKeys),
+                                                  keys: DataCoreKeychainDeviceKeys(accountID: accountID),
+                                                  handover: session,
+                                                  quiesce: { [weak self] in self?.quiesceSync() },
+                                                  note: { AppLogInfo($0) }) : nil)
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus
                 session.onSyncStatus { syncStatus.take($0, mount: number) }
@@ -487,6 +556,8 @@ final class AccountDataCore: @unchecked Sendable {
         // Step A4: a paired store starts its sync; any other answers
         // `notEnrolled` and asks nothing.
         startSync(reason: "mount")
+        // Step A7b: a cleanup that answered `pending` resumes at each mount.
+        resumePendingCleanup()
     }
 
     /// The read model of the current mount, or nil before it is mounted and
@@ -657,13 +728,86 @@ final class AccountDataCore: @unchecked Sendable {
     }
 }
 
-/// The device key of an account in the Keychain (`DeviceKeyStore`).
-struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeySource {
+/// The device key of an account in the Keychain (`DeviceKeyStore`), with the
+/// replacement of ABI 1.43: the candidate and the replaced key are items of
+/// the same service, class and access as the active one, under the account
+/// `device-x25519-v1:<account>:candidate:<reference>` and
+/// `…:old:<reference>`. No key bytes leave this type except into the
+/// Keychain and the core's secret calls.
+struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeyStore {
     let accountID: String
+    private static let service = "com.phibrowser.sync.device-key"
 
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
         let store = DeviceKeyStore(accountId: accountID)
         return create ? try store.loadOrCreatePrivateKey() : try store.loadPrivateKey()
+    }
+
+    private var active: String { "device-x25519-v1:\(accountID)" }
+    private func candidateItem(_ reference: String) -> String { "\(active):candidate:\(reference)" }
+    private func oldItem(_ reference: String) -> String { "\(active):old:\(reference)" }
+
+    private func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Self.service,
+         kSecAttrAccount as String: account,
+         kSecUseDataProtectionKeychain as String: true,
+         kSecAttrSynchronizable as String: false]
+    }
+
+    private func read(_ account: String) throws -> Data? {
+        var query = query(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = out as? Data else { throw DeviceKeyStoreError.keychainFailure(status) }
+        return data
+    }
+
+    private func write(_ account: String, _ raw: Data) throws {
+        var attributes = query(account)
+        attributes[kSecValueData as String] = raw
+        attributes[kSecAttrAccessible as String] = DeviceKeyStore.accessibility
+        let status = SecItemAdd(attributes as CFDictionary, nil)
+        guard status == errSecSuccess else { throw DeviceKeyStoreError.keychainFailure(status) }
+    }
+
+    private func delete(_ account: String) throws {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw DeviceKeyStoreError.keychainFailure(status)
+        }
+    }
+
+    func candidate(reference: String) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        try read(candidateItem(reference)).map { try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+    }
+
+    func stage(reference: String, raw: Data) throws {
+        guard try read(candidateItem(reference)) == nil else { return }
+        try write(candidateItem(reference), raw)
+    }
+
+    func activate(reference: String) throws {
+        guard var candidate = try read(candidateItem(reference)) else { throw DeviceKeyStoreError.keychainFailure(errSecItemNotFound) }
+        defer { candidate.resetBytes(in: 0..<candidate.count) }
+        if var current = try read(active) {
+            defer { current.resetBytes(in: 0..<current.count) }
+            if current == candidate { return }
+            if try read(oldItem(reference)) == nil { try write(oldItem(reference), current) }
+        }
+        try delete(active)
+        try write(active, candidate)
+    }
+
+    func hasOld(reference: String) throws -> Bool {
+        try read(oldItem(reference)) != nil
+    }
+
+    func retire(reference: String) throws {
+        try delete(oldItem(reference))
     }
 }
 

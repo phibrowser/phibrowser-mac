@@ -1,0 +1,313 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import CryptoKit
+import Foundation
+import PhiDataCore
+
+/// The host's device key storage with the replacement of ABI 1.43
+/// (docs/phi-data-core.md, "Device management (step A7b)"): the active key
+/// that the unlock reads, at most one staged candidate under a reference, and
+/// the old key that an activation keeps until it is retired.
+protocol DataCoreDeviceKeyStore: DataCoreDeviceKeySource {
+    /// The candidate staged under `reference`, or nil.
+    func candidate(reference: String) throws -> Curve25519.KeyAgreement.PrivateKey?
+    /// Keeps `raw` (32 bytes) as the candidate under `reference` unless one
+    /// is staged there already: the first one stays.
+    func stage(reference: String, raw: Data) throws
+    /// Makes the candidate under `reference` the active key and keeps the
+    /// replaced one under `reference` until `retire`.
+    func activate(reference: String) throws
+    /// Whether the replaced key that `activate` kept still exists.
+    func hasOld(reference: String) throws -> Bool
+    /// Deletes the replaced key.
+    func retire(reference: String) throws
+}
+
+/// The core's handover of the new device key (`AccountSession.takeDeviceKey`).
+protocol DataCoreDeviceKeyHandover: AnyObject, Sendable {
+    func takeDeviceKey(for effect: Phi_Host_V1_Effect, _ keep: (UnsafeRawBufferPointer) throws -> Void) throws -> Bool
+}
+
+extension AccountSession: DataCoreDeviceKeyHandover {}
+
+/// The app's own durable record of the cleanup of one account's store, in
+/// the account's core directory (`core/sync-cleanup.json`): the barrier of
+/// `quiesceSync` with its reference and enrollment epoch, the receipts of the
+/// artifact removals, and the cleanup work that answered `pending` last, to
+/// be sent again. It holds no key. Any thread.
+final class DataCoreCleanupRecord: @unchecked Sendable {
+    struct Contents: Codable, Equatable {
+        var barrier: Barrier?
+        var receipts: [String] = []
+        /// `SyncCleanupMode` of the work to send again, while it is pending.
+        var pending: Int?
+    }
+
+    struct Barrier: Codable, Equatable {
+        var reference: String
+        var epoch: Int64
+    }
+
+    private let lock = NSLock()
+    let fileURL: URL
+
+    init(fileURL: URL) { self.fileURL = fileURL }
+
+    func read() throws -> Contents {
+        try lock.withLock { try load() }
+    }
+
+    func update(_ change: (inout Contents) -> Void) throws {
+        try lock.withLock {
+            var contents = try load()
+            change(&contents)
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(contents).write(to: fileURL, options: .atomic)
+        }
+    }
+
+    /// Whether a barrier holds; true when the record cannot be read, so a
+    /// broken record never lets sync writers start.
+    var barrierHeld: Bool {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return false }
+        guard let contents = try? read() else { return true }
+        return contents.barrier != nil
+    }
+
+    private func load() throws -> Contents {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return Contents() }
+        return try JSONDecoder().decode(Contents.self, from: Data(contentsOf: fileURL))
+    }
+}
+
+/// The host's sync artifacts of the version-1 allowlist on this branch. Each
+/// artifact is mapped to what this branch itself writes; an artifact that
+/// nothing of this branch writes is absent (the legacy key layer and engine,
+/// which wrote them, are not built here; what an earlier legacy client left
+/// in the account's defaults or the legacy store is the M6 import source and
+/// is not this branch's to remove).
+protocol DataCoreSyncArtifactStore: Sendable {
+    func isPresent(_ artifact: Phi_Host_V1_SyncArtifact) throws -> Bool
+    func remove(_ artifact: Phi_Host_V1_SyncArtifact) throws
+}
+
+/// This branch's mapping: the resolved key caches are the Chromium
+/// passphrases that the app holds in memory (`DataCoreChromiumKeys`); every
+/// other artifact has no instance on this branch.
+struct DataCoreBranchSyncArtifacts: DataCoreSyncArtifactStore {
+    let keys: DataCoreChromiumKeys
+
+    func isPresent(_ artifact: Phi_Host_V1_SyncArtifact) throws -> Bool {
+        switch artifact {
+        case .resolvedKeys: return !keys.heldProfiles.isEmpty
+        case .enrollment, .registrationEnvelopes, .mappings, .ownedCursors, .engineState, .settingSidecars,
+             .defaultSpaceMirror, .spaceState, .profileDeletionIntents, .legacyMarker:
+            return false
+        case .unspecified, .UNRECOGNIZED(_):
+            throw CocoaError(.featureUnsupported)
+        }
+    }
+
+    func remove(_ artifact: Phi_Host_V1_SyncArtifact) throws {
+        if artifact == .resolvedKeys { keys.dropAll() }
+        _ = try isPresent(artifact)
+    }
+}
+
+/// The three effects of the cleanup (ABI 1.43): `quiesceSync`,
+/// `syncArtifacts` and `deviceKeyRotation`. It answers each from the record,
+/// the artifact store and the key store; no key reaches a log or a note.
+final class DataCoreCleanupEffects: @unchecked Sendable {
+    private let record: DataCoreCleanupRecord
+    private let artifacts: DataCoreSyncArtifactStore
+    private let keys: DataCoreDeviceKeyStore
+    private weak var handover: DataCoreDeviceKeyHandover?
+    /// Stops what the app runs for sync on this mount: the Chromium
+    /// passphrases (which tells Chromium) and the invalidation stream.
+    private let quiesce: @Sendable () -> Void
+    private let note: @Sendable (String) -> Void
+
+    init(record: DataCoreCleanupRecord, artifacts: DataCoreSyncArtifactStore, keys: DataCoreDeviceKeyStore,
+         handover: DataCoreDeviceKeyHandover?, quiesce: @escaping @Sendable () -> Void,
+         note: @escaping @Sendable (String) -> Void = { _ in }) {
+        self.record = record
+        self.artifacts = artifacts
+        self.keys = keys
+        self.handover = handover
+        self.quiesce = quiesce
+        self.note = note
+    }
+
+    static func handles(_ effect: Phi_Host_V1_Effect) -> Bool {
+        switch effect.kind {
+        case .quiesceSync?, .syncArtifacts?, .deviceKeyRotation?: true
+        default: false
+        }
+    }
+
+    func answer(_ effect: Phi_Host_V1_Effect) -> Phi_Host_V1_EffectCompletion {
+        switch effect.kind {
+        case .quiesceSync(let ask)?: return quiesceSync(effect, ask)
+        case .syncArtifacts(let ask)?: return syncArtifacts(effect, ask)
+        case .deviceKeyRotation(let ask)?: return rotation(effect, ask)
+        default: return effect.declined()
+        }
+    }
+
+    /// The barrier: recorded durably before anything is stopped, so a
+    /// relaunch keeps it (the record's barrier blocks the passphrases and
+    /// the rounds' triggers until a new enrollment reaches `ready`).
+    private func quiesceSync(_ effect: Phi_Host_V1_Effect,
+                             _ ask: Phi_Host_V1_QuiesceSync) -> Phi_Host_V1_EffectCompletion {
+        do {
+            try record.update { $0.barrier = .init(reference: ask.reference, epoch: ask.enrollmentEpoch) }
+        } catch {
+            note("[DataCoreCleanup] barrier not recorded: \(type(of: error))")
+            return effect.syncNotQuiesced()
+        }
+        quiesce()
+        note("[DataCoreCleanup] barrier held")
+        return effect.syncQuiesced()
+    }
+
+    private func syncArtifacts(_ effect: Phi_Host_V1_Effect,
+                               _ ask: Phi_Host_V1_SyncArtifacts) -> Phi_Host_V1_EffectCompletion {
+        guard let listed = try? effect.requestedSyncArtifacts() else { return effect.syncArtifactsUnavailable() }
+        do {
+            let contents = try record.read()
+            let barrierIntact = contents.barrier?.reference == ask.reference
+                && contents.barrier?.epoch == ask.enrollmentEpoch
+            if ask.step == .remove {
+                guard barrierIntact else { return effect.syncArtifactsUnavailable() }
+                for artifact in listed { try artifacts.remove(artifact) }
+                try record.update { if !$0.receipts.contains(ask.reference) { $0.receipts.append(ask.reference) } }
+            }
+            let removed = try listed.filter { try !artifacts.isPresent($0) }
+            let receipt = try record.read().receipts.contains(ask.reference)
+            note("[DataCoreCleanup] artifacts \(ask.step == .remove ? "removed" : "looked up"): "
+                 + "\(removed.count) of \(listed.count) absent, receipt \(receipt)")
+            return effect.syncArtifactsState(removed: removed, barrierIntact: barrierIntact, receipt: receipt)
+        } catch {
+            note("[DataCoreCleanup] artifacts unavailable: \(type(of: error))")
+            return effect.syncArtifactsUnavailable()
+        }
+    }
+
+    private func rotation(_ effect: Phi_Host_V1_Effect,
+                          _ ask: Phi_Host_V1_DeviceKeyRotation) -> Phi_Host_V1_EffectCompletion {
+        do {
+            switch ask.step {
+            case .lookup:
+                break
+            case .stage:
+                var raw = Data()
+                guard let handover, try handover.takeDeviceKey(for: effect, { bytes in
+                    raw = Self.decodeHex(bytes) ?? Data()
+                }), raw.count == 32 else {
+                    raw.resetBytes(in: 0..<raw.count)
+                    return effect.deviceKeyRotationUnavailable()
+                }
+                defer { raw.resetBytes(in: 0..<raw.count) }
+                try keys.stage(reference: ask.reference, raw: raw)
+            case .activate:
+                let active = try keys.deviceKey(create: false)?.publicKey.rawRepresentation
+                guard let candidate = try keys.candidate(reference: ask.reference),
+                      candidate.publicKey.rawRepresentation == ask.candidate else {
+                    return effect.deviceKeyRotationUnavailable()
+                }
+                if active != ask.candidate {
+                    guard active == ask.expectedOld else { return effect.deviceKeyRotationUnavailable() }
+                    try keys.activate(reference: ask.reference)
+                }
+            case .retire:
+                guard try keys.deviceKey(create: false)?.publicKey.rawRepresentation == ask.candidate else {
+                    return effect.deviceKeyRotationUnavailable()
+                }
+                try keys.retire(reference: ask.reference)
+            case .unspecified, .UNRECOGNIZED(_):
+                return effect.deviceKeyRotationUnavailable()
+            }
+            let active = try keys.deviceKey(create: false)?.publicKey.rawRepresentation
+            let candidate = try keys.candidate(reference: ask.reference)?.publicKey.rawRepresentation
+            let oldKept = try keys.hasOld(reference: ask.reference)
+            let oldRetired = candidate != nil && active == candidate && !oldKept
+            note("[DataCoreCleanup] device key \(ask.step): candidate \(candidate != nil), retired \(oldRetired)")
+            return effect.deviceKeyRotationState(current: active, candidate: candidate, oldRetired: oldRetired)
+        } catch {
+            note("[DataCoreCleanup] device key unavailable: \(type(of: error))")
+            return effect.deviceKeyRotationUnavailable()
+        }
+    }
+
+    /// 64 lowercase hexadecimal characters to 32 bytes; nil otherwise.
+    static func decodeHex(_ bytes: UnsafeRawBufferPointer) -> Data? {
+        guard bytes.count == 64 else { return nil }
+        var out = Data(count: 32)
+        func value(_ c: UInt8) -> UInt8? {
+            switch c {
+            case 0x30...0x39: c - 0x30
+            case 0x61...0x66: c - 0x61 + 10
+            default: nil
+            }
+        }
+        for index in 0..<32 {
+            guard let high = value(bytes[index * 2]), let low = value(bytes[index * 2 + 1]) else {
+                out.resetBytes(in: 0..<out.count)
+                return nil
+            }
+            out[index] = high << 4 | low
+        }
+        return out
+    }
+}
+
+/// What the Sync pane says for a cleanup's answer (step A7b).
+enum DataCoreCleanupText {
+    static func message(_ cleanup: Phi_Host_V1_SyncCleanup) -> String {
+        switch cleanup.outcome {
+        case .deviceRemoved:
+            NSLocalizedString("sync.core.cleanup.deviceRemoved", value: "This Mac was removed from your account’s sync. Your browsing data stays on this Mac.",
+                              comment: "Sync settings - after this Mac was removed from the account")
+        case .accountSyncDataDeleted:
+            NSLocalizedString("sync.core.cleanup.reset", value: "Your account’s sync data was deleted and this Mac was removed. Your browsing data stays on this Mac.",
+                              comment: "Sync settings - after the account's sync data was reset")
+        case .reconfigured:
+            NSLocalizedString("sync.core.cleanup.reconfigured", value: "Sync was set up again from the start on this Mac. Set it up to sync.",
+                              comment: "Sync settings - after this Mac's sync was reconfigured")
+        case .lastActiveDevice:
+            NSLocalizedString("sync.core.cleanup.lastActiveDevice", value: "This Mac is the last device that syncs with your account, so it can’t be removed. You can reset your account’s sync data instead.",
+                              comment: "Sync settings - removal refused for the last active device")
+        case .notLastDevice:
+            NSLocalizedString("sync.core.cleanup.notLastDevice", value: "Another device still syncs with your account, so its sync data can’t be reset. Nothing was deleted.",
+                              comment: "Sync settings - reset refused while another device is active")
+        case .deviceNotFound:
+            NSLocalizedString("sync.core.cleanup.deviceNotFound", value: "Your account doesn’t know this Mac as an active device. Nothing was changed.",
+                              comment: "Sync settings - the service does not know this Mac")
+        case .operationConflict:
+            NSLocalizedString("sync.core.cleanup.operationConflict", value: "The service tied this request to another device. Nothing was changed; try again.",
+                              comment: "Sync settings - the service bound the removal to another device")
+        case .notRegistered:
+            NSLocalizedString("sync.core.cleanup.notRegistered", value: "This Mac isn’t set up for sync, so there’s nothing to remove.",
+                              comment: "Sync settings - no registration to remove or clear")
+        case .notSignedIn:
+            NSLocalizedString("sync.status.pause.failure.signInExpired", value: "Your sign-in needs to be renewed.",
+                              comment: "Sync status - the sync service refused the sign-in")
+        case .pending:
+            NSLocalizedString("sync.core.cleanup.pending", value: "This didn’t finish yet. Phi tries again the next time it starts, or now with Try again. Sync stays off until it finishes.",
+                              comment: "Sync settings - a cleanup that waits to be resumed")
+        case .otherPending:
+            NSLocalizedString("sync.core.cleanup.otherPending", value: "An earlier request for this Mac hasn’t finished. Finish it first.",
+                              comment: "Sync settings - another cleanup waits")
+        case .busy:
+            NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
+                              comment: "Sync setup - error when another step of the setup still runs")
+        case .unspecified, .UNRECOGNIZED(_):
+            NSLocalizedString("sync.setup.saveFailed", value: "Couldn’t save sync setup on this device. Try again.",
+                              comment: "Sync setup - local enrollment or recovery confirmation could not be saved")
+        }
+    }
+}

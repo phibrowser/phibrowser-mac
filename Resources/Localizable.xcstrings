@@ -64,6 +64,318 @@
         }
       }
     },
+    "sync.core.cleanup.deviceNotFound" : {
+      "comment" : "Sync settings - the service does not know this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account doesn’t know this Mac as an active device. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.deviceRemoved" : {
+      "comment" : "Sync settings - after this Mac was removed from the account",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac was removed from your account’s sync. Your browsing data stays on this Mac."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.lastActiveDevice" : {
+      "comment" : "Sync settings - removal refused for the last active device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac is the last device that syncs with your account, so it can’t be removed. You can reset your account’s sync data instead."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.notLastDevice" : {
+      "comment" : "Sync settings - reset refused while another device is active",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Another device still syncs with your account, so its sync data can’t be reset. Nothing was deleted."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.notRegistered" : {
+      "comment" : "Sync settings - no registration to remove or clear",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac isn’t set up for sync, so there’s nothing to remove."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.operationConflict" : {
+      "comment" : "Sync settings - the service bound the removal to another device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The service tied this request to another device. Nothing was changed; try again."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.otherPending" : {
+      "comment" : "Sync settings - another cleanup waits",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "An earlier request for this Mac hasn’t finished. Finish it first."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.pending" : {
+      "comment" : "Sync settings - a cleanup that waits to be resumed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This didn’t finish yet. Phi tries again the next time it starts, or now with Try again. Sync stays off until it finishes."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigure.action" : {
+      "comment" : "Sync settings - button that clears this Mac's sync setup",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set Up Again…"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigure.confirm" : {
+      "comment" : "Sync settings - confirm the reconfiguration",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set Up Again"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigure.message" : {
+      "comment" : "Sync settings - reconfiguration confirmation message",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac’s sync setup is cleared, and you set it up again from the start. This Mac stays in your account’s list of devices. Your browsing data stays on this Mac."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigure.title" : {
+      "comment" : "Sync settings - reconfiguration confirmation title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set up sync again on this Mac?"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigured" : {
+      "comment" : "Sync settings - after this Mac's sync was reconfigured",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync was set up again from the start on this Mac. Set it up to sync."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.remove.action" : {
+      "comment" : "Sync settings - button that removes this Mac from the account's sync",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove This Mac…"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.remove.confirm" : {
+      "comment" : "Sync settings - confirm the removal",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.remove.message" : {
+      "comment" : "Sync settings - removal confirmation message",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with your recovery code."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.remove.title" : {
+      "comment" : "Sync settings - removal confirmation title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove this Mac from sync?"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reset" : {
+      "comment" : "Sync settings - after the account's sync data was reset",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your account’s sync data was deleted and this Mac was removed. Your browsing data stays on this Mac."
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reset.confirm" : {
+      "comment" : "Sync settings - confirm the reset",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Delete All Sync Data"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reset.message" : {
+      "comment" : "Sync settings - reset confirmation message",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This deletes everything your account holds for sync at the service, for every device, and removes this Mac. It works only when this Mac is the last device that syncs with your account. It can’t be undone. Your browsing data stays on this Mac."
+          }
+        }
+      }
+    },
+    "sync.core.devices.active" : {
+      "comment" : "Sync settings - an active device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Active"
+          }
+        }
+      }
+    },
+    "sync.core.devices.added" : {
+      "comment" : "Sync settings - when a device was added",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Added %@"
+          }
+        }
+      }
+    },
+    "sync.core.devices.other" : {
+      "comment" : "Sync settings - a device status Phi doesn't know",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Unknown"
+          }
+        }
+      }
+    },
+    "sync.core.devices.removed" : {
+      "comment" : "Sync settings - when a device was removed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Removed %@"
+          }
+        }
+      }
+    },
+    "sync.core.devices.revoked" : {
+      "comment" : "Sync settings - a removed device",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Removed"
+          }
+        }
+      }
+    },
+    "sync.core.devices.thisMac" : {
+      "comment" : "Sync settings - this Mac's row in the device list",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%@ (This Mac)"
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },

@@ -28,6 +28,23 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// first report.
     @Published private(set) var report: Phi_Host_V1_SyncReport?
     private var reportObservation: DataCoreSyncStatusObservation?
+
+    /// The account's devices (step A7b, ABI 1.42).
+    enum Devices: Equatable {
+        case loading
+        case listed([Phi_Host_V1_AccountDevice])
+        case notSignedIn
+        case unavailable
+        case busy
+    }
+
+    @Published private(set) var devices: Devices = .loading
+    /// The cleanup that waits for the user's confirmation.
+    @Published var confirming: Phi_Host_V1_SyncCleanupMode?
+    @Published private(set) var cleanupRunning = false
+    @Published private(set) var cleanupMessage: String?
+    /// A cleanup of this store answered `pending`: only its retry is offered.
+    @Published private(set) var cleanupPending = false
     /// The setup that the pane shows in a sheet, while it shows it.
     @Published var setup: DataCoreSetupFlow?
     private var observation: DataCoreSyncStatusObservation?
@@ -81,6 +98,41 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
 
+    /// Reads the account's devices again (step A7b): when the pane opens and
+    /// after a cleanup.
+    func refreshDevices() async {
+        guard let core = boundCore else { return }
+        devices = .loading
+        guard let answer = await core.listDevices() else { return devices = .unavailable }
+        switch answer.outcome {
+        case .listed: devices = .listed(answer.devices)
+        case .notSignedIn: devices = .notSignedIn
+        case .busy: devices = .busy
+        case .unavailable, .unspecified, .UNRECOGNIZED(_): devices = .unavailable
+        }
+    }
+
+    /// Sends the confirmed cleanup, or the pending one again.
+    func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async {
+        guard let core = boundCore, !cleanupRunning else { return }
+        confirming = nil
+        cleanupRunning = true
+        defer { cleanupRunning = false }
+        let answer = await core.runCleanup(mode)
+        cleanupMessage = answer.map(DataCoreCleanupText.message)
+            ?? NSLocalizedString("sync.setup.connectionFailed", value: "Couldn’t connect to sync. Check your connection and try again.",
+                                 comment: "Sync setup request failed")
+        cleanupPending = (try? core.cleanupRecord.read())?.pending != nil
+        await refreshDevices()
+    }
+
+    /// Try again for a pending cleanup: the same work as the record keeps.
+    func retryPendingCleanup() async {
+        guard let core = boundCore, let raw = (try? core.cleanupRecord.read())?.pending,
+              let mode = Phi_Host_V1_SyncCleanupMode(rawValue: raw) else { return }
+        await runCleanup(mode)
+    }
+
     /// The report's lines (step A7a), with the time as the pane shows it.
     var reportLines: DataCoreSyncReportLines? {
         guard let report, state != .notStarted else { return nil }
@@ -109,6 +161,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
         }
         account = .signedIn
         boundCore = signedIn.dataCore
+        cleanupPending = (try? signedIn.dataCore.cleanupRecord.read())?.pending != nil
+        Task { await refreshDevices() }
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.state = state }
@@ -164,7 +218,9 @@ struct DataCoreSyncPaneView: View {
                             }
                         }
                     }
-                    if model.state == .notStarted || model.state == .needsJoin || model.report?.setupRequired == true {
+                    DataCoreDevicesCard(model: model)
+                    if !model.cleanupPending,
+                       model.state == .notStarted || model.state == .needsJoin || model.report?.setupRequired == true {
                         SettingsDetailCard {
                             row(NSLocalizedString("sync.core.setUp.title", value: "Set up sync on this Mac",
                                                   comment: "Sync settings - title of the row that sets up sync on this Mac"),
@@ -217,6 +273,152 @@ struct DataCoreSyncPaneView: View {
             }
             Spacer(minLength: 12)
             control()
+        }
+    }
+}
+
+/// The account's devices and the three actions on this Mac (step A7b): the
+/// list from the core, "This Mac" marked, and the removal of this Mac, the
+/// reset of the account's sync data and the reconfiguration, each after the
+/// app's own confirmation. While a cleanup is pending only its retry is
+/// offered. No approving, denying or removing of another device.
+struct DataCoreDevicesCard: View {
+    @ObservedObject var model: DataCoreSyncPaneModel
+
+    var body: some View {
+        SettingsDetailCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(NSLocalizedString("sync.devices.title", value: "Devices", comment: "Devices settings - section title"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .themedForeground(.textPrimary)
+                switch model.devices {
+                case .loading:
+                    ProgressView().controlSize(.small)
+                case .listed(let devices):
+                    ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
+                        deviceRow(device)
+                    }
+                case .notSignedIn:
+                    note(NSLocalizedString("sync.status.pause.failure.signInExpired", value: "Your sign-in needs to be renewed.",
+                                           comment: "Sync status - the sync service refused the sign-in"))
+                case .unavailable:
+                    note(NSLocalizedString("sync.settings.requestFailed",
+                                           value: "Couldn’t load sync information. Check your connection and retry.",
+                                           comment: "Sync settings request failed"))
+                case .busy:
+                    note(NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
+                                           comment: "Sync setup - error when another step of the setup still runs"))
+                }
+                if let message = model.cleanupMessage { note(message) }
+                HStack(spacing: 8) {
+                    if model.cleanupPending {
+                        action(NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button")) {
+                            Task { await model.retryPendingCleanup() }
+                        }
+                    } else if model.state == .ready {
+                        action(NSLocalizedString("sync.core.cleanup.remove.action", value: "Remove This Mac…",
+                                                 comment: "Sync settings - button that removes this Mac from the account's sync")) {
+                            model.confirming = .removeThisDevice
+                        }
+                        action(NSLocalizedString("sync.removal.resetRowAction", value: "Reset…", comment: "Sync settings - reset button")) {
+                            model.confirming = .resetAccountSyncData
+                        }
+                        action(NSLocalizedString("sync.core.cleanup.reconfigure.action", value: "Set Up Again…",
+                                                 comment: "Sync settings - button that clears this Mac's sync setup")) {
+                            model.confirming = .reconfigure
+                        }
+                    }
+                    if model.cleanupRunning { ProgressView().controlSize(.small) }
+                }
+                .disabled(model.cleanupRunning)
+            }
+        }
+        .alert(Self.title(model.confirming), isPresented: Binding(get: { model.confirming != nil },
+                                                                   set: { if !$0 { model.confirming = nil } })) {
+            Button(Self.confirmButton(model.confirming), role: .destructive) {
+                if let mode = model.confirming { Task { await model.runCleanup(mode) } }
+            }
+            Button(NSLocalizedString("sync.core.setup.cancel", value: "Cancel", comment: "Sync setup - button that leaves the setup"),
+                   role: .cancel) { model.confirming = nil }
+        } message: {
+            Text(Self.explanation(model.confirming))
+        }
+    }
+
+    private func deviceRow(_ device: Phi_Host_V1_AccountDevice) -> some View {
+        let created = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(device.createdMs) / 1000),
+                                                    dateStyle: .medium, timeStyle: .none)
+        let name = device.thisDevice
+            ? String(format: NSLocalizedString("sync.core.devices.thisMac", value: "%@ (This Mac)",
+                                               comment: "Sync settings - this Mac's row in the device list"), device.name)
+            : device.name
+        var detail = "\(device.platform) · \(Self.status(device.status)) · " + String(format: NSLocalizedString(
+            "sync.core.devices.added", value: "Added %@", comment: "Sync settings - when a device was added"), created)
+        if device.hasRevokedMs {
+            detail += " · " + String(format: NSLocalizedString("sync.core.devices.removed", value: "Removed %@",
+                                                              comment: "Sync settings - when a device was removed"),
+                                     DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(device.revokedMs) / 1000),
+                                                                   dateStyle: .medium, timeStyle: .none))
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.system(size: 13)).themedForeground(.textPrimary)
+            Text(detail).font(.system(size: 11)).themedForeground(.textTertiary)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 11)).themedForeground(.textTertiary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func action(_ title: String, _ perform: @escaping () -> Void) -> some View {
+        Button(title, action: perform).buttonStyle(.bordered).controlSize(.small)
+    }
+
+    static func status(_ status: Phi_Host_V1_AccountDeviceStatus) -> String {
+        switch status {
+        case .active: NSLocalizedString("sync.core.devices.active", value: "Active", comment: "Sync settings - an active device")
+        case .revoked: NSLocalizedString("sync.core.devices.revoked", value: "Removed", comment: "Sync settings - a removed device")
+        default: NSLocalizedString("sync.core.devices.other", value: "Unknown", comment: "Sync settings - a device status Phi doesn't know")
+        }
+    }
+
+    static func title(_ mode: Phi_Host_V1_SyncCleanupMode?) -> String {
+        switch mode {
+        case .removeThisDevice?:
+            NSLocalizedString("sync.core.cleanup.remove.title", value: "Remove this Mac from sync?", comment: "Sync settings - removal confirmation title")
+        case .resetAccountSyncData?:
+            NSLocalizedString("sync.removal.resetRowTitle", value: "Reset sync", comment: "Sync settings - reset row title")
+        default:
+            NSLocalizedString("sync.core.cleanup.reconfigure.title", value: "Set up sync again on this Mac?",
+                              comment: "Sync settings - reconfiguration confirmation title")
+        }
+    }
+
+    static func confirmButton(_ mode: Phi_Host_V1_SyncCleanupMode?) -> String {
+        switch mode {
+        case .removeThisDevice?:
+            NSLocalizedString("sync.core.cleanup.remove.confirm", value: "Remove", comment: "Sync settings - confirm the removal")
+        case .resetAccountSyncData?:
+            NSLocalizedString("sync.core.cleanup.reset.confirm", value: "Delete All Sync Data", comment: "Sync settings - confirm the reset")
+        default:
+            NSLocalizedString("sync.core.cleanup.reconfigure.confirm", value: "Set Up Again", comment: "Sync settings - confirm the reconfiguration")
+        }
+    }
+
+    static func explanation(_ mode: Phi_Host_V1_SyncCleanupMode?) -> String {
+        switch mode {
+        case .removeThisDevice?:
+            NSLocalizedString("sync.core.cleanup.remove.message",
+                value: "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with your recovery code.",
+                comment: "Sync settings - removal confirmation message")
+        case .resetAccountSyncData?:
+            NSLocalizedString("sync.core.cleanup.reset.message",
+                value: "This deletes everything your account holds for sync at the service, for every device, and removes this Mac. It works only when this Mac is the last device that syncs with your account. It can’t be undone. Your browsing data stays on this Mac.",
+                comment: "Sync settings - reset confirmation message")
+        default:
+            NSLocalizedString("sync.core.cleanup.reconfigure.message",
+                value: "This Mac’s sync setup is cleared, and you set it up again from the start. This Mac stays in your account’s list of devices. Your browsing data stays on this Mac.",
+                comment: "Sync settings - reconfiguration confirmation message")
         }
     }
 }

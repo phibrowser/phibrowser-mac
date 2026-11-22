@@ -1,0 +1,311 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import CryptoKit
+import Foundation
+import PhiDataCore
+import XCTest
+@testable import DataCoreAdapter
+
+/// An in-memory device key storage with the rotation (step A7b): no test
+/// touches the Keychain.
+final class MemoryKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var active: Curve25519.KeyAgreement.PrivateKey?
+    private var candidates: [String: Curve25519.KeyAgreement.PrivateKey] = [:]
+    private var olds: [String: Curve25519.KeyAgreement.PrivateKey] = [:]
+    /// The next activation fails once (an interrupted rotation).
+    var failNextActivation = false
+    private(set) var stagedRaw: [Data] = []
+
+    init(active: Curve25519.KeyAgreement.PrivateKey?) { self.active = active }
+
+    func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        lock.withLock {
+            if active == nil, create { active = Curve25519.KeyAgreement.PrivateKey() }
+            return active
+        }
+    }
+
+    func candidate(reference: String) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        lock.withLock { candidates[reference] }
+    }
+
+    func stage(reference: String, raw: Data) throws {
+        try lock.withLock {
+            stagedRaw.append(raw)
+            guard candidates[reference] == nil else { return }
+            candidates[reference] = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
+        }
+    }
+
+    func activate(reference: String) throws {
+        try lock.withLock {
+            if failNextActivation {
+                failNextActivation = false
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard let candidate = candidates[reference] else { throw CocoaError(.fileNoSuchFile) }
+            if let active, active.rawRepresentation != candidate.rawRepresentation, olds[reference] == nil {
+                olds[reference] = active
+            }
+            active = candidate
+        }
+    }
+
+    func hasOld(reference: String) throws -> Bool { lock.withLock { olds[reference] != nil } }
+
+    func retire(reference: String) throws { lock.withLock { _ = olds.removeValue(forKey: reference) } }
+
+    var activeKey: Curve25519.KeyAgreement.PrivateKey? { lock.withLock { active } }
+    var oldCount: Int { lock.withLock { olds.count } }
+}
+
+final class CleanupNotes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+}
+
+/// Step A7b on real sessions against the synthetic key service.
+final class DeviceManagementTests: XCTestCase {
+    /// A device whose new account is set up and unlocked to ready.
+    @MainActor
+    private func readyDevice() async throws -> SyncDevice {
+        let device = try await SyncDevice(names: [("Default", "Person 1")], key: Curve25519.KeyAgreement.PrivateKey())
+        let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac")
+        await setup.start()
+        await setup.begin()
+        guard case .recoveryCode(let code) = setup.page else { throw CocoaError(.featureUnsupported) }
+        setup.codeSaved()
+        await setup.confirm(code)
+        XCTAssertEqual(setup.page, .done)
+        let feed = DataCoreSyncStatusFeed()
+        feed.begin(mount: 1)
+        device.session.onSyncStatus { feed.take($0, mount: 1) }
+        _ = try await device.session.unlockSync()
+        await eventually(15) { feed.state == .ready }
+        XCTAssertEqual(feed.state, .ready)
+        return device
+    }
+
+    private func eventually(_ seconds: Double, _ condition: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    @MainActor
+    func testTheListMarksThisMacAmongTheAccountsDevices() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        let devices = try await device.session.listDevices()
+        XCTAssertEqual(devices.outcome, .listed)
+        XCTAssertEqual(devices.devices.count, 2)
+        XCTAssertEqual(devices.devices.filter(\.thisDevice).map(\.id), [FakeKeyService.thisDeviceID])
+        XCTAssertEqual(devices.devices.first { $0.thisDevice }?.name, "Synthetic Mac")
+        await device.close()
+    }
+
+    /// A removal to its end: the service revoked exactly this device, the key
+    /// taken is the active key now, the old one is retired, the barrier holds
+    /// and the passphrases are gone, the report asks for a setup, and the key
+    /// is in no note and no request body.
+    @MainActor
+    func testARemovalEndsWithTheTakenKeyActiveAndTheOldOneRetired() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        let old = try XCTUnwrap(device.keys.activeKey)
+        let thisID = try XCTUnwrap(FakeKeyService.thisDeviceID)
+        let answer = try await device.session.removeThisDevice()
+        XCTAssertEqual(answer.outcome, .deviceRemoved, "\(device.notes.all)")
+        XCTAssertEqual(FakeKeyService.revokedIDs, [thisID])
+        let new = try XCTUnwrap(device.keys.activeKey)
+        XCTAssertNotEqual(new.rawRepresentation, old.rawRepresentation)
+        XCTAssertEqual(device.keys.stagedRaw.first, new.rawRepresentation)
+        XCTAssertEqual(device.keys.oldCount, 0)
+        XCTAssertNotNil(try device.record.read().barrier)
+        XCTAssertTrue(device.chromiumKeys.heldProfiles.isEmpty)
+        await eventually(5) { device.session.syncReport?.setupRequired == true }
+        XCTAssertEqual(device.session.syncReport?.setupRequired, true)
+        let secret = hex(new.rawRepresentation)
+        XCTAssertFalse(device.notes.all.contains { $0.contains(secret) })
+        for body in FakeKeyService.bodies {
+            XCTAssertNil(body.range(of: new.rawRepresentation))
+            XCTAssertNil(body.range(of: Data(secret.utf8)))
+        }
+        await device.close()
+    }
+
+    /// The activation fails once after the stage: the work answers pending,
+    /// the same work resumes, and the first staged key stays the one that
+    /// becomes active.
+    @MainActor
+    func testARemovalInterruptedAfterTheStageResumesWithTheSameWork() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        device.keys.failNextActivation = true
+        let first = try await device.session.removeThisDevice()
+        XCTAssertEqual(first.outcome, .pending)
+        let staged = try XCTUnwrap(device.keys.stagedRaw.first)
+        let second = try await device.session.removeThisDevice()
+        XCTAssertEqual(second.outcome, .deviceRemoved, "\(device.notes.all)")
+        XCTAssertEqual(device.keys.activeKey?.rawRepresentation, staged)
+        XCTAssertEqual(device.keys.oldCount, 0)
+        await device.close()
+    }
+
+    /// The barrier cannot be recorded: the work ends pending and nothing of
+    /// the device's key changed; once the record can be written the same work
+    /// resumes to its end.
+    @MainActor
+    func testAnUnavailableBarrierEndsPendingAndTheSameWorkResumes() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        let old = try XCTUnwrap(device.keys.activeKey)
+        // A file where the record's directory must be: the barrier cannot be written.
+        let blocker = device.record.fileURL.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: blocker)
+        try Data().write(to: blocker)
+        let first = try await device.session.removeThisDevice()
+        XCTAssertEqual(first.outcome, .pending)
+        XCTAssertEqual(device.keys.activeKey?.rawRepresentation, old.rawRepresentation)
+        try FileManager.default.removeItem(at: blocker)
+        let second = try await device.session.removeThisDevice()
+        XCTAssertEqual(second.outcome, .deviceRemoved, "\(device.notes.all)")
+        await device.close()
+    }
+
+    @MainActor
+    func testTheLastActiveDeviceIsNotRemovedAndTheResetIsRefusedWhileAnotherIsActive() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        let old = try XCTUnwrap(device.keys.activeKey)
+        let alone = try await device.session.removeThisDevice()
+        XCTAssertEqual(alone.outcome, .lastActiveDevice)
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+        FakeKeyService.addOtherDevice()
+        let reset = try await device.session.resetAccountSyncData()
+        XCTAssertEqual(reset.outcome, .notLastDevice)
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+        XCTAssertFalse(FakeKeyService.profileIDs.isEmpty, "nothing deleted")
+        XCTAssertEqual(device.keys.activeKey?.rawRepresentation, old.rawRepresentation)
+        await device.close()
+    }
+
+    @MainActor
+    func testTheResetOfTheLastDeviceDeletesTheAccountsSyncData() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        let reset = try await device.session.resetAccountSyncData()
+        XCTAssertEqual(reset.outcome, .accountSyncDataDeleted, "\(device.notes.all)")
+        XCTAssertTrue(FakeKeyService.profileIDs.isEmpty)
+        XCTAssertEqual(device.keys.oldCount, 0)
+        await device.close()
+    }
+
+    /// A reconfiguration asks the service nothing: the device stays active
+    /// and keeps its key.
+    @MainActor
+    func testAReconfigurationKeepsTheDeviceAndItsKey() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        let old = try XCTUnwrap(device.keys.activeKey)
+        let before = FakeKeyService.requests.count
+        let answer = try await device.session.reconfigureSync()
+        XCTAssertEqual(answer.outcome, .reconfigured, "\(device.notes.all)")
+        XCTAssertFalse(FakeKeyService.requests.dropFirst(before).contains { $0.hasPrefix("PUT ") })
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+        XCTAssertEqual(device.keys.activeKey?.rawRepresentation, old.rawRepresentation)
+        await device.close()
+    }
+
+    /// The barrier is recorded before anything is stopped, and then the
+    /// passphrases go; a removal of the artifacts without the barrier of the
+    /// same reference is refused and removes nothing.
+    func testTheBarrierStopsThePassphrasesAndTheRemovalNeedsIt() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cleanup-barrier-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = DataCoreCleanupRecord(fileURL: directory.appendingPathComponent("core/sync-cleanup.json"))
+        let keys = DataCoreChromiumKeys(notify: {})
+        await keys.refresh(OneReadyPassphrase()) { ["Default"] }.value
+        XCTAssertEqual(keys.heldProfiles, ["Default"])
+        let barrierBeforeStop = CleanupNotes()
+        let effects = DataCoreCleanupEffects(record: record, artifacts: DataCoreBranchSyncArtifacts(keys: keys),
+                                             keys: MemoryKeyStore(active: nil), handover: nil,
+                                             quiesce: {
+                                                 barrierBeforeStop.add(record.barrierHeld ? "held" : "not held")
+                                                 keys.dropAll()
+                                             })
+        var remove = Phi_Host_V1_Effect()
+        remove.syncArtifacts.step = .remove
+        remove.syncArtifacts.reference = "op-1"
+        remove.syncArtifacts.enrollmentEpoch = 2
+        var entry = Phi_Host_V1_SyncArtifactEntry()
+        entry.artifact = .resolvedKeys
+        remove.syncArtifacts.artifacts = [entry]
+        // Without the barrier: refused, the passphrase stays.
+        XCTAssertFalse(effects.answer(remove).syncArtifacts.available)
+        XCTAssertEqual(keys.heldProfiles, ["Default"])
+        var quiesce = Phi_Host_V1_Effect()
+        quiesce.quiesceSync.reference = "op-1"
+        quiesce.quiesceSync.enrollmentEpoch = 2
+        XCTAssertTrue(effects.answer(quiesce).syncQuiesced.quiesced)
+        XCTAssertEqual(barrierBeforeStop.all, ["held"])
+        XCTAssertTrue(keys.heldProfiles.isEmpty)
+        XCTAssertEqual(try record.read().barrier, .init(reference: "op-1", epoch: 2))
+        let removed = effects.answer(remove).syncArtifacts
+        XCTAssertTrue(removed.available)
+        XCTAssertTrue(removed.barrierIntact)
+        XCTAssertTrue(removed.receipt)
+    }
+
+    func testTheRecordAndTheArtifactsOfThisBranch() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cleanup-record-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = DataCoreCleanupRecord(fileURL: directory.appendingPathComponent("core/sync-cleanup.json"))
+        XCTAssertFalse(record.barrierHeld)
+        try record.update { $0.barrier = .init(reference: "r", epoch: 3) }
+        XCTAssertTrue(record.barrierHeld)
+        // An unreadable record holds the barrier too.
+        try Data("not json".utf8).write(to: record.fileURL)
+        XCTAssertTrue(record.barrierHeld)
+        let keys = DataCoreChromiumKeys(notify: {})
+        let artifacts = DataCoreBranchSyncArtifacts(keys: keys)
+        let all: [Phi_Host_V1_SyncArtifact] = [.enrollment, .resolvedKeys, .registrationEnvelopes, .mappings,
+                                               .ownedCursors, .engineState, .settingSidecars, .defaultSpaceMirror,
+                                               .spaceState, .profileDeletionIntents, .legacyMarker]
+        for artifact in all { XCTAssertFalse(try artifacts.isPresent(artifact), "\(artifact)") }
+        XCTAssertThrowsError(try artifacts.isPresent(.unspecified))
+        var bytes = Array("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".utf8)
+        let decoded = bytes.withUnsafeBytes { DataCoreCleanupEffects.decodeHex($0) }
+        XCTAssertEqual(decoded?.count, 32)
+        XCTAssertEqual(decoded?.first, 0x01)
+        bytes[0] = UInt8(ascii: "G")
+        XCTAssertNil(bytes.withUnsafeBytes { DataCoreCleanupEffects.decodeHex($0) })
+    }
+}
+
+/// A passphrase source that answers `ready` for every Profile.
+private final class OneReadyPassphrase: DataCorePassphraseSource, @unchecked Sendable {
+    func chromiumPassphrase(profile: String, use: (UnsafeRawBufferPointer) throws -> Void) async throws
+        -> Phi_Host_V1_ChromiumPassphrase {
+        var answer = Phi_Host_V1_ChromiumPassphrase()
+        answer.outcome = .ready
+        answer.accountProfile = "acct-\(profile)"
+        var bytes = Array(String(repeating: "cd", count: 32).utf8)
+        try bytes.withUnsafeBytes { try use($0) }
+        for index in bytes.indices { bytes[index] = 0 }
+        return answer
+    }
+}

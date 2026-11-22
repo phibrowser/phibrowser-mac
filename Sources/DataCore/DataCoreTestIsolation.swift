@@ -19,9 +19,12 @@ import Foundation
 /// app binary of the scheme's test configuration (`Debug`, and `OpenSource`
 /// for the open-source scheme), and `DEBUG` is also set in the configuration
 /// that Nightly builds ship with, so no compile condition separates the test
-/// host from a shipping app. A shipping app never loads XCTest and is never
-/// started with Xcode's test environment, so the redirection never applies
-/// there; nothing can set it.
+/// host from a shipping app. A shipping app never loads XCTest and Xcode does
+/// not start it with the test environment, so the redirection does not apply
+/// there in normal use. It is not unreachable: a shipping app that is started
+/// with one of the three environment variables below gets the temporary root,
+/// reads and writes nothing of the real data folder and shows an empty store.
+/// That is accepted as the price of a seam without opt-in.
 enum DataCoreTestIsolation {
     /// Whether this process hosts XCTest: Xcode's test environment is set for
     /// the host, or the XCTest framework is loaded.

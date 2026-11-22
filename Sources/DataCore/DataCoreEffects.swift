@@ -35,22 +35,26 @@ final class DataCoreEffects: @unchecked Sendable {
     private let streams: DataCoreStreams
     private let profiles: DataCoreProfiles?
     private let spaces: DataCoreSpaceEffects?
+    private let cleanup: DataCoreCleanupEffects?
 
-    /// Without `profiles` the Profile effects are declined, and without
-    /// `spaces` the Space effects.
+    /// Without `profiles` the Profile effects are declined, without `spaces`
+    /// the Space effects, and without `cleanup` the three effects of the
+    /// removal, the reset and the reconfiguration (ABI 1.43).
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
          deviceKeys: DataCoreDeviceKeySource,
          streamTransport: DataCoreStreamTransport,
          profiles: DataCoreProfiles? = nil,
-         spaces: DataCoreSpaceEffects? = nil) {
+         spaces: DataCoreSpaceEffects? = nil,
+         cleanup: DataCoreCleanupEffects? = nil) {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
         self.deviceKeys = deviceKeys
         self.profiles = profiles
         self.spaces = spaces
+        self.cleanup = cleanup
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
 
@@ -89,6 +93,14 @@ final class DataCoreEffects: @unchecked Sendable {
             Task.detached {
                 let completion = await spaces.answer(effect)
                 try? answers.completeEffect(completion)
+            }
+        case _ where DataCoreCleanupEffects.handles(effect):
+            guard let cleanup else {
+                try? answers.completeEffect(effect.declined())
+                return
+            }
+            Task.detached {
+                try? answers.completeEffect(cleanup.answer(effect))
             }
         default:
             // No executor yet: the work that asked fails without waiting.

@@ -21,6 +21,14 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var profiles: [String] = []
     nonisolated(unsafe) private static var log: [String] = []
     nonisolated(unsafe) private static var offline = false
+    /// Step A7b: other devices of the account, the revoked device IDs, the
+    /// retained outcome of each revoke operation, and paths that get no
+    /// answer once.
+    nonisolated(unsafe) private static var others: [[String: Any]] = []
+    nonisolated(unsafe) private static var revoked: Set<String> = []
+    nonisolated(unsafe) private static var revokeOutcomes: [String: [String: Any]] = [:]
+    nonisolated(unsafe) private static var dropOnce: [String] = []
+    private static let created = "2026-11-22T10:00:00Z"
 
     /// The first pull of an account that holds nothing: no entity, no more
     /// pages, an empty marker of the Phi data type, the store's birthday.
@@ -35,11 +43,28 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             device = nil
             profiles = []
             log = []
+            others = []
+            revoked = []
+            revokeOutcomes = [:]
+            dropOnce = []
             Self.offline = offline
         }
     }
 
     static var requests: [String] { lock.withLock { log } }
+    /// This device's ID as the service holds it.
+    static var thisDeviceID: String? { lock.withLock { device?["device_key_id"] as? String } }
+    static var revokedIDs: Set<String> { lock.withLock { revoked } }
+    /// Adds another device of the account, active or revoked.
+    static func addOtherDevice(id: String = "other-device-0001", active: Bool = true) {
+        lock.withLock {
+            others.append(["device_key_id": id, "public_key": Data(repeating: 7, count: 32).base64EncodedString(),
+                           "name": "Other Mac", "platform": "macos", "status": active ? "active" : "revoked",
+                           "created_at": created, "revoked_at": active ? NSNull() as Any : created as Any])
+        }
+    }
+    /// The next request whose path starts with `prefix` gets no answer.
+    static func dropNext(_ prefix: String) { lock.withLock { dropOnce.append(prefix) } }
     static var profileIDs: [String] { lock.withLock { profiles } }
     static var bodies: [Data] { lock.withLock { Array(held.values) } }
 
@@ -71,6 +96,18 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
         lock.withLock {
             log.append("\(method) \(path)")
             if offline { return nil }
+            if let index = dropOnce.firstIndex(where: { path.hasPrefix($0) }) {
+                dropOnce.remove(at: index)
+                return nil
+            }
+            func activeIDs() -> [String] {
+                var ids = others.filter { $0["status"] as? String == "active" }.compactMap { $0["device_key_id"] as? String }
+                if let id = device?["device_key_id"] as? String, !revoked.contains(id) { ids.append(id) }
+                return ids
+            }
+            func requested(_ body: Data) -> String? {
+                ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["device_key_id"] as? String
+            }
             let missing = (404, Data("{}".utf8))
             let profilePrefix = "/keys/v1/profiles/"
             switch (method, path) {
@@ -85,6 +122,35 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
                 return (200, try! JSONSerialization.data(withJSONObject: [
                     "profile_uuid": String(path.dropFirst(profilePrefix.count)), "profile_key_envelope": envelope,
                 ]))
+            case ("PUT", let path) where path.hasPrefix("/keys/v1/revoke-operations/"):
+                let operation = String(path.dropFirst("/keys/v1/revoke-operations/".count))
+                guard let id = requested(body) else { return (400, Data("{}".utf8)) }
+                if let retained = revokeOutcomes[operation] {
+                    guard retained["device_key_id"] as? String == id else {
+                        return (409, Data(#"{"code":"revoke_operation_conflict"}"#.utf8))
+                    }
+                    return (200, try! JSONSerialization.data(withJSONObject: retained))
+                }
+                let known = device?["device_key_id"] as? String == id
+                    || others.contains { $0["device_key_id"] as? String == id }
+                let outcome: String
+                if !known { outcome = "missing" }
+                else if activeIDs() == [id] { outcome = "last_active_device" }
+                else { revoked.insert(id); outcome = "revoked" }
+                let answer: [String: Any] = ["operation_id": operation, "device_key_id": id, "outcome": outcome]
+                revokeOutcomes[operation] = answer
+                return (200, try! JSONSerialization.data(withJSONObject: answer))
+            case ("PUT", let path) where path.hasPrefix("/keys/v1/reset-operations/"):
+                let operation = String(path.dropFirst("/keys/v1/reset-operations/".count))
+                guard let id = requested(body) else { return (400, Data("{}".utf8)) }
+                let active = activeIDs()
+                guard active.contains(id) else { return (404, Data(#"{"code":"device_not_found"}"#.utf8)) }
+                guard active == [id] else { return (409, Data(#"{"code":"not_last_device"}"#.utf8)) }
+                held = [:]
+                profiles = []
+                revoked.insert(id)
+                return (200, try! JSONSerialization.data(withJSONObject: [
+                    "operation_id": operation, "device_key_id": id, "outcome": "reset"]))
             case ("PUT", let path) where path.hasPrefix(profilePrefix):
                 guard held[path] == nil else { return (409, Data("{}".utf8)) }
                 held[path] = body
@@ -100,9 +166,13 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             case ("GET", "/keys/v1/devices"):
                 var list: [[String: Any]] = []
                 if let device {
+                    let id = device["device_key_id"] as? String ?? ""
                     list.append(["device_key_id": device["device_key_id"]!, "public_key": device["public_key"]!,
-                                 "status": "active"])
+                                 "name": device["name"] ?? "Synthetic Mac", "platform": device["platform"] ?? "macos",
+                                 "status": revoked.contains(id) ? "revoked" : "active", "created_at": created,
+                                 "revoked_at": revoked.contains(id) ? created as Any : NSNull() as Any])
                 }
+                list.append(contentsOf: others)
                 return (200, try! JSONSerialization.data(withJSONObject: list))
             case ("GET", let path) where path.hasSuffix("/envelope"):
                 guard let envelope = device?["ark_envelope"] else { return missing }
@@ -593,6 +663,12 @@ final class SyncDevice {
     let fake: FakeProfiles
     let session: AccountSession
     let effects: DataCoreEffects
+    /// Step A7b: the device key storage, the app's cleanup record, the
+    /// passphrases and the notes of the cleanup effects.
+    let keys: MemoryKeyStore
+    let record: DataCoreCleanupRecord
+    let chromiumKeys = DataCoreChromiumKeys(notify: {})
+    let notes = CleanupNotes()
 
     init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey) async throws {
         directory = FileManager.default.temporaryDirectory
@@ -611,11 +687,20 @@ final class SyncDevice {
         let profiles = DataCoreProfiles(record: DataCoreProfileRecord(
                                             fileURL: directory.appendingPathComponent(DataCoreProfileRecord.fileName)),
                                         bridge: fake, store: session.mounted.store)
+        keys = MemoryKeyStore(active: key)
+        record = DataCoreCleanupRecord(fileURL: directory.appendingPathComponent("core/sync-cleanup.json"))
+        let chromiumKeys = chromiumKeys
+        let notes = notes
         effects = DataCoreEffects(answers: session, endpoint: endpoint(),
                                   transport: DataCoreURLSessionTransport(configuration: FakeKeyService.configuration()),
-                                  deviceKeys: MemoryDeviceKeys(key: key),
+                                  deviceKeys: keys,
                                   streamTransport: DataCoreURLSessionStreams(configuration: FakeKeyService.configuration()),
-                                  profiles: profiles)
+                                  profiles: profiles,
+                                  cleanup: DataCoreCleanupEffects(record: record,
+                                                                  artifacts: DataCoreBranchSyncArtifacts(keys: chromiumKeys),
+                                                                  keys: keys, handover: session,
+                                                                  quiesce: { chromiumKeys.dropAll() },
+                                                                  note: { notes.add($0) }))
         relay.attach { [effects] in effects.handle($0) }
         let natives = (await fake.profiles() ?? []).map { native -> Phi_Host_V1_NativeProfile in
             var profile = Phi_Host_V1_NativeProfile()

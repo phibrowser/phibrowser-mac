@@ -85,6 +85,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
     func setUp() {
         guard canSetUp, let core = boundCore, let works = core.setupWorks else { return }
         let flow = DataCoreSetupFlow(works: works, deviceName: Host.current().localizedName ?? "Mac",
+                                     replace: core.replaceContext,
                                      note: { AppLogInfo($0) },
                                      onPaired: { [weak core] in core?.startSync(reason: "setup") })
         setup = flow

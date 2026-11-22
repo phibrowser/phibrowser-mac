@@ -670,7 +670,7 @@ round meanwhile does with data of that kind that another client wrote:
 | Device management (A7b) | Built ("Device management (step A7b)"). The removal of this Mac and the reset cannot work against the real service until it deploys `PUT /keys/v1/revoke-operations/{operation}` (the owner's decision of 2026-11-22); the reconfiguration needs no service call. Approving, denying and removing another device wait for the join by approval |
 | Backup, import, Phi's Time Machine (open point 17) | Guarded on this branch ("The data folder guards (G)"): browser data is not backed up, imports and restores are refused; the owner's questions are open |
 | Device management of another device | A Mac that a cancelled join left registered stays in the account's devices until it is removed from itself or from another client; a removed Mac (`revoked`) stays on a stop page |
-| The join (A5) | Built since step A5 ("Joining an account"); "use your account's data" (replacing this Mac's data at the pairing) is not offered yet: it waits for a core slice ("Joining an account", the three points). A device of the account that runs a legacy client would still join through the legacy key layer and sync with the legacy engine, two clients of different kinds on one account, which only the coordinated cutover allows; the pre-release notice asks for a test account, and it is removed at the coordinated delivery |
+| The join (A5) | Built since step A5 ("Joining an account"); "use your account's data" (replacing this Mac's data at the pairing) is built since X-Mac ("Use your account's data (X-Mac)"); the windows of the default Space keep their tabs (a decision is open there), and none of it ran. A device of the account that runs a legacy client would still join through the legacy key layer and sync with the legacy engine, two clients of different kinds on one account, which only the coordinated cutover allows; the pre-release notice asks for a test account, and it is removed at the coordinated delivery |
 
 What only a run with a real test account can show (this machine never runs the app, and the
 tests use no network, credential or real account): that the service takes the core's account,
@@ -722,13 +722,9 @@ keeps no copy (witnessed: no stored value of the flow holds it after the page), 
 only, and nothing the service holds contains it. The code never reaches a request body: the core
 uses it only to open the account's keys.
 
-**Not offered yet: "use your account's data".** The core offers replacing this Mac's data with
-the account's at the pairing (`previewReplace`, `replaceLocalData`) for an account that holds
-data. Its host duties are not built: stopping imports, closing the windows of every Space and
-Profile, keeping the app's own default-Space fallback (Q6) from creating a Space until the first
-sync, deleting the native Profiles that the replace names with their browser data, and keeping
-the operation and those Profiles across a restart until they are gone (core open point 27 (d),
-(f)). The pairing therefore merges.
+**"Use your account's data"** was not offered by step A5 (the pairing merged); it is built
+since X-Mac at core ABI 1.44, see "Use your account's data (X-Mac)" below. What follows is the
+record of the survey that came before it.
 
 The survey of 2026-11-22 (read-only; the implementer's scratchpad `replace_survey.md`, kept for
 the core's agent) found three points that are not a plain mapping onto the core, and the
@@ -745,6 +741,121 @@ The stages and answers that step A3 sent to a stop page, now: `joinRequired` (ke
 registration, stage) → the notice and the join; stage `joined` and `pairingStaged` → resumed
 (register, review, the pairing pages); `choicesRequired` → the pairing pages; `revoked` → still a
 stop page (A7).
+
+## Use your account's data (X-Mac)
+
+Core ABI 1.44 (`previewReplace`, `replaceLocalData`; core `docs/reset-flows.md`, "The replace at
+the pairing in M5", open point 27). When a Mac with data of its own joins an account that holds
+data, the user can replace this Mac's data with the account's instead of merging. The flow is
+`DataCoreSetupFlow` (`Sources/DataCore/DataCoreSyncSetup.swift`), the rules outside the flow are
+in `Sources/DataCore/DataCoreReplace.swift`, the app's side of the duties is
+`DataCoreAppReplaceHost` (`DataCoreAppBridges.swift`), the pages are in `DataCoreSetupView`. The
+page plan and the choices below are the implementer's unless a line names the owner's or the
+coordinator's decision.
+
+| Page | When | Then |
+| --- | --- | --- |
+| How should this Mac sync? (the legacy method step's wording and keys) | A review with choices, when `previewReplace` answers `previewed` with admission `replaceable` or `defaultUnavailable` and `device.holds_data` (the core's offer rule, unchanged: never for an account that holds nothing; and, as the legacy step, only for a Mac with data). Not again after the user chose Merge (a review with a page note) | The comparison of what each side holds (`ReplacePlan.device`, `.account`; an account kind that cannot be counted is named); Merge (recommended) → the pairing pages; "Use your account's data" → the confirmation. The two cards act at once (no radio and Continue, a simplification of the legacy step) |
+| Replace what's on this Mac? (the legacy confirmation's wording and keys) | After "Use your account's data" | "Removed from this Mac": the Spaces other than the default one ("Open tabs in them will close"), bookmarks, pinned tabs, URL rules, synced settings and the Profiles of `plan.removedProfiles` by their names with "Their history, extensions and site data on this Mac are deleted too."; "Downloaded from your account". `defaultUnavailable`: the legacy note, and Replace is disabled. "Replace this Mac's data" (no key equivalent) left of Back (Return), as on the legacy page. The legacy hint to export first is left out: browser data cannot be backed up on this branch ("The data folder guards (G)"). After `PLAN_CHANGED` the page shows the new preview with a note |
+| Replacing this Mac's data… | The duties and the work run | Cancel is hidden, as the legacy wizard refuses closing then |
+| Something went wrong / "Couldn't finish replacing this Mac's data. Retry picks up where it stopped…" (legacy key) | `PROFILES_REMAIN` | Try again sends the same work (the record's operation and Profiles) |
+| This Mac's data wasn't replaced | A duty that is not met, or `HISTORY`, `PENDING_WORK`, `IMPORTED_DATA`, `PROFILE_NOT_DELETABLE` | A message per cause, each ending "Nothing was changed."; Back → the method page. `HISTORY` says to remove this Mac from the account and set it up again (the core's way on) |
+| Problem pages | `BUSY` (busy), `OPERATION_REUSED` and an answer the app does not know (failed), a work that threw | Try again asks where the setup stands; a record that is not replaced is sent again first |
+| Sync is set up | `REPLACED`, then the pairing with the replace's choices; also `PAIRED` | The mount unlocks (A4) |
+
+Other answers: `NOTHING_REVIEWED`, `ACCOUNT_EMPTY`, `DEFAULT_UNAVAILABLE` changed nothing; the flow
+registers and reviews again, which shows the method page as the core sees it now.
+
+**The host duties** (the core's contract, core `docs/reset-flows.md` "Host side" and the
+binding's `replaceLocalData`: "stops imports and closes the windows of the device's Spaces and
+Profiles"; the legacy client refused rather than stopped, and so does this branch). Checked in
+this order right before the work; any that is not met sends nothing (`DataCoreReplaceDuties`):
+
+| Duty | How it is met |
+| --- | --- |
+| The windows are this mount's | `isCurrent` (the signed-in account is the mount's and `SpaceManager` is bound to it) |
+| No import | `ImportTargetLock` over every Space of the bound account; refused while one runs (the core refuses its own imports as `PENDING_WORK`) |
+| No agent task in what goes | `AgentSpaceManager.tasksBySpaceId`: a task in a Space that goes or in a Space of a Profile that goes (the legacy check); refused while one runs |
+| The Spaces that go | Every Space of the store (without the runtime-only Incognito Spaces, which the core does not hold) except the agent Spaces of the Profiles that stay, which the core keeps |
+| The Space that stays for the windows | `default-space` must exist on a Profile that stays; otherwise refused (`defaultSpace`). The legacy client rebinds it to the Default Profile and settles its windows; this branch has no rebinding for this and stops there |
+| The windows of the Spaces that go | `SpaceManager.takeWindowsOff(spaceId:retreatingTo:)`: every slot retreats to `default-space` without the slide (`closeSpaceWindows(..., animated: false, retreatTargetSpaceId:)`, the legacy reset's call) and fails rather than falling back elsewhere; the Space's windows close and its parked windows are dropped; within 30 s each, and `hasWindows` must then be false; otherwise refused (`windowsStayed`) |
+| The windows of the default Space | **Stay**, with their tabs: every window retreats to it, and the slot model needs a Space to show. The core seeds `default-space` anew under the same ID (the owner's decision of 2026-11-22, "替换后放一个全新的空默认空间"), so those windows show the fresh, empty Space with the core's default name, colour and icon; their Chromium tabs are not Phi data and stay, as in the legacy client. The core records that Mac keeps those tabs and Rust's store does not; closing them would need a decision (options: keep them, the present behaviour; close the tabs and leave a new-tab page; close the windows and leave the app windowless until the user opens one) |
+| The native Profiles that go | Not the app's: the core asks `ObserveProfile` and `DeleteProfile` with the observed incarnation during the work, answered by the existing executor (`DataCoreProfiles`, bridge `ProfileManager.deleteProfile(_, sync: .remoteTombstone)`, the legacy deletion of a Profile that another device deleted, Chromium directory included). The app has no deletion of its own for the replace; `REPLACED`'s `profiles` are already gone, natively too |
+
+A window can open between the check and the work (the user's, or an agent's); the core's work is
+one transaction and refuses its own pending imports, but the app does not lock the windows in
+between. Not run on this machine.
+
+**The record** (`core/pairing-replace.json` in the account's core directory,
+`DataCoreReplaceRecord`): `{operation, profiles, replaced}`, written after the duties and before
+the work, so a quit or a crash during the work leaves the same operation and Profiles (the core's
+rule (e)). `DataCoreReplaceWork.send` keeps it truthful to every answer: `REPLACED` marks it
+replaced; `PROFILES_REMAIN`, `BUSY`, an unknown answer and a work that threw keep it; `PAIRED`
+and every answer that says nothing changed remove it. The pairing's `paired` removes it. It holds
+no secret; it goes with the core directory (clear data, account deletion).
+
+**The resume.** At each mount `AccountDataCore.install` calls `resumePendingReplace`: a record
+that is not replaced is sent again with its operation and Profiles (`DataCoreReplaceWork.resume`),
+so the core goes on deleting the native Profiles without the sheet (it holds them out of the store
+meanwhile, core kind 40). The setup flow's `start` does the same before anything else and, with a
+replaced record, pairs with the replace's choices. Only for an account's store that may sync.
+
+**After the replace** the store holds one fresh default Space (the core's seed: `Default`,
+`#3A6FF8`, the grid icon, on the Default Profile) and the agent Spaces of the Profiles that stay
+(the owner's decision of 2026-11-22). The flow registers and reviews again and confirms with the
+replace's choices (open point 27 (d), the legacy rule): every Profile of this Mac takes the
+review's proposal (the Default Profile and namesakes map to their account Profiles) and every
+account Profile that no Profile of this Mac stands for and that can be made here is made; no
+pairing page shows when the core evaluates this as a plan, otherwise the pairing pages show these
+choices with "Choose a match for every row to finish." What the app does with that store, read
+from the code (not run): Q6 (`DataCoreSpaceFallback`) finds `default-space` and creates nothing;
+the windows of the default Space stay on it; the parked windows of the Spaces that went were
+dropped by the duties and those of the default Space stay; the window restore classifies its
+record against the live Spaces as after the user's deletion of those Spaces (their windows were
+closed before the work); the cold start's first snapshot at the next launch is the replaced
+store's (the fresh default Space and the kept agent Spaces) until the first sync lands the
+account's `default-space` over it.
+
+**Hostless witnesses** (`ReplaceTests.swift`; scripted works, an in-memory host and, for the
+sessions, real stores against the synthetic service with the app's own executors):
+`ReplaceFlowTests` — the offer only where the core admits it and the Mac holds data (and never
+without the duties' context), `defaultUnavailable` not startable; each unmet duty refuses with
+nothing sent and no record, the windows of exactly the Spaces that go taken off, the record
+written before the work; the replace's choices after `REPLACED`; `PROFILES_REMAIN` and the same
+work on Try again; a relaunch resumes the same operation at the mount and in the flow; each answer's
+page and record. `ReplaceSessionTests` — a replace to its end: the core deletes "Profile 5"
+through the executor (the fake's native list loses it by the effect), the store holds the fresh
+default Space and the kept agent Space and nothing of the old Spaces, the account's "Work" is
+made here and nothing is registered anew; a declined deletion gives `PROFILES_REMAIN`, the
+Profile is not taken in (also after a remount), and the mount's resume of the same work ends
+`REPLACED` and pairs; a Profile made anew under the ID between the observation and the deletion is
+not deleted.
+
+**A defect of step A5 found and fixed here.** The core refuses a confirmation that makes a
+Profile (`create`) without `new_profile_name` (`setup_pairing.rs`, `choicesRefused`), whatever the
+account Profile's name; A5 sent the name only for a blank one, so "Add to this Mac" on the
+pairing pages could never be confirmed (no A5 witness made a Profile). `DataCorePairingDraft.choices`
+now always sends the name with `create`; the core uses it only for a blank name. Witnessed by the
+replace's session test, whose pairing makes the account's "Work".
+
+**Needs a real run:** the pages on screen, the windows' retreat and close, the agent and import
+checks against real tasks, Chromium's deletion of a Profile directory, the first sync landing the
+account's default Space over the fresh one, and a relaunch in the middle with a real Chromium.
+
+## The legacy key layer: A9 surveyed, nothing removed (2026-11-22)
+
+A9 was to delete the legacy key, pairing and device approval code. The survey (implementer's
+scratchpad `a2/a9_list.md`) found no file of `Sources/Sync/Keys` and the legacy Devices pane that
+built code does not reference: the legacy builder in `PhiChromiumCoordinator` (dead since A2, but
+compiled), the legacy engine under `Sources/Sync/Phi`, and three live pieces that the core's code
+uses (`KeyEnvelopeAPIClient.syncBaseURL` and `.syncBackendIdentity`, `SyncKeyStack.boundToken`,
+`DeviceKeyStore`), plus about 40 app-hosted test files. Following the brief's rule for an A9
+larger than one step after X-Mac, nothing was deleted. Kept for M6 by the list: the two mapping
+stores (`sync.profileGlobalUuids`, `sync.spaceGlobalUuids`), `SyncPairingState`
+(`sync.pairingEnrollment`), `PhiKeyCrypto`, `DeviceKeyStore` (to move beside the core's key
+source); kept for other features: `SyncProfileMappingPause` (migration wizard, deletion
+confirmation) and the Settings controllers that host the core's pane. The order proposed for the
+deletion is in the list.
 
 ## The interim Space lookup
 

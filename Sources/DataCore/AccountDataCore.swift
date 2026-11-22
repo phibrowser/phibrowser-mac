@@ -133,6 +133,9 @@ final class AccountDataCore: @unchecked Sendable {
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
+    /// The app's durable record of "use your account's data" at the pairing:
+    /// the operation and the Profiles of the work until the pairing after it.
+    let replaceRecord: DataCoreReplaceRecord
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -140,6 +143,9 @@ final class AccountDataCore: @unchecked Sendable {
         cleanupRecord = DataCoreCleanupRecord(fileURL: accountDirectory
             .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
             .appendingPathComponent("sync-cleanup.json"))
+        replaceRecord = DataCoreReplaceRecord(fileURL: accountDirectory
+            .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
+            .appendingPathComponent(DataCoreReplaceRecord.fileName))
         bookmarkStore = DataCoreBookmarkStore(models: readModels.eraseToAnyPublisher(),
                                               configuration: Self.bookmarkConfiguration)
         pinStore = DataCorePinStore(models: readModels.eraseToAnyPublisher(), configuration: Self.pinConfiguration)
@@ -558,6 +564,31 @@ final class AccountDataCore: @unchecked Sendable {
         startSync(reason: "mount")
         // Step A7b: a cleanup that answered `pending` resumes at each mount.
         resumePendingCleanup()
+        // "Use your account's data": a replace that the core has not answered
+        // `REPLACED` for resumes at each mount (the removal of its native
+        // Profiles goes on without the setup sheet).
+        resumePendingReplace()
+    }
+
+    /// The host duties and the record of "use your account's data" for the
+    /// setup flow of this account's mount.
+    var replaceContext: DataCoreReplaceContext {
+        DataCoreReplaceContext(host: DataCoreAppReplaceHost(accountID: accountID), record: replaceRecord)
+    }
+
+    /// The replace that the record keeps unfinished, sent again with the same
+    /// operation and Profiles (docs/phi-data-core.md, "Use your account's
+    /// data"). Never for a store that never syncs.
+    func resumePendingReplace() {
+        guard syncAllowed, (try? replaceRecord.read())?.replaced == false else { return }
+        let record = replaceRecord
+        let accountID = accountID
+        Task.detached { [weak self] in
+            guard let session = try? await self?.session() else { return }
+            _ = await DataCoreReplaceWork.resume(works: session, record: record) {
+                AppLogInfo("[PhiDataCore] account \(accountID): \($0)")
+            }
+        }
     }
 
     /// The read model of the current mount, or nil before it is mounted and

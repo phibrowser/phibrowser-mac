@@ -8,9 +8,9 @@ import Foundation
 import PhiDataCore
 
 /// The core's works of the setup that the app's flow uses (`AccountSession`,
-/// ABI 1.38). A protocol so that the hostless witnesses can script answers that
-/// a synthetic service cannot produce.
-protocol DataCoreSetupWorks: AnyObject, Sendable {
+/// ABI 1.38; the replace of ABI 1.44). A protocol so that the hostless
+/// witnesses can script answers that a synthetic service cannot produce.
+protocol DataCoreSetupWorks: DataCoreReplaceWorks {
     func inspectSetup() async throws -> Phi_Host_V1_SetupState
     func createAccountKeys(show: (UnsafeRawBufferPointer) throws -> Void) async throws -> Phi_Host_V1_AccountKeysState
     func confirmRecovery(_ code: String) async throws -> Phi_Host_V1_RecoveryOutcome
@@ -100,6 +100,19 @@ enum DataCoreSetupPage: Equatable, Sendable {
     case joinCode(wrongCode: Bool)
     /// The pairing with choices; the rows are `DataCoreSetupFlow.pairing`.
     case pairing(DataCorePairingStep, note: DataCorePairingNote?)
+    /// The sync method (the legacy wizard's step): merge, or use the
+    /// account's data, with what each side holds.
+    case method(DataCoreReplaceOffer)
+    /// The confirmation of "use your account's data". `planChanged` after the
+    /// core said that what the page showed no longer holds.
+    case confirmReplace(DataCoreReplaceOffer, planChanged: Bool)
+    /// The duties and the core's work run.
+    case replacing
+    /// The data is replaced and a native Profile is not removed yet
+    /// (`PROFILES_REMAIN`): Try again sends the same work.
+    case replaceRetry
+    /// The replace was not sent, or the core refused it. Nothing changed.
+    case replaceRefused(DataCoreReplaceRefusal)
     case working
     case done
     /// A join was cancelled. `deviceStays`: the service holds this Mac in the
@@ -119,6 +132,11 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .joinNotice: "joinNotice"
         case .joinCode(let wrong): wrong ? "joinCode(wrong)" : "joinCode"
         case .pairing(let step, let note): "pairing(\(step), \(note.map { "\($0)" } ?? "-"))"
+        case .method: "method"
+        case .confirmReplace(_, let changed): changed ? "confirmReplace(planChanged)" : "confirmReplace"
+        case .replacing: "replacing"
+        case .replaceRetry: "replaceRetry"
+        case .replaceRefused(let refusal): "replaceRefused(\(refusal))"
         case .working: "working"
         case .done: "done"
         case .cancelled(let stays): "cancelled(deviceStays: \(stays))"
@@ -218,9 +236,10 @@ struct DataCorePairingDraft: Equatable, Sendable {
                 choices.accountProfiles.append(choice)
             case .create?:
                 choices.create.append(account.id)
-                if (account.hasName ? account.name : "").trimmingCharacters(in: .whitespaces).isEmpty {
-                    choices.newProfileName = DataCorePairingDraft.newProfileName
-                }
+                // The core refuses a confirmation with `create` and no
+                // `new_profile_name` (`setup_pairing.rs`), whether or not a
+                // name is blank; it uses the name only for a blank one.
+                choices.newProfileName = DataCorePairingDraft.newProfileName
             case nil:
                 break
             }
@@ -263,24 +282,53 @@ final class DataCoreSetupFlow: ObservableObject {
     private let onPaired: () -> Void
     /// Whether this mount's core still holds the code it handed out.
     private var codeWaitsInCore = false
+    /// The host duties and the record of "use your account's data"; nil
+    /// offers no replace.
+    private let replace: DataCoreReplaceContext?
+    /// The view of the review that the method page stands for: Merge shows its
+    /// pairing pages.
+    private var methodView: Phi_Host_V1_PairingView?
+    /// The offer that the method page showed last.
+    private var offer: DataCoreReplaceOffer?
+    /// The core answered `REPLACED` (the record says so): the pairing takes
+    /// the replace's choices.
+    private var replaced = false
 
     init(works: DataCoreSetupWorks, deviceName: String, platform: String = "macos",
+         replace: DataCoreReplaceContext? = nil,
          note: @escaping (String) -> Void = { _ in }, onPaired: @escaping () -> Void = {}) {
         self.works = works
         self.deviceName = deviceName
         self.platform = platform
+        self.replace = replace
         self.note = note
         self.onPaired = onPaired
     }
 
     /// Asks the core where the setup stands and shows its page; a setup that an
-    /// earlier mount left goes on where it stands.
+    /// earlier mount left goes on where it stands. A replace that the record
+    /// keeps goes first: one that the core has not answered `REPLACED` for is
+    /// sent again with its operation and Profiles; after `REPLACED` the
+    /// pairing takes the replace's choices.
     func start() async {
         pairing = nil
         show(.checking)
         do {
             let state = try await works.inspectSetup()
             if state.busy { return show(.problem(.busy)) }
+            if let replace {
+                let contents: DataCoreReplaceRecord.Contents?
+                do {
+                    contents = try replace.record.read()
+                } catch {
+                    note("[DataCoreSetup] the replace record cannot be read: \(type(of: error))")
+                    return show(.problem(.failed))
+                }
+                if let contents {
+                    if !contents.replaced { return await send(contents) }
+                    replaced = true
+                }
+            }
             switch state.stage {
             case .notBegun: show(.introduction)
             case .recoveryCode: await createKeys()
@@ -474,6 +522,148 @@ final class DataCoreSetupFlow: ObservableObject {
         return false
     }
 
+    // MARK: "Use your account's data"
+
+    /// The method page's Merge: the pairing pages of the review.
+    func chooseMerge() async {
+        guard case .method = page, let view = methodView else { return }
+        await evaluate(DataCorePairingDraft(view: view), step: .profiles)
+    }
+
+    /// The method page's "Use your account's data": its confirmation.
+    func chooseAccountData() {
+        guard case .method(let offer) = page else { return }
+        show(.confirmReplace(offer, planChanged: false))
+    }
+
+    /// Back from the confirmation, or from a refusal: the method page.
+    func backToMethod() async {
+        switch page {
+        case .confirmReplace(let offer, _): show(.method(offer))
+        case .replaceRefused:
+            if let offer, methodView != nil { show(.method(offer)) } else { await start() }
+        default: break
+        }
+    }
+
+    /// "Replace this Mac's data": the host duties, then the record, then the
+    /// core's work. Nothing is sent when a duty is not met or the record
+    /// cannot be written.
+    func confirmReplace() async {
+        guard case .confirmReplace(let offer, _) = page, offer.replaceable, let replace else { return }
+        show(.replacing)
+        let profiles = offer.plan.removedProfiles
+        if let refusal = await DataCoreReplaceDuties.perform(replace.host, removing: profiles) {
+            return show(.replaceRefused(refusal))
+        }
+        let contents = DataCoreReplaceRecord.Contents(operation: UUID(), profiles: profiles, replaced: false)
+        do {
+            try replace.record.write(contents)
+        } catch {
+            note("[DataCoreSetup] the replace record cannot be written: \(type(of: error))")
+            return show(.problem(.failed))
+        }
+        await send(contents)
+    }
+
+    /// The retry page's Try again: the same work as the record keeps.
+    func retryReplace() async {
+        guard page == .replaceRetry else { return }
+        await start()
+    }
+
+    /// Sends the work that the record names and shows what its answer means.
+    private func send(_ contents: DataCoreReplaceRecord.Contents) async {
+        guard let replace else { return show(.problem(.failed)) }
+        show(.replacing)
+        do {
+            let answer = try await DataCoreReplaceWork.send(contents, works: works, record: replace.record)
+            switch answer.outcome {
+            case .replaced:
+                replaced = true
+                await finish()
+            case .profilesRemain: show(.replaceRetry)
+            case .nothingReviewed, .accountEmpty, .defaultUnavailable:
+                // Nothing changed: where the setup stands now, and the offer
+                // as the core sees it now.
+                await finish()
+            case .planChanged: await reoffer()
+            case .history: show(.replaceRefused(.history))
+            case .pendingWork: show(.replaceRefused(.pendingWork))
+            case .importedData: show(.replaceRefused(.importedData))
+            case .profileNotDeletable: show(.replaceRefused(.profileNotDeletable))
+            case .paired: paired()
+            case .busy: show(.problem(.busy))
+            case .operationReused, .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// After `PLAN_CHANGED`: the preview again, and its confirmation with a
+    /// note; without an offer now, the pairing as the review stands.
+    private func reoffer() async {
+        do {
+            let preview = try await works.previewReplace()
+            guard preview.state == .previewed, let view = methodView,
+                  let offer = DataCoreReplaceOffer.offered(preview.plan, view: view) else { return await finish() }
+            self.offer = offer
+            show(.confirmReplace(offer, planChanged: true))
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// The offer for the review that waits; nil without one.
+    private enum Offering {
+        case offer(DataCoreReplaceOffer)
+        case none
+        case busy
+    }
+
+    private func offering(_ view: Phi_Host_V1_PairingView) async throws -> Offering {
+        guard replace != nil else { return .none }
+        let preview = try await works.previewReplace()
+        switch preview.state {
+        case .previewed:
+            return DataCoreReplaceOffer.offered(preview.plan, view: view).map(Offering.offer) ?? .none
+        case .busy: return .busy
+        case .nothingReviewed, .unspecified, .UNRECOGNIZED(_): return .none
+        }
+    }
+
+    /// The pairing after a replace (open point 27 (d), the legacy client's
+    /// rule): every Profile of this Mac takes the review's proposal (the
+    /// default Profile and the namesakes map to their account Profiles), and
+    /// every account Profile that no Profile of this Mac stands for and that
+    /// can be made here is made. Confirmed without pages when the core says
+    /// that this is a plan; otherwise the pairing pages show these choices.
+    private func pairAfterReplace(_ view: Phi_Host_V1_PairingView) async {
+        do {
+            var draft = DataCorePairingDraft(view: view)
+            var evaluation = try await works.evaluatePairing(choices: draft.choices)
+            guard evaluation.state == .evaluated else {
+                return await evaluate(draft, step: .profiles)
+            }
+            draft.take(evaluation.options)
+            for row in evaluation.options.accountProfiles where row.creatable && draft.accountProfiles[row.accountProfile] == nil {
+                draft.accountProfiles[row.accountProfile] = .create
+            }
+            evaluation = try await works.evaluatePairing(choices: draft.choices)
+            guard evaluation.state == .evaluated else {
+                return await evaluate(draft, step: .profiles)
+            }
+            draft.take(evaluation.options)
+            pairing = draft
+            guard evaluation.options.complete else { return show(.pairing(.profiles, note: .incomplete)) }
+            show(.pairing(.review, note: nil))
+            await confirmPairing()
+        } catch {
+            fail(error)
+        }
+    }
+
     // MARK: Steps
 
     private func createKeys() async {
@@ -547,6 +737,19 @@ final class DataCoreSetupFlow: ObservableObject {
                     show(.problem(.failed))
                 }
             case .choicesRequired:
+                if replaced { return await pairAfterReplace(review.view) }
+                // The sync method page, where the core offers the replace; not
+                // again after the user chose to merge (a page note).
+                if pageNote == nil {
+                    switch try await offering(review.view) {
+                    case .offer(let offer):
+                        methodView = review.view
+                        self.offer = offer
+                        return show(.method(offer))
+                    case .busy: return show(.problem(.busy))
+                    case .none: break
+                    }
+                }
                 await evaluate(DataCorePairingDraft(view: review.view), step: .profiles, note: pageNote)
             case .paired: paired()
             case .profileNotCreated:
@@ -595,6 +798,15 @@ final class DataCoreSetupFlow: ObservableObject {
     private func paired() {
         codeWaitsInCore = false
         pairing = nil
+        methodView = nil
+        offer = nil
+        replaced = false
+        // The replace's choices were sent: its record ends here.
+        if let replace {
+            do { try replace.record.remove() } catch {
+                note("[DataCoreSetup] the replace record cannot be removed: \(type(of: error))")
+            }
+        }
         show(.done)
         onPaired()
     }

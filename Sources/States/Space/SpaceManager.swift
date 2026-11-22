@@ -15242,6 +15242,25 @@ extension SpaceManager {
             completion(done)
         }
     }
+
+    /// Takes every window off the Space for "use your account's data"
+    /// (docs/phi-data-core.md): every slot retreats to `target` without the
+    /// slide, as the legacy pairing reset retreats, and fails rather than
+    /// falling back to another Space; the Space's parked windows are dropped.
+    /// Whether every retreat succeeded.
+    func takeWindowsOff(spaceId: String, retreatingTo target: String, completion: @escaping (Bool) -> Void) {
+        closeSpaceWindows(spaceId: spaceId, animated: false, retreatTargetSpaceId: target) { [weak self] done in
+            guard let self else {
+                completion(false)
+                return
+            }
+            if done {
+                dropParkedGhosts(parkedGhostSpaceIdsByWindowId.filter { $0.value == spaceId },
+                                 reason: "data core replace")
+            }
+            completion(done)
+        }
+    }
 }
 
 // MARK: - The Spaces family's store (docs/phi-data-core.md, "The Spaces family")

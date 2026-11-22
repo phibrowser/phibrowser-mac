@@ -566,7 +566,21 @@ The open-source build uses the core like the other builds ([the integration page
 | The setup sheet's way for keys that another device made (`DataCoreSetupFlow`) | A stop page (A3) | The pre-release notice, the account's recovery code (`joinWithRecovery`), the registration, the review, the pairing pages (`evaluatePairing`, `confirmPairing` with the rows' choices) |
 | The setup sheet's Cancel | Closed the sheet | With a staged join: `cancelPairing`, then `cancelJoin`, and the page says whether this Mac stays in the account's devices; without one it closes |
 | Stages `joined`, `pairingStaged` | A stop page | Resumed: registration, review, the pairing pages |
-| `previewReplace`, `replaceLocalData` | — | Not called: "use your account's data" waits for a core slice (the coordinator's decisions of 2026-11-22 on the three points, [Joining an account](phi-data-core.md#joining-an-account-step-a5)) |
+| `previewReplace`, `replaceLocalData` | — | Not called: "use your account's data" waits for a core slice (the coordinator's decisions of 2026-11-22 on the three points, [Joining an account](phi-data-core.md#joining-an-account-step-a5)). Called since X-Mac, below |
+
+### X-Mac, "use your account's data" (core ABI 1.44, 2026-11-22)
+
+[Use your account's data](phi-data-core.md#use-your-accounts-data-x-mac).
+
+| Site | Before | Now |
+| --- | --- | --- |
+| `DataCoreSetupFlow.review` (a review with choices) | The pairing pages | `previewReplace` first; the method page where the core offers the replace and this Mac holds data, otherwise the pairing pages as before |
+| `DataCoreSetupFlow.confirmReplace` | — | `DataCoreReplaceDuties` (imports, agent tasks, the default Space, the windows of every Space that goes through `SpaceManager.takeWindowsOff(spaceId:retreatingTo:)`), the record `core/pairing-replace.json`, then `replaceLocalData` with the plan's Profiles |
+| `DataCoreSetupFlow.start` | Stage only | A record that the core has not answered `REPLACED` for is sent again first; a replaced record makes the pairing take the replace's choices (`pairAfterReplace`) |
+| `AccountDataCore.install` | — | `resumePendingReplace` at each mount |
+| `DataCoreSyncPaneModel.setUp` | Flow without replace | Passes `AccountDataCore.replaceContext` (`DataCoreAppReplaceHost`, `replaceRecord`) |
+| Native Profile deletion during the replace | — | Only the core's `ObserveProfile` and `DeleteProfile` effects through the existing executor (`DataCoreProfiles`, bridge `ProfileManager.deleteProfile(_, sync: .remoteTombstone)`); the app deletes nothing by the answer |
+| Legacy `PairingWizardViewModel.replaceLocal`, `PhiLocalDataReset`, `SyncPairingLocalResetMarker`, `ProfileManager.deleteProfile(_, sync: .pairingReset)` | Not reached since A2 | Not reached; their wording and catalog keys are reused, their types are not |
 
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 

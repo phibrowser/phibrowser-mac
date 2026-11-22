@@ -37,6 +37,12 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     /// A deletion leaves the Profile's directory, as Chromium removes it
     /// later (and never, when the mark in `Local State` was lost).
     var deleteKeepsDirectory = false
+    /// Chromium does not delete: the Profile stays and the call answers false.
+    var deleteFails = false
+    /// Before the n-th read of a basename's identity from now on, a Profile is
+    /// made anew under that basename (a new directory, a new identity).
+    private var renewAt: [String: Int] = [:]
+    func renew(_ id: String, beforeIdentityRead count: Int) { lock.withLock { renewAt[id] = count } }
 
     init(names: [(String, String)]) throws {
         root = FileManager.default.temporaryDirectory
@@ -111,7 +117,22 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     }
 
     func identity(of basename: String) async -> DataCoreDirectoryIdentity? {
-        DataCoreDirectoryIdentity.read(root.appendingPathComponent(basename, isDirectory: true))
+        let renew = lock.withLock { () -> Bool in
+            guard let left = renewAt[basename] else { return false }
+            if left <= 1 {
+                renewAt[basename] = nil
+                return true
+            }
+            renewAt[basename] = left - 1
+            return false
+        }
+        if renew {
+            let directory = root.appendingPathComponent(basename, isDirectory: true)
+            try? FileManager.default.removeItem(at: directory)
+            try? await Task.sleep(for: .milliseconds(5))
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        return DataCoreDirectoryIdentity.read(root.appendingPathComponent(basename, isDirectory: true))
     }
 
     func importing(_ basename: String) async -> Bool? {
@@ -158,6 +179,7 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     func delete(_ basename: String) async -> Bool {
         lock.withLock { _calls.append("delete") }
         await checkpoint(.before("delete"))
+        if lock.withLock({ deleteFails }) { return false }
         if !lock.withLock({ deleteKeepsDirectory }) {
             try? FileManager.default.removeItem(at: root.appendingPathComponent(basename))
         }

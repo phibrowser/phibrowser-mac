@@ -224,6 +224,43 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
     private(set) var confirmedChoices: [Phi_Host_V1_PairingChoices?] = []
     private var reviewed = 0
     private var confirmed = 0
+    /// The replace (ABI 1.44): the preview, and the answers of the works in
+    /// order (the last one repeats), with the operations and Profiles sent.
+    var preview = ScriptedSetupWorks.preview(.accountEmpty)
+    var replacements: [Phi_Host_V1_LocalReplacementOutcome] = [.replaced]
+    private(set) var replaceWorks: [(operation: UUID, profiles: [String])] = []
+    /// Run inside the replace work, before it answers (what the app kept then).
+    var duringReplace: () -> Void = {}
+
+    static func preview(_ admission: Phi_Host_V1_ReplaceAdmission, holdsData: Bool = true,
+                        removing: [String] = ["Profile 5"]) -> Phi_Host_V1_ReplacePreview {
+        var preview = Phi_Host_V1_ReplacePreview()
+        preview.state = .previewed
+        preview.plan.admission = admission
+        preview.plan.removedProfiles = removing
+        preview.plan.device.profiles = 2
+        preview.plan.device.spaces = 3
+        preview.plan.device.bookmarks = 12
+        preview.plan.device.holdsData = holdsData
+        preview.plan.account.profiles = 3
+        preview.plan.account.spaces = 2
+        return preview
+    }
+
+    func previewReplace() async throws -> Phi_Host_V1_ReplacePreview {
+        calls.append("preview")
+        return preview
+    }
+
+    func replaceLocalData(operation: UUID, removing profiles: [String]) async throws -> Phi_Host_V1_LocalReplacement {
+        calls.append("replace")
+        replaceWorks.append((operation, profiles))
+        duringReplace()
+        var answer = Phi_Host_V1_LocalReplacement()
+        answer.outcome = replacements[min(replaceWorks.count - 1, replacements.count - 1)]
+        answer.profiles = profiles
+        return answer
+    }
 
     static func review(_ state: Phi_Host_V1_PairingReviewState,
                        view: Phi_Host_V1_PairingView = Phi_Host_V1_PairingView()) -> Phi_Host_V1_PairingReview {
@@ -670,12 +707,16 @@ final class SyncDevice {
     let chromiumKeys = DataCoreChromiumKeys(notify: {})
     let notes = CleanupNotes()
 
-    init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey) async throws {
-        directory = FileManager.default.temporaryDirectory
+    /// A new device, or with `reopening` the same device after a relaunch: its
+    /// store, native Profiles, records and key, mounted anew without first
+    /// rows.
+    init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey,
+         reopening earlier: SyncDevice? = nil) async throws {
+        directory = earlier?.directory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("data-core-sync-device-\(UUID().uuidString)", isDirectory: true)
         let store = directory.appendingPathComponent("store", isDirectory: true)
         try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        fake = try FakeProfiles(names: names)
+        fake = try earlier?.fake ?? FakeProfiles(names: names)
         var request = Phi_Host_V1_OpenRequest()
         request.controlDirectory = try CoreClient.resolvedPath(store)
         request.backendIdentity = "staging"
@@ -702,6 +743,7 @@ final class SyncDevice {
                                                                   quiesce: { chromiumKeys.dropAll() },
                                                                   note: { notes.add($0) }))
         relay.attach { [effects] in effects.handle($0) }
+        guard earlier == nil else { return }
         let natives = (await fake.profiles() ?? []).map { native -> Phi_Host_V1_NativeProfile in
             var profile = Phi_Host_V1_NativeProfile()
             profile.id = native.id
@@ -717,10 +759,12 @@ final class SyncDevice {
         guard case .changed? = rows.kind else { throw CocoaError(.featureUnsupported) }
     }
 
-    func close() async {
+    /// Ends the mount; `keepingFiles` leaves the store and the records for a
+    /// relaunch (`reopening`).
+    func close(keepingFiles: Bool = false) async {
         effects.closeStreams()
         _ = try? await session.close()
-        try? FileManager.default.removeItem(at: directory)
+        if !keepingFiles { try? FileManager.default.removeItem(at: directory) }
     }
 }
 

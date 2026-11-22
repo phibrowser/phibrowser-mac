@@ -376,6 +376,150 @@
         }
       }
     },
+    "sync.core.replace.planChanged" : {
+      "comment" : "Sync setup - note on the replace confirmation after the plan changed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "What’s on this Mac or in your account changed. Here is what replacing does now."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.agent" : {
+      "comment" : "Sync setup - replace not started because an agent task runs in an affected Space",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "An agent task is still running in a Space that would be removed. Try again when it’s finished. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.defaultSpace" : {
+      "comment" : "Sync setup - replace not started because the default Space is missing or on a profile that would be removed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac’s default Space isn’t on a profile that stays, so this version can’t replace this Mac’s data. Choose Merge instead. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.history" : {
+      "comment" : "Sync setup - the core refused the replace because the store has sync history",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac has already synced, or its pairing was begun, so its data can’t be replaced. To use your account’s data, remove this Mac from your account and set up sync again. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.importedData" : {
+      "comment" : "Sync setup - the core refused the replace because the store holds imported legacy data",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac holds data imported from an earlier version of Phi, which this version can’t replace. Choose Merge instead. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.importing" : {
+      "comment" : "Sync setup - replace not started because an import runs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "An import into this Mac’s Spaces is still running. Try again when it’s finished. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.notCurrent" : {
+      "comment" : "Sync setup - replace not started because another account is signed in",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Another account is signed in now. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.pendingWork" : {
+      "comment" : "Sync setup - the core refused the replace because work of the store is unfinished",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi is still finishing other work on this Mac’s data. Try again in a moment. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.profile" : {
+      "comment" : "Sync setup - the core refused the replace because a profile to remove cannot be removed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A profile that would be removed is already being deleted. Try again in a moment. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.title" : {
+      "comment" : "Sync setup - title when replacing this Mac's data with the account's did not start",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac’s data wasn’t replaced"
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.unknown" : {
+      "comment" : "Sync setup - replace not started because the app could not check imports, agents or Spaces",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi couldn’t check this Mac’s Spaces yet. Try again in a moment. Nothing was changed."
+          }
+        }
+      }
+    },
+    "sync.core.replace.refused.windows" : {
+      "comment" : "Sync setup - replace not started because windows of affected Spaces could not be closed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Some windows of the Spaces that would be removed couldn’t be closed. Close them and try again. Nothing was changed."
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },

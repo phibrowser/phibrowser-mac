@@ -29,6 +29,14 @@ protocol DataCoreDeviceKeyStore: DataCoreDeviceKeySource {
     /// many were deleted. The account deletion calls it.
     @discardableResult
     func removeRotationItems() throws -> Int
+    /// The account deletion's lookup (ABI 1.50): whether the account's
+    /// device key is absent, and under which of `references` no candidate
+    /// is staged. It reads no key.
+    func accountItems(references: [String]) throws -> (accountItemAbsent: Bool, absentReferences: [String])
+    /// Deletes the account's device key and the candidate staged under each
+    /// of `references`; an item that is absent counts as removed. The legacy
+    /// shared item is never one of them.
+    func removeAccountItems(references: [String]) throws
 }
 
 /// The core's handover of the new device key (`AccountSession.takeDeviceKey`).

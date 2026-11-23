@@ -706,6 +706,9 @@ final class SyncDevice {
     let record: DataCoreCleanupRecord
     let chromiumKeys = DataCoreChromiumKeys(notify: {})
     let notes = CleanupNotes()
+    /// The account deletion (ABI 1.50): the device's directory stands for the
+    /// account's, and the marker of its removal stands beside it.
+    var removalMarker: DataCoreAccountRemovalMarker { DataCoreAccountRemovalMarker(accountDirectory: directory) }
     /// Step R5: the windows of the Space effects (`observeSpace`, `hideSpace`),
     /// kept across a relaunch.
     let windows: FakeWindows
@@ -746,7 +749,11 @@ final class SyncDevice {
                                                                   artifacts: DataCoreBranchSyncArtifacts(keys: chromiumKeys),
                                                                   keys: keys, handover: session,
                                                                   quiesce: { chromiumKeys.dropAll() },
-                                                                  note: { notes.add($0) }))
+                                                                  note: { notes.add($0) }),
+                                  deletion: DataCoreAccountDeletionEffects(
+                                      keys: keys,
+                                      marker: DataCoreAccountRemovalMarker(accountDirectory: directory),
+                                      note: { notes.add($0) }))
         relay.attach { [effects] in effects.handle($0) }
         guard earlier == nil else { return }
         let natives = (await fake.profiles() ?? []).map { native -> Phi_Host_V1_NativeProfile in

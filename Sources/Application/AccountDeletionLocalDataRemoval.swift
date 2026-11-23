@@ -81,6 +81,21 @@ import WebKit
 enum AccountDeletionLocalDataRemoval {
     static func removeAll(auth0Sub: String?) async {
         let targets = UserDataRemoval.Targets.currentProductIncludingTimeMachine
+        // The data core deletes its own part first (docs/phi-data-core.md, "The
+        // account deletion through the core"): it seals the deleted account's
+        // store, has the device-key items removed and proved absent, and has
+        // the removal of the account's directory recorded. Bounded, and never a
+        // condition of what follows: the removal below takes the whole data
+        // root, the account's directory and that record with it.
+        if let auth0Sub, !auth0Sub.isEmpty {
+            let finished = await awaitWithDeadline(seconds: dataCoreDeletionTimeout) {
+                _ = await AccountDataCore.deleteAccountData(accountID: auth0Sub)
+            }
+            if !finished {
+                AppLogWarn("[PhiDataCore] the account's data deletion did not end within "
+                           + "\(Int(dataCoreDeletionTimeout)) seconds; continuing the finalize")
+            }
+        }
         // The data core's mounts end before their directories move aside
         // (docs/phi-data-core.md). A close that takes longer goes on in the
         // background; what it still writes lands in the moved-aside
@@ -99,6 +114,10 @@ enum AccountDeletionLocalDataRemoval {
         removeSyncDeviceKey(auth0Sub: auth0Sub)
         UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
     }
+
+    /// How long the finalize waits for the data core's part of the deletion
+    /// (a seal, two Keychain steps and one record; no request to a service).
+    static let dataCoreDeletionTimeout: TimeInterval = 10
 
     /// How long the finalize waits for the WKWebsiteDataStore sweep. The
     /// sweep runs in WebKit's storage daemons and offers no cancellation,

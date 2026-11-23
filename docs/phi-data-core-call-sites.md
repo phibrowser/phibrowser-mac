@@ -629,6 +629,15 @@ guest migration (`GuestDataMigration`), which sign-in no longer runs. About a hu
 functions are compiled and no longer called (the implementer's scratchpad `a5/dead2.txt`); they go
 with the store type.
 
+### Step D, the account deletion through the core (core ABI 1.50, 2026-11-22)
+
+| Call site | Before | Now |
+| --- | --- | --- |
+| `AccountDeletionLocalDataRemoval.removeAll` | Closed the mounts, moved the data root aside, deleted the device key and the rotation keys | First `AccountDataCore.deleteAccountData(accountID:)` (at most 10 seconds), then the same |
+| `DataCoreEffects.handle` | Declined `deviceKeyRemoval` and `removeAccountData` | `DataCoreAccountDeletionEffects` answers them for an account's mount; the guest's mount and the open-source build decline them |
+| `AccountDataCore.start` | Mounted the account's directory as it stood | Finishes a recorded removal of the directory first |
+| `DataCoreKeychainDeviceKeys` | Read, created, staged, activated and retired keys | Also answers whether the account's items exist without reading them, and deletes them for the deletion |
+
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
 Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes

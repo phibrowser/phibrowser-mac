@@ -136,6 +136,11 @@ final class AccountDataCore: @unchecked Sendable {
     /// The app's durable record of "use your account's data" at the pairing:
     /// the operation and the Profiles of the work until the pairing after it.
     let replaceRecord: DataCoreReplaceRecord
+    /// The app's durable record that it removes this account's directory
+    /// (the account deletion through the core, ABI 1.50).
+    var removalMarker: DataCoreAccountRemovalMarker {
+        DataCoreAccountRemovalMarker(accountDirectory: accountDirectory)
+    }
 
     init(accountID: String, accountDirectory: URL) {
         self.accountID = accountID
@@ -288,6 +293,33 @@ final class AccountDataCore: @unchecked Sendable {
         return answer
     }
 
+    /// Deletes this device's data of the account through the core (ABI
+    /// 1.50), after the app deleted the account at the service: the core
+    /// seals the store, has the app remove the account's device-key items and
+    /// prove their absence, and asks once for the removal of the account's
+    /// directory, which the app records (`removalMarker`) and performs when
+    /// the mount is closed. Nil without a mount that may sync, or when the
+    /// work could not be sent. `pending` stays journaled in the store.
+    func deleteAccountData() async -> Phi_Host_V1_AccountDataDeletionOutcome? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        do {
+            let outcome = try await session.deleteAccountData()
+            AppLogInfo("[PhiDataCore] account \(accountID) data deletion: \(outcome)")
+            return outcome
+        } catch {
+            AppLogWarn("[PhiDataCore] account \(accountID) data deletion could not be sent: \(type(of: error))")
+            return nil
+        }
+    }
+
+    /// `deleteAccountData` for the account `accountID`, when this process
+    /// holds its core; nil otherwise. The account deletion's finalize calls
+    /// it before it closes the mounts.
+    static func deleteAccountData(accountID: String) async -> Phi_Host_V1_AccountDataDeletionOutcome? {
+        guard let core = registryLock.withLock({ registry[accountID] }) else { return nil }
+        return await core.deleteAccountData()
+    }
+
     /// The cleanup that the record keeps as pending, sent again.
     func resumePendingCleanup() {
         guard syncAllowed, let raw = (try? cleanupRecord.read())?.pending,
@@ -407,6 +439,23 @@ final class AccountDataCore: @unchecked Sendable {
         if let refusal {
             return (Task<AccountSession, Error> { throw refusal }, .refused)
         }
+        // A removal of the account's directory that the core asked for and
+        // the app recorded is finished before the account is mounted again:
+        // after an interruption between the record and the removal the
+        // deleted account's sealed store must not come back. Never while an
+        // earlier mount of this process still closes.
+        if removalMarker.isRecorded {
+            guard closing == nil else {
+                return (Task<AccountSession, Error> { throw Unavailable.directory("removal pending") }, .refused)
+            }
+            do {
+                try removalMarker.finishRemoval()
+                AppLogInfo("[PhiDataCore] account \(accountID): finished the recorded removal of its directory")
+            } catch {
+                AppLogError("[PhiDataCore] account \(accountID): the recorded removal failed: \(type(of: error))")
+                return (Task<AccountSession, Error> { throw Unavailable.directory("removal failed") }, .refused)
+            }
+        }
         let owner = self.owner
         let request: Phi_Host_V1_OpenRequest
         do {
@@ -476,6 +525,10 @@ final class AccountDataCore: @unchecked Sendable {
                                                   keys: DataCoreKeychainDeviceKeys(accountID: accountID),
                                                   handover: session,
                                                   quiesce: { [weak self] in self?.quiesceSync() },
+                                                  note: { AppLogInfo($0) }) : nil,
+                                              deletion: owner.syncs ? DataCoreAccountDeletionEffects(
+                                                  keys: DataCoreKeychainDeviceKeys(accountID: accountID),
+                                                  marker: removalMarker,
                                                   note: { AppLogInfo($0) }) : nil)
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus
@@ -846,6 +899,25 @@ struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeyStore {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw DeviceKeyStoreError.keychainFailure(status)
         }
+    }
+
+    /// Whether an item exists, without reading its data.
+    private func exists(_ account: String) throws -> Bool {
+        var query = query(account)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw DeviceKeyStoreError.keychainFailure(status) }
+        return true
+    }
+
+    func accountItems(references: [String]) throws -> (accountItemAbsent: Bool, absentReferences: [String]) {
+        (try !exists(active), try references.filter { try !exists(candidateItem($0)) })
+    }
+
+    func removeAccountItems(references: [String]) throws {
+        try delete(active)
+        for reference in references { try delete(candidateItem(reference)) }
     }
 
     func candidate(reference: String) throws -> Curve25519.KeyAgreement.PrivateKey? {

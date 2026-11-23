@@ -68,6 +68,27 @@ final class MemoryKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
         }
     }
 
+    /// The next lookup of the account's items fails once (a key storage that
+    /// cannot be read now).
+    var failNextAccountItems = false
+
+    func accountItems(references: [String]) throws -> (accountItemAbsent: Bool, absentReferences: [String]) {
+        try lock.withLock {
+            if failNextAccountItems {
+                failNextAccountItems = false
+                throw CocoaError(.fileReadNoPermission)
+            }
+            return (active == nil, references.filter { candidates[$0] == nil })
+        }
+    }
+
+    func removeAccountItems(references: [String]) throws {
+        lock.withLock {
+            active = nil
+            for reference in references { candidates[reference] = nil }
+        }
+    }
+
     var candidateCount: Int { lock.withLock { candidates.count } }
 
     var activeKey: Curve25519.KeyAgreement.PrivateKey? { lock.withLock { active } }

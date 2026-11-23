@@ -36,10 +36,12 @@ final class DataCoreEffects: @unchecked Sendable {
     private let profiles: DataCoreProfiles?
     private let spaces: DataCoreSpaceEffects?
     private let cleanup: DataCoreCleanupEffects?
+    private let deletion: DataCoreAccountDeletionEffects?
 
     /// Without `profiles` the Profile effects are declined, without `spaces`
-    /// the Space effects, and without `cleanup` the three effects of the
-    /// removal, the reset and the reconfiguration (ABI 1.43).
+    /// the Space effects, without `cleanup` the three effects of the
+    /// removal, the reset and the reconfiguration (ABI 1.43), and without
+    /// `deletion` the two effects of the account deletion (ABI 1.50).
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
@@ -47,7 +49,8 @@ final class DataCoreEffects: @unchecked Sendable {
          streamTransport: DataCoreStreamTransport,
          profiles: DataCoreProfiles? = nil,
          spaces: DataCoreSpaceEffects? = nil,
-         cleanup: DataCoreCleanupEffects? = nil) {
+         cleanup: DataCoreCleanupEffects? = nil,
+         deletion: DataCoreAccountDeletionEffects? = nil) {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
@@ -55,6 +58,7 @@ final class DataCoreEffects: @unchecked Sendable {
         self.profiles = profiles
         self.spaces = spaces
         self.cleanup = cleanup
+        self.deletion = deletion
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
 
@@ -101,6 +105,14 @@ final class DataCoreEffects: @unchecked Sendable {
             }
             Task.detached {
                 try? answers.completeEffect(cleanup.answer(effect))
+            }
+        case _ where DataCoreAccountDeletionEffects.handles(effect):
+            guard let deletion else {
+                try? answers.completeEffect(effect.declined())
+                return
+            }
+            Task.detached {
+                try? answers.completeEffect(deletion.answer(effect))
             }
         default:
             // No executor yet: the work that asked fails without waiting.

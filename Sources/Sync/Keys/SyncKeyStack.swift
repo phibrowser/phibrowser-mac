@@ -35,7 +35,6 @@ enum SyncKeyStack {
     /// built with no account (the signed-out Devices pane) is not bound and passes the token
     /// through. Pure, so the rule is testable without the singletons.
     static func boundToken(stackAccountId: String?, currentAccountId: String?, token: String?) -> String? {
-        guard let stackAccountId else { return token }
-        return stackAccountId == currentAccountId ? token : nil
+        DataCoreSyncBackend.boundToken(stackAccountId: stackAccountId, currentAccountId: currentAccountId, token: token)
     }
 }

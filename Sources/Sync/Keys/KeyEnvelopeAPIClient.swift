@@ -245,26 +245,12 @@ final class KeyEnvelopeAPIClient {
 
     /// Host of the sync backend for this build. Exposed because `PhiSyncHTTPClient` posts to
     /// the same host (`/chromium-sync/...`) and the environment switch must live in one place.
-    static var syncBaseURL: String {
-        usesStagingSyncBackend ? "https://sync.stag.phibrowser.com" : "https://sync.phibrowser.com"
-    }
+    static var syncBaseURL: String { DataCoreSyncBackend.baseURL }
 
     /// A stable name of the sync backend of this build. A data core store is
     /// bound to it (docs/phi-data-core.md). It names the environment and not
     /// the host, so a store survives a change of the host name.
-    static var syncBackendIdentity: String {
-        usesStagingSyncBackend ? "staging" : "production"
-    }
-
-    private static var usesStagingSyncBackend: Bool {
-        #if DEBUG
-        return AuthManager.useStagingAuth0
-        #elseif NIGHTLY_BUILD
-        return true
-        #else
-        return false
-        #endif
-    }
+    static var syncBackendIdentity: String { DataCoreSyncBackend.identity }
 
     private var baseURL: String { Self.syncBaseURL }
 

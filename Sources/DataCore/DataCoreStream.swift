@@ -43,9 +43,15 @@ final class DataCoreURLSessionStreams: NSObject, DataCoreStreamTransport, URLSes
         }
     }
 
+    /// The connection of an open that came after `invalidate`.
+    private struct Closed: DataCoreStreamConnection {
+        func cancel() {}
+    }
+
     private let lock = NSLock()
     private var handlers: [Int: @Sendable (DataCoreStreamEvent) -> Void] = [:]
     private var headed: Set<Int> = []
+    private var invalidated = false
     private let queue: OperationQueue
     private var session: URLSession!
 
@@ -56,16 +62,30 @@ final class DataCoreURLSessionStreams: NSObject, DataCoreStreamTransport, URLSes
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
     }
 
+    /// An open after `invalidate` (the core asked for a stream while the
+    /// mount closed) answers "no response" instead of creating a task in the
+    /// invalidated session, which raises an Objective-C exception.
     func open(_ request: URLRequest,
               events: @escaping @Sendable (DataCoreStreamEvent) -> Void) -> DataCoreStreamConnection {
-        let task = session.dataTask(with: request)
-        lock.withLock { handlers[task.taskIdentifier] = events }
+        let task: URLSessionDataTask? = lock.withLock {
+            guard !invalidated else { return nil }
+            let task = session.dataTask(with: request)
+            handlers[task.taskIdentifier] = events
+            return task
+        }
+        guard let task else {
+            queue.addOperation { events(.noResponse) }
+            return Closed()
+        }
         task.resume()
         return Connection(task: task)
     }
 
     func invalidate() {
-        session.invalidateAndCancel()
+        lock.withLock {
+            invalidated = true
+            session.invalidateAndCancel()
+        }
     }
 
     private func handler(_ task: URLSessionTask) -> (@Sendable (DataCoreStreamEvent) -> Void)? {

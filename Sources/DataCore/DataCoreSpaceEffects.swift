@@ -105,6 +105,23 @@ final class DataCoreSpaceEffects: Sendable {
     }
 }
 
+/// A bounded wait on the calling thread for work that needs no thread of the
+/// caller (the closes of the mounts at termination, which run detached and
+/// need no main actor: `AccountDataCore.close`). Whether `body` ended within
+/// `timeout`; a body that does not end goes on in the background.
+enum DataCoreBlockingWait {
+    static func wait(within timeout: Duration, _ body: @escaping @Sendable () async -> Void) -> Bool {
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached {
+            await body()
+            semaphore.signal()
+        }
+        let (seconds, attoseconds) = timeout.components
+        let nanoseconds = Double(seconds) * 1e9 + Double(attoseconds) / 1e9
+        return semaphore.wait(timeout: .now() + .nanoseconds(Int(nanoseconds))) == .success
+    }
+}
+
 /// True for the first caller only.
 final class DataCoreOnce: @unchecked Sendable {
     private let lock = NSLock()

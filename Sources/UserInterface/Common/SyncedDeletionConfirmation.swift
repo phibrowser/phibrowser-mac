@@ -7,21 +7,26 @@ import AppKit
 import PhiDataCore
 
 /// Whether a delete confirmation must say that the deletion also reaches the
-/// user's other synced devices: this Mac is paired and the object has a sync
-/// identity. A Space or Profile without one stays local, so the sentence would
-/// be wrong for it.
+/// user's other synced devices (docs/phi-data-core.md, "The synced-deletion
+/// notice"): the mounted store is an account's that syncs and is enrolled, as
+/// its sync status says (`DataCoreDeletionNotice`), and the object syncs: a
+/// Profile of the store, or a Space that is neither an agent nor an Incognito
+/// Space. Before this, the legacy pairing gate answered, which is never
+/// configured on this branch, so the sentence never showed.
 @MainActor
 enum SyncedDeletionNotice {
     static func appliesToSpace(_ spaceId: String) -> Bool {
-        applies(isPaired: ProfilePairingGate.shared.isPaired,
-                syncIdentity: PhiSpaceSyncState.shared.syncUuidLookup,
-                localId: spaceId)
+        guard let core = AccountController.shared.localDataAccount?.dataCore else { return false }
+        let agent = SpaceManager.shared.spaces.first { $0.spaceId == spaceId }?.isAnyAgentSpace ?? false
+        return DataCoreDeletionNotice.reachesOtherDevices(state: core.syncStatus.state, syncs: core.syncAllowed)
+            && !SpaceManager.isIncognitoSpaceId(spaceId) && !agent
     }
 
     static func appliesToProfile(_ profileId: String) -> Bool {
-        applies(isPaired: ProfilePairingGate.shared.isPaired,
-                syncIdentity: PhiSpaceSyncState.shared.globalUuidLookup,
-                localId: profileId)
+        guard let core = AccountController.shared.localDataAccount?.dataCore else { return false }
+        let known = core.readModel?.profiles?.profiles.contains { $0.id == profileId } ?? false
+        return DataCoreDeletionNotice.reachesOtherDevices(state: core.syncStatus.state, syncs: core.syncAllowed)
+            && known
     }
 
     /// `syncIdentity` maps a local id to its account uuid; nil means no sync

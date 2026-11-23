@@ -8,7 +8,7 @@ import PhiDataCore
 
 /// Where the core's requests go and with which bearer token.
 struct DataCoreEndpoint: Sendable {
-    /// The sync host of this build (`KeyEnvelopeAPIClient.syncBaseURL`). The
+    /// The sync host of this build (`DataCoreSyncBackend.baseURL`). The
     /// key service and the sync command share it.
     let baseURL: String
     /// The bearer token of the account that the session is mounted for, or

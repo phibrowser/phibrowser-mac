@@ -363,7 +363,7 @@ final class AccountDataCore: @unchecked Sendable {
         // The hostless package names the guest without the app's types.
         assert(DataCoreMountOwner.guestStorageID == Account.defaultUid)
         return DataCoreMountOwner(accountID: accountID,
-                                  accountBackend: KeyEnvelopeAPIClient.syncBackendIdentity)
+                                  accountBackend: DataCoreSyncBackend.identity)
     }
 
     /// What only the legacy store and the legacy sync engine write in an
@@ -726,6 +726,19 @@ final class AccountDataCore: @unchecked Sendable {
         return task
     }
 
+    /// The termination's close (docs/phi-data-core.md, "Closing at
+    /// termination"): every mount, of every account and of the guest, starts
+    /// its close on the calling thread (the main thread in
+    /// `applicationWillTerminate`), and the caller waits at most `timeout`, the
+    /// bound of the clear-data path, for the closes to end. Whether they ended.
+    static func closeAllAtTermination(within timeout: Duration) -> Bool {
+        let cores = registryLock.withLock { Array(registry.values) }
+        let closes = cores.map { $0.close() }
+        return DataCoreBlockingWait.wait(within: timeout) {
+            for close in closes { await close.value }
+        }
+    }
+
     /// Closes the mount of every account and waits at most `timeout` for the
     /// closes. Returns whether they ended in time; a close that did not goes
     /// on in the background. Called before the app moves its data directory
@@ -752,13 +765,13 @@ final class AccountDataCore: @unchecked Sendable {
 
     /// The sync host and the bearer token of this account. The token is the
     /// signed-in account's only while that account is this one
-    /// (`SyncKeyStack.boundToken`, the legacy key client's rule): a request of
+    /// (`DataCoreSyncBackend.boundToken`, the legacy key client's rule): a request of
     /// a mount whose account is no longer signed in gets no token and is not
     /// sent.
     private static func endpoint(accountID: String) -> DataCoreEndpoint {
-        DataCoreEndpoint(baseURL: KeyEnvelopeAPIClient.syncBaseURL, token: {
+        DataCoreEndpoint(baseURL: DataCoreSyncBackend.baseURL, token: {
             await MainActor.run {
-                SyncKeyStack.boundToken(stackAccountId: accountID,
+                DataCoreSyncBackend.boundToken(stackAccountId: accountID,
                                         currentAccountId: AccountController.shared.account?.userID,
                                         token: AuthManager.shared.getAccessTokenSyncly())
             }

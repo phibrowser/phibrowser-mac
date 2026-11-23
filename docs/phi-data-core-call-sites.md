@@ -598,6 +598,17 @@ The open-source build uses the core like the other builds ([the integration page
 | `DataCoreProfiles.observeProfile` | `present` with `importing` | Also `agent` (`DataCoreProfileBridge.agent`, app: `DataCoreAppReplaceHost.agentTaskRuns`) |
 | `AccountDataCore.install` | — | `profileDeletions.resume` at each mount (accounts, the guest, the open-source build) |
 
+### The pin at ABI 1.46, the three gaps and the move (2026-11-22)
+
+| Site | Before | Now |
+| --- | --- | --- |
+| `AppController.applicationWillTerminate` | No mount closed at exit | `AccountDataCore.closeAllAtTermination(within: 5 s)` |
+| `SyncedDeletionNotice.appliesToSpace`, `.appliesToProfile` | `ProfilePairingGate.isPaired` and the engine's lookups (always false here) | The mounted store's enrollment (`DataCoreDeletionNotice`) and the read model |
+| App target build phases | — | "Check Phi Data Core Pin" first |
+| `AccountDataCore` (store backend, endpoint, token), `DataCoreHTTP` | `KeyEnvelopeAPIClient.syncBaseURL`, `.syncBackendIdentity`, `SyncKeyStack.boundToken` | `DataCoreSyncBackend.baseURL`, `.identity`, `.boundToken` (the legacy names forward) |
+| `DeviceKeyStore` | `Sources/Sync/Keys` | `Sources/DataCore`, unchanged |
+
+
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
 Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes

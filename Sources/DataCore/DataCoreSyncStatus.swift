@@ -171,3 +171,15 @@ final class DataCoreSyncStatusObservation: @unchecked Sendable {
 
     deinit { cancel() }
 }
+
+/// Whether a deletion in the mounted store reaches the account's other devices
+/// (the synced-deletion notice of the delete confirmations): the store syncs
+/// (an account's store in a build with sign-in) and its sync status says that
+/// it is enrolled, the rule of the launch snapshot (`DataCoreLaunchAnalytics.paired`).
+/// A paired store's Profiles and user Spaces belong to the account, or are
+/// registered with it by the next rounds.
+enum DataCoreDeletionNotice {
+    static func reachesOtherDevices(state: DataCoreSyncState, syncs: Bool) -> Bool {
+        syncs && DataCoreLaunchAnalytics.paired(state) == true
+    }
+}

@@ -388,6 +388,10 @@ import PhiDataCore
         }
         MemoryUsageMonitor.shared.stop()
         AgentCDPListener.shared.stop()
+        // Every core mount closes before the process exits, bounded as the
+        // clear-data path is (docs/phi-data-core.md, "Closing at termination").
+        let closed = AccountDataCore.closeAllAtTermination(within: DataCoreDataGuards.closeBeforeClearing)
+        AppLogInfo("[PhiDataCore] mounts closed at termination: \(closed ? "all" : "not within the bound")")
         if let chromiumBridge {
             chromiumBridge.applicationWillTerminate(notification)
         } else {

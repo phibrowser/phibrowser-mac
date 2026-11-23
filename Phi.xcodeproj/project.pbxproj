@@ -777,6 +777,7 @@
 		DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */; };
 		DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000060 /* DataCoreReplace.swift */; };
 		DC0A00000000000000000063 /* DataCoreProfileDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */; };
+		DC0A00000000000000000066 /* DataCoreSyncBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000065 /* DataCoreSyncBackend.swift */; };
 		DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000052 /* DataCoreSetupView.swift */; };
 		DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */; };
 /* End PBXBuildFile section */
@@ -1695,6 +1696,7 @@
 		DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncCleanup.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000060 /* DataCoreReplace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreReplace.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfileDeletion.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000065 /* DataCoreSyncBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncBackend.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000052 /* DataCoreSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSetupView.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncPaneView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -2411,7 +2413,6 @@
 			children = (
 				D6CCBCF92F493BE791DFAC3A /* PhiKeyCrypto.swift */,
 				6EE9BDB8D95B7A16A1E96582 /* RecoveryCode.swift */,
-				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
 				254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */,
 				9F0024EB323125F300021F9D /* AccountKeyManager.swift */,
 				2A6C5B5F1BFE5B4B137F20E6 /* UI */,
@@ -3519,6 +3520,8 @@
 				DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */,
 				DC0A00000000000000000060 /* DataCoreReplace.swift */,
 				DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */,
+				DC0A00000000000000000065 /* DataCoreSyncBackend.swift */,
+				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
 			);
 			path = DataCore;
 			sourceTree = "<group>";
@@ -3562,6 +3565,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = B0C4696B2E3B10E2007F0C7A /* Build configuration list for PBXNativeTarget "PhiBrowser" */;
 			buildPhases = (
+				DC0A00000000000000000064 /* Check Phi Data Core Pin */,
 				B0C469442E3B10E1007F0C7A /* Sources */,
 				B0C469452E3B10E1007F0C7A /* Frameworks */,
 				B0C469462E3B10E1007F0C7A /* Resources */,
@@ -3760,6 +3764,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "if [ \"$PHI_OSS_BUILD\" != \"YES\" ]; then\n    exit 0\nfi\n\n/bin/sh \"$SRCROOT/scripts/prune_open_source_build.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"\n";
+			showEnvVarsInLog = 0;
+		};
+		DC0A00000000000000000064 /* Check Phi Data Core Pin */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/check_phi_data_core.py",
+				"$(SRCROOT)/PackageCollection/PhiDataCore.pin.json",
+				"$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/manifest.json",
+			);
+			name = "Check Phi Data Core Pin";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/phi-data-core-pin.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\ncd \"$SRCROOT\"\n/usr/bin/python3 scripts/check_phi_data_core.py\ntouch \"$DERIVED_FILE_DIR/phi-data-core-pin.stamp\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -4310,6 +4338,7 @@
 				DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */,
 				DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */,
 				DC0A00000000000000000063 /* DataCoreProfileDeletion.swift in Sources */,
+				DC0A00000000000000000066 /* DataCoreSyncBackend.swift in Sources */,
 				DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */,
 				DC0A0000000000000000004F /* DataCoreSyncPaneView.swift in Sources */,
 				374BD1062F739D5F0043C656 /* NativeTabDecisionEngine.swift in Sources */,

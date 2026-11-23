@@ -637,6 +637,14 @@ that were compiled and no longer called are removed since ([the integration page
 | `AccountDataCore.start` | Mounted the account's directory as it stood | Finishes a recorded removal of the directory first |
 | `DataCoreKeychainDeviceKeys` | Read, created, staged, activated and retired keys | Also answers whether the account's items exist without reading them, and deletes them for the deletion |
 
+### Step M8, held input (core ABI 1.47, 2026-11-22)
+
+| Call site | Before | Now |
+| --- | --- | --- |
+| `AccountDataCore` (the sync report's observer) | Nothing read what the store holds | Reads `readHeldInput` after each report and keeps the summary |
+| `DataCoreSyncPaneModel` | Showed the report's lines | Also one line while the store holds anything |
+| `FeedbackOutbox.currentSyncStatusMetadata` | `sync_phase` | Also the held counts per reason name |
+
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 
 Every place that dev's 49 commits after `574c20c4` added or changed and that reads or writes

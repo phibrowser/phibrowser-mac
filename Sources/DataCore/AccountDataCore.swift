@@ -130,6 +130,10 @@ final class AccountDataCore: @unchecked Sendable {
         note: { AppLogInfo($0) })
     /// Asks for the passphrases again when the unlock reaches `ready`.
     private var keysOnReady: DataCoreSyncStatusObservation?
+    /// What the current mount's store holds (step M8): read again after each
+    /// sync report, for the Sync pane and a feedback report.
+    let heldInput = DataCoreHeldInputCache()
+    private var heldOnReport: DataCoreSyncStatusObservation?
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
@@ -171,6 +175,12 @@ final class AccountDataCore: @unchecked Sendable {
         omniboxPinsFollow = pinStore.forests.sink { forest in
             pinSearch.replace(forest)
             omniboxPins.didReplace()
+        }
+        // Step M8: a report means a round ended or a problem changed; what the
+        // store holds may have changed with it.
+        heldOnReport = syncReport.observe { [weak self] report in
+            guard report != nil, let self else { return }
+            Task.detached { _ = await self.refreshHeldInput() }
         }
         launchMirror = syncStatus.observe { state in
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
@@ -318,6 +328,21 @@ final class AccountDataCore: @unchecked Sendable {
     static func deleteAccountData(accountID: String) async -> Phi_Host_V1_AccountDataDeletionOutcome? {
         guard let core = registryLock.withLock({ registry[accountID] }) else { return nil }
         return await core.deleteAccountData()
+    }
+
+    /// Reads what the mount's store holds (core ABI 1.47) and keeps the
+    /// summary for the Sync pane and a feedback report. Counts and reason
+    /// names only. Nil without a mount that may sync, or when the read
+    /// failed; the kept summary is then left as it is. It takes the session
+    /// of the mount that stands and never opens one, so a report that comes
+    /// while the mount closes cannot mount the store again.
+    @discardableResult
+    func refreshHeldInput() async -> DataCoreHeldInputSummary? {
+        guard syncAllowed, let session = readModel?.session,
+              let held = try? await session.readHeldInput() else { return nil }
+        let summary = DataCoreHeldInputSummary.make(held)
+        heldInput.set(summary)
+        return summary
     }
 
     /// The cleanup that the record keeps as pending, sent again.
@@ -757,6 +782,7 @@ final class AccountDataCore: @unchecked Sendable {
         readModels.send(nil)
         syncStatus.end()
         syncReport.end()
+        heldInput.set(nil)
         // Step A6: no passphrase outlives its mount.
         chromiumKeys.dropAll()
         let previousClose = closing

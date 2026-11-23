@@ -117491,6 +117491,18 @@
         }
       }
     },
+    "sync.core.held.line" : {
+      "comment" : "Sync settings - how many items the store holds, received and not applied, and changed here and not accepted",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Waiting to sync: %lld from your account, %lld from this Mac"
+          }
+        }
+      }
+    },
     "sync.core.report.deviceRemoved" : {
       "comment" : "Sync settings - the service no longer knows this Mac",
       "extractionState" : "extracted_with_value",

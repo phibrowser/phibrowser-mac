@@ -27,6 +27,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// The core's report of the mount's sync (step A7a); nil before its
     /// first report.
     @Published private(set) var report: Phi_Host_V1_SyncReport?
+    /// What the store holds (step M8), as one line; nil when nothing is held.
+    @Published private(set) var heldLine: String?
     private var reportObservation: DataCoreSyncStatusObservation?
 
     /// The account's devices (step A7b, ABI 1.42).
@@ -134,6 +136,19 @@ final class DataCoreSyncPaneModel: ObservableObject {
         await runCleanup(mode)
     }
 
+    /// Reads what the store holds again and shows its line (step M8).
+    private func refreshHeld() {
+        guard let core = boundCore, report != nil else {
+            heldLine = nil
+            return
+        }
+        Task { [weak self] in
+            let line = await core.refreshHeldInput()?.line
+            guard let self, self.boundCore === core else { return }
+            self.heldLine = line
+        }
+    }
+
     /// The report's lines (step A7a), with the time as the pane shows it.
     var reportLines: DataCoreSyncReportLines? {
         guard let report, state != .notStarted else { return nil }
@@ -171,7 +186,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
         }
         reportObservation = signedIn.dataCore.syncReport.observe { [weak self] report in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.report = report }
+                MainActor.assumeIsolated {
+                    self?.report = report
+                    self?.refreshHeld()
+                }
             }
         }
     }
@@ -215,6 +233,13 @@ struct DataCoreSyncPaneView: View {
                     if let lines = model.reportLines {
                         SettingsDetailCard {
                             row(lines.problem ?? lines.status ?? model.state.title, detail: lines.lastSuccess) {
+                                EmptyView()
+                            }
+                        }
+                    }
+                    if let held = model.heldLine {
+                        SettingsDetailCard {
+                            row(held, detail: nil) {
                                 EmptyView()
                             }
                         }

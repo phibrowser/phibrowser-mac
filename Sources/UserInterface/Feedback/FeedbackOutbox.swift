@@ -1239,8 +1239,15 @@ enum FeedbackOutbox {
     /// deviceKeyMissing or stopped), `notStarted` without one. An enum name only.
     @MainActor
     static func currentSyncStatusMetadata() -> [String: String] {
-        let state = AccountController.shared.localDataAccount?.dataCore.syncStatus.state ?? .notStarted
-        return ["sync_phase": String(describing: state)]
+        let core = AccountController.shared.localDataAccount?.dataCore
+        let state = core?.syncStatus.state ?? .notStarted
+        var metadata = ["sync_phase": String(describing: state)]
+        // Step M8: what the store held at the last sync report, as counts per
+        // reason name; absent before the first report of the mount.
+        if let held = core?.heldInput.summary {
+            metadata.merge(held.feedbackMetadata) { current, _ in current }
+        }
+        return metadata
     }
 
     @MainActor

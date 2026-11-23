@@ -17,12 +17,16 @@ import XCTest
 /// Clear all three keys together: clearing only the primary leaves mismatched sidecars.
 /// Replay then follows case 1, reseeding from rows and writing matching sidecars.
 /// Every test class driving changePinnedTabScope calls this from tearDown.
+///
+/// The legacy engine's `PinnedTabScopeMirror` and the sidecar helpers of `SyncableSettings` are
+/// removed on the data core's branch (docs/phi-data-core.md, "The removal of the legacy layers"),
+/// so the three legacy keys are spelled out here.
 extension XCTestCase {
     func clearPinnedTabScopeMirrorDefaults() {
         let defaults = UserDefaults.standard
-        let key = PinnedTabScopeMirror.key
+        let key = "PhiPinnedTabScope"
         defaults.removeObject(forKey: key)
-        defaults.removeObject(forKey: SyncableSettings.timestampKey(for: key))
-        defaults.removeObject(forKey: SyncableSettings.valueKey(for: key))
+        defaults.removeObject(forKey: key + ".phiSyncTs")
+        defaults.removeObject(forKey: key + ".phiSyncVal")
     }
 }

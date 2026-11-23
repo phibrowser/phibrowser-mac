@@ -1,5 +1,10 @@
 # Sync E2E test cases
 
+> **On the data core's integration branch** (`integration/phi-data-core`) the legacy sync
+> code and the `build-scripts/test-sync-*.sh` harnesses named here are removed, except
+> `test-sync-profile-pause.sh`. See [Phi data core integration](phi-data-core.md), "The removal
+> of the legacy layers".
+
 This is a reusable manual acceptance reference, not an execution report. All
 cases start as **Not run** in a fresh run. Record the actual native app, embedded
 framework and service versions; source references alone do not establish which

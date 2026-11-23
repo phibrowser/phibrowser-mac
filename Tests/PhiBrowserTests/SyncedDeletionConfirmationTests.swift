@@ -18,15 +18,6 @@ final class SyncedDeletionConfirmationTests: XCTestCase {
     }
 
     func testSharedPredicatesAreFalseWithoutInstalledLookups() {
-        let state = PhiSpaceSyncState.shared
-        let savedSpaceLookup = state.syncUuidLookup
-        let savedProfileLookup = state.globalUuidLookup
-        defer {
-            state.syncUuidLookup = savedSpaceLookup
-            state.globalUuidLookup = savedProfileLookup
-        }
-        state.syncUuidLookup = nil
-        state.globalUuidLookup = nil
         XCTAssertFalse(SyncedDeletionNotice.appliesToSpace("space-1"))
         XCTAssertFalse(SyncedDeletionNotice.appliesToProfile("profile-1"))
     }

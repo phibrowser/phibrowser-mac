@@ -141,12 +141,10 @@ Clear separation between these layers is critical.
   queue is serial and non-reentrant, so a nested loop started from inside one of its
   blocks never drains it again and every main-actor continuation the modal is waiting
   for is starved until the modal returns. Schedule the session with
-  `RunLoop.main.perform(inModes:)` instead — see `AppModalPairingHost` in
-  `Sources/Sync/Keys/UI/ProfilePairingGate.swift`. The window presents `SyncSetupView` (`Sources/Sync/Keys/UI/KeyLayerView.swift`),
-  which retains one host through device verification and `PairingWizardView`
-  (Profile/Space matching and overwrite review). Closing or Escape defers setup
-  except during confirmed writes or recovery-code acknowledgement. A synchronous `NSAlert.runModal()` that
-  awaits nothing while it is up is exempt.
+  `RunLoop.main.perform(inModes:)` instead (the legacy `AppModalPairingHost` did so; on the
+  data core's integration branch it was removed with the legacy key layer, see
+  `docs/phi-data-core.md`, "The removal of the legacy layers"). A synchronous
+  `NSAlert.runModal()` that awaits nothing while it is up is exempt.
 
 ## Chromium Integration Layer
 - Interacts with Phi Framework.framework

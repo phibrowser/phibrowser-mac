@@ -9,7 +9,7 @@ import Foundation
 /// (docs/phi-data-core.md, "The removal of the legacy layers"): moved here from
 /// the legacy key layer (`KeyEnvelopeAPIClient.syncBaseURL`,
 /// `.syncBackendIdentity`, `SyncKeyStack.boundToken`) with no change of
-/// behaviour; the legacy names forward here until the legacy layer goes.
+/// behaviour; the legacy names went with the legacy key layer.
 enum DataCoreSyncBackend {
     /// Host of the sync backend for this build. The key service and the sync
     /// command share it, so the environment switch lives in one place.

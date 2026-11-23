@@ -95,7 +95,7 @@ final class DataCoreURLSessionTransport: DataCoreHTTPTransport, @unchecked Senda
 /// The `http` effect: one request to the sync service.
 enum DataCoreHTTP {
     /// How long a request waits for its answer, as the legacy key client
-    /// waits (`KeyEnvelopeAPIClient.request`).
+    /// waited (`KeyEnvelopeAPIClient.request`, removed with that layer).
     static let timeout: TimeInterval = 45
 
     /// The request that the core names, with what the app adds: the sync

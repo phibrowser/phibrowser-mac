@@ -695,7 +695,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }
@@ -764,7 +764,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }
@@ -802,7 +802,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }

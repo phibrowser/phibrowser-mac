@@ -40,7 +40,8 @@ protocol DataCoreProfileBridge: Sendable {
 /// The rules by which the app compares the names of its Profiles: the ones
 /// of `ProfileManager.displayNameExists` (trimmed, case-insensitive) and the
 /// suffix " (n)" of a name that is taken (`unique`, which the legacy
-/// `SyncKeyController.uniqueDisplayName` calls until step A9 removes it).
+/// `SyncKeyController.uniqueDisplayName` called until the legacy key layer
+/// was removed).
 enum DataCoreProfileNames {
     static func trimmed(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)

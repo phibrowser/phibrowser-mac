@@ -608,6 +608,26 @@ The open-source build uses the core like the other builds ([the integration page
 | `AccountDataCore` (store backend, endpoint, token), `DataCoreHTTP` | `KeyEnvelopeAPIClient.syncBaseURL`, `.syncBackendIdentity`, `SyncKeyStack.boundToken` | `DataCoreSyncBackend.baseURL`, `.identity`, `.boundToken` (the legacy names forward) |
 | `DeviceKeyStore` | `Sources/Sync/Keys` | `Sources/DataCore`, unchanged |
 
+### The removal of the legacy layers (2026-11-22)
+
+The legacy key layer and sync engine are deleted ([the integration page](phi-data-core.md),
+"The removal of the legacy layers"). Writers of the legacy store that went with them:
+
+| Writer | Served |
+| --- | --- |
+| `applyBookmarkSyncBatch*`, `insertBookmarksBulk*`, `clearAllBookmarkSyncIds*` | The engine's bookmark landing |
+| `applyPinSyncBatch*`, `createPinnedTabThrowing`, `moveOrCreatePinnedTabThrowing`, `updateTabSplitPartnerThrowing`, `relineagePinnedTab*`, the split landing bodies | The engine's Pin landing |
+| `upsertURLRule*`, `hardDeleteURLRule*`, `rekeyURLRule*`, `softDeleteURLRule*`, `setURLRuleMergePartner*`, `setURLRuleContentGroup*`, `transferURLRuleEdit*`, `clearPendingLocalEdit*`, `applyURLRuleSyncBatch*` | The engine's rule landing |
+| `wipePhiOwnedItemsForPairingReset`, `recreate`/`rebindDefaultSpaceForPairingResetThrowing`, `deleteProfileRowsForPairingReset*`, `deleteBookmarksExceptRootsBody`, `deleteAllPinnedTabRowsBody`, `hardDeleteAllURLRulesBody` and the `SpaceManager` pairing-reset entries | The legacy pairing reset |
+| `SpaceManager.applyRemoteRebind`, `applyRemoteThemeState`, `applyRemoteHidden`, `applyAccountDefaultSpace*` | The engine's Space landing |
+| The account-wide change publishers of `LocalStore` | The engine's local-change triggers (readers, not writers) |
+
+Remaining direct writers (a name search; the facades share method names, so the proof is the
+compiler once the store type goes): the backup import (`AppController+UserDataBackup`:
+`upsertProfileDisplayNames` and direct `ModelContext` writes), refused by guard I1, and the legacy
+guest migration (`GuestDataMigration`), which sign-in no longer runs. About a hundred legacy store
+functions are compiled and no longer called (the implementer's scratchpad `a5/dead2.txt`); they go
+with the store type.
 
 ### The merge of the dev line at `461fd42d` (2026-11-19)
 

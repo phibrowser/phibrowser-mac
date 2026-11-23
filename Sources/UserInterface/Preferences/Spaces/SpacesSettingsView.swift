@@ -610,7 +610,7 @@ struct SpacesSettingsView: View {
                 case .refused(.storeUnavailable):
                     message = LocalStoreWriteError.storeUnavailable.localizedDescription
                 default:
-                    message = Self.pinnedTabScopeFailureMessage(.writeFailed)
+                    message = Self.pinnedTabScopeWriteFailedMessage
                 }
                 RunLoop.main.perform(inModes: [.default]) {
                     MainActor.assumeIsolated { Self.showPinnedTabScopeFailure(message) }
@@ -634,17 +634,12 @@ struct SpacesSettingsView: View {
         }
     }
 
-    private static func pinnedTabScopeFailureMessage(_ kind: SyncPinScopeMigrationFailure.Kind) -> String {
-        switch kind {
-        case .browserMigrationRunning:
-            return LocalStoreWriteError.migrationInFlight.localizedDescription
-        case .storeUnavailable:
-            return LocalStoreWriteError.storeUnavailable.localizedDescription
-        case .writeFailed:
-            return NSLocalizedString("settings.spaces.pinnedTabScopeFailure.saveFailed", value: "Your pinned tabs couldn\u{2019}t be rearranged on this Mac. Try again.",
-                comment: "Spaces settings - pinned-tab scope change error body when saving the rearranged pinned tabs failed"
-            )
-        }
+    /// The message of a scope change that the core did not take for another reason than the two
+    /// above (the legacy engine's status type that named these kinds is gone).
+    private static var pinnedTabScopeWriteFailedMessage: String {
+        NSLocalizedString("settings.spaces.pinnedTabScopeFailure.saveFailed", value: "Your pinned tabs couldn\u{2019}t be rearranged on this Mac. Try again.",
+            comment: "Spaces settings - pinned-tab scope change error body when saving the rearranged pinned tabs failed"
+        )
     }
 
     private static func showPinnedTabScopeFailure(_ message: String) {

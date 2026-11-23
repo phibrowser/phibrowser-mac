@@ -1,5 +1,11 @@
 # Native sync contracts
 
+> **On the data core's integration branch** (`integration/phi-data-core`) the legacy key
+> layer, the pairing UI, the legacy Devices pane and the legacy sync engine this page
+> describes are removed, and so are their harnesses; the Rust core syncs instead. This page
+> stays the record of the legacy design. See [Phi data core integration](phi-data-core.md),
+> "The removal of the legacy layers".
+
 Scope: account-scoped native sync, pairing and the public framework bridge.
 Official sync services and a compatible framework are prerequisites; a self-built
 open-source app does not enable Phi account sync. Server implementation and

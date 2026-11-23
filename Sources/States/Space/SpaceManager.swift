@@ -1153,13 +1153,6 @@ final class SpaceManager: ObservableObject {
             object: nil
         )
         NotificationCenter.default.addObserver(
-            forName: .phiSpaceHiddenSetDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            // Replay the UNFILTERED store snapshot so unhiding needs no
-            // SwiftData write at all (§6.6 / §8.3).
-            MainActor.assumeIsolated { self?.refreshIncognitoSpacePresence() }
-        }
-        NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleBrowserAccessStateDidChange),
             name: .browserAccessStateDidChange,
@@ -1209,13 +1202,6 @@ final class SpaceManager: ObservableObject {
     /// hand-off survives relaunches. Falls back to the well-known id when
     /// no store is bound yet (early launch, kiosk) — the pre-hand-off
     /// behavior.
-    ///
-    /// C1: the persisted pointer is now also the applied cache of the
-    /// account-level register (`PhiDefaultSpaceMirror`), written by
-    /// `applyAccountDefaultSpace(syncUuid:)`. The resolution order and this
-    /// signature are unchanged — every reader keeps reading one local id —
-    /// and a register this device cannot resolve simply leaves the pointer
-    /// alone, so it falls through to the steps below.
     var currentDefaultSpaceId: String {
         // The role is the core's (docs/phi-data-core.md, "The Spaces family"):
         // the holder that the last delivered strip names. The persisted
@@ -1234,9 +1220,9 @@ final class SpaceManager: ObservableObject {
         // naming a Space this device has not paired) — the first user Space
         // in ACCOUNT order takes the role until the next hand-off persists.
         //
-        // `sortOrder` IS that account order: `SyncableSpaces.plannedOrder`
-        // projects the account ranks onto it, tying on `space_uuid`
-        // (6d945861), and `reorderSpaces` numbers the result uniquely. So the
+        // `sortOrder` IS that account order: the core's strip order (the
+        // legacy engine projected the account ranks onto it, tying on
+        // `space_uuid`), and `reorderSpaces` numbers the result uniquely. So the
         // list order already answers "first by (rank, space_uuid)" for every
         // Space the account ordering has reached, with no sync lookup here —
         // which matters, because this property is nonisolated and has 40+
@@ -1250,44 +1236,6 @@ final class SpaceManager: ObservableObject {
             if lhs.createdDate != rhs.createdDate { return lhs.createdDate < rhs.createdDate }
             return lhs.spaceId < rhs.spaceId
         }?.spaceId ?? LocalStore.defaultSpaceId
-    }
-
-    /// Mirror → local (C1 step 4): point the role at the account's chosen
-    /// holder, when this device can honour it.
-    ///
-    /// The register is an account sync uuid. It is honoured only when it
-    /// resolves to a live, non-hidden USER Space here — `userSpaces` is
-    /// already filtered for hidden Spaces (`handleSpacesUpdate`) and for
-    /// agent / Incognito Spaces, which can never hold the role. Anything else
-    /// (not arrived, not paired, hidden inside the 30-day window, purged)
-    /// leaves the local pointer exactly as it was: FALL BACK AND NEVER WRITE
-    /// BACK. Clearing or rewriting the register would be a device-local
-    /// decision that wins account-wide and races the next hand-off.
-    ///
-    /// Idempotent, so the re-evaluation hooks can call it freely.
-    @MainActor
-    func applyAccountDefaultSpace(syncUuid uuid: String) {
-        guard let account = boundAccount,
-              let localSpaceId = PhiSpaceSyncState.shared.localSpaceIdLookup?(uuid),
-              userSpaces.contains(where: { $0.spaceId == localSpaceId }) else { return }
-        let key = AccountUserDefaults.DefaultsKey.defaultSpaceId.rawValue
-        guard account.userDefaults.string(forKey: key) != localSpaceId else { return }
-        account.userDefaults.set(localSpaceId, forKey: key)
-        AppLogInfo("[SpaceManager] default Space role applied from the account register")
-        // The same refresh the hand-off triggers, so the app chrome follows
-        // the new holder immediately.
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: localSpaceId)
-    }
-
-    /// Re-evaluate the published register against the Space list as it is
-    /// now. The named Space can arrive on a later page or be paired long
-    /// after the register landed, and this is what makes the role snap to it
-    /// then — without a write when it still does not resolve.
-    @MainActor
-    func applyAccountDefaultSpaceIfPublished() {
-        guard let uuid = UserDefaults.standard.string(forKey: PhiDefaultSpaceMirror.key),
-              !uuid.isEmpty else { return }
-        applyAccountDefaultSpace(syncUuid: uuid)
     }
 
     /// Whether the UI may offer Delete for this Space. Everything is
@@ -1311,18 +1259,14 @@ final class SpaceManager: ObservableObject {
     /// mutations, and a stale "not in use" answer would offer deleting a
     /// profile whose Spaces exist — stranding them on a nonexistent
     /// profile. With no account bound the answer is "in use": a transition
-    /// window should disable profile deletion, not arm it. A Space row a remote
-    /// deletion soft-deleted (hidden for the retention window) does not count:
-    /// it is purged with its Space and keeps no user data reachable
-    /// (docs/sync.md, "Profile deletion and rename").
+    /// window should disable profile deletion, not arm it. The core's strip
+    /// holds no Space that another device deleted, so every row counts.
     func isProfileInUse(_ profileId: String) -> Bool {
         guard let account = boundAccount else { return true }
         return MainActor.assumeIsolated {
             // Not loaded yet: in use, as with no account bound.
             guard let rows = self.storeSpacesIfLoaded(of: account) else { return true }
-            return PhiSpaceSyncState.shared.hasLiveSpaceRow(
-                localProfileId: profileId,
-                rows: rows.map { ($0.spaceId, $0.profileId) })
+            return rows.contains { $0.profileId == profileId }
         }
     }
 
@@ -6720,245 +6664,6 @@ final class SpaceManager: ObservableObject {
         }
     }
 
-    // MARK: - Pairing reset (docs/sync.md, "Replacing this Mac's data at pairing")
-
-    /// Outcome of `deleteSpaceForPairingReset`. Every refusal `deleteSpace` makes silently (or,
-    /// for an import, with an alert) is a distinct value here, so the reset can fail closed.
-    enum PairingResetSpaceDeletion: Equatable {
-        case deleted
-        /// No row: an earlier attempt already deleted it.
-        case notFound
-        /// The row is an Incognito or hidden Space.
-        case refusedNotUserSpace
-        case refusedLastUserSpace
-        case refusedAlreadyPending
-        case refusedStoreMismatch
-        case refusedImportInProgress
-        /// An agent task runs in the Space.
-        case refusedAgentTaskRunning
-        /// A retreat or the cascade failed; the Space is still there.
-        case failed
-        /// Nothing settled within the timeout, and the window close had not yet reached the cascade:
-        /// the operation is abandoned and its pending mark released. A close callback that arrives
-        /// later deletes nothing (so no sync deletion intent can come from an abandoned reset), and a
-        /// rerun may retry the Space. When the cascade had already started, it finishes on its own.
-        case timedOut
-    }
-
-    /// Outcome of `rebindDefaultSpaceForPairingReset`.
-    enum PairingResetRebind: Equatable {
-        case rebound
-        case refusedStoreMismatch
-        case refusedImportInProgress
-        case refusedAgentTaskRunning
-        case refusedUnknownProfile
-        /// The store write failed; nothing changed.
-        case failed
-        /// The row is re-bound but a window of the old Profile did not close, or the replacement
-        /// window did not arrive, within the timeout. A rerun finds the row re-bound and settles
-        /// the windows again.
-        case windowsNotSettled
-    }
-
-    /// How long one pairing-reset window operation may take before it is reported as failed. It
-    /// runs under the setup window's modal and must never hang there.
-    static let pairingResetWindowTimeout: Duration = .seconds(30)
-
-    /// The pairing reset's Space deletion: the same retreat, window close and cascade as
-    /// `deleteSpace`, with these differences. It reports a result instead of refusing silently; it
-    /// never shows an alert (an import in progress is a refusal), because it runs under the setup
-    /// window's modal; it retreats without animation and always to `default-space`, so no slide
-    /// completion or default-mode fallback timer is involved and no other doomed Space is built as
-    /// a retreat target; and it gives up after `timeout`. It also deletes agent Spaces (those of a
-    /// Profile the reset deletes), which never count toward the last-Space guard. Every other caller
-    /// keeps using `deleteSpace`. The commit is claimed once the retreats settle and before any
-    /// window closes, so after `timedOut` the late retreat closes no window and deletes nothing,
-    /// and the Space is no longer pending, so a rerun may retry it.
-    @MainActor
-    func deleteSpaceForPairingReset(spaceId: String,
-                                    timeout: Duration = SpaceManager.pairingResetWindowTimeout) async -> PairingResetSpaceDeletion {
-        guard acceptsStoreAction(), let account = boundAccount else { return .refusedStoreMismatch }
-        // Read the store, not the published list: the reset may have just recreated `default-space`,
-        // and the last-Space guard must see it.
-        let storeSpaces = account.localStorage.getAllSpaces()
-        handleSpacesUpdate(storeSpaces)
-        guard storeSpaces.contains(where: { $0.spaceId == spaceId }) else { return .notFound }
-        guard !Self.isIncognitoSpaceId(spaceId),
-              let space = spaces.first(where: { $0.spaceId == spaceId }) else { return .refusedNotUserSpace }
-        guard !pendingDeletionSpaceIds.contains(spaceId) else { return .refusedAlreadyPending }
-        guard !AgentSpaceManager.shared.isAgentSpace(spaceId) else { return .refusedAgentTaskRunning }
-        if !space.isAnyAgentSpace {
-            guard userSpaces.contains(where: { $0.spaceId != spaceId && !pendingDeletionSpaceIds.contains($0.spaceId) }) else {
-                return .refusedLastUserSpace
-            }
-        }
-        guard !ImportTargetLock.shared.isImporting(into: spaceId) else { return .refusedImportInProgress }
-        let deletionStoreIdentifier = storeIdentifier
-        pendingDeletionSpaceIds.insert(spaceId)
-        let once = PairingResetResumeOnce<PairingResetSpaceDeletion>()
-        return await withCheckedContinuation { continuation in
-            once.arm(continuation, timeout: timeout, timeoutValue: .timedOut, onAbandon: { [weak self] in
-                self?.pendingDeletionSpaceIds.remove(spaceId)
-            })
-            // The commit is claimed after the retreats settle and before any window closes: once
-            // the timeout abandoned the operation, the late close leaves the Space's windows alone.
-            closeSpaceWindows(spaceId: spaceId, animated: false,
-                              retreatTargetSpaceId: LocalStore.defaultSpaceId,
-                              proceed: { once.beginCommit() }) { [weak self] succeeded in
-                guard let self, self.storeIdentifier == deletionStoreIdentifier else {
-                    once.resume(.refusedStoreMismatch)
-                    return
-                }
-                // The timeout abandoned the operation and released the pending mark (a rerun may
-                // have claimed it since): touch nothing, and never start the cascade.
-                guard !once.isAbandoned else {
-                    AppLogWarn("[SpaceManager] pairing reset: late window close for \(spaceId) after the timeout; nothing closed, not deleting")
-                    return
-                }
-                guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
-                    self.pendingDeletionSpaceIds.remove(spaceId)
-                    once.resume(.failed)
-                    return
-                }
-                self.finishDeletingSpace(spaceId: spaceId) { committed in
-                    once.resume(committed ? .deleted : .failed)
-                }
-            }
-        }
-    }
-
-    /// Points the default role at `spaceId` by writing the account defaults key directly. Unlike
-    /// the hand-off in `finishDeletingSpace`, it publishes nothing to the account register: the
-    /// pairing reset runs unpaired and sets the role on `default-space` before deleting the other
-    /// Spaces, so no hand-off runs at all. Returns false when the value could not be persisted.
-    @MainActor
-    @discardableResult
-    func setDefaultSpaceRoleForPairingReset(_ spaceId: String) -> Bool {
-        guard let account = boundAccount else { return false }
-        let key = AccountUserDefaults.DefaultsKey.defaultSpaceId.rawValue
-        guard account.userDefaults.string(forKey: key) != spaceId else { return true }
-        guard account.userDefaults.set(spaceId, forKey: key) else { return false }
-        publishResolvedDefaultSpaceThemeIfNeeded(spaceId: spaceId)
-        return true
-    }
-
-    /// Re-binds `default-space` to `profileId` for the pairing reset, when it is bound to a Profile
-    /// the reset deletes, and settles its windows before returning:
-    /// - a parked ghost of the Space is dropped (its tabs live only in the old Profile's session,
-    ///   which the reset deletes) instead of materialized;
-    /// - a slot showing the Space replaces its window in place on the new Profile, without
-    ///   animation, and nothing retreats (every retreat target would be the Space itself);
-    /// - a background window of the Space is closed;
-    /// - the call waits until no window of the Space remains on another Profile and every replaced
-    ///   slot shows a window on `profileId`, or reports `windowsNotSettled` after `timeout`;
-    /// - a slot whose earlier replacement never registered respawns again, so a rerun after
-    ///   `windowsNotSettled` can settle it.
-    /// The ordinary `changeProfile` refuses the default Space and is unchanged.
-    @MainActor
-    func rebindDefaultSpaceForPairingReset(toProfileId profileId: String,
-                                           timeout: Duration = SpaceManager.pairingResetWindowTimeout) async -> PairingResetRebind {
-        let spaceId = LocalStore.defaultSpaceId
-        guard acceptsStoreAction(), let account = boundAccount else { return .refusedStoreMismatch }
-        guard !ImportTargetLock.shared.isImporting(into: spaceId) else { return .refusedImportInProgress }
-        guard !AgentSpaceManager.shared.isAgentSpace(spaceId) else { return .refusedAgentTaskRunning }
-        guard ProfileManager.shared.profile(for: profileId) != nil else { return .refusedUnknownProfile }
-        dropParkedGhosts(parkedGhostSpaceIdsByWindowId.filter { $0.value == spaceId },
-                         reason: "pairingReset(rebind \(spaceId))")
-        let rebindStoreIdentifier = storeIdentifier
-        let storeRow = account.localStorage.getAllSpaces().first { $0.spaceId == spaceId }
-        if storeRow?.profileId != profileId {
-            do {
-                try await account.localStorage.rebindDefaultSpaceForPairingResetThrowing(toProfileId: profileId)
-            } catch {
-                return .failed
-            }
-        }
-        guard storeIdentifier == rebindStoreIdentifier, acceptsStoreAction(from: rebindStoreIdentifier) else {
-            return .refusedStoreMismatch
-        }
-        // The spawn path reads the binding from `spaces`; publish the committed row first.
-        handleSpacesUpdate(account.localStorage.getAllSpaces())
-        let settled = await settleDefaultSpaceWindowsForPairingReset(onProfileId: profileId, timeout: timeout)
-        return settled ? .rebound : .windowsNotSettled
-    }
-
-    /// The window half of `rebindDefaultSpaceForPairingReset`, run once the row is bound to
-    /// `profileId`. A slot still showing `default-space` with no registered window but a pending
-    /// replacement is one whose earlier respawn never registered (the activation was dropped or
-    /// the spawn stalled): it respawns again, so a rerun of the rebind can settle it. A slot that
-    /// moved to another Space after such a failure closes the old window it still holds. Returns
-    /// false when the windows did not settle within `timeout`.
-    @MainActor
-    func settleDefaultSpaceWindowsForPairingReset(onProfileId profileId: String, timeout: Duration) async -> Bool {
-        let spaceId = LocalStore.defaultSpaceId
-        var replacedSlots: [SpaceWindowSlot] = []
-        for slot in slots {
-            if slot.activeSpaceId == spaceId, slot.windowController(for: spaceId) == nil,
-               slot.hasPendingReplacement(for: spaceId) {
-                slot.respawnWindow(forSpaceId: spaceId, animated: false, retryingStalledReplacement: true)
-                replacedSlots.append(slot)
-                continue
-            }
-            if slot.activeSpaceId != spaceId, slot.hasPendingReplacement(for: spaceId) {
-                // The user left the Space after a failed replacement: the old window would
-                // otherwise stay live on the old Profile until the next manual switch.
-                slot.closePendingReplacement(for: spaceId)
-            }
-            guard let controller = slot.windowController(for: spaceId), controller.profileId != profileId else { continue }
-            if slot.activeSpaceId == spaceId {
-                slot.respawnWindow(forSpaceId: spaceId, animated: false)
-                replacedSlots.append(slot)
-            } else {
-                slot.evictWindow(for: spaceId)
-                slot.closeRetiredWindow(controller)
-            }
-        }
-        return await waitForPairingReset(timeout: timeout) { [weak self] in
-            guard let self else { return false }
-            let stale = SpaceSessionControllersManager.shared.getAllWindows().contains {
-                $0.spaceId == spaceId && $0.profileId != profileId
-            }
-            let replaced = replacedSlots.allSatisfy { slot in
-                !self.slots.contains { $0 === slot } || slot.windowController(for: spaceId)?.profileId == profileId
-            }
-            return !stale && replaced
-        }
-    }
-
-    /// The Profiles of the live windows showing `default-space`. The pairing reset re-runs the rebind
-    /// when one of them is a Profile it deletes (an earlier rebind committed but its windows did not
-    /// settle).
-    @MainActor
-    func defaultSpaceWindowProfileIdsForPairingReset() -> Set<String> {
-        Set(SpaceSessionControllersManager.shared.getAllWindows()
-            .filter { $0.spaceId == LocalStore.defaultSpaceId }.map(\.profileId))
-    }
-
-    /// Waits until no live window is bound to any of `profileIds` (window teardown after a Space
-    /// deletion is asynchronous), up to `timeout`. Returns the Profiles that still have a window.
-    @MainActor
-    func profilesWithLiveWindowsForPairingReset(_ profileIds: Set<String>,
-                                                timeout: Duration = SpaceManager.pairingResetWindowTimeout) async -> Set<String> {
-        func bound() -> Set<String> {
-            Set(SpaceSessionControllersManager.shared.getAllWindows().map(\.profileId)).intersection(profileIds)
-        }
-        guard !profileIds.isEmpty else { return [] }
-        _ = await waitForPairingReset(timeout: timeout) { bound().isEmpty }
-        return bound()
-    }
-
-    /// Polls `condition` on the main actor every 100 ms until it holds or `timeout` passes.
-    @MainActor
-    private func waitForPairingReset(timeout: Duration, until condition: () -> Bool) async -> Bool {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while !condition() {
-            guard clock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return true
-    }
-
     /// Closes every live window this Space has, across all slots — the
     /// window-teardown half of `deleteSpace`, also used on its own when a
     /// PERSISTENT agent task completes: the task's window must go, but the
@@ -7090,37 +6795,6 @@ final class SpaceManager: ObservableObject {
                 self.pendingProfileChangeReopens.removeValue(forKey: spaceId)
             }
         }
-    }
-
-    /// The sync layer's rebind entry point (§6.3). Same preparation and same
-    /// window rebuild as the local path — the two differences are the throwing
-    /// store write (apply may not write a baseline until the row landed) and
-    /// `showAlerts: false`. The refused case is not an error: a guard (default
-    /// Space, agent Space, import in flight) legitimately declines, and the
-    /// round moves on.
-    ///
-    /// `@MainActor` is LOAD-BEARING, not decoration. `SpaceManager` is a plain
-    /// `final class SpaceManager: ObservableObject` with no actor isolation, so
-    /// a nonisolated `async` member does NOT inherit its caller's actor
-    /// (SE-0338): awaiting it from `@MainActor AccountPhiSpaceAccess.rebind`
-    /// would hop onto the generic executor, and the body reaches
-    /// `prepareProfileChange`, whose agent guard is
-    /// `MainActor.assumeIsolated { AgentSpaceManager.shared.isAgentSpace(...) }`
-    /// — that traps at runtime with "Incorrect actor executor assumption".
-    /// `finishProfileChange` closes and evicts `NSWindow`s, which must be on
-    /// the main thread too. It compiles cleanly either way, so the
-    /// compile-only gate cannot catch it.
-    ///
-    /// **Rule for this file, for the rest of the milestone**: any NEW `async`
-    /// member added to `SpaceManager` carries `@MainActor`, because the class is
-    /// nonisolated and its bodies rely on `MainActor.assumeIsolated`.
-    @MainActor
-    func applyRemoteRebind(spaceId: String, toProfileId newProfileId: String) async throws {
-        guard let respawnSlot = prepareProfileChange(spaceId: spaceId, toProfileId: newProfileId,
-                                                     showAlerts: false) else { return }
-        try await boundAccount?.localStorage.changeSpaceProfileThrowing(
-            spaceId: spaceId, toProfileId: newProfileId)
-        finishProfileChange(spaceId: spaceId, respawnSlot: respawnSlot)
     }
 
     /// Everything `changeProfile` does BEFORE the store write. Shared verbatim
@@ -7420,37 +7094,6 @@ final class SpaceManager: ObservableObject {
             try await writer.setTheme(space: spaceId, themeId: themeId, resolvedColorHex: hex,
                                       creations: creations)
         }
-    }
-
-    /// Lands a remote Space's theme state. Deliberately NOT `setTheme`: that one
-    /// also calls `syncColorHexWithTheme` (which would overwrite the `color_hex`
-    /// this very round is applying, and raise a fresh local edit) and
-    /// `ThemeManager.switchTheme` (the default Space's theme is the GLOBAL
-    /// theme, synced by M3-1's PhiCurrentThemeId and owned by one writer).
-    func applyRemoteThemeState(spaceId: String, themeId: String?,
-                               opacityLight: Double?, opacityDark: Double?) {
-        guard let account = boundAccount else { return }
-        var pins = account.userDefaults.spaceThemeIds()
-        if let themeId, !themeId.isEmpty { pins[spaceId] = themeId } else { pins.removeValue(forKey: spaceId) }
-        account.userDefaults.setSpaceThemeIds(pins)
-
-        var opacities = account.userDefaults.spaceOverlayOpacities()
-        var entry = opacities[spaceId] ?? [:]
-        if let opacityLight { entry["light"] = opacityLight } else { entry.removeValue(forKey: "light") }
-        if let opacityDark { entry["dark"] = opacityDark } else { entry.removeValue(forKey: "dark") }
-        if entry.isEmpty { opacities.removeValue(forKey: spaceId) } else { opacities[spaceId] = entry }
-        account.userDefaults.setSpaceOverlayOpacities(opacities)
-
-        reapplyResolvedTheme(forSpaceId: spaceId)
-        postSpaceThemeDidChange(spaceId: spaceId)
-    }
-
-    /// Window half of hide / unhide. The hidden BIT lives in the sync table, not
-    /// here; this only retreats the windows parked on the Space so it does not
-    /// vanish under the user's hands (§6.6). The strip refresh rides
-    /// `.phiSpaceHiddenSetDidChange`.
-    func applyRemoteHidden(spaceId: String, hidden: Bool) {
-        if hidden { closeSpaceWindows(spaceId: spaceId) }
     }
 
     /// The Space's custom overlay saturation for `appearance`, or nil when
@@ -8966,15 +8609,12 @@ final class SpaceManager: ObservableObject {
         updated = updated.filter { !$0.isAnyAgentSpace } + updated.filter(\.isAnyAgentSpace)
         migrateLegacyFollowGlobalPinsIfNeeded(storeSpaces: updated)
         lastStoreSpaces = Space.reconcile(updated, with: lastStoreSpaces)
-        // AFTER `lastStoreSpaces` (the unfiltered snapshot replayed on unhide)
-        // and the legacy migration: one filter here takes the Space out of the
-        // strip, the switcher, `userSpaces`, the settings list, the URL-rule
-        // targets and the ^1..^9 shortcuts at once (§6.6).
-        let hidden = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIds }
-        if !hidden.isEmpty { updated.removeAll { hidden.contains($0.spaceId) } }
-        // The same filter for the Spaces of a Profile that the core holds as
-        // unavailable (docs/phi-data-core.md, "Profiles", R4). A slot that
-        // shows one is reconciled below as for a deleted Space.
+        // AFTER `lastStoreSpaces` and the legacy migration: one filter here
+        // takes the Spaces of a Profile that the core holds as unavailable
+        // (docs/phi-data-core.md, "Profiles", R4) out of the strip, the
+        // switcher, `userSpaces`, the settings list, the URL-rule targets and
+        // the ^1..^9 shortcuts at once. A slot that shows one is reconciled
+        // below as for a deleted Space.
         if !coreUnavailableSpaceIds.isEmpty {
             updated.removeAll { coreUnavailableSpaceIds.contains($0.spaceId) }
         }
@@ -9000,11 +8640,6 @@ final class SpaceManager: ObservableObject {
         // Capture prior IDs before replacing spaces; refresh routing only if the set changes.
         let previousSpaceIds = Set(spaces.map(\.spaceId))
         spaces = updated
-        // C1 step 3, re-evaluation: this is where a Space the account register
-        // names becomes resolvable — it landed on a later page, or a purge /
-        // unhide changed the live set. Runs before the theme republish below so
-        // the chrome follows the holder the register just gained.
-        MainActor.assumeIsolated { applyAccountDefaultSpaceIfPublished() }
         let defaultSpaceId = currentDefaultSpaceId
         if updated.contains(where: { $0.spaceId == defaultSpaceId }) {
             publishResolvedDefaultSpaceThemeIfNeeded(spaceId: defaultSpaceId)
@@ -15162,50 +14797,6 @@ private func scheduleCommonModesFallbackTimer(after interval: TimeInterval,
     let timer = Timer(timeInterval: interval, repeats: false) { _ in fire() }
     RunLoop.main.add(timer, forMode: .common)
     return timer
-}
-
-/// Resumes a pairing-reset continuation exactly once: with the operation's result, or with
-/// `timeoutValue` when `timeout` passes first. When the timeout fires before the operation's
-/// callback claimed the commit (`beginCommit()`), the operation is abandoned: `onAbandon` runs and
-/// every later `beginCommit()` answers false. Main-actor only.
-@MainActor
-final class PairingResetResumeOnce<Value> {
-    private var continuation: CheckedContinuation<Value, Never>?
-    private var timer: Task<Void, Never>?
-    private(set) var isAbandoned = false
-    private var isCommitting = false
-
-    func arm(_ continuation: CheckedContinuation<Value, Never>, timeout: Duration, timeoutValue: Value,
-             onAbandon: @escaping @MainActor () -> Void = {}) {
-        self.continuation = continuation
-        // Strong on purpose: the operation's own callback may never run, and the timeout must
-        // still resume the caller.
-        timer = Task { @MainActor in
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled else { return }
-            if !self.isCommitting {
-                self.isAbandoned = true
-                onAbandon()
-            }
-            self.resume(timeoutValue)
-        }
-    }
-
-    /// The operation's callback claims the commit before changing anything. False once the timeout
-    /// abandoned the operation; a later timeout then only resumes `timeoutValue`.
-    func beginCommit() -> Bool {
-        guard !isAbandoned else { return false }
-        isCommitting = true
-        return true
-    }
-
-    func resume(_ value: Value) {
-        guard let continuation else { return }
-        self.continuation = nil
-        timer?.cancel()
-        timer = nil
-        continuation.resume(returning: value)
-    }
 }
 
 /// What the data core's Space effects need of the windows

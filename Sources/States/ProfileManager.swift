@@ -27,32 +27,21 @@ struct PhiBrowserProfile: Hashable, Identifiable {
 enum ProfileDeletionSync {
     /// No sync involvement: the user-data backup rollback, and callers not yet migrated.
     case none
-    /// The user deleted the Profile: record the intent first, delete it on every synced device.
-    case userAction
-    /// A remote tombstone deletes it here: nothing is recorded or published.
+    /// Another device deleted the Profile of the account: the core's round asks the app to delete
+    /// it here (docs/phi-data-core.md, "The user's deletion of a Profile (R5)"). Nothing is
+    /// recorded or published by the app.
     case remoteTombstone
-    /// The pairing reset deletes a Profile the user chose to remove while replacing this Mac's data
-    /// (docs/sync.md, "Replacing this Mac's data at pairing"). The device is unpaired and the Profile
-    /// has no mapping, so nothing is journaled or published; the deletion fails when it is mapped.
-    /// It removes the Profile's local rows (`deleteProfileRowsForPairingResetThrowing`) and reports
-    /// completion only after they are gone; a failed cleanup is a failed deletion. Callers delete the
-    /// Profile's Spaces first.
-    case pairingReset
 }
 
 /// Why `ProfileManager.deleteProfile` failed.
 enum ProfileDeletionFailure: Error {
     /// A reason from the bridge or the chat-archive journal, shown as-is; nil when none was given.
     case reason(String?)
-    /// The sync deletion record could not be saved, so nothing was deleted. The caller owns the
-    /// user-facing text.
-    case sync(PhiProfileDeletionError)
 
     /// The reason text, for callers that only log it.
     var reasonText: String? {
         switch self {
         case .reason(let text): return text
-        case .sync(let error): return String(describing: error)
         }
     }
 }
@@ -257,10 +246,6 @@ final class ProfileManager: ObservableObject {
                        completion: @escaping (String?) -> Void) {
         refresh()
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        // `excluding:` spelled out, not defaulted: the one-argument
-        // `LocalProfileCreating` witness below is `@MainActor` (it witnesses a
-        // `@MainActor` requirement), so a bare `displayNameExists(trimmed)` binds
-        // to that overload instead and this nonisolated method stops compiling.
         guard !trimmed.isEmpty, !displayNameExists(trimmed, excluding: nil) else {
             completion(nil)
             return
@@ -319,11 +304,8 @@ final class ProfileManager: ObservableObject {
     /// account. Completion reports Chromium deletion; cleanup failures are logged.
     /// Import rollback disables memory cleanup and conversation archival.
     ///
-    /// `sync` other than `.none` also stops the Profile's Chromium sync before the deletion and,
-    /// once Chromium has committed it, removes the Profile's rows from the local store. A
-    /// `.userAction` deletion of a mapped Profile first persists its intent in the sync deletion
-    /// journal and fails without deleting anything when that write fails; the engine then
-    /// publishes the tombstone (docs/sync.md, "Profile deletion and rename").
+    /// `.remoteTombstone`, once Chromium has committed the deletion, also removes the Profile's
+    /// rows from the local store (`removeLocalRows`).
     @MainActor
     func deleteProfile(_ profileId: String,
                        removeMemories: Bool = true,
@@ -334,42 +316,6 @@ final class ProfileManager: ObservableObject {
             completion(false, .reason("bridge unavailable"))
             return
         }
-        let syncState = PhiSpaceSyncState.shared
-        let syncUuid: String?
-        switch sync {
-        case .none:
-            syncUuid = nil
-        case .userAction:
-            do {
-                syncUuid = try syncState.beginLocalProfileDeletion(localProfileId: profileId)
-            } catch {
-                AppLogError("[ProfileManager] could not persist the sync deletion intent")
-                completion(false, .sync(error as? PhiProfileDeletionError ?? .intentNotSaved))
-                return
-            }
-        case .remoteTombstone:
-            syncUuid = nil
-            syncState.withdrawProfileKey?(profileId)
-        case .pairingReset:
-            // Fail closed: without the mapping lookup this cannot prove the Profile is unmapped.
-            guard let lookup = syncState.globalUuidLookup, lookup(profileId) == nil else {
-                AppLogError("[ProfileManager] refusing a pairing-reset deletion of a mapped profile")
-                completion(false, .reason("The profile is linked to an account profile."))
-                return
-            }
-            syncUuid = nil
-        }
-        /// Undoes the sync preparation above when the deletion does not happen.
-        func cancelSync() {
-            switch sync {
-            case .none: break
-            case .userAction:
-                if let syncUuid { syncState.cancelLocalProfileDeletion(syncUuid: syncUuid, localProfileId: profileId) }
-            case .remoteTombstone:
-                syncState.restoreProfileKey?(profileId)
-            case .pairingReset: break
-            }
-        }
         let memoryService = removeMemories ? try? SiteMemoryService.currentAccount() : nil
         let journal = archiveConversations ? AccountController.shared.account.map(Self.chatArchiveJournal) : nil
         let pending: ProfileChatArchiveJournal.Entry?
@@ -377,7 +323,6 @@ final class ProfileManager: ObservableObject {
             // Persist before the irreversible browser operation, even with AI off.
             pending = try journal?.prepare(profileId: profileId)
         } catch {
-            cancelSync()
             AppLogError("[ProfileChatArchive] could not persist deletion intent")
             completion(false, .reason(NSLocalizedString("profiles.archive.prepareFailed",
                 value: "Could not save the conversation recovery record. Please try again.",
@@ -399,44 +344,13 @@ final class ProfileManager: ObservableObject {
                 // until step R5: the Profile's ID left the list.
                 self?.refresh()
                 if success, sync != .none, AccountController.shared.localDataAccount !== account {
-                    AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the sync record for the original account to reconcile")
-                    // Otherwise the original account would read the deletion as still in flight
-                    // until a restart and never publish its tombstone.
-                    if let syncUuid { syncState.abandonLocalProfileDeletion(syncUuid: syncUuid) }
-                } else if success, sync == .pairingReset {
-                    // No journal and no key withdrawal to finish: the Profile was never mapped.
-                    // Completion waits for the row cleanup, and a failed cleanup fails the deletion,
-                    // so the reset can rerun it (the Chromium Profile is already gone by then).
-                    Task { @MainActor in
-                        if removeMemories { Self.removeProfileMemories(profileId, using: memoryService) }
-                        guard let account else {
-                            completion(false, .reason("The account changed during the profile deletion."))
-                            return
-                        }
-                        do {
-                            try await account.localStorage.pinStore.performThrowing(
-                                .profileRemovedForPairingReset(profileId: profileId))
-                            completion(true, nil)
-                        } catch {
-                            AppLogError("[ProfileManager] could not remove the deleted profile's local rows")
-                            completion(false, .reason("The profile's local data could not be removed."))
-                        }
-                    }
-                    return
+                    AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the local rows to the original account")
                 } else if success, sync != .none {
                     Task { @MainActor in
                         if let account {
-                            await Self.removeLocalRows(ofDeletedProfile: profileId, account: account,
-                                                       alsoHiddenSyncUuids: [])
-                        }
-                        if let syncUuid {
-                            syncState.recordLocalProfileDeletion(syncUuid: syncUuid, localProfileId: profileId)
-                        } else {
-                            syncState.finishProfileKeyWithdrawal?(profileId)
+                            await Self.removeLocalRows(ofDeletedProfile: profileId, account: account)
                         }
                     }
-                } else if !success {
-                    cancelSync()
                 }
                 if success, removeMemories { Self.removeProfileMemories(profileId, using: memoryService) }
                 completion(success, success ? nil : .reason(error))
@@ -459,24 +373,14 @@ final class ProfileManager: ObservableObject {
         }
     }
 
-    /// Removes what a deleted Profile leaves in the local store (docs/sync.md, "Profile deletion
-    /// and rename"): the Spaces still bound to it that a remote deletion soft-deleted (hidden),
-    /// with their content -- they are account-deleted already, and once the sync table is reset
-    /// nothing would hide them any more -- then its Profile-scoped pinned rows and `ProfileModel`
-    /// row. Best effort and idempotent: the sync engine runs it again after a crash.
-    /// `alsoHiddenSyncUuids`: Spaces hidden in the pull page being landed, whose table is written
-    /// only after this runs (empty for a user's deletion).
+    /// Removes what a deleted Profile leaves in the local store: its Profile-scoped pinned rows
+    /// and `ProfileModel` row. Best effort. The core's strip holds no Space that another device
+    /// deleted, so no hidden Space is removed with it.
     @MainActor
-    static func removeLocalRows(ofDeletedProfile profileId: String, account: Account,
-                                alsoHiddenSyncUuids: Set<String>) async {
-        // The store's Spaces (the core's on this branch, which holds no hidden Space in its strip).
-        let bound = SpaceManager.shared.storeSpaces(of: account).filter { $0.profileId == profileId }.map(\.spaceId)
-        let hidden = PhiSpaceSyncState.shared.remotelyDeletedSpaceIds(
-            among: bound, alsoHiddenSyncUuids: alsoHiddenSyncUuids).sorted()
+    static func removeLocalRows(ofDeletedProfile profileId: String, account: Account) async {
         do {
             try await account.localStorage.pinStore.performThrowing(
-                .profileDeleted(profileId: profileId, hiddenSpaceIds: hidden))
-            for spaceId in hidden { SpaceManager.shared.clearThemeRecords(forSpaceId: spaceId) }
+                .profileDeleted(profileId: profileId, hiddenSpaceIds: []))
         } catch {
             AppLogWarn("[ProfileManager] could not remove the deleted profile's local rows")
         }
@@ -806,35 +710,5 @@ final class ProfileManager: ObservableObject {
         // reuse its decoder (pre-baked reps up to 32 pt cover this row's 20 pt).
         let icon = (dict["icon"] as? String).flatMap(Extension.imageFromBase64(_:))
         return ProfileExtensionInfo(id: id, name: name, enabled: enabled, icon: icon)
-    }
-}
-
-/// §3.6's injection point into the key layer: `SyncKeyController` creates local
-/// Chromium profiles for account profiles that have no counterpart on this Mac,
-/// and reaches the bridge only through these three members.
-extension ProfileManager: LocalProfileCreating {
-    /// Never the whole `profiles` list: the agent fallback profile is in that one
-    /// and must never be handed to the account. Refreshed on every read for the
-    /// same reason as the key layer's `localProfilesProvider`: the cache fills
-    /// only through `refresh()`, and the twin search in §3.6 must not run against
-    /// a list that no UI has populated yet, or it creates a duplicate of a profile
-    /// this Mac already has.
-    var userAssignableProfileIds: [(profileId: String, displayName: String)] {
-        refresh()
-        return userAssignableProfiles.map { ($0.profileId, $0.displayName) }
-    }
-
-    /// The key layer only ever asks the unqualified question; `excluding:` is the
-    /// rename prompt's parameter and has no meaning here.
-    func displayNameExists(_ name: String) -> Bool {
-        displayNameExists(name, excluding: nil)
-    }
-
-    /// `createProfile`'s completion, as an `await`. The completion fires on the
-    /// main queue after `refresh()`, so the published list is already current.
-    func createProfile(displayName: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            createProfile(displayName: displayName) { continuation.resume(returning: $0) }
-        }
     }
 }

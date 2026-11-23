@@ -330,7 +330,7 @@ struct URLRulesEditor: View {
                 try await manager.applyRuleEdits(upserts: edits.upserts, deletedIds: edits.deletedIds,
                                                  expectedStoreIdentifier: editingStoreIdentifier)
             } catch {
-                AppLogError("[URLRulesEditor] applyRuleEdits failed: \(PhiSyncLog.describe(error))")
+                AppLogError("[URLRulesEditor] applyRuleEdits failed: \(ErrorLogDescription.describe(error))")
             }
         }
     }

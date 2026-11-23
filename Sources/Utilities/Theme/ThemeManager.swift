@@ -163,9 +163,8 @@ public final class ThemeManager: NSObject, ThemeSource {
     ///
     /// `restoreUserPreferences()` is idempotent and both setters below it are guarded by
     /// `!= oldValue`, so a notification that changed nothing writes nothing back — and a write
-    /// that does happen re-persists the value the engine just stored, whose sidecars
-    /// `SyncableSettings.apply` has already refreshed, so it is not detected as a local edit
-    /// and not echoed back to the account.
+    /// that does happen re-persists the value the settings cache (`DataCoreSettings.cache`)
+    /// just stored, which is already the mounted store's value.
     private func setupSyncedSettingsObservation() {
         syncedSettingsObservation = NotificationCenter.default.addObserver(
             forName: .phiSyncedSettingsDidApply, object: nil, queue: .main

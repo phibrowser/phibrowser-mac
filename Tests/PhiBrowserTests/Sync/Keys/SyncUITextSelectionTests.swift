@@ -14,7 +14,6 @@ import XCTest
 /// sync UI sources instead. Use non-selectable `Text` plus a Copy button.
 final class SyncUITextSelectionTests: XCTestCase {
     private static let scannedDirectories = [
-        "Sources/Sync/Keys/UI",
         "Sources/UserInterface/Preferences/Devices",
     ]
 

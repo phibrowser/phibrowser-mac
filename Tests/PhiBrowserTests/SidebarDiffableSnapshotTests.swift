@@ -334,15 +334,10 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         XCTAssertNil(controller.spaceRootDropIndex(item: nil, index: 0))
 
         for isFolder in [true, false] {
-            let guid = UUID().uuidString
-            if isFolder {
-                state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
-                                                 guid: guid, spaceId: state.spaceId)
-            } else {
-                state.localStore.createBookmark(url: "https://bookmark.example", title: "Bookmark",
-                                                profileId: state.profileId, parentId: nil,
-                                                guid: guid, spaceId: state.spaceId)
-            }
+            // Seeded through the core (step T), which plans each row's ID.
+            let guid = isFolder
+                ? CoreBackedStore.submitFolder(in: state, title: "Folder")
+                : CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example")
             guard waitUntil({ hasRoot(outline) && hasRoot(floatingOutline) }) else { return }
             let item = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
             XCTAssertTrue(hasSeparator(outline))
@@ -363,8 +358,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testFastSecondClickOnSpaceRootTogglesAgain() throws {
         let state = try makeState()
-        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
-                                         guid: "space-root-double-click", spaceId: state.spaceId)
+        CoreBackedStore.submitFolder(in: state, title: "Folder")
         let (controller, outline) = try makeActiveSidebar(for: state)
         let window = NSWindow(contentRect: controller.view.frame, styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -393,10 +387,9 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testSpaceRootIndentsBookmarksAndSharesCollapseAcrossSidebarSurfaces() throws {
         let state = try makeState()
-        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
-                                         guid: "space-root-folder", spaceId: state.spaceId)
-        guard waitUntil({ state.bookmarkManager.bookmark(withGuid: "space-root-folder") != nil }) else { return }
-        let folder = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "space-root-folder"))
+        let folderId = CoreBackedStore.submitFolder(in: state, title: "Folder")
+        guard waitUntil({ state.bookmarkManager.bookmark(withGuid: folderId) != nil }) else { return }
+        let folder = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: folderId))
         state.bookmarkManager.addBookmark(title: "Child", url: "https://child.example", to: folder)
         guard waitUntil({ !folder.children.isEmpty }) else { return }
         let child = try XCTUnwrap(folder.children.first)
@@ -445,12 +438,12 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         defer { UserDefaults.standard.set(savedItems, forKey: autosaveKey) }
         let state = try makeState()
         state.isBookmarkRootExpanded = false
-        let guid = "collapsed-root-folder"
+        // The core plans the folder's ID at submission (step T), so the
+        // autosaved expansion names it before the row arrives, as before.
+        let guid = CoreBackedStore.submitFolder(in: state, title: "Folder")
         UserDefaults.standard.set([guid], forKey: autosaveKey)
         let (controller, outline) = try makeActiveSidebar(for: state)
         defer { controller.setActive(false) }
-        state.localStore.createDirectory(title: "Folder", profileId: state.profileId, parentId: nil,
-                                         guid: guid, spaceId: state.spaceId)
         guard waitUntil({ outline.autosaveName != nil && outline.item(atRow: 0) is SpaceRootSidebarItem }) else { return }
         let root = try XCTUnwrap(outline.item(atRow: 0) as? SpaceRootSidebarItem)
         let folder = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
@@ -467,9 +460,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testCollapsedSpaceRootKeepsFocusedBookmarkBelowHeaderAndRestoresAfterReactivation() throws {
         let state = try makeState()
-        let guid = "space-root-active"
-        state.localStore.createBookmark(url: "https://active.example", title: "Active", profileId: state.profileId,
-                                        parentId: nil, guid: guid, spaceId: state.spaceId)
+        let guid = CoreBackedStore.submitBookmark(in: state, url: "https://active.example", title: "Active")
         guard waitUntil({ state.bookmarkManager.bookmark(withGuid: guid) != nil }) else { return }
         let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
         let tab = seedActiveTab(in: state, guid: 712)
@@ -497,9 +488,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testSpaceRootDropCoordinatesDoNotUseBookmarkCountAsTabOffset() throws {
         let state = try makeState()
-        for index in 0..<5 {
-            state.localStore.createBookmark(url: "https://example.test/\(index)", title: "Bookmark \(index)",
-                                            profileId: state.profileId, parentId: nil, guid: "root-drop-\(index)", spaceId: state.spaceId)
+        let ids = (0..<5).map { index in
+            CoreBackedStore.submitBookmark(in: state, url: "https://example.test/\(index)", title: "Bookmark \(index)")
         }
         guard waitUntil({ state.bookmarkManager.rootFolder.children.count == 5 }) else { return }
         let (controller, outline) = try makeActiveSidebar(for: state)
@@ -509,7 +499,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         XCTAssertEqual(controller.spaceRootDropIndex(item: root, index: 4), 4)
         XCTAssertEqual(controller.spaceRootDropIndex(item: nil, index: 1), 5)
         XCTAssertNil(controller.spaceRootDropIndex(item: nil, index: 2), "New Tab belongs to the normal-tab section")
-        let fourth = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "root-drop-3"))
+        let fourth = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: ids[3]))
         XCTAssertEqual(controller.spaceRootDropIndex(item: fourth, index: NSOutlineViewDropOnItemIndex), 3)
         controller.toggleItemExpanded(root)
         guard waitUntil({ !outline.isItemExpanded(root) }) else { return }
@@ -632,6 +622,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         for directory in tempDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -642,15 +633,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
 
     func testNoOpTabSectionUpdateRefreshesSelectionAndVisibleBookmarks() throws {
         let state = try makeState()
-        let bookmarkGuid = "fast-path-bookmark"
-        state.localStore.createBookmark(
-            url: "https://bookmark.example",
-            title: "Bookmark",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: bookmarkGuid,
-            spaceId: state.spaceId
-        )
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example")
         guard waitUntil({
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -913,10 +896,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        let store = LocalStore(
-            account: Account(userID: UUID().uuidString),
-            storeDirectoryURL: directory
-        )
+        let store = try CoreBackedStore.makeBlocking().store
         return BrowserState(windowId: 7, localStore: store, profileId: "Default", spaceId: spaceId)
     }
 

@@ -37,6 +37,11 @@ final class BrowserStateTabBindingTests: XCTestCase {
         super.tearDown()
     }
 
+    override func tearDown() async throws {
+        await CoreBackedStore.closeAll()
+        try await super.tearDown()
+    }
+
     override func tearDownWithError() throws {
         // The transfer test changes the pinned tab scope; see
         // `clearPinnedTabScopeMirrorDefaults`.
@@ -156,51 +161,55 @@ final class BrowserStateTabBindingTests: XCTestCase {
     /// tab that still carries the guid of its pre-change record. The current
     /// scope holds a record of the same lineage under a new guid.
     func testPinCommandOnANormalTabWithAStaleBindingKeepsTheExistingRecord() async throws {
-        let store = try makeStore()
-        try await seedPinnedTabUnderSpaceScope(in: store)
-        let state = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: "space-a")
+        let store = try await CoreBackedStore.make().store
+        let seeded = try await seedPinnedTabUnderSpaceScope(in: store)
+        let state = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: seeded.spaceA)
+        try await CoreBackedStore.waitUntil("the window's Pins") { !state.pinnedTabs.isEmpty }
         let existing = try XCTUnwrap(state.pinnedTabs.first?.guidInLocalDB)
-        XCTAssertNotEqual(existing, "pin")
-        let live = addLiveTab(to: state, guid: 1, binding: "pin")
+        XCTAssertNotEqual(existing, seeded.pin)
+        let live = addLiveTab(to: state, guid: 1, binding: seeded.pin)
 
-        state.toggleTabPinStatus(1, guidInDB: "pin")
-        await store.performBackgroundWriteAndWait { _ in }
+        state.toggleTabPinStatus(1, guidInDB: seeded.pin)
+        try await CoreBackedStore.waitUntil("the new Pin") {
+            live.tab.guidInLocalDB.map { isPinned($0, in: store, spaceId: seeded.spaceA) } ?? false
+        }
 
-        XCTAssertTrue(store.isPinnedTabInActiveScope(guid: existing))
+        XCTAssertTrue(isPinned(existing, in: store, spaceId: seeded.spaceA))
         XCTAssertTrue(live.tab.isPinned)
         let binding = try XCTUnwrap(live.tab.guidInLocalDB)
-        XCTAssertFalse(["pin", existing].contains(binding))
+        XCTAssertFalse([seeded.pin, existing].contains(binding))
         XCTAssertEqual(live.wrapper.customValues.last, binding)
-        XCTAssertTrue(store.isPinnedTabInActiveScope(guid: binding))
+        XCTAssertTrue(isPinned(binding, in: store, spaceId: seeded.spaceA))
     }
 
     func testPinCommandPinsABookmarkTabAsANewRecord() throws {
         let state = try makeState()
-        _ = try addBookmark(to: state, url: "https://bookmark.example")
-        let live = addLiveTab(to: state, guid: 1, binding: "bookmark")
+        let bookmarkId = try addBookmark(to: state, url: "https://bookmark.example").guid
+        let live = addLiveTab(to: state, guid: 1, binding: bookmarkId)
 
-        state.toggleTabPinStatus(1, guidInDB: "bookmark")
+        state.toggleTabPinStatus(1, guidInDB: bookmarkId)
 
         XCTAssertTrue(live.tab.isPinned)
         let binding = try XCTUnwrap(live.tab.guidInLocalDB)
-        XCTAssertNotEqual(binding, "bookmark")
+        XCTAssertNotEqual(binding, bookmarkId)
         XCTAssertEqual(live.wrapper.customValues.last, binding)
-        XCTAssertNotNil(state.bookmarkManager.bookmark(withGuid: "bookmark"))
+        XCTAssertNotNil(state.bookmarkManager.bookmark(withGuid: bookmarkId))
     }
 
     /// The live tab of a restored pinned tab is not flagged pinned; its
     /// binding to a current record is what makes the command an unpin.
     func testPinCommandUnpinsAnUnflaggedTabBoundToACurrentRecord() async throws {
-        let store = try makeStore()
-        try await seedPinnedTabUnderSpaceScope(in: store)
-        let state = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: "space-a")
+        let store = try await CoreBackedStore.make().store
+        let seeded = try await seedPinnedTabUnderSpaceScope(in: store)
+        let state = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: seeded.spaceA)
+        try await CoreBackedStore.waitUntil("the window's Pins") { !state.pinnedTabs.isEmpty }
         let existing = try XCTUnwrap(state.pinnedTabs.first?.guidInLocalDB)
         let live = addLiveTab(to: state, guid: 1, binding: existing)
 
         state.toggleTabPinStatus(1, guidInDB: existing)
-        await store.performBackgroundWriteAndWait { _ in }
+        try await CoreBackedStore.waitUntil("the unpin") { !isPinned(existing, in: store, spaceId: seeded.spaceA) }
 
-        XCTAssertFalse(store.isPinnedTabInActiveScope(guid: existing))
+        XCTAssertFalse(isPinned(existing, in: store, spaceId: seeded.spaceA))
         XCTAssertNil(live.tab.guidInLocalDB)
         XCTAssertEqual(live.wrapper.customValues.last, "")
     }
@@ -220,24 +229,28 @@ final class BrowserStateTabBindingTests: XCTestCase {
 
     func testPinnedTabSavedAsABookmarkIsBoundToTheBookmarkInChromium() throws {
         let state = try makeState()
+        // The Pin is stored through the core (step T), which gives it its ID.
+        let pin = try CoreBackedStore.backing(state.localStore).seed { core in
+            try await core.addPin(url: "https://pin.example", title: "Pin")
+        }
         let record = Tab(guid: 1, url: "https://pin.example", isActive: false, index: 0,
-                         title: "Pin", customGuid: "pin")
+                         title: "Pin", customGuid: pin)
         record.isOpenned = true
         state.pinnedTabs = [record]
-        let live = addLiveTab(to: state, guid: 1, binding: "pin")
+        let live = addLiveTab(to: state, guid: 1, binding: pin)
         live.tab.isPinned = true
 
-        state.movePinnedTabOut(pinnedGuid: "pin", toBookmark: nil, index: 0)
+        state.movePinnedTabOut(pinnedGuid: pin, toBookmark: nil, index: 0)
 
         let binding = try XCTUnwrap(live.tab.guidInLocalDB)
-        XCTAssertNotEqual(binding, "pin")
+        XCTAssertNotEqual(binding, pin)
         XCTAssertEqual(live.wrapper.customValues.last, binding)
     }
 
     func testBookmarkTabPinnedIsBoundToThePinnedRecordInChromium() throws {
         let state = try makeState()
         let bookmark = try addBookmark(to: state, url: "https://bookmark.example")
-        let live = addLiveTab(to: state, guid: 1, binding: "bookmark")
+        let live = addLiveTab(to: state, guid: 1, binding: bookmark.guid)
         state.syncAllBookmarksOpenedState()
 
         let pinnedGuid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
@@ -252,7 +265,7 @@ final class BrowserStateTabBindingTests: XCTestCase {
     func testBookmarkTabPinnedRightAfterOpeningIsBoundToThePinnedRecord() throws {
         let state = try makeState()
         let bookmark = try addBookmark(to: state, url: "https://bookmark.example")
-        let live = addLiveTab(to: state, guid: 1, binding: "bookmark")
+        let live = addLiveTab(to: state, guid: 1, binding: bookmark.guid)
         state.handleBookmarkTabOpened(live.tab)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -271,7 +284,7 @@ final class BrowserStateTabBindingTests: XCTestCase {
         let left = addLiveTab(to: state, guid: 1)
         let right = addLiveTab(to: state, guid: 2)
         state.splits = [SplitGroup(id: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])]
-        state.splitBookmarkBindings["bookmark"] = "split"
+        state.splitBookmarkBindings[bookmark.guid] = "split"
 
         XCTAssertNotNil(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
@@ -293,7 +306,7 @@ final class BrowserStateTabBindingTests: XCTestCase {
         left.tab.groupToken = "A"
         right.tab.groupToken = "A"
         state.splits = [SplitGroup(id: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])]
-        state.splitBookmarkBindings["bookmark"] = "split"
+        state.splitBookmarkBindings[bookmark.guid] = "split"
 
         XCTAssertNotNil(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
@@ -306,10 +319,11 @@ final class BrowserStateTabBindingTests: XCTestCase {
     /// Under Space scope a pin dragged to another Space's window is copied to
     /// a new record there.
     func testPinnedTabMovedToAnotherOwnerIsBoundToItsNewRecordInChromium() async throws {
-        let store = try makeStore()
-        try await seedPinnedTabUnderSpaceScope(in: store)
-        let source = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: "space-a")
-        let target = BrowserState(windowId: 2, localStore: store, profileId: "Default", spaceId: "space-b")
+        let store = try await CoreBackedStore.make().store
+        let seeded = try await seedPinnedTabUnderSpaceScope(in: store)
+        let source = BrowserState(windowId: 1, localStore: store, profileId: "Default", spaceId: seeded.spaceA)
+        let target = BrowserState(windowId: 2, localStore: store, profileId: "Default", spaceId: seeded.spaceB)
+        try await CoreBackedStore.waitUntil("the window's Pins") { !source.pinnedTabs.isEmpty }
         let record = try XCTUnwrap(source.pinnedTabs.first)
         let oldBinding = try XCTUnwrap(record.guidInLocalDB)
         let live = addLiveTab(to: source, guid: 1, binding: oldBinding)
@@ -328,9 +342,7 @@ final class BrowserStateTabBindingTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        return LocalStore(account: Account(userID: UUID().uuidString),
-                          storeDirectoryURL: directory,
-                          presentsCompatibilityAlerts: false)
+        return try CoreBackedStore.makeBlocking().store
     }
 
     private func makeState() throws -> BrowserState {
@@ -363,20 +375,15 @@ final class BrowserStateTabBindingTests: XCTestCase {
         return (tab, wrapper)
     }
 
-    /// A stored bookmark with guid "bookmark", once the window knows it.
+    /// A stored bookmark, seeded through the core (step T), once the window
+    /// knows it; the core gives it its ID.
     private func addBookmark(
         to state: BrowserState,
         url: String,
         secondaryUrl: String? = nil
     ) throws -> Bookmark {
-        state.localStore.createBookmark(url: url, title: "Bookmark", profileId: state.profileId,
-                                        parentId: nil, guid: "bookmark", spaceId: state.spaceId,
-                                        secondaryUrl: secondaryUrl)
-        let deadline = Date().addingTimeInterval(2)
-        while state.bookmarkManager.bookmark(withGuid: "bookmark") == nil, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        return try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "bookmark"))
+        let id = try CoreBackedStore.bookmark(in: state, url: url, secondaryUrl: secondaryUrl)
+        return try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
     }
 
     /// Gives `tab` an AI Chat panel, filed the way a new panel tab is.
@@ -386,25 +393,22 @@ final class BrowserStateTabBindingTests: XCTestCase {
         return panel
     }
 
-    private func seedPinnedTabUnderSpaceScope(in store: LocalStore) async throws {
-        let context = try XCTUnwrap(store.getMainContext())
-        let profile = ProfileModel(profileId: "Default")
-        context.insert(profile)
-        for (order, spaceId) in ["space-a", "space-b"].enumerated() {
-            context.insert(SpaceModel(spaceId: spaceId, profileId: "Default", name: spaceId,
-                                      colorHex: "#000000", iconName: "star", sortOrder: order))
-        }
-        let pin = TabDataModel(title: "Pin", guid: "pin", index: 0,
-                               url: try XCTUnwrap(URL(string: "https://pin.example")),
-                               favicon: nil, createdDate: Date(), updatedDate: Date())
-        pin.dataType = .pinnedTab
-        pin.profileId = profile.profileId
-        pin.pinLineageId = "pin"
-        context.insert(pin)
-        pin.profile = profile
-        try context.save()
-        try await store.changePinnedTabScope(to: .space, preferredProfileId: "Default",
-                                             preferredSpaceId: "space-a")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    /// Two Spaces of the Profile "Default" and one Pin made under the Profile
+    /// scope, then the scope changed to Space, which copies the Pin into each
+    /// Space under a new ID. Seeded through the core (step T); answers the
+    /// Spaces' IDs and the Pin's ID before the change.
+    private func seedPinnedTabUnderSpaceScope(in store: LocalStore) async throws
+        -> (spaceA: String, spaceB: String, pin: String) {
+        let core = try CoreBackedStore.backing(store)
+        let spaces = try await core.seedSpaces(["space-a", "space-b"], colorHex: "#000000", iconName: "star")
+        let spaceA = try XCTUnwrap(spaces["space-a"]), spaceB = try XCTUnwrap(spaces["space-b"])
+        let pin = try await core.addPin(url: "https://pin.example", title: "Pin", spaceId: spaceA)
+        try await core.changePinScope(to: .space)
+        return (spaceA, spaceB, pin)
+    }
+
+    /// Whether the Pin is in the list that `spaceId` shows (the core's facade).
+    private func isPinned(_ guid: String, in store: LocalStore, spaceId: String) -> Bool {
+        store.pinStore.pins(at: PinPlace(profileId: "Default", spaceId: spaceId)).contains(guid)
     }
 }

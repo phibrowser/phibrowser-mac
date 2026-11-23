@@ -4,23 +4,10 @@
 // found in the LICENSE file.
 
 import XCTest
-import SwiftData
 @testable import Phi
 
 @MainActor
 final class LaunchDataDirectoryTests: XCTestCase {
-    private var accountsToClose: [Account] = []
-
-    override func tearDown() async throws {
-        for account in accountsToClose {
-            try await account.localStorage.closeForAccountDirectoryRemoval()
-        }
-        for directory in Set(accountsToClose.map(\.userDataStorage)) {
-            try? FileManager.default.removeItem(at: directory)
-        }
-        accountsToClose.removeAll()
-    }
-
     private func resolve(_ arguments: [String] = [], environment: [String: String] = [:],
                          launch: String = "launch-one") -> String? {
         FileSystemUtils.resolveLaunchUserDataDirectory(
@@ -100,47 +87,43 @@ final class LaunchDataDirectoryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: AccountUserDefaults.storeURL(for: account).path))
     }
 
+    /// The Spaces come back from the core's store of a reopened account
+    /// (step T: seeded through the core, which gives each Space its ID) and
+    /// the window mapping from the account's defaults.
     func testReopenedAccountRestoresTwoSpacesIntoOneWindowSlot() async throws {
         _ = try XCTUnwrap(FileSystemUtils.launchUserDataDirectory)
-        let account = Account(userID: "launch-restore-\(UUID().uuidString)")
-        accountsToClose.append(account)
-        let context = try XCTUnwrap(account.localStorage.getMainContext())
-        for (index, id) in ["first", "second"].enumerated() {
-            context.insert(SpaceModel(spaceId: id, profileId: "Default", name: id,
-                                      colorHex: "#123456", iconName: "circle", sortOrder: index))
-        }
-        try context.save()
+        let core = try await CoreBackedStore.make()
+        let account = core.account
+        let ids = try await core.seedSpaces(["first", "second"], colorHex: "#123456", iconName: "circle")
+        let first = try XCTUnwrap(ids["first"]), second = try XCTUnwrap(ids["second"])
         XCTAssertTrue(account.userDefaults.set([[
-            "activeSpaceId": "first", "isLandingEntry": true,
-            "windowMap": ["101": "first", "102": "second"]
+            "activeSpaceId": first, "isLandingEntry": true,
+            "windowMap": ["101": first, "102": second]
         ]], forKey: .slotsRestoreSnapshot))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: account.userDataStorage
-            .appendingPathComponent("localDB/LocalStore.sqlite").path))
-        try await account.localStorage.closeForAccountDirectoryRemoval()
-        accountsToClose.removeAll()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: core.core.accountDirectory.path))
+        await core.core.close().value
 
-        // Use new Account/LocalStore/AccountUserDefaults instances so both the
-        // Space list and the window mapping must come back from disk.
+        // Use new Account/AccountUserDefaults instances so both the Space
+        // list and the window mapping must come back from disk.
         let reopened = Account(userID: account.userID)
-        accountsToClose.append(reopened)
-        let reopenedContext = try XCTUnwrap(reopened.localStorage.getMainContext())
-        XCTAssertEqual(Set(try reopenedContext.fetch(FetchDescriptor<SpaceModel>()).map(\.spaceId)),
-                       ["first", "second"])
+        reopened.localStorage = core.store
         let previousBoundAccount = UserDefaults.standard.object(forKey: SpaceManager.lastBoundAccountUserIDKey)
         defer { UserDefaults.standard.set(previousBoundAccount, forKey: SpaceManager.lastBoundAccountUserIDKey) }
         let manager = SpaceManager(observeAccountChanges: false)
         manager.bind(to: reopened)
-        defer {
-            manager.markTerminating()
-            manager.discardSpacePrewarm()
-        }
-        let first = try XCTUnwrap(manager.claimRestoredWindow(
+        try await CoreBackedStore.waitUntilShown([first, second], by: manager)
+        let claimedFirst = try XCTUnwrap(manager.claimRestoredWindow(
             forRestoredFromWindowId: 101, profileId: "Default", arrivingWindowId: 201))
-        let second = try XCTUnwrap(manager.claimRestoredWindow(
+        let claimedSecond = try XCTUnwrap(manager.claimRestoredWindow(
             forRestoredFromWindowId: 102, profileId: "Default", arrivingWindowId: 202))
-        XCTAssertTrue(first.slot === second.slot, "Restored backing windows must share one visible window slot")
-        XCTAssertEqual(first.spaceId, "first")
-        XCTAssertEqual(second.spaceId, "second")
+        XCTAssertTrue(claimedFirst.slot === claimedSecond.slot,
+                      "Restored backing windows must share one visible window slot")
+        XCTAssertEqual(claimedFirst.spaceId, first)
+        XCTAssertEqual(claimedSecond.spaceId, second)
         XCTAssertEqual(manager.slots.count, 1)
+        manager.markTerminating()
+        manager.discardSpacePrewarm()
+        await core.close()
+        try? FileManager.default.removeItem(at: account.userDataStorage)
     }
 }

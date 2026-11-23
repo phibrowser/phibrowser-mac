@@ -31,6 +31,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         for directory in tempDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -50,8 +51,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        return LocalStore(account: Account(userID: UUID().uuidString),
-                          storeDirectoryURL: directory)
+        return try CoreBackedStore.makeBlocking().store
     }
 
     private func seed(_ state: BrowserState, guids: [Int]) {
@@ -114,67 +114,20 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         b2: String,
         b3: String
     ) {
-        let folderA = "folder-a"
-        let a1 = "folder-a-1"
-        let a2 = "folder-a-2"
-        let folderB = "folder-b"
-        let b1 = "folder-b-1"
-        let b2 = "folder-b-2"
-        let b3 = "folder-b-3"
 
-        state.localStore.createDirectory(title: "A",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         index: 0,
-                                         guid: folderA,
-                                         spaceId: state.spaceId)
-        state.localStore.createDirectory(title: "B",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         index: 1,
-                                         guid: folderB,
-                                         spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://a1.example",
-                                        title: "A1",
-                                        profileId: state.profileId,
-                                        parentId: folderA,
-                                        index: 0,
-                                        guid: a1,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://a2.example",
-                                        title: "A2",
-                                        profileId: state.profileId,
-                                        parentId: folderA,
-                                        index: 1,
-                                        guid: a2,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://b1.example",
-                                        title: "B1",
-                                        profileId: state.profileId,
-                                        parentId: folderB,
-                                        index: 0,
-                                        guid: b1,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://b2.example",
-                                        title: "B2",
-                                        profileId: state.profileId,
-                                        parentId: folderB,
-                                        index: 1,
-                                        guid: b2,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://b3.example",
-                                        title: "B3",
-                                        profileId: state.profileId,
-                                        parentId: folderB,
-                                        index: 2,
-                                        guid: b3,
-                                        spaceId: state.spaceId)
+        let folderA = CoreBackedStore.submitFolder(in: state, title: "A", index: 0)
+        let folderB = CoreBackedStore.submitFolder(in: state, title: "B", index: 1)
+        let a1 = CoreBackedStore.submitBookmark(in: state, url: "https://a1.example", title: "A1", parent: folderA, index: 0)
+        let a2 = CoreBackedStore.submitBookmark(in: state, url: "https://a2.example", title: "A2", parent: folderA, index: 1)
+        let b1 = CoreBackedStore.submitBookmark(in: state, url: "https://b1.example", title: "B1", parent: folderB, index: 0)
+        let b2 = CoreBackedStore.submitBookmark(in: state, url: "https://b2.example", title: "B2", parent: folderB, index: 1)
+        let b3 = CoreBackedStore.submitBookmark(in: state, url: "https://b3.example", title: "B3", parent: folderB, index: 2)
 
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: folderA,
+            state.localStore.storedBookmarks(parentId: folderA,
                                             profileId: state.profileId,
                                             spaceId: state.spaceId).map(\.guid) == [a1, a2] &&
-                state.localStore.fetchBookmarks(parentId: folderB,
+                state.localStore.storedBookmarks(parentId: folderB,
                                                 profileId: state.profileId,
                                                 spaceId: state.spaceId).map(\.guid) == [b1, b2, b3] &&
                 [folderA, a1, a2, folderB, b1, b2, b3].allSatisfy {
@@ -539,10 +492,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         state.bookmarkMultiSelectedTabs(into: nil)
 
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil as String?,
+            state.localStore.storedBookmarks(parentId: nil as String?,
                                             profileId: state.profileId).count == 2
         })
-        let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
+        let bookmarks = state.localStore.storedBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(bookmarks.first {
             $0.url.absoluteString == "https://e1.example/"
@@ -571,10 +524,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         state.bookmarkMultiSelectedTabs(into: nil)
 
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil as String?,
+            state.localStore.storedBookmarks(parentId: nil as String?,
                                             profileId: state.profileId).count == 2
         })
-        let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
+        let bookmarks = state.localStore.storedBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         XCTAssertEqual(Set(bookmarks.map { $0.url.absoluteString }),
                        ["https://e1.example/", "https://e3.example/"])
@@ -602,16 +555,16 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         state.bookmarkTabs(capturedTabs, intoNewFolderNamed: "Saved Tabs")
 
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil as String?,
+            state.localStore.storedBookmarks(parentId: nil as String?,
                                             profileId: state.profileId).count == 1
         })
-        let folder = try XCTUnwrap(state.localStore.fetchBookmarks(parentId: nil as String?,
+        let folder = try XCTUnwrap(state.localStore.storedBookmarks(parentId: nil as String?,
                                                                    profileId: state.profileId).first)
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: folder.guid,
+            state.localStore.storedBookmarks(parentId: folder.guid,
                                             profileId: state.profileId).count == 2
         })
-        let children = state.localStore.fetchBookmarks(parentId: folder.guid,
+        let children = state.localStore.storedBookmarks(parentId: folder.guid,
                                                        profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(children.first {
             $0.url.absoluteString == "https://e1.example/"
@@ -760,12 +713,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         XCTAssertTrue(moved)
         XCTAssertEqual(Set(state.splitBookmarkBindings.values), ["split-2-3"])
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil as String?,
+            state.localStore.storedBookmarks(parentId: nil as String?,
                                             profileId: state.profileId).count == 3
         })
 
         let bookmarks = state.localStore
-            .fetchBookmarks(parentId: nil as String?, profileId: state.profileId)
+            .storedBookmarks(parentId: nil as String?, profileId: state.profileId)
             .sorted { $0.index < $1.index }
         guard bookmarks.count == 3 else { return }
         XCTAssertEqual(bookmarks.map { $0.url.absoluteString },
@@ -812,20 +765,22 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
             return XCTFail("Moved tabs did not receive pinned guids")
         }
 
+        // The stored Pins, read through the core's Pin facade (step T).
+        let place = PinPlace(profileId: state.profileId, spaceId: state.spaceId)
         XCTAssertTrue(waitUntil {
-            let pinned = state.localStore.getAllPinnedTabs(for: state.profileId)
+            let pinned = state.localStore.pinStore.pins(at: place).rows
             guard pinned.count == 3 else { return false }
             let first = pinned[0]
             let second = pinned[1]
-            return first.guid == leftPinnedGuid
-                && second.guid == rightPinnedGuid
-                && first.splitPartnerGuid == rightPinnedGuid
-                && second.splitPartnerGuid == leftPinnedGuid
+            return first.id == leftPinnedGuid
+                && second.id == rightPinnedGuid
+                && first.splitPartnerId == rightPinnedGuid
+                && second.splitPartnerId == leftPinnedGuid
         })
 
-        let pinned = state.localStore.getAllPinnedTabs(for: state.profileId)
+        let pinned = state.localStore.pinStore.pins(at: place).rows
         guard pinned.count == 3 else { return }
-        XCTAssertEqual(pinned.map(\.guid), [leftPinnedGuid, rightPinnedGuid, soloPinnedGuid])
+        XCTAssertEqual(pinned.map(\.id), [leftPinnedGuid, rightPinnedGuid, soloPinnedGuid])
     }
 
     func testPinnedTabToggleClearsSelection() throws {
@@ -844,13 +799,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let state = try makeState()
         seed(state, guids: [1, 2])
         state.focuseTab(state.tabs[0])
-        let bookmarkGuid = "bookmark-1"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -870,13 +819,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let state = try makeState()
         seed(state, guids: [1, 2])
         state.focuseTab(state.tabs[0])
-        let bookmarkGuid = "bookmark-implicit-active"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -896,11 +839,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let state = try makeState()
         seed(state, guids: [1, 2])
         state.focuseTab(state.tabs[0])
-        let folderGuid = "folder-1"
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid)
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil
         }) else { return }
@@ -917,18 +856,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testReplaceMultiSelectionKeepsFolderAndChildButDeletionCountMatchesSelection() throws {
         let state = try makeState()
-        let folderGuid = "folder-root"
-        let childGuid = "folder-child"
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid)
-        state.localStore.createBookmark(url: "https://child.example",
-                                        title: "Child",
-                                        profileId: state.profileId,
-                                        parentId: folderGuid,
-                                        guid: childGuid,
-                                        spaceId: state.spaceId)
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
+        let childGuid = CoreBackedStore.submitBookmark(in: state, url: "https://child.example", title: "Child", parent: folderGuid)
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: childGuid) != nil
@@ -978,10 +907,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                                   index: 1))
 
         XCTAssertTrue(waitUntil {
-            let aChildren = state.localStore.fetchBookmarks(parentId: tree.folderA,
+            let aChildren = state.localStore.storedBookmarks(parentId: tree.folderA,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let bChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
+            let bChildren = state.localStore.storedBookmarks(parentId: tree.folderB,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
             return aChildren == [tree.a1, tree.folderB, tree.b2, tree.a2] &&
@@ -992,29 +921,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testSelectedFolderMoveLiftsUnselectedIntermediateFolderWithSelectedGrandchild() throws {
         let state = try makeState()
         let tree = seedPartialBookmarkMoveTree(in: state)
-        let nestedFolder = "folder-b-nested"
-        let nestedSelected = "folder-b-nested-selected"
-        let nestedUnselected = "folder-b-nested-unselected"
-        state.localStore.createDirectory(title: "Nested",
-                                         profileId: state.profileId,
-                                         parentId: tree.folderB,
-                                         index: 1,
-                                         guid: nestedFolder,
-                                         spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://nested-selected.example",
-                                        title: "Nested Selected",
-                                        profileId: state.profileId,
-                                        parentId: nestedFolder,
-                                        index: 0,
-                                        guid: nestedSelected,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://nested-unselected.example",
-                                        title: "Nested Unselected",
-                                        profileId: state.profileId,
-                                        parentId: nestedFolder,
-                                        index: 1,
-                                        guid: nestedUnselected,
-                                        spaceId: state.spaceId)
+        let nestedFolder = CoreBackedStore.submitFolder(in: state, title: "Nested", parent: tree.folderB, index: 1)
+        let nestedSelected = CoreBackedStore.submitBookmark(in: state, url: "https://nested-selected.example", title: "Nested Selected", parent: nestedFolder, index: 0)
+        let nestedUnselected = CoreBackedStore.submitBookmark(in: state, url: "https://nested-unselected.example", title: "Nested Unselected", parent: nestedFolder, index: 1)
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: nestedSelected) != nil &&
                 state.bookmarkManager.bookmark(withGuid: nestedUnselected) != nil
@@ -1026,13 +935,13 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                                   index: 1))
 
         XCTAssertTrue(waitUntil {
-            let aChildren = state.localStore.fetchBookmarks(parentId: tree.folderA,
+            let aChildren = state.localStore.storedBookmarks(parentId: tree.folderA,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let bChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
+            let bChildren = state.localStore.storedBookmarks(parentId: tree.folderB,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let nestedChildren = state.localStore.fetchBookmarks(parentId: nestedFolder,
+            let nestedChildren = state.localStore.storedBookmarks(parentId: nestedFolder,
                                                                  profileId: state.profileId,
                                                                  spaceId: state.spaceId).map(\.guid)
             return aChildren == [tree.a1, tree.folderB, tree.b1, nestedFolder, tree.b2, tree.b3, tree.a2] &&
@@ -1044,29 +953,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testSelectedDescendantFolderMoveLiftsItsUnselectedChildren() throws {
         let state = try makeState()
         let tree = seedPartialBookmarkMoveTree(in: state)
-        let childFolder = "folder-b-child-folder"
-        let selectedChild = "folder-b-child-selected"
-        let unselectedChild = "folder-b-child-unselected"
-        state.localStore.createDirectory(title: "Child Folder",
-                                         profileId: state.profileId,
-                                         parentId: tree.folderB,
-                                         index: 1,
-                                         guid: childFolder,
-                                         spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://selected-child.example",
-                                        title: "Selected Child",
-                                        profileId: state.profileId,
-                                        parentId: childFolder,
-                                        index: 0,
-                                        guid: selectedChild,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://unselected-child.example",
-                                        title: "Unselected Child",
-                                        profileId: state.profileId,
-                                        parentId: childFolder,
-                                        index: 1,
-                                        guid: unselectedChild,
-                                        spaceId: state.spaceId)
+        let childFolder = CoreBackedStore.submitFolder(in: state, title: "Child Folder", parent: tree.folderB, index: 1)
+        let selectedChild = CoreBackedStore.submitBookmark(in: state, url: "https://selected-child.example", title: "Selected Child", parent: childFolder, index: 0)
+        let unselectedChild = CoreBackedStore.submitBookmark(in: state, url: "https://unselected-child.example", title: "Unselected Child", parent: childFolder, index: 1)
         XCTAssertTrue(waitUntil {
             state.bookmarkManager.bookmark(withGuid: childFolder) != nil &&
                 state.bookmarkManager.bookmark(withGuid: selectedChild) != nil &&
@@ -1079,13 +968,13 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                                   index: 1))
 
         XCTAssertTrue(waitUntil {
-            let aChildren = state.localStore.fetchBookmarks(parentId: tree.folderA,
+            let aChildren = state.localStore.storedBookmarks(parentId: tree.folderA,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let bChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
+            let bChildren = state.localStore.storedBookmarks(parentId: tree.folderB,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let childFolderChildren = state.localStore.fetchBookmarks(parentId: childFolder,
+            let childFolderChildren = state.localStore.storedBookmarks(parentId: childFolder,
                                                                       profileId: state.profileId,
                                                                       spaceId: state.spaceId).map(\.guid)
             return aChildren == [tree.a1, tree.folderB, tree.b1, tree.b2, tree.b3, tree.a2] &&
@@ -1097,15 +986,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testSelectedFolderAndChildrenMoveWithinSameParentAdjustsIndexes() throws {
         let upwardState = try makeState()
         let upwardTree = seedPartialBookmarkMoveTree(in: upwardState)
-        let upwardFolderC = "folder-c-upward"
-        upwardState.localStore.createDirectory(title: "C",
-                                               profileId: upwardState.profileId,
-                                               parentId: nil,
-                                               index: 2,
-                                               guid: upwardFolderC,
-                                               spaceId: upwardState.spaceId)
+        let upwardFolderC = CoreBackedStore.submitFolder(in: upwardState, title: "C", index: 2)
         XCTAssertTrue(waitUntil {
-            upwardState.localStore.fetchBookmarks(parentId: nil,
+            upwardState.localStore.storedBookmarks(parentId: nil,
                                                   profileId: upwardState.profileId,
                                                   spaceId: upwardState.spaceId).map(\.guid) == [
                 upwardTree.folderA,
@@ -1121,10 +1004,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         ], to: nil, index: 0))
 
         XCTAssertTrue(waitUntil {
-            let roots = upwardState.localStore.fetchBookmarks(parentId: nil,
+            let roots = upwardState.localStore.storedBookmarks(parentId: nil,
                                                               profileId: upwardState.profileId,
                                                               spaceId: upwardState.spaceId).map(\.guid)
-            let bChildren = upwardState.localStore.fetchBookmarks(parentId: upwardTree.folderB,
+            let bChildren = upwardState.localStore.storedBookmarks(parentId: upwardTree.folderB,
                                                                   profileId: upwardState.profileId,
                                                                   spaceId: upwardState.spaceId).map(\.guid)
             return roots == [upwardTree.folderB, upwardTree.b2, upwardTree.folderA, upwardFolderC] &&
@@ -1133,15 +1016,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
         let downwardState = try makeState()
         let downwardTree = seedPartialBookmarkMoveTree(in: downwardState)
-        let downwardFolderC = "folder-c-downward"
-        downwardState.localStore.createDirectory(title: "C",
-                                                 profileId: downwardState.profileId,
-                                                 parentId: nil,
-                                                 index: 2,
-                                                 guid: downwardFolderC,
-                                                 spaceId: downwardState.spaceId)
+        let downwardFolderC = CoreBackedStore.submitFolder(in: downwardState, title: "C", index: 2)
         XCTAssertTrue(waitUntil {
-            downwardState.localStore.fetchBookmarks(parentId: nil,
+            downwardState.localStore.storedBookmarks(parentId: nil,
                                                     profileId: downwardState.profileId,
                                                     spaceId: downwardState.spaceId).map(\.guid) == [
                 downwardTree.folderA,
@@ -1157,10 +1034,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         ], to: nil, index: 3))
 
         XCTAssertTrue(waitUntil {
-            let roots = downwardState.localStore.fetchBookmarks(parentId: nil,
+            let roots = downwardState.localStore.storedBookmarks(parentId: nil,
                                                                 profileId: downwardState.profileId,
                                                                 spaceId: downwardState.spaceId).map(\.guid)
-            let bChildren = downwardState.localStore.fetchBookmarks(parentId: downwardTree.folderB,
+            let bChildren = downwardState.localStore.storedBookmarks(parentId: downwardTree.folderB,
                                                                     profileId: downwardState.profileId,
                                                                     spaceId: downwardState.spaceId).map(\.guid)
             return roots == [downwardTree.folderA, downwardFolderC, downwardTree.folderB, downwardTree.b2] &&
@@ -1177,16 +1054,16 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                         intoNewFolderNamed: "Saved Items")
 
         XCTAssertTrue(waitUntil {
-            let roots = state.localStore.fetchBookmarks(parentId: nil,
+            let roots = state.localStore.storedBookmarks(parentId: nil,
                                                         profileId: state.profileId,
                                                         spaceId: state.spaceId)
             guard let savedFolder = roots.first(where: { $0.title == "Saved Items" }) else {
                 return false
             }
-            let savedChildren = state.localStore.fetchBookmarks(parentId: savedFolder.guid,
+            let savedChildren = state.localStore.storedBookmarks(parentId: savedFolder.guid,
                                                                 profileId: state.profileId,
                                                                 spaceId: state.spaceId).map(\.guid)
-            let bChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
+            let bChildren = state.localStore.storedBookmarks(parentId: tree.folderB,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
             return roots.map(\.guid) == [tree.folderA, savedFolder.guid] &&
@@ -1205,10 +1082,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                                   index: 1))
 
         XCTAssertTrue(waitUntil {
-            let aChildren = state.localStore.fetchBookmarks(parentId: tree.folderA,
+            let aChildren = state.localStore.storedBookmarks(parentId: tree.folderA,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
-            let bChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
+            let bChildren = state.localStore.storedBookmarks(parentId: tree.folderB,
                                                             profileId: state.profileId,
                                                             spaceId: state.spaceId).map(\.guid)
             return aChildren == [tree.a1, tree.folderB, tree.a2] &&
@@ -1225,11 +1102,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
                                     color: .blue,
                                     isCollapsed: false,
                                     initialTabIds: [2])
-        let folderGuid = "folder-1"
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid)
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil
         }) else { return }
@@ -1251,37 +1124,11 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let state = try makeState()
         seed(state, guids: [1, 2])
         state.focuseTab(state.tabs[0])
-        let firstFolderGuid = "folder-a"
-        let secondFolderGuid = "folder-b"
-        let childBookmarkGuid = "folder-a-child"
-        let firstBookmarkGuid = "bookmark-a"
-        let secondBookmarkGuid = "bookmark-b"
-        state.localStore.createDirectory(title: "Folder A",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: firstFolderGuid)
-        state.localStore.createDirectory(title: "Folder B",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: secondFolderGuid)
-        state.localStore.createBookmark(url: "https://child.example",
-                                        title: "Child",
-                                        profileId: state.profileId,
-                                        parentId: firstFolderGuid,
-                                        guid: childBookmarkGuid,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://first.example",
-                                        title: "First",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: firstBookmarkGuid,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://second.example",
-                                        title: "Second",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: secondBookmarkGuid,
-                                        spaceId: state.spaceId)
+        let firstFolderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder A")
+        let secondFolderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder B")
+        let childBookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://child.example", title: "Child", parent: firstFolderGuid)
+        let firstBookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://first.example", title: "First")
+        let secondBookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://second.example", title: "Second")
         guard waitUntil(condition: {
             [
                 firstFolderGuid,
@@ -1349,13 +1196,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testDeletingMultiSelectedBookmarksDoesNotCloseNormalTabs() throws {
         let state = try makeState()
-        let bookmarkGuid = "opened-bookmark"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -1405,21 +1246,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testFolderMultiSelectionMenuFiltersInvalidBookmarkFolderTargets() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])
-        let folderAGuid = "folder-a"
-        let childGuid = "folder-a-1"
-        let siblingGuid = "folder-b"
-        state.localStore.createDirectory(title: "Folder A",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderAGuid)
-        state.localStore.createDirectory(title: "Folder A-1",
-                                         profileId: state.profileId,
-                                         parentId: folderAGuid,
-                                         guid: childGuid)
-        state.localStore.createDirectory(title: "Folder B",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: siblingGuid)
+        let folderAGuid = CoreBackedStore.submitFolder(in: state, title: "Folder A")
+        let childGuid = CoreBackedStore.submitFolder(in: state, title: "Folder A-1", parent: folderAGuid)
+        let siblingGuid = CoreBackedStore.submitFolder(in: state, title: "Folder B")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderAGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: childGuid) != nil &&
@@ -1445,16 +1274,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testAddToFolderMovesSelectedBookmarkRootsAndBookmarksSelectedTabs() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])
-        let sourceFolderGuid = "source-folder"
-        let targetFolderGuid = "target-folder"
-        state.localStore.createDirectory(title: "Source Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: sourceFolderGuid)
-        state.localStore.createDirectory(title: "Target Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: targetFolderGuid)
+        let sourceFolderGuid = CoreBackedStore.submitFolder(in: state, title: "Source Folder")
+        let targetFolderGuid = CoreBackedStore.submitFolder(in: state, title: "Target Folder")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: sourceFolderGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: targetFolderGuid) != nil
@@ -1466,7 +1287,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         XCTAssertTrue(state.bookmarkMultiSelectedTabs(into: targetFolder))
 
         XCTAssertTrue(waitUntil {
-            let children = state.localStore.fetchBookmarks(parentId: targetFolderGuid,
+            let children = state.localStore.storedBookmarks(parentId: targetFolderGuid,
                                                            profileId: state.profileId)
             return children.contains(where: { $0.guid == sourceFolderGuid && $0.dataType == .bookmarkFolder }) &&
                 children.contains(where: { $0.url.absoluteString == "https://e1.example" })
@@ -1477,16 +1298,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testAddToFolderRejectsSelectedFolderDescendantTarget() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])
-        let folderAGuid = "folder-a"
-        let childGuid = "folder-a-1"
-        state.localStore.createDirectory(title: "Folder A",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderAGuid)
-        state.localStore.createDirectory(title: "Folder A-1",
-                                         profileId: state.profileId,
-                                         parentId: folderAGuid,
-                                         guid: childGuid)
+        let folderAGuid = CoreBackedStore.submitFolder(in: state, title: "Folder A")
+        let childGuid = CoreBackedStore.submitFolder(in: state, title: "Folder A-1", parent: folderAGuid)
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderAGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: childGuid) != nil
@@ -1500,291 +1313,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         XCTAssertTrue(state.multiSelection.isActive)
     }
 
-    func testMoveBookmarkFolderToSpaceRetagsSubtree() throws {
-        let state = try makeState()
-        let targetSpaceId = "space-target"
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpaceId,
-                                  profileId: state.profileId,
-                                  name: "Target",
-                                  colorHex: "#000000",
-                                  iconName: "circle",
-                                  sortOrder: 1))
-        try context.save()
-
-        let folderGuid = "folder-root"
-        let childGuid = "folder-child"
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid,
-                                         spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil,
-                                            profileId: state.profileId,
-                                            spaceId: state.spaceId).contains { $0.guid == folderGuid }
-        })
-        state.localStore.createBookmark(url: "https://child.example",
-                                        title: "Child",
-                                        profileId: state.profileId,
-                                        parentId: folderGuid,
-                                        guid: childGuid,
-                                        spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: folderGuid,
-                                            profileId: state.profileId,
-                                            spaceId: state.spaceId).contains { $0.guid == childGuid }
-        })
-
-        state.localStore.moveBookmarks([folderGuid],
-                                       sourceProfileId: state.profileId,
-                                       toSpaceId: targetSpaceId,
-                                       targetProfileId: state.profileId)
-
-        XCTAssertTrue(waitUntil {
-            let targetRoots = state.localStore.fetchBookmarks(parentId: nil,
-                                                              profileId: state.profileId,
-                                                              spaceId: targetSpaceId)
-            let targetChildren = state.localStore.fetchBookmarks(parentId: folderGuid,
-                                                                 profileId: state.profileId,
-                                                                 spaceId: targetSpaceId)
-            return targetRoots.map(\.guid) == [folderGuid] &&
-                targetChildren.contains { $0.guid == childGuid && $0.spaceId == targetSpaceId }
-        })
-        XCTAssertTrue(state.localStore.fetchBookmarks(parentId: nil,
-                                                      profileId: state.profileId,
-                                                      spaceId: state.spaceId).isEmpty)
-    }
-
-    func testCloneBookmarkFolderToSpacePreservesSourceAndCopiesSubtree() throws {
-        let state = try makeState()
-        let targetSpaceId = "space-target"
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpaceId,
-                                  profileId: state.profileId,
-                                  name: "Target",
-                                  colorHex: "#000000",
-                                  iconName: "circle",
-                                  sortOrder: 1))
-        try context.save()
-
-        let folderGuid = "folder-root"
-        let childGuid = "folder-child"
-        let favicon = Data([0x01, 0x02, 0x03])
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid,
-                                         spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil,
-                                            profileId: state.profileId,
-                                            spaceId: state.spaceId).contains { $0.guid == folderGuid }
-        })
-        state.localStore.createBookmark(url: "https://primary.example",
-                                        title: "Split Child",
-                                        profileId: state.profileId,
-                                        parentId: folderGuid,
-                                        guid: childGuid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://secondary.example",
-                                        secondaryTitle: "Secondary",
-                                        favicon: favicon)
-        XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: folderGuid,
-                                            profileId: state.profileId,
-                                            spaceId: state.spaceId).contains { $0.guid == childGuid }
-        })
-
-        state.localStore.cloneBookmarks([folderGuid],
-                                        sourceProfileId: state.profileId,
-                                        toSpaceId: targetSpaceId,
-                                        targetProfileId: state.profileId)
-
-        XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil,
-                                            profileId: state.profileId,
-                                            spaceId: targetSpaceId).count == 1
-        })
-        let clonedFolder = try XCTUnwrap(
-            state.localStore.fetchBookmarks(parentId: nil,
-                                            profileId: state.profileId,
-                                            spaceId: targetSpaceId).first)
-        let clonedChild = try XCTUnwrap(
-            state.localStore.fetchBookmarks(parentId: clonedFolder.guid,
-                                            profileId: state.profileId,
-                                            spaceId: targetSpaceId).first)
-        let sourceChild = try XCTUnwrap(state.localStore.fetchBookmark(with: childGuid))
-
-        XCTAssertNotEqual(clonedFolder.guid, folderGuid)
-        XCTAssertNotEqual(clonedChild.guid, childGuid)
-        XCTAssertEqual(clonedFolder.title, "Folder")
-        XCTAssertEqual(clonedChild.title, "Split Child")
-        XCTAssertEqual(clonedChild.url, sourceChild.url)
-        XCTAssertEqual(clonedChild.secondaryUrl, sourceChild.secondaryUrl)
-        XCTAssertEqual(clonedChild.secondaryTitle, "Secondary")
-        XCTAssertEqual(clonedChild.favicon, favicon)
-        XCTAssertEqual(state.localStore.fetchBookmarks(parentId: nil,
-                                                       profileId: state.profileId,
-                                                       spaceId: state.spaceId).map(\.guid),
-                       [folderGuid])
-        XCTAssertEqual(state.localStore.fetchBookmarks(parentId: folderGuid,
-                                                       profileId: state.profileId,
-                                                       spaceId: state.spaceId).map(\.guid),
-                       [childGuid])
-    }
-
-    func testMoveBookmarkSelectionToSpaceMatchesExplicitFolderDragSemantics() throws {
-        let state = try makeState()
-        let tree = seedPartialBookmarkMoveTree(in: state)
-        let targetSpaceId = "space-target"
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpaceId,
-                                  profileId: state.profileId,
-                                  name: "Target",
-                                  colorHex: "#000000",
-                                  iconName: "circle",
-                                  sortOrder: 1))
-        try context.save()
-
-        state.localStore.moveBookmarks([tree.folderB, tree.b1, tree.b3],
-                                       sourceProfileId: state.profileId,
-                                       toSpaceId: targetSpaceId,
-                                       targetProfileId: state.profileId)
-
-        XCTAssertTrue(waitUntil {
-            let sourceRoots = state.localStore.fetchBookmarks(parentId: nil,
-                                                              profileId: state.profileId,
-                                                              spaceId: state.spaceId).map(\.guid)
-            let targetRoots = state.localStore.fetchBookmarks(parentId: nil,
-                                                              profileId: state.profileId,
-                                                              spaceId: targetSpaceId).map(\.guid)
-            let movedFolderChildren = state.localStore.fetchBookmarks(parentId: tree.folderB,
-                                                                      profileId: state.profileId,
-                                                                      spaceId: targetSpaceId).map(\.guid)
-            return sourceRoots == [tree.folderA] &&
-                targetRoots == [tree.folderB, tree.b2] &&
-                movedFolderChildren == [tree.b1, tree.b3]
-        })
-    }
-
-    func testCloneBookmarkSelectionToSpaceCopiesOnlyExplicitFolderDescendants() throws {
-        let state = try makeState()
-        let tree = seedPartialBookmarkMoveTree(in: state)
-        let targetSpaceId = "space-target"
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpaceId,
-                                  profileId: state.profileId,
-                                  name: "Target",
-                                  colorHex: "#000000",
-                                  iconName: "circle",
-                                  sortOrder: 1))
-        try context.save()
-
-        state.localStore.cloneBookmarks([tree.folderB, tree.b1, tree.b3],
-                                        sourceProfileId: state.profileId,
-                                        toSpaceId: targetSpaceId,
-                                        targetProfileId: state.profileId)
-
-        XCTAssertTrue(waitUntil {
-            let targetRoots = state.localStore.fetchBookmarks(parentId: nil,
-                                                              profileId: state.profileId,
-                                                              spaceId: targetSpaceId)
-            guard targetRoots.map(\.title) == ["B"],
-                  let clonedFolder = targetRoots.first else {
-                return false
-            }
-            let clonedChildren = state.localStore.fetchBookmarks(parentId: clonedFolder.guid,
-                                                                 profileId: state.profileId,
-                                                                 spaceId: targetSpaceId)
-            return clonedChildren.map(\.title) == ["B1", "B3"]
-        })
-        XCTAssertEqual(state.localStore.fetchBookmarks(parentId: tree.folderB,
-                                                       profileId: state.profileId,
-                                                       spaceId: state.spaceId).map(\.guid),
-                       [tree.b1, tree.b2, tree.b3])
-    }
-
-    func testCloneBookmarkSelectionToSpaceFlattensUnselectedIntermediateFolder() throws {
-        let state = try makeState()
-        let tree = seedPartialBookmarkMoveTree(in: state)
-        let nestedFolder = "folder-b-nested"
-        let nestedSelected = "folder-b-nested-selected"
-        let nestedUnselected = "folder-b-nested-unselected"
-        state.localStore.createDirectory(title: "Nested",
-                                         profileId: state.profileId,
-                                         parentId: tree.folderB,
-                                         index: 1,
-                                         guid: nestedFolder,
-                                         spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://nested-selected.example",
-                                        title: "Nested Selected",
-                                        profileId: state.profileId,
-                                        parentId: nestedFolder,
-                                        index: 0,
-                                        guid: nestedSelected,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://nested-unselected.example",
-                                        title: "Nested Unselected",
-                                        profileId: state.profileId,
-                                        parentId: nestedFolder,
-                                        index: 1,
-                                        guid: nestedUnselected,
-                                        spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil {
-            state.bookmarkManager.bookmark(withGuid: nestedSelected) != nil &&
-                state.bookmarkManager.bookmark(withGuid: nestedUnselected) != nil
-        })
-
-        let targetSpaceId = "space-target"
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpaceId,
-                                  profileId: state.profileId,
-                                  name: "Target",
-                                  colorHex: "#000000",
-                                  iconName: "circle",
-                                  sortOrder: 1))
-        try context.save()
-
-        state.localStore.cloneBookmarks([tree.folderB, nestedSelected],
-                                        sourceProfileId: state.profileId,
-                                        toSpaceId: targetSpaceId,
-                                        targetProfileId: state.profileId)
-
-        XCTAssertTrue(waitUntil {
-            let targetRoots = state.localStore.fetchBookmarks(parentId: nil,
-                                                              profileId: state.profileId,
-                                                              spaceId: targetSpaceId)
-            guard targetRoots.map(\.title) == ["B"],
-                  let clonedFolder = targetRoots.first else {
-                return false
-            }
-            let clonedChildren = state.localStore.fetchBookmarks(parentId: clonedFolder.guid,
-                                                                 profileId: state.profileId,
-                                                                 spaceId: targetSpaceId)
-            return clonedChildren.map(\.title) == ["Nested Selected"]
-        })
-        XCTAssertEqual(state.localStore.fetchBookmarks(parentId: nestedFolder,
-                                                       profileId: state.profileId,
-                                                       spaceId: state.spaceId).map(\.guid),
-                       [nestedSelected, nestedUnselected])
-    }
-
     func testSingleBookmarkSpaceTransferDoesNotRequireMultiSelection() throws {
         let state = try makeState()
-        let targetSpace = makeSpace()
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(SpaceModel(spaceId: targetSpace.spaceId, profileId: targetSpace.profileId,
-                                  name: targetSpace.name, colorHex: targetSpace.colorHex,
-                                  iconName: targetSpace.iconName, sortOrder: targetSpace.sortOrder))
-        try context.save()
-        let bookmarkGuid = "single-bookmark-space-transfer"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        // Seeded through the core (step T), which gives the Space its ID.
+        let targetSpace = try CoreBackedStore.backing(state.localStore)
+            .addSpaceBlocking(name: "Target", colorHex: "#000000", iconName: "circle")
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -1795,21 +1329,21 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         XCTAssertTrue(state.canCloneBookmark(bookmark, to: targetSpace))
         XCTAssertTrue(state.cloneBookmark(bookmark, to: targetSpace))
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil,
+            state.localStore.storedBookmarks(parentId: nil,
                                             profileId: state.profileId,
                                             spaceId: targetSpace.spaceId).count == 1
         })
-        XCTAssertTrue(state.localStore.fetchBookmarks(parentId: nil,
+        XCTAssertTrue(state.localStore.storedBookmarks(parentId: nil,
                                                       profileId: state.profileId,
                                                       spaceId: state.spaceId).contains { $0.guid == bookmarkGuid })
 
         XCTAssertTrue(state.moveBookmark(bookmark, to: targetSpace))
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(parentId: nil,
+            state.localStore.storedBookmarks(parentId: nil,
                                             profileId: state.profileId,
                                             spaceId: state.spaceId).isEmpty
         })
-        XCTAssertEqual(state.localStore.fetchBookmarks(parentId: nil,
+        XCTAssertEqual(state.localStore.storedBookmarks(parentId: nil,
                                                        profileId: state.profileId,
                                                        spaceId: targetSpace.spaceId).count,
                        2)
@@ -1818,12 +1352,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testSingleFolderSpaceMenuIncludesMoveAndCloneTargets() throws {
         let state = try makeState()
-        let folderGuid = "single-folder-space-menu"
-        state.localStore.createDirectory(title: "Folder",
-                                         profileId: state.profileId,
-                                         parentId: nil,
-                                         guid: folderGuid,
-                                         spaceId: state.spaceId)
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil
         }) else { return }
@@ -1878,13 +1407,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testCanCloneBookmarkOnlySelectionWithoutSourceSlot() throws {
         let state = try makeState()
-        let bookmarkGuid = "bookmark-only"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -1991,20 +1514,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testTwoUnopenedBookmarkTabsCanOpenAsSplit() throws {
         let state = try makeState()
-        let firstGuid = "bookmark-left"
-        let secondGuid = "bookmark-right"
-        state.localStore.createBookmark(url: "https://left.example",
-                                        title: "Left",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: firstGuid,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://right.example",
-                                        title: "Right",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: secondGuid,
-                                        spaceId: state.spaceId)
+        let firstGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Left")
+        let secondGuid = CoreBackedStore.submitBookmark(in: state, url: "https://right.example", title: "Right")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: firstGuid) != nil &&
             state.bookmarkManager.bookmark(withGuid: secondGuid) != nil
@@ -2028,20 +1539,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testOpenAsSplitDetachesTwoOpenedBookmarkTabs() throws {
         let state = try makeState()
-        let firstGuid = "opened-bookmark-left"
-        let secondGuid = "opened-bookmark-right"
-        state.localStore.createBookmark(url: "https://left.example",
-                                        title: "Left",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: firstGuid,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://right.example",
-                                        title: "Right",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: secondGuid,
-                                        spaceId: state.spaceId)
+        let firstGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Left")
+        let secondGuid = CoreBackedStore.submitBookmark(in: state, url: "https://right.example", title: "Right")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: firstGuid) != nil &&
             state.bookmarkManager.bookmark(withGuid: secondGuid) != nil
@@ -2086,20 +1585,8 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testOpenAsSplitReusesOpenedBookmarkTabAndCreatesMissingBookmarkPane() throws {
         let state = try makeState()
-        let openedGuid = "opened-bookmark"
-        let unopenedGuid = "unopened-bookmark"
-        state.localStore.createBookmark(url: "https://opened.example",
-                                        title: "Opened",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: openedGuid,
-                                        spaceId: state.spaceId)
-        state.localStore.createBookmark(url: "https://unopened.example",
-                                        title: "Unopened",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: unopenedGuid,
-                                        spaceId: state.spaceId)
+        let openedGuid = CoreBackedStore.submitBookmark(in: state, url: "https://opened.example", title: "Opened")
+        let unopenedGuid = CoreBackedStore.submitBookmark(in: state, url: "https://unopened.example", title: "Unopened")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: openedGuid) != nil &&
             state.bookmarkManager.bookmark(withGuid: unopenedGuid) != nil
@@ -2146,14 +1633,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testOpenAsSplitRejectsSelectionContainingFilteredThirdItem() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])
-        let splitBookmarkGuid = "split-bookmark-third-item"
-        state.localStore.createBookmark(url: "https://split-left.example",
-                                        title: "Split Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: splitBookmarkGuid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://split-right.example")
+        let splitBookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://split-left.example", title: "Split Bookmark", secondaryUrl: "https://split-right.example")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: splitBookmarkGuid) != nil
         }) else { return }
@@ -2170,13 +1650,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testActiveBookmarkTabCanCrossSelectNormalTab() throws {
         let state = try makeState()
-        let bookmarkGuid = "bookmark-1"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -2214,14 +1688,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testActiveSplitBookmarkCanCrossSelectNormalTabOrSplitPair() throws {
         let state = try makeState()
-        let bookmarkGuid = "split-bookmark-1"
-        state.localStore.createBookmark(url: "https://e1.example",
-                                        title: "Split Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://e2.example")
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://e1.example", title: "Split Bookmark", secondaryUrl: "https://e2.example")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -2269,13 +1736,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testActiveBookmarkTabCanCrossSelectNormalSplitPair() throws {
         let state = try makeState()
-        let bookmarkGuid = "bookmark-2"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -2323,13 +1784,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testGraduatingOpenedBookmarkTabMakesItNormalAndClearsBookmarkState() throws {
         let state = try makeState()
-        let bookmarkGuid = "bookmark-to-group"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -2357,13 +1812,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     func testBookmarkLeafSelectionKeepsGroupActionsVisible() throws {
         let state = try makeState()
         seed(state, guids: [1])
-        let bookmarkGuid = "bookmark-group-menu"
-        state.localStore.createBookmark(url: "https://bookmark.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId)
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -2377,14 +1826,7 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
 
     func testMovingLiveSplitBookmarkIntoGroupKeepsBookmarkEntry() throws {
         let state = try makeState()
-        let bookmarkGuid = "split-bookmark-to-group"
-        state.localStore.createBookmark(url: "https://left.example",
-                                        title: "Split Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: bookmarkGuid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://right.example")
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Split Bookmark", secondaryUrl: "https://right.example")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }

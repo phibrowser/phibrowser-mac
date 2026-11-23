@@ -20,6 +20,7 @@ final class BrowserStateSplitBookmarkRestoreTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         if let originalLayoutRawValue {
             UserDefaults.standard.set(originalLayoutRawValue,
                                       forKey: PhiPreferences.GeneralSettings.layoutModeKey)
@@ -72,9 +73,8 @@ final class BrowserStateSplitBookmarkRestoreTests: XCTestCase {
     }
 
     func testRestoredSplitIsBoundBeforeTheBookmarkStoreDelivers() throws {
-        let guid = "late-bookmark"
         let store = try makeStore()
-        try saveSplitBookmark(guid: guid, in: store)
+        let guid = try saveSplitBookmark(in: store)
         // No run-loop turn between the window and its restore, as at a
         // launch: the store has not delivered yet.
         let state = BrowserState(windowId: 7, localStore: store, profileId: "Default")
@@ -193,20 +193,20 @@ final class BrowserStateSplitBookmarkRestoreTests: XCTestCase {
     /// The same split id saved by both runs: the binding made in this run wins.
     func testBindingSavedInThisRunWinsOverThePreviousRuns() throws {
         let store = try makeStore()
-        try saveSplitBookmark(guid: "old-bookmark", in: store)
-        try saveSplitBookmark(guid: "new-bookmark", in: store)
+        let oldBookmark = try saveSplitBookmark(in: store)
+        let newBookmark = try saveSplitBookmark(in: store)
         let first = BrowserState(windowId: 7, localStore: store, profileId: "Default")
-        writeSavedBindings(["split-1": "old-bookmark"], for: first)
+        writeSavedBindings(["split-1": oldBookmark], for: first)
         // Takes the previous run's bindings without bringing the split back.
         restoreWindow(into: first, splitId: nil)
         // Read once already, so this is a binding saved by this run.
-        writeSavedBindings(["split-1": "new-bookmark"], for: first)
+        writeSavedBindings(["split-1": newBookmark], for: first)
 
         let reopened = BrowserState(windowId: 8, localStore: store, profileId: "Default")
-        XCTAssertTrue(waitUntil { reopened.bookmarkManager.bookmark(withGuid: "new-bookmark") != nil })
+        XCTAssertTrue(waitUntil { reopened.bookmarkManager.bookmark(withGuid: newBookmark) != nil })
         restoreWindow(into: reopened, splitId: "split-1")
 
-        XCTAssertEqual(reopened.splitBookmarkBindings, ["new-bookmark": "split-1"])
+        XCTAssertEqual(reopened.splitBookmarkBindings, [newBookmark: "split-1"])
     }
 
     func testSplitOfAWindowReopenedInTheComfortableLayoutLosesItsSavedBinding() throws {
@@ -240,35 +240,32 @@ final class BrowserStateSplitBookmarkRestoreTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        return LocalStore(account: Account(userID: UUID().uuidString),
-                          storeDirectoryURL: directory)
+        return try CoreBackedStore.makeBlocking().store
     }
 
     private func makeState() throws -> BrowserState {
         BrowserState(windowId: 7, localStore: try makeStore(), profileId: "Default")
     }
 
-    /// Saves a split-view bookmark and waits for the row. A window made
-    /// afterwards gets the bookmark in the store's first delivery, as at a
-    /// launch; one that subscribes while the row is still being written can
-    /// be handed a first delivery without it.
-    private func saveSplitBookmark(guid: String, in store: LocalStore) throws {
+    /// Saves a split-view bookmark through the core and waits until the
+    /// store holds it (step T; the core gives it its ID, answered here). A
+    /// window made afterwards gets the bookmark in the store's first
+    /// delivery, as at a launch; one that subscribes while the row is still
+    /// being written can be handed a first delivery without it.
+    @discardableResult
+    private func saveSplitBookmark(in store: LocalStore) throws -> String {
         let spaceId = SpaceManager.shared.currentDefaultSpaceId
-        store.createDefaultRootDir(profileId: "Default", spaceId: spaceId)
-        store.createBookmark(url: "https://primary.example",
-                             title: "Bookmark",
-                             profileId: "Default",
-                             parentId: nil,
-                             guid: guid,
-                             spaceId: spaceId,
-                             secondaryUrl: "https://secondary.example")
-        XCTAssertTrue(waitUntil { store.getTab(by: guid) != nil })
+        return try CoreBackedStore.backing(store).seed { core in
+            try await core.addBookmark(url: "https://primary.example", title: "Bookmark", profileId: "Default",
+                                       spaceId: spaceId, secondaryUrl: "https://secondary.example")
+        }
     }
 
     /// A window whose store has already delivered the split-view bookmark.
     private func makeStateWithSplitBookmark(guid: String) throws -> (BrowserState, Bookmark) {
         let store = try makeStore()
-        try saveSplitBookmark(guid: guid, in: store)
+        // `guid` names the case; the core gives the bookmark its ID.
+        let guid = try saveSplitBookmark(in: store)
         let state = BrowserState(windowId: 7, localStore: store, profileId: "Default")
         XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: guid) != nil })
         return (state, try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid)))

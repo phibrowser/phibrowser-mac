@@ -12,6 +12,9 @@ import XCTest
 @MainActor
 final class SpaceSwipeTransitionTests: XCTestCase {
     private var account: Account!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var manager: SpaceManager!
     private var slots: [SpaceWindowSlot] = []
@@ -20,23 +23,23 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     private var previousBoundAccount: Any?
     private var nextWindowId = 123457000
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         previousBoundAccount = UserDefaults.standard.object(forKey: SpaceManager.lastBoundAccountUserIDKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        account = Account(userID: "space-swipe-test-\(UUID().uuidString)")
-        account.localStorage = LocalStore(account: account, storeDirectoryURL: directory,
-                                          presentsCompatibilityAlerts: false)
-        let context = try XCTUnwrap(account.localStorage.getMainContext())
-        for (index, id) in ["first", "second"].enumerated() {
-            context.insert(SpaceModel(spaceId: id, profileId: "Default", name: id,
-                                      colorHex: "#123456", iconName: "circle", sortOrder: index))
-        }
-        try context.save()
+        core = try await CoreBackedStore.make()
+        account = core.account
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces(["first", "second"], colorHex: "#123456", iconName: "circle")
         manager = SpaceManager(observeAccountChanges: false)
-        manager.bind(to: account)
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drain()
     }
 
@@ -47,7 +50,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         slots.removeAll()
         await drain()
         manager = nil
-        try await account.localStorage.closeForAccountDirectoryRemoval()
+        await core?.close()
         for url in [directory, account.userDataStorage].compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
         }
@@ -57,14 +60,14 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     }
 
     func testDockedPreviewTracksDistanceAndCancellationRestoresSource() async throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let source = try XCTUnwrap(slot.visibleController)
-        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let target = try XCTUnwrap(slot.windowController(for: sid("second")))
         let surface = source.mainSplitViewController.sidebarViewController
         let width = surface.spaceSwitchBandFrame.width - 8
         XCTAssertTrue(slot.handleSpaceSwipe(.update(distance: -width / 2, velocity: 0, began: true)))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
-        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertEqual(slot.activeSpaceId, sid("first"))
         XCTAssertTrue(slot.visibleController === source)
         XCTAssertTrue(source.isPresented)
         XCTAssertFalse(target.isPresented)
@@ -89,22 +92,22 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     }
 
     func testReleaseCommitsOnceAfterSettling() async throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         var changes: [String?] = []
         slot.$activeSpaceId.dropFirst().sink { changes.append($0) }.store(in: &subscriptions)
         slot.handleSpaceSwipe(.update(distance: -150, velocity: 0, began: true))
         XCTAssertTrue(changes.isEmpty)
         slot.handleSpaceSwipe(.end(distance: -150, velocity: 0, cancelled: false))
         try await waitForSettle(slot)
-        XCTAssertEqual(slot.visibleController?.spaceId, "second")
-        XCTAssertEqual(changes.compactMap { $0 }, ["second"])
+        XCTAssertEqual(slot.visibleController?.spaceId, sid("second"))
+        XCTAssertEqual(changes.compactMap { $0 }, [sid("second")])
         let target = try XCTUnwrap(slot.visibleController)
         for view in target.mainSplitViewController.sidebarViewController.spaceSwitchBandViews {
             XCTAssertNil(view.layer?.animation(forKey: "phi.hostedBandSlide"), "Landing must not replay the normal switch")
             XCTAssertNil(view.layer?.animation(forKey: "phi.hostedBandSwipePosition"))
         }
         slot.handleSpaceSwipe(.consumed)
-        XCTAssertEqual(changes.compactMap { $0 }, ["second"])
+        XCTAssertEqual(changes.compactMap { $0 }, [sid("second")])
     }
 
     func testDockedSwipeCommitActivatesMediaWithoutAnotherLayout() async throws {
@@ -116,7 +119,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     }
 
     func testEdgeResistanceNeverCommits() async throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let source = try XCTUnwrap(slot.visibleController)
         slot.handleSpaceSwipe(.update(distance: 500, velocity: 0, began: true))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
@@ -129,17 +132,17 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     }
 
     func testDirectionReversalAndWindowResizeCancelCleanly() throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         slot.handleSpaceSwipe(.update(distance: -80, velocity: 0, began: true))
         slot.handleSpaceSwipe(.update(distance: 20, velocity: 0, began: false))
-        XCTAssertTrue(slot.windowController(for: "second")!.mainSplitViewController.sidebarViewController.view.isHidden)
+        XCTAssertTrue(slot.windowController(for: sid("second"))!.mainSplitViewController.sidebarViewController.view.isHidden)
         NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: slot.shell!.window)
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
-        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertEqual(slot.activeSpaceId, sid("first"))
     }
 
     func testFloatingSidebarRemainsOpenAndReturnsToSourceOnCancel() async throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let source = try XCTUnwrap(slot.visibleController)
         let split = try XCTUnwrap(slot.shell?.split)
         split.setSidebarCollapsed(true, animated: false)
@@ -155,12 +158,12 @@ final class SpaceSwipeTransitionTests: XCTestCase {
 
     func testTraditionalPreviewRestoresPageOnCancel() async throws {
         PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let source = try XCTUnwrap(slot.visibleController)
-        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let target = try XCTUnwrap(slot.windowController(for: sid("second")))
         slot.handleSpaceSwipe(.update(distance: -100, velocity: 0, began: true))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
-        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertEqual(slot.activeSpaceId, sid("first"))
         XCTAssertFalse(target.mainSplitViewController.view.isHidden)
         slot.handleSpaceSwipe(.end(distance: -100, velocity: 0, cancelled: true))
         try await waitForSettle(slot)
@@ -170,28 +173,28 @@ final class SpaceSwipeTransitionTests: XCTestCase {
     }
 
     func testProgrammaticActivationCancelsPreviewBeforePresenting() throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         slot.handleSpaceSwipe(.update(distance: -80, velocity: 0, began: true))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
-        slot.activate(spaceId: "second", animated: false)
+        slot.activate(spaceId: sid("second"), animated: false)
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
-        XCTAssertEqual(slot.visibleController?.spaceId, "second")
-        XCTAssertEqual(slot.activeSpaceId, "second")
+        XCTAssertEqual(slot.visibleController?.spaceId, sid("second"))
+        XCTAssertEqual(slot.activeSpaceId, sid("second"))
     }
 
     func testEvictingPreviewTargetRestoresSource() throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         slot.handleSpaceSwipe(.update(distance: -80, velocity: 0, began: true))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
-        slot.evictWindow(for: "second")
+        slot.evictWindow(for: sid("second"))
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
-        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertEqual(slot.activeSpaceId, sid("first"))
         XCTAssertFalse(slot.visibleController!.mainSplitViewController.sidebarViewController.view.isHidden)
     }
 
     func testDifferentWindowsTrackTheirOwnSwipe() throws {
-        let first = try makeSlot(showing: "first", target: "second")
-        let second = try makeSlot(showing: "first", target: "second")
+        let first = try makeSlot(showing: sid("first"), target: sid("second"))
+        let second = try makeSlot(showing: sid("first"), target: sid("second"))
         first.handleSpaceSwipe(.update(distance: -60, velocity: 0, began: true))
         XCTAssertTrue(first.isSwitchAnimationInFlight)
         XCTAssertFalse(second.isSwitchAnimationInFlight)
@@ -199,11 +202,11 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: first.shell!.window)
         XCTAssertFalse(first.isSwitchAnimationInFlight)
         XCTAssertTrue(second.isSwitchAnimationInFlight)
-        XCTAssertEqual(second.activeSpaceId, "first")
+        XCTAssertEqual(second.activeSpaceId, sid("first"))
     }
 
     func testRenderedSelectionBackgroundFollowsSwipeAndReversal() async throws {
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let geometry = SpacesStripGeometry()
         let host = NSHostingView(rootView: SpacesStripView(manager: manager, slot: slot,
             rowHeight: 32, stripGeometry: geometry))
@@ -226,7 +229,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             return bitmap
         }
         func renderedCenter(progress: CGFloat) async throws -> CGFloat {
-            geometry.swipeSelection = .init(source: "first", target: "second", progress: progress)
+            geometry.swipeSelection = .init(source: sid("first"), target: sid("second"), progress: progress)
             let background = try await pixels(concealed: true)
             let selected = try await pixels(concealed: false)
             var weightedX: CGFloat = 0
@@ -247,14 +250,14 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             return weightedX / max(weight, 1) * host.bounds.width / CGFloat(selected.pixelsWide)
         }
         let origin = try await renderedCenter(progress: 0)
-        let first = try XCTUnwrap(geometry.pipFrames["first"])
-        let second = try XCTUnwrap(geometry.pipFrames["second"])
+        let first = try XCTUnwrap(geometry.pipFrames[sid("first")])
+        let second = try XCTUnwrap(geometry.pipFrames[sid("second")])
         let travel = second.midX - first.midX
         for progress in [CGFloat(0.25), 0.5, 1, 0.5, 0] {
             let center = try await renderedCenter(progress: progress)
             XCTAssertEqual(center - origin, travel * progress, accuracy: 1.5,
                            "Rendered chip must track progress, including reversal, while the source stays active")
-            XCTAssertEqual(slot.activeSpaceId, "first")
+            XCTAssertEqual(slot.activeSpaceId, sid("first"))
         }
     }
 
@@ -264,9 +267,9 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: key)
         defer { UserDefaults.standard.set(previousEnabled, forKey: key) }
 
-        let slot = try makeSlot(showing: "first", target: "second")
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
         let source = try XCTUnwrap(slot.visibleController)
-        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let target = try XCTUnwrap(slot.windowController(for: sid("second")))
         let split = try XCTUnwrap(slot.shell?.split)
         let window = try XCTUnwrap(slot.shell?.window)
         let screen = try XCTUnwrap(NSScreen.main)
@@ -324,7 +327,8 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
     }
 
-    private func makeSlot(showing source: String, target: String = "first") throws -> SpaceWindowSlot {
+    private func makeSlot(showing source: String, target: String? = nil) throws -> SpaceWindowSlot {
+        let target = target ?? sid("first")
         let slot = manager.createSlot(initialSpaceId: source)
         slots.append(slot)
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
@@ -349,7 +353,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         slot.shell!.window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
         slot.shell!.window.orderFront(nil)
         XCTAssertTrue(manager.acceptsStoreAction())
-        XCTAssertEqual(slot.presentedSpaces.map(\.spaceId), ["first", "second"])
+        XCTAssertEqual(slot.presentedSpaces.map(\.spaceId), [sid("first"), sid("second")])
         XCTAssertTrue(slot.shell!.window.isVisible)
         let current = try XCTUnwrap(slot.visibleController)
         XCTAssertTrue(current.mainSplitViewController.isViewLoaded)

@@ -17,17 +17,14 @@ import XCTest
 /// loop nested inside a main-actor job does not drain.
 @MainActor
 final class FaviconBackfillTests: XCTestCase {
-    private var tempDirectories: [URL] = []
-
-    override func tearDownWithError() throws {
-        for directory in tempDirectories {
-            try? FileManager.default.removeItem(at: directory)
-        }
-        tempDirectories.removeAll()
+    override func tearDown() async throws {
+        await CoreBackedStore.closeAll()
+        try await super.tearDown()
     }
 
     private let profileID = LocalStore.defaultProfileId
-    private let spaceID = "space-migrated"
+    /// The migrated Space's ID, which the core gives it in `makeStore`.
+    private var spaceID = ""
     /// Any bytes will do: the store keeps what it is given.
     private let icon = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
     private let otherIcon = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
@@ -35,9 +32,9 @@ final class FaviconBackfillTests: XCTestCase {
     // MARK: - What is asked and what is written
 
     func testRowsWithoutBytesGetTheAnsweredBytes() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
-        let pinned = try await seedPinnedTab(in: store, guid: "pin", url: "https://pinned.example/")
+        let pinned = try await seedPinnedTab(in: store, url: "https://pinned.example/")
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
 
@@ -47,15 +44,15 @@ final class FaviconBackfillTests: XCTestCase {
         fetch.answer("https://pinned.example/", with: icon)
         fetch.answer("https://example.com/", with: otherIcon)
         await waitUntil {
-            store.getTab(by: pinned)?.favicon == icon && store.getTab(by: bookmark)?.favicon == otherIcon
+            storedFavicon(pinned, in: store) == icon && storedFavicon(bookmark, in: store) == otherIcon
         }
     }
 
     func testARowThatHoldsBytesIsNeitherAskedNorChanged() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
-        store.updateTabFavicon(bookmark, favicon: icon)
-        await waitUntil { store.getTab(by: bookmark)?.favicon == icon }
+        await setFavicon(bookmark, icon, in: store)
+        await waitUntil { storedFavicon(bookmark, in: store) == icon }
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
 
@@ -63,11 +60,11 @@ final class FaviconBackfillTests: XCTestCase {
         await settle(store)
 
         XCTAssertTrue(fetch.asks.isEmpty)
-        XCTAssertEqual(store.getTab(by: bookmark)?.favicon, icon)
+        XCTAssertEqual(storedFavicon(bookmark, in: store), icon)
     }
 
     func testANothingAnswerLeavesTheRowEmpty() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
@@ -76,11 +73,11 @@ final class FaviconBackfillTests: XCTestCase {
         fetch.answer("https://example.com/", with: nil)
         await settle(store)
 
-        XCTAssertNil(store.getTab(by: bookmark)?.favicon)
+        XCTAssertNil(storedFavicon(bookmark, in: store))
     }
 
     func testAnInternalPageIsNeverAsked() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let rows = try await seedBookmarks(in: store, urls: ["phi://newtab", "https://example.com/"])
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
@@ -91,7 +88,7 @@ final class FaviconBackfillTests: XCTestCase {
     }
 
     func testASplitBookmarkAsksBothPagesTheSecondFirstAndKeepsTheFirstPagesBytes() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let split = try await seedSplitBookmark(
             in: store, first: "https://github.com/", second: "https://www.baidu.com/")
         let fetch = RecordingFetch()
@@ -104,13 +101,13 @@ final class FaviconBackfillTests: XCTestCase {
         await waitUntil { fetch.asks.count == 2 }
         XCTAssertEqual(fetch.asks, [ask("https://www.baidu.com/"), ask("https://github.com/")])
         fetch.answer("https://github.com/", with: icon)
-        await waitUntil { store.getTab(by: split)?.favicon == icon }
+        await waitUntil { storedFavicon(split, in: store) == icon }
     }
 
     /// The second icon is not on the row, so the views showing it are told
     /// through the favicon repository — whatever the first page answers.
     func testASecondPagesAnswerReachesTheRepositoryWhenTheFirstPageAnswersNothing() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let split = try await seedSplitBookmark(
             in: store, first: "https://github.com/", second: "https://www.baidu.com/")
         let fetch = RecordingFetch()
@@ -128,11 +125,11 @@ final class FaviconBackfillTests: XCTestCase {
         await settle(store)
 
         XCTAssertEqual(stored, ["https://www.baidu.com/"])
-        XCTAssertNil(store.getTab(by: split)?.favicon)
+        XCTAssertNil(storedFavicon(split, in: store))
     }
 
     func testASecondPagesAnswerReachesTheRepositoryWhenTheFirstPageIsInternal() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let split = try await seedSplitBookmark(
             in: store, first: "phi://newtab", second: "https://www.baidu.com/")
         let fetch = RecordingFetch()
@@ -150,14 +147,10 @@ final class FaviconBackfillTests: XCTestCase {
     }
 
     func testASecondPagesAnswerReachesTheRepositoryWhenTheFirstPageTimesOut() async throws {
-        let store = try makeStore()
-        let split = ArcDataParserTool.Bookmark(
-            guid: "arc-split", title: "Split", url: "https://github.com/", isFolder: false)
-        split.split = ArcSplit(secondaryTitle: "Second", secondaryURL: "https://www.baidu.com/", layout: "vertical")
-        let rows = try await seedBookmarks(in: store, leaves: [split] + (1...4).map {
-            ArcDataParserTool.Bookmark(
-                guid: "arc-\($0)", title: "Site \($0)", url: "https://site\($0).example/", isFolder: false)
-        })
+        let store = try await makeStore()
+        let split = try await seedSplitBookmark(in: store, first: "https://github.com/",
+                                                second: "https://www.baidu.com/")
+        let rows = try await [split] + seedBookmarks(in: store, urls: (1...4).map { "https://site\($0).example/" })
         let fetch = RecordingFetch()
         let repository = ProfileScopedFaviconRepository(fetcher: fetch)
         let backfill = makeBackfill(fetch: fetch, store: store, repository: repository, requestDeadline: 0.2)
@@ -175,12 +168,12 @@ final class FaviconBackfillTests: XCTestCase {
         await settle(store)
 
         XCTAssertEqual(stored, ["https://www.baidu.com/"])
-        XCTAssertNil(store.getTab(by: rows[0])?.favicon)
+        XCTAssertNil(storedFavicon(rows[0], in: store))
     }
 
     /// A second page answering after its deadline is announced all the same.
     func testASecondPagesAnswerAfterTheDeadlineIsStillAnnounced() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let split = try await seedSplitBookmark(
             in: store, first: "https://github.com/", second: "https://www.baidu.com/")
         let fetch = RecordingFetch()
@@ -199,11 +192,10 @@ final class FaviconBackfillTests: XCTestCase {
     }
 
     func testBothRowsOfAPinnedSplitPairAreAsked() async throws {
-        let store = try makeStore()
-        let left = try await seedPinnedTab(in: store, guid: "left", url: "https://left.example/")
-        let right = try await seedPinnedTab(in: store, guid: "right", url: "https://right.example/")
-        store.updatePinnedSplit(guids: [left, right], layout: "vertical")
-        await store.performBackgroundWriteAndWait { _ in }
+        let store = try await makeStore()
+        let left = try await seedPinnedTab(in: store, url: "https://left.example/")
+        let right = try await seedPinnedTab(in: store, url: "https://right.example/")
+        _ = await store.pinStore.perform(.setSplit(ids: [left, right], layout: "vertical"))
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
 
@@ -213,43 +205,44 @@ final class FaviconBackfillTests: XCTestCase {
     }
 
     func testBytesThatLandedMeanwhileAreNotReplaced() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
         backfill.enqueue(profileId: profileID, guids: [bookmark])
         // The page was opened while its fetch was out, and its own icon
         // reached the row through the live path.
-        store.updateTabFavicon(bookmark, favicon: icon)
-        await waitUntil { store.getTab(by: bookmark)?.favicon == icon }
+        await setFavicon(bookmark, icon, in: store)
+        await waitUntil { storedFavicon(bookmark, in: store) == icon }
 
         fetch.answer("https://example.com/", with: otherIcon)
         await settle(store)
 
-        XCTAssertEqual(store.getTab(by: bookmark)?.favicon, icon)
+        XCTAssertEqual(storedFavicon(bookmark, in: store), icon)
     }
 
     // MARK: - One queue, one limit
 
     /// The answer was for the page the row no longer holds.
     func testARowRePointedWhileItsFetchWasOutIsLeftAlone() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
 
         backfill.enqueue(profileId: profileID, guids: [bookmark])
         XCTAssertEqual(fetch.asks, [ask("https://example.com/")])
-        store.updateBookmark(bookmark, profileId: profileID, title: nil, url: "https://elsewhere.example/")
-        await waitUntil { store.getTab(by: bookmark)?.url.absoluteString == "https://elsewhere.example/" }
+        _ = await store.bookmarkStore.perform(.edit(id: bookmark, owner: BookmarkOwner(profileId: profileID, spaceId: spaceID),
+                                                     BookmarkEdit(url: "https://elsewhere.example/")))
+        await waitUntil { store.bookmarkStore.record(id: bookmark)?.url == "https://elsewhere.example/" }
         fetch.answer("https://example.com/", with: icon)
         await settle(store)
 
-        XCTAssertNil(store.getTab(by: bookmark)?.favicon)
+        XCTAssertNil(storedFavicon(bookmark, in: store))
     }
 
     func testTwoBatchesShareOneLimitOfFourAndAreWorkedInArrivalOrder() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let rows = try await seedBookmarks(in: store, urls: (1...6).map { "https://site\($0).example/" })
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
@@ -270,7 +263,7 @@ final class FaviconBackfillTests: XCTestCase {
     }
 
     func testARequestThatNeverSettlesFreesItsSlotAfterTheDeadline() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let rows = try await seedBookmarks(in: store, urls: (1...5).map { "https://site\($0).example/" })
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store, requestDeadline: 0.2)
@@ -281,13 +274,13 @@ final class FaviconBackfillTests: XCTestCase {
         await waitUntil { fetch.asks.count == 5 }
         await settle(store)
         for row in rows {
-            XCTAssertNil(store.getTab(by: row)?.favicon)
+            XCTAssertNil(storedFavicon(row, in: store))
         }
     }
 
     /// The slot moved on at the deadline; the bytes still land.
     func testAnAnswerAfterTheDeadlineStillLandsOnTheRow() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let rows = try await seedBookmarks(in: store, urls: (1...5).map { "https://site\($0).example/" })
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store, requestDeadline: 0.2)
@@ -296,13 +289,13 @@ final class FaviconBackfillTests: XCTestCase {
         await waitUntil { fetch.asks.count == 5 }
         fetch.answer("https://site1.example/", with: icon)
 
-        await waitUntil { store.getTab(by: rows[0])?.favicon == icon }
+        await waitUntil { storedFavicon(rows[0], in: store) == icon }
     }
 
     // MARK: - Dropping a batch
 
     func testAMissingStoreDropsTheBatch() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let bookmark = try await seedBookmarks(in: store, urls: ["https://example.com/"])[0]
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: nil)
@@ -311,11 +304,11 @@ final class FaviconBackfillTests: XCTestCase {
         await settle(store)
 
         XCTAssertTrue(fetch.asks.isEmpty)
-        XCTAssertNil(store.getTab(by: bookmark)?.favicon)
+        XCTAssertNil(storedFavicon(bookmark, in: store))
     }
 
     func testARowThatIsGoneIsSkipped() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let fetch = RecordingFetch()
         let backfill = makeBackfill(fetch: fetch, store: store)
 
@@ -335,7 +328,7 @@ final class FaviconBackfillTests: XCTestCase {
         let guids = FaviconBackfill.bookmarkGUIDs(
             in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)))
 
-        XCTAssertEqual(guids.map { store.getTab(by: $0)?.title }, ["First", "Nested", "Last"])
+        XCTAssertEqual(guids.map { storedTitle($0, in: store) }, ["First", "Nested", "Last"])
     }
 
     /// The browser-data import narrows the walk to the rows without an icon,
@@ -343,16 +336,16 @@ final class FaviconBackfillTests: XCTestCase {
     /// a folder is still entered for the rows inside it.
     func testTheWalkNarrowedToRowsWithoutAnIconStillEntersFolders() async throws {
         let store = try await makeStoreWithWalkedTree()
-        let rows = store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID)
+        let rows = store.storedBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID)
         let first = try XCTUnwrap(rows.first { $0.title == "First" })
-        first.favicon = icon
-        try XCTUnwrap(store.getMainContext()).save()
+        await setFavicon(first.guid, icon, in: store)
+        await waitUntil { storedFavicon(first.guid, in: store) == icon }
 
         let guids = FaviconBackfill.bookmarkGUIDs(
             in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)),
             where: { $0.favicon == nil })
 
-        XCTAssertEqual(guids.map { store.getTab(by: $0)?.title }, ["Nested", "Last"])
+        XCTAssertEqual(guids.map { storedTitle($0, in: store) }, ["Nested", "Last"])
     }
 
     // MARK: - Fixtures
@@ -404,73 +397,63 @@ final class FaviconBackfillTests: XCTestCase {
             repository: repository ?? ProfileScopedFaviconRepository(fetcher: fetch))
     }
 
-    private func makeStore() throws -> LocalStore {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        tempDirectories.append(directory)
-        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
-        // A migrated Space is a non-default one, which the Arc save refuses to
-        // write into unless it exists.
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(SpaceModel(
-            spaceId: spaceID, profileId: profileID, name: "Migrated",
-            colorHex: "#000000", iconName: "circle", sortOrder: 1))
-        try context.save()
-        return store
+    /// A new account's core store (step T) with a migrated Space, a
+    /// non-default one, whose ID the core gives it (`spaceID`).
+    private func makeStore() async throws -> LocalStore {
+        let core = try await CoreBackedStore.make()
+        spaceID = try await core.addSpace(name: "Migrated", colorHex: "#000000", iconName: "circle")
+        return core.store
     }
 
-    /// Writes one Arc tree of plain links through the Migration's own save
-    /// and returns the rows' identifiers in sidebar order.
+    /// Plain links at the root of the migrated Space, seeded through the
+    /// core; answers the rows' identifiers in sidebar order.
     private func seedBookmarks(in store: LocalStore, urls: [String]) async throws -> [String] {
-        try await seedBookmarks(in: store, leaves: urls.enumerated().map { index, url in
-            ArcDataParserTool.Bookmark(guid: "arc-\(index)", title: url, url: url, isFolder: false)
-        })
+        let core = try CoreBackedStore.backing(store)
+        var ids: [String] = []
+        for url in urls {
+            ids.append(try await core.addBookmark(url: url, title: url, profileId: profileID, spaceId: spaceID))
+        }
+        return ids
     }
 
-    /// Writes an Arc split entry — one row carrying both pages — and returns
-    /// its identifier.
+    /// One split bookmark carrying both pages; answers its identifier.
     private func seedSplitBookmark(in store: LocalStore, first: String, second: String) async throws -> String {
-        let leaf = ArcDataParserTool.Bookmark(guid: "arc-split", title: "Split", url: first, isFolder: false)
-        leaf.split = ArcSplit(secondaryTitle: "Second", secondaryURL: second, layout: "vertical")
-        return try await seedBookmarks(in: store, leaves: [leaf])[0]
+        try await CoreBackedStore.backing(store).addBookmark(
+            url: first, title: "Split", profileId: profileID, spaceId: spaceID,
+            secondaryUrl: second, secondaryTitle: "Second", layout: "vertical")
     }
 
-    private func seedBookmarks(in store: LocalStore, leaves: [ArcDataParserTool.Bookmark]) async throws -> [String] {
-        let root = ArcDataParserTool.Bookmark(guid: "root", title: "Space", url: nil, isFolder: true)
-        root.children = leaves
-        let written = await store.saveArcBookmarksToLocalStore(
-            root, profileId: profileID, spaceId: spaceID, landingFolder: false)
-        XCTAssertEqual(written, leaves.count)
-        let rows = store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID)
-        XCTAssertEqual(rows.count, leaves.count)
-        return rows.map(\.guid)
-    }
-
-    private func seedPinnedTab(in store: LocalStore, guid: String, url: String) async throws -> String {
-        XCTAssertTrue(store.createPinnedTab(
-            guid: guid, url: url, title: url, profileId: profileID, spaceId: spaceID))
-        await store.performBackgroundWriteAndWait { _ in }
-        return guid
+    /// One Pin shown in the migrated Space; answers the ID the core gave it.
+    private func seedPinnedTab(in store: LocalStore, url: String) async throws -> String {
+        try await CoreBackedStore.backing(store).addPin(url: url, title: url, profileId: profileID, spaceId: spaceID)
     }
 
     /// A Space holding a Bookmark, a folder with one inside, and another
-    /// Bookmark, written through the Migration's own save.
+    /// Bookmark, seeded through the core.
     private func makeStoreWithWalkedTree() async throws -> LocalStore {
-        let store = try makeStore()
-        let folder = ArcDataParserTool.Bookmark(guid: "folder", title: "Reading", url: nil, isFolder: true)
-        folder.children = [ArcDataParserTool.Bookmark(
-            guid: "nested", title: "Nested", url: "https://nested.example/", isFolder: false)]
-        let root = ArcDataParserTool.Bookmark(guid: "root", title: "Space", url: nil, isFolder: true)
-        root.children = [
-            ArcDataParserTool.Bookmark(guid: "first", title: "First", url: "https://first.example/", isFolder: false),
-            folder,
-            ArcDataParserTool.Bookmark(guid: "last", title: "Last", url: "https://last.example/", isFolder: false),
-        ]
-        let written = await store.saveArcBookmarksToLocalStore(
-            root, profileId: profileID, spaceId: spaceID, landingFolder: false)
-        XCTAssertEqual(written, 3)
+        let store = try await makeStore()
+        let core = try CoreBackedStore.backing(store)
+        try await core.addBookmark(url: "https://first.example/", title: "First", profileId: profileID, spaceId: spaceID)
+        let folder = try await core.addFolder(title: "Reading", profileId: profileID, spaceId: spaceID)
+        try await core.addBookmark(url: "https://nested.example/", title: "Nested", profileId: profileID,
+                                   spaceId: spaceID, parent: folder)
+        try await core.addBookmark(url: "https://last.example/", title: "Last", profileId: profileID, spaceId: spaceID)
         return store
+    }
+
+    /// A row's stored image and title, read through the core's facades.
+    private func storedFavicon(_ id: String, in store: LocalStore) -> Data? {
+        store.bookmarkStore.record(id: id)?.favicon ?? store.pinStore.record(id: id)?.favicon
+    }
+
+    private func storedTitle(_ id: String, in store: LocalStore) -> String? {
+        store.bookmarkStore.record(id: id)?.title ?? store.pinStore.record(id: id)?.title
+    }
+
+    /// The page's own icon reaching a bookmark through the live path, which
+    /// writes it through the facade.
+    private func setFavicon(_ id: String, _ data: Data, in store: LocalStore) async {
+        _ = await store.bookmarkStore.perform(.setImage(id: id, image: data, expectedURL: nil, onlyIfMissing: false))
     }
 
     /// Lets the main queue run — the backfill hands its answers to it — and
@@ -478,8 +461,9 @@ final class FaviconBackfillTests: XCTestCase {
     /// asserted rather than merely not yet observed.
     private func settle(_ store: LocalStore) async {
         await Task.yield()
-        await store.performBackgroundWriteAndWait { _ in }
-        try? await Task.sleep(for: .milliseconds(20))
+        // The core's writes and the family's new delivery, then the main queue.
+        try? await Task.sleep(for: .milliseconds(300))
+        await Task.yield()
     }
 
     private func waitUntil(

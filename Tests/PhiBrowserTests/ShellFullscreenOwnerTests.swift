@@ -17,6 +17,9 @@ import XCTest
 @MainActor
 final class ShellFullscreenOwnerTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -26,24 +29,22 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// Held here: a wrapper's `nativeView` is weak.
     private var webViews: [NSView] = []
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "shell-fullscreen-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
-        // A switch goes only to a Space the manager knows.
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        for (index, spaceId) in ["first", "second", "third"].enumerated() {
-            context.insert(SpaceModel(spaceId: spaceId, profileId: LocalStore.defaultProfileId,
-                name: spaceId, colorHex: "#AAAAAA", iconName: "target", sortOrder: index))
-        }
-        try context.save()
-        manager.bind(to: store.account)
+        core = try await CoreBackedStore.make()
+        store = core.store
+        accountDirectory = core.account.userDataStorage
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces(["first", "second", "third"])
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drainMainQueue()
     }
 
@@ -53,7 +54,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
         slots.removeAll()
         webViews.removeAll()
         await drainMainQueue()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -64,7 +65,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     }
 
     func testARequestedEnterHasAnOwnerAndAUserEnterHasNone() throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first", "second"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first"), sid("second")])
         let (first, second) = (sessions[0], sessions[1])
         var toggles = 0
         slot.toggleShellFullScreenForTesting = { toggles += 1 }
@@ -88,7 +89,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     }
 
     func testOnlyTheOwningSpaceLeavingInTheBackgroundTakesTheShellOut() throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first", "second", "third"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first"), sid("second"), sid("third")])
         let (first, second, third) = (sessions[0], sessions[1], sessions[2])
         var toggles = 0
         slot.toggleShellFullScreenForTesting = { toggles += 1 }
@@ -113,7 +114,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// did-enter callback, and a window leaving fullscreen that early can
     /// come back at the screen's visible frame.
     func testAnExitDuringTheEnterOutlivesTheEchoAndTogglesOneTurnAfterTheSettle() async throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first", "second"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first"), sid("second")])
         let (first, second) = (sessions[0], sessions[1])
         let shell = try XCTUnwrap(slot.shell)
         let windowed = shell.window.frame
@@ -145,7 +146,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// callback, so the held exit toggles one turn later, or the shell stays
     /// fullscreen around a page that no longer is.
     func testAPresentedSessionsExitDuringTheEnterTogglesOneTurnAfterTheSettle() async throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first")])
         let first = sessions[0]
         let shell = try XCTUnwrap(slot.shell)
         let windowed = shell.window.frame
@@ -171,7 +172,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// A page asking for fullscreen again between the enter's settle and the
     /// held exit completes at once, which stands the exit down.
     func testAPresentedSessionsReentryBeforeTheHeldExitStandsItDown() async throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first")])
         let first = sessions[0]
         var toggles = 0
         slot.toggleShellFullScreenForTesting = { toggles += 1 }
@@ -192,7 +193,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// them toggles the window itself), and the owner is read through the
     /// restore snapshot.
     func testAUserReenterHasNoOwnerAndADisplayMoveKeepsTheOwnerItHad() throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first", "second"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first"), sid("second")])
         let (first, second) = (sessions[0], sessions[1])
         var toggles = 0
         slot.toggleShellFullScreenForTesting = { toggles += 1 }
@@ -206,7 +207,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
         XCTAssertEqual(toggles, 1, "the user's enter after the exit belongs to nobody")
 
         // A page's fullscreen moved to another display stays the page's.
-        let (moving, movingSessions) = try makeSlot(spaceIds: ["third"])
+        let (moving, movingSessions) = try makeSlot(spaceIds: [sid("third")])
         let owner = movingSessions[0]
         let tab = try XCTUnwrap(owner.browserState.focusingTab)
         moving.toggleShellFullScreenForTesting = {}
@@ -238,7 +239,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// Chromium's exit from it could reach the record, and the next launch
     /// came up fullscreen.
     func testAPageFullscreenIsNotRecordedForTheNextLaunch() throws {
-        let (slot, sessions) = try makeSlot(spaceIds: ["first"])
+        let (slot, sessions) = try makeSlot(spaceIds: [sid("first")])
         let first = sessions[0]
         let tab = try XCTUnwrap(first.browserState.focusingTab)
         slot.toggleShellFullScreenForTesting = {}
@@ -250,7 +251,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
         tab.isInContentFullscreen = false
         XCTAssertTrue(slot.snapshotIsFullScreen(), "the shell's fullscreen without the page's is recorded")
 
-        let (userSlot, userSessions) = try makeSlot(spaceIds: ["second"])
+        let (userSlot, userSessions) = try makeSlot(spaceIds: [sid("second")])
         let userTab = try XCTUnwrap(userSessions[0].browserState.focusingTab)
         userSlot.shellFullScreenWillChange(isFullScreen: true)
         userTab.isInContentFullscreen = true

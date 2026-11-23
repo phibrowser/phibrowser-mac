@@ -67,64 +67,18 @@ final class SpaceManagerDefaultSpaceProfileBindingTests: XCTestCase {
 
 @MainActor
 final class LocalStoreDefaultSpaceProfileBindingTests: XCTestCase {
-    private var temporaryDirectory: URL?
-
-    override func tearDown() async throws {
-        if let temporaryDirectory {
-            try? FileManager.default.removeItem(at: temporaryDirectory)
-        }
-        temporaryDirectory = nil
-    }
-
-    func testEnsureDefaultSpacePreservesItsExistingProfileOwner() async throws {
-        let store = try makeStore()
-
-        store.ensureDefaultSpace(profileId: "Profile 1")
-        await flushWrites(in: store)
-        store.ensureDefaultSpace(profileId: LocalStore.defaultProfileId)
-        await flushWrites(in: store)
-
-        let defaultSpaces = store.getAllSpaces().filter {
-            $0.spaceId == LocalStore.defaultSpaceId
-        }
+    /// The default Space of a new store belongs to the Profile that the app
+    /// names as the owner of the first rows, and the store has exactly one
+    /// (the core's `InitializeAccount`; the legacy `ensureDefaultSpace` is
+    /// removed on this branch). Seeded and read through the core.
+    func testTheFirstRowsGiveTheDefaultSpaceToTheOwnerProfile() async throws {
+        let core = try await CoreBackedStore.make(profiles: [("Profile 1", "Work"),
+                                                             (LocalStore.defaultProfileId, "Person 1")])
+        let strip = try XCTUnwrap(core.core.readModel?.spaces)
+        XCTAssertEqual(strip.defaultSpace, LocalStore.defaultSpaceId)
+        let defaultSpaces = strip.spaces.filter { $0.id == LocalStore.defaultSpaceId }
         XCTAssertEqual(defaultSpaces.count, 1)
-        XCTAssertEqual(defaultSpaces.first?.profileId, "Profile 1")
-    }
-
-    func testEnsureDefaultSpaceCreatesDefaultOwnerForEmptyStore() async throws {
-        let store = try makeStore()
-
-        XCTAssertTrue(store.getAllSpaces().isEmpty)
-
-        store.ensureDefaultSpace(profileId: LocalStore.defaultProfileId)
-        await flushWrites(in: store)
-
-        let defaultSpaces = store.getAllSpaces().filter {
-            $0.spaceId == LocalStore.defaultSpaceId
-        }
-        XCTAssertEqual(defaultSpaces.count, 1)
-        XCTAssertEqual(
-            defaultSpaces.first?.profileId,
-            LocalStore.defaultProfileId
-        )
-    }
-
-    private func makeStore() throws -> LocalStore {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        temporaryDirectory = directory
-        return LocalStore(
-            account: Account(userID: UUID().uuidString),
-            storeDirectoryURL: directory,
-            presentsCompatibilityAlerts: false
-        )
-    }
-
-    private func flushWrites(in store: LocalStore) async {
-        await store.performBackgroundWriteAndWait { _ in }
+        XCTAssertEqual(defaultSpaces.first?.profile, "Profile 1")
+        await core.close()
     }
 }

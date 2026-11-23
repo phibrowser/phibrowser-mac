@@ -33,6 +33,7 @@ final class BrowserStateAutoPeekLinkTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         restore(originalPeek, forKey: peekKey)
         restore(originalAutoPeek, forKey: autoPeekKey)
         restore(originalSameSite, forKey: sameSiteKey)
@@ -155,8 +156,7 @@ final class BrowserStateAutoPeekLinkTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        let store = LocalStore(account: Account(userID: UUID().uuidString),
-                               storeDirectoryURL: directory)
+        let store = try CoreBackedStore.makeBlocking().store
         let state = BrowserState(windowId: 7, localStore: store, profileId: "Default")
         state.layoutMode = .balanced
         return state
@@ -166,16 +166,8 @@ final class BrowserStateAutoPeekLinkTests: XCTestCase {
     /// https://example.com/.
     private func makeStateWithBookmarkTab() throws -> BrowserState {
         let state = try makeState()
-        let guid = "auto-peek-bookmark"
-        state.localStore.createBookmark(url: "https://example.com/",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: guid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: nil,
-                                        layout: nil)
-        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: guid) != nil })
+        // Seeded through the core (step T), which gives the bookmark its ID.
+        let guid = try CoreBackedStore.bookmark(in: state, url: "https://example.com/")
         state.tabs = [makeTab(customGuid: guid)]
         return state
     }

@@ -76,11 +76,11 @@ final class LocalStoreWriteRollbackTests: XCTestCase {
             context.insert(model)
         }
 
-        XCTAssertEqual(store.getTab(by: "healthy")?.title, "Healthy",
+        let rows = try XCTUnwrap(store.getMainContext()).fetch(FetchDescriptor<TabDataModel>())
+        XCTAssertEqual(rows.first { $0.guid == "healthy" }?.title, "Healthy",
                       "The previous failure must not make this write fail")
-        XCTAssertNil(store.getTab(by: "orphan"), "The invalid write must not persist")
-        XCTAssertTrue(store.getAllTabs().allSatisfy { !$0.guid.isEmpty },
-                      "No blank placeholders persisted")
+        XCTAssertNil(rows.first { $0.guid == "orphan" }, "The invalid write must not persist")
+        XCTAssertTrue(rows.allSatisfy { !$0.guid.isEmpty }, "No blank placeholders persisted")
     }
 
     // MARK: - Fixtures

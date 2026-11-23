@@ -12,6 +12,8 @@ import struct SwiftUI.Text
 @MainActor
 final class HostedSidebarStateTests: XCTestCase {
     private var store: LocalStore!
+    /// The account's core store (step T); `store` is its `LocalStore`.
+    private var core: CoreBackedStore!
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -32,10 +34,9 @@ final class HostedSidebarStateTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveSidebarPosition(.left)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "hosted-sidebar-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
+        core = try await CoreBackedStore.make()
+        accountDirectory = core.account.userDataStorage
+        store = core.store
     }
 
     override func tearDown() async throws {
@@ -46,7 +47,7 @@ final class HostedSidebarStateTests: XCTestCase {
         slots.removeAll()
         // Drain queued UI reads before resetting their SwiftData context.
         await drainPresentationUpdates()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -1430,6 +1431,7 @@ final class HostedSidebarStateTests: XCTestCase {
 
     func testIncognitoPrewarmIsInvisibleAndAdoptsTheSameNativeTree() async throws {
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([LocalStore.defaultSpaceId], by: manager)
         await drainPresentationUpdates()
         let slot = makeSlot()
         let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -1456,7 +1458,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertNil(SpaceSessionControllersManager.shared.controller(for: prepared.state.windowId))
         XCTAssertTrue(slot.dormantSessionsBySpaceId.isEmpty)
         XCTAssertTrue(slot.windowsBySpaceId.isEmpty)
-        XCTAssertFalse(store.getAllSpaces().contains { $0.spaceId == prepared.state.spaceId })
+        XCTAssertFalse(core.spaceIds.contains(prepared.state.spaceId))
         let timing = SpaceSwitchTiming(operation: "test_new_incognito", event: nil)
         let requestedId = manager.createIncognitoSpace(timing: timing)
         XCTAssertEqual(timing.preparation, "spare_hit")
@@ -1496,6 +1498,7 @@ final class HostedSidebarStateTests: XCTestCase {
 
     func testIncognitoPrewarmCannotCrossAnAccountChange() async throws {
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([LocalStore.defaultSpaceId], by: manager)
         await drainPresentationUpdates()
         let slot = makeSlot()
         manager.prewarmIncognitoContent(windowId: 123456795, localStore: store,
@@ -1503,11 +1506,8 @@ final class HostedSidebarStateTests: XCTestCase {
         let requestedId = manager.createIncognitoSpace()
         manager.prewarmIncognitoContent(windowId: 123456796, localStore: store,
             size: NSSize(width: 1000, height: 700))
-        let otherAccount = Account(userID: "incognito-prewarm-test-\(UUID().uuidString)")
-        let otherDirectory = directory.appendingPathComponent("other-store")
-        let otherStore = LocalStore(account: otherAccount, storeDirectoryURL: otherDirectory,
-            presentsCompatibilityAlerts: false)
-        otherAccount.localStorage = otherStore
+        let otherCore = try await CoreBackedStore.make()
+        let otherAccount = otherCore.account
         manager.bind(to: otherAccount)
         await drainPresentationUpdates()
         XCTAssertNil(manager.prewarmedIncognitoContent)
@@ -1517,7 +1517,7 @@ final class HostedSidebarStateTests: XCTestCase {
             size: NSSize(width: 1000, height: 700))
         XCTAssertNil(manager.prewarmedIncognitoContent, "A stale store cannot refill the spare")
         manager.discardSpacePrewarm()
-        try await otherStore.closeForAccountDirectoryRemoval()
+        await otherCore.close()
         if FileManager.default.fileExists(atPath: otherAccount.userDataStorage.path) {
             try FileManager.default.removeItem(at: otherAccount.userDataStorage)
         }
@@ -1525,6 +1525,7 @@ final class HostedSidebarStateTests: XCTestCase {
 
     func testAgentSpareIsUnboundAndAdoptsTheRequestedProfileAndShell() async throws {
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([LocalStore.defaultSpaceId], by: manager)
         await drainPresentationUpdates()
         let firstSlot = makeSlot()
         let targetSlot = makeSlot()
@@ -1550,7 +1551,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertEqual(manager.spaces.map(\.spaceId), spaceIds)
         XCTAssertEqual(Set(AgentSpaceManager.shared.tasksBySpaceId.keys), taskIds)
         XCTAssertNil(SpaceSessionControllersManager.shared.controller(for: prepared.state.windowId))
-        XCTAssertFalse(store.getAllSpaces().contains { $0.spaceId == prepared.state.spaceId })
+        XCTAssertFalse(core.spaceIds.contains(prepared.state.spaceId))
         let profile = "agent-prewarm-profile-\(UUID().uuidString)"
         let claimedId = try XCTUnwrap(manager.claimPrewarmedAgentContent(profileId: profile))
         XCTAssertNil(manager.prewarmedAgentContent)
@@ -1584,6 +1585,7 @@ final class HostedSidebarStateTests: XCTestCase {
 
     func testAgentSpareRejectsDeniedProfilesAndChangedRequestBindings() async throws {
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([LocalStore.defaultSpaceId], by: manager)
         await drainPresentationUpdates()
         let profile = "agent-prewarm-denied-\(UUID().uuidString)"
         let previousDenied = PhiPreferences.AgentSpaces.disallowedAgentProfileIds
@@ -1611,6 +1613,7 @@ final class HostedSidebarStateTests: XCTestCase {
 
     func testIncognitoPrewarmIsDiscardedOnTermination() async throws {
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([LocalStore.defaultSpaceId], by: manager)
         await drainPresentationUpdates()
         let slot = makeSlot()
         manager.prewarmIncognitoContent(windowId: 123456793, localStore: store,
@@ -1712,14 +1715,11 @@ final class HostedSidebarStateTests: XCTestCase {
     }
 
     func testChromiumShowDuringActivationDoesNotReenterTheSwitch() async throws {
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        context.insert(SpaceModel(spaceId: "second", profileId: LocalStore.defaultProfileId,
-            name: "Second", colorHex: "#AAAAAA", iconName: "target", sortOrder: 0))
-        try context.save()
+        // Seeded through the core (step T): the core gives the Space its ID.
+        let targetSpaceId = try await core.addSpace(name: "Second")
         manager.bind(to: store.account)
+        try await CoreBackedStore.waitUntilShown([targetSpaceId], by: manager)
         await drainPresentationUpdates()
-        let targetSpaceId = "second"
         XCTAssertTrue(manager.spaces.contains { $0.spaceId == targetSpaceId })
         let slot = makeSlot()
         let first = makeSession(in: slot, spaceId: "first")

@@ -4,13 +4,15 @@
 
 import AppKit
 import Combine
-import SwiftData
 import XCTest
 @testable import Phi
 
 @MainActor
 final class SpaceDeletionTests: XCTestCase {
     private var account: Account!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var manager: SpaceManager!
     private var slots: [SpaceWindowSlot] = []
@@ -19,23 +21,24 @@ final class SpaceDeletionTests: XCTestCase {
     private var previousBoundAccount: Any?
     private var nextWindowId = 123457000
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         previousBoundAccount = UserDefaults.standard.object(forKey: SpaceManager.lastBoundAccountUserIDKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        account = Account(userID: "space-deletion-test-\(UUID().uuidString)")
-        account.localStorage = LocalStore(account: account, storeDirectoryURL: directory,
-                                          presentsCompatibilityAlerts: false)
-        let context = try XCTUnwrap(account.localStorage.getMainContext())
-        for (index, id) in [LocalStore.defaultSpaceId, "second"].enumerated() {
-            context.insert(SpaceModel(spaceId: id, profileId: "Default", name: id,
-                                      colorHex: "#123456", iconName: "circle", sortOrder: index))
-        }
-        try context.save()
+        core = try await CoreBackedStore.make()
+        account = core.account
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces([LocalStore.defaultSpaceId, "second"],
+                                                  colorHex: "#123456", iconName: "circle")
         manager = SpaceManager(observeAccountChanges: false)
-        manager.bind(to: account)
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drain()
     }
 
@@ -46,7 +49,7 @@ final class SpaceDeletionTests: XCTestCase {
         slots.removeAll()
         await drain()
         manager = nil
-        try await account.localStorage.closeForAccountDirectoryRemoval()
+        await core?.close()
         for url in [directory, account.userDataStorage].compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
         }
@@ -56,19 +59,19 @@ final class SpaceDeletionTests: XCTestCase {
     }
 
     func testRegularDeletionHidesPipButRetainsDataUntilEveryWindowSettles() async throws {
-        let first = try makeSlot(showing: "second")
-        let second = try makeSlot(showing: "second")
+        let first = try makeSlot(showing: sid("second"))
+        let second = try makeSlot(showing: sid("second"))
         let deleted = expectation(description: "Space deleted after both retreats")
-        manager.$spaces.filter { !$0.contains(where: { $0.spaceId == "second" }) }.prefix(1)
+        manager.$spaces.filter { !$0.contains(where: { $0.spaceId == self.sid("second") }) }.prefix(1)
             .sink { _ in deleted.fulfill() }.store(in: &subscriptions)
 
-        manager.deleteSpace(spaceId: "second")
-        XCTAssertTrue(manager.pendingDeletionSpaceIds.contains("second"))
-        XCTAssertFalse(first.presentedSpaces.contains { $0.spaceId == "second" })
-        XCTAssertTrue(manager.spaces.contains { $0.spaceId == "second" })
-        XCTAssertTrue(account.localStorage.getAllSpaces().contains { $0.spaceId == "second" })
-        XCTAssertNotNil(first.windowController(for: "second"))
-        XCTAssertNotNil(second.windowController(for: "second"))
+        manager.deleteSpace(spaceId: sid("second"))
+        XCTAssertTrue(manager.pendingDeletionSpaceIds.contains(sid("second")))
+        XCTAssertFalse(first.presentedSpaces.contains { $0.spaceId == sid("second") })
+        XCTAssertTrue(manager.spaces.contains { $0.spaceId == sid("second") })
+        XCTAssertTrue(core.spaceIds.contains(sid("second")))
+        XCTAssertNotNil(first.windowController(for: sid("second")))
+        XCTAssertNotNil(second.windowController(for: sid("second")))
         // A second delete cannot retire the last surviving regular Space.
         manager.deleteSpace(spaceId: LocalStore.defaultSpaceId)
         XCTAssertFalse(manager.pendingDeletionSpaceIds.contains(LocalStore.defaultSpaceId))
@@ -76,9 +79,9 @@ final class SpaceDeletionTests: XCTestCase {
         await fulfillment(of: [deleted], timeout: 5)
         for slot in [first, second] {
             XCTAssertEqual(slot.visibleController?.spaceId, LocalStore.defaultSpaceId)
-            XCTAssertNil(slot.windowController(for: "second"))
+            XCTAssertNil(slot.windowController(for: sid("second")))
         }
-        XCTAssertFalse(account.localStorage.getAllSpaces().contains { $0.spaceId == "second" })
+        XCTAssertFalse(core.spaceIds.contains(sid("second")))
     }
 
     func testIncognitoDescriptorSurvivesUntilRetreatCompletes() async throws {
@@ -102,29 +105,29 @@ final class SpaceDeletionTests: XCTestCase {
     }
 
     func testFailedRetreatRestoresPipAndPreservesSpace() async throws {
-        let slot = manager.createSlot(initialSpaceId: "second")
+        let slot = manager.createSlot(initialSpaceId: sid("second"))
         slots.append(slot)
         // No live replacement and no Chromium bridge: cold activation fails.
         let restored = expectation(description: "Failed retreat restores presentation")
         manager.$pendingDeletionSpaceIds.dropFirst().filter { $0.isEmpty }.prefix(1)
             .sink { _ in restored.fulfill() }.store(in: &subscriptions)
-        manager.deleteSpace(spaceId: "second")
-        XCTAssertTrue(manager.pendingDeletionSpaceIds.contains("second"))
+        manager.deleteSpace(spaceId: sid("second"))
+        XCTAssertTrue(manager.pendingDeletionSpaceIds.contains(sid("second")))
         await fulfillment(of: [restored], timeout: 5)
-        XCTAssertTrue(slot.presentedSpaces.contains { $0.spaceId == "second" })
-        XCTAssertTrue(account.localStorage.getAllSpaces().contains { $0.spaceId == "second" })
+        XCTAssertTrue(slot.presentedSpaces.contains { $0.spaceId == sid("second") })
+        XCTAssertTrue(core.spaceIds.contains(sid("second")))
     }
 
     func testDeletingDefaultRetreatsBeforeHandingOffDefaultRole() async throws {
-        let slot = try makeSlot(showing: LocalStore.defaultSpaceId, target: "second")
+        let slot = try makeSlot(showing: LocalStore.defaultSpaceId, target: sid("second"))
         let deleted = expectation(description: "Default deleted")
         manager.$spaces.filter { !$0.contains(where: { $0.spaceId == LocalStore.defaultSpaceId }) }.prefix(1)
             .sink { _ in deleted.fulfill() }.store(in: &subscriptions)
         manager.deleteSpace(spaceId: LocalStore.defaultSpaceId)
         XCTAssertNotNil(slot.windowController(for: LocalStore.defaultSpaceId))
         await fulfillment(of: [deleted], timeout: 5)
-        XCTAssertEqual(slot.visibleController?.spaceId, "second")
-        XCTAssertEqual(manager.currentDefaultSpaceId, "second")
+        XCTAssertEqual(slot.visibleController?.spaceId, sid("second"))
+        XCTAssertEqual(manager.currentDefaultSpaceId, sid("second"))
     }
 
     func testWindowlessIncognitoClosesImmediately() {

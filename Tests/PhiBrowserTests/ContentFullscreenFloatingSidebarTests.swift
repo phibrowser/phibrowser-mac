@@ -17,6 +17,9 @@ import XCTest
 @MainActor
 final class ContentFullscreenFloatingSidebarTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -26,21 +29,22 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
     /// Held here: a wrapper's `nativeView` is weak.
     private var webViews: [NSView] = []
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "fullscreen-floating-sidebar-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        context.insert(SpaceModel(spaceId: "first", profileId: LocalStore.defaultProfileId,
-            name: "first", colorHex: "#AAAAAA", iconName: "target", sortOrder: 0))
-        try context.save()
-        manager.bind(to: store.account)
+        core = try await CoreBackedStore.make()
+        store = core.store
+        accountDirectory = core.account.userDataStorage
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces(["first"])
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drainMainQueue()
     }
 
@@ -50,7 +54,7 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
         slots.removeAll()
         webViews.removeAll()
         await drainMainQueue()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -376,14 +380,14 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
 
     /// A shell presenting one Space with one focused, mounted tab.
     private func makeSlot() throws -> (SpaceWindowSlot, SpaceSessionController, NSView) {
-        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: "first")
+        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: sid("first"))
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
         let (state, webView) = makeStateWithFocusedTab()
         let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
-            profileId: state.profileId, spaceId: "first", account: store.account,
+            profileId: state.profileId, spaceId: sid("first"), account: store.account,
             slot: slot, browserState: state, dormant: true)
-        slot.registerWindow(session, for: "first")
+        slot.registerWindow(session, for: sid("first"))
         XCTAssertTrue(session.isPresented, "precondition: the Space is presented")
         slot.shell?.window.orderFront(nil)
         waitUntilMounted(webView)
@@ -409,7 +413,7 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
     private func makeStateWithFocusedTab(isIncognito: Bool = false) -> (BrowserState, NSView) {
         nextWindowId += 1
         let state = UnseededBrowserState(windowId: nextWindowId, localStore: store,
-            profileId: LocalStore.defaultProfileId, spaceId: "first", isIncognito: isIncognito)
+            profileId: LocalStore.defaultProfileId, spaceId: sid("first"), isIncognito: isIncognito)
         let webView = FocusableView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         webViews.append(webView)
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://first.example/")

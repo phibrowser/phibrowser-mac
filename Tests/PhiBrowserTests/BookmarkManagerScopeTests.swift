@@ -9,24 +9,12 @@ import XCTest
 
 @MainActor
 final class BookmarkManagerScopeTests: XCTestCase {
-    private var tempDirectories: [URL] = []
-    private var stores: [LocalStore] = []
-
     override func tearDown() async throws {
-        for store in stores {
-            await store.performBackgroundWriteAndWait { _ in }
-        }
-        stores.removeAll()
-        await Task.yield()
-        for directory in tempDirectories {
-            try? FileManager.default.removeItem(at: directory)
-        }
-        tempDirectories.removeAll()
+        await CoreBackedStore.closeAll()
     }
 
     func testManagerCapturesBrowserStateScope() throws {
         let state = try makeState(
-            accountId: "scope-account",
             profileId: "Profile 1",
             spaceId: "scope-space"
         )
@@ -34,7 +22,7 @@ final class BookmarkManagerScopeTests: XCTestCase {
         XCTAssertEqual(
             state.bookmarkManager.scope,
             BookmarkManagementScope(
-                accountId: "scope-account",
+                accountId: state.localStore.account.userID,
                 profileId: "Profile 1",
                 spaceId: "scope-space"
             )
@@ -144,40 +132,12 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testExplicitBatchSpaceMoveDetachesLiveBookmarkBindings() throws {
         let state = try makeState()
-        let targetModel = SpaceModel(
-            spaceId: "batch-target",
-            profileId: state.profileId,
-            name: "Target",
-            colorHex: "#000000",
-            iconName: "circle",
-            sortOrder: 1
-        )
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(targetModel)
-        try context.save()
-        let targetSpace = try XCTUnwrap(state.localStore.getAllSpaces().first {
-            $0.spaceId == targetModel.spaceId
-        })
+        // Seeded through the core (step T), which gives the Space its ID.
+        let targetSpace = try CoreBackedStore.backing(state.localStore)
+            .addSpaceBlocking(name: "Target", profileId: state.profileId, colorHex: "#000000", iconName: "circle")
 
-        let normalGuid = "live-normal-bookmark"
-        let splitGuid = "live-split-bookmark"
-        state.localStore.createBookmark(
-            url: "https://normal.example",
-            title: "Normal",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: normalGuid,
-            spaceId: state.spaceId
-        )
-        state.localStore.createBookmark(
-            url: "https://left.example",
-            title: "Split",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: splitGuid,
-            spaceId: state.spaceId,
-            secondaryUrl: "https://right.example"
-        )
+        let normalGuid = CoreBackedStore.submitBookmark(in: state, url: "https://normal.example", title: "Normal")
+        let splitGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Split", secondaryUrl: "https://right.example")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: normalGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: splitGuid) != nil
@@ -216,7 +176,7 @@ final class BookmarkManagerScopeTests: XCTestCase {
         XCTAssertNil(state.splitBookmarkBindings[splitGuid])
         XCTAssertTrue(waitUntil {
             Set(
-                state.localStore.fetchBookmarks(
+                state.localStore.storedBookmarks(
                     parentId: nil,
                     profileId: targetSpace.profileId,
                     spaceId: targetSpace.spaceId
@@ -227,43 +187,13 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testExplicitBatchSpaceClonePreservesLiveBindingsAndSplitMetadata() throws {
         let state = try makeState()
-        let targetModel = SpaceModel(
-            spaceId: "batch-clone-target",
-            profileId: state.profileId,
-            name: "Target",
-            colorHex: "#000000",
-            iconName: "circle",
-            sortOrder: 1
-        )
-        let context = try XCTUnwrap(state.localStore.getMainContext())
-        context.insert(targetModel)
-        try context.save()
-        let targetSpace = try XCTUnwrap(state.localStore.getAllSpaces().first {
-            $0.spaceId == targetModel.spaceId
-        })
+        // Seeded through the core (step T), which gives the Space its ID.
+        let targetSpace = try CoreBackedStore.backing(state.localStore)
+            .addSpaceBlocking(name: "Target", profileId: state.profileId, colorHex: "#000000", iconName: "circle")
 
-        let normalGuid = "clone-live-normal-bookmark"
-        let splitGuid = "clone-live-split-bookmark"
         let splitFavicon = Data([0x01, 0x02, 0x03])
-        state.localStore.createBookmark(
-            url: "https://normal.example",
-            title: "Normal",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: normalGuid,
-            spaceId: state.spaceId
-        )
-        state.localStore.createBookmark(
-            url: "https://left.example",
-            title: "Split",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: splitGuid,
-            spaceId: state.spaceId,
-            secondaryUrl: "https://right.example",
-            secondaryTitle: "Right",
-            favicon: splitFavicon
-        )
+        let normalGuid = CoreBackedStore.submitBookmark(in: state, url: "https://normal.example", title: "Normal")
+        let splitGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Split", secondaryUrl: "https://right.example", secondaryTitle: "Right", favicon: splitFavicon)
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: normalGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: splitGuid) != nil
@@ -309,18 +239,18 @@ final class BookmarkManagerScopeTests: XCTestCase {
         XCTAssertFalse(state.multiSelection.isActive)
 
         XCTAssertTrue(waitUntil {
-            state.localStore.fetchBookmarks(
+            state.localStore.storedBookmarks(
                 parentId: nil,
                 profileId: targetSpace.profileId,
                 spaceId: targetSpace.spaceId
             ).count == 2
         })
-        let sourceBookmarks = state.localStore.fetchBookmarks(
+        let sourceBookmarks = state.localStore.storedBookmarks(
             parentId: nil,
             profileId: state.profileId,
             spaceId: state.spaceId
         )
-        let clonedBookmarks = state.localStore.fetchBookmarks(
+        let clonedBookmarks = state.localStore.storedBookmarks(
             parentId: nil,
             profileId: targetSpace.profileId,
             spaceId: targetSpace.spaceId
@@ -339,15 +269,7 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testExplicitBatchSpaceTransferEligibilityRejectsInvalidTargets() throws {
         let state = try makeState()
-        let bookmarkGuid = "batch-transfer-eligibility"
-        state.localStore.createBookmark(
-            url: "https://bookmark.example",
-            title: "Bookmark",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: bookmarkGuid,
-            spaceId: state.spaceId
-        )
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -389,36 +311,12 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testExplicitBookmarkCopyUsesSelectedRootsAndPreservesMultiSelection() throws {
         let state = try makeState()
-        let folderGuid = "copy-folder"
-        let splitGuid = "copy-split-child"
-        let normalGuid = "copy-normal-root"
-        state.localStore.createDirectory(
-            title: "Folder",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: folderGuid,
-            spaceId: state.spaceId
-        )
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil
         }) else { return }
-        state.localStore.createBookmark(
-            url: "https://left.example",
-            title: "Split",
-            profileId: state.profileId,
-            parentId: folderGuid,
-            guid: splitGuid,
-            spaceId: state.spaceId,
-            secondaryUrl: "https://right.example"
-        )
-        state.localStore.createBookmark(
-            url: "https://normal.example",
-            title: "Normal",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: normalGuid,
-            spaceId: state.spaceId
-        )
+        let splitGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Split", parent: folderGuid, secondaryUrl: "https://right.example")
+        let normalGuid = CoreBackedStore.submitBookmark(in: state, url: "https://normal.example", title: "Normal")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: splitGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: normalGuid) != nil
@@ -465,42 +363,10 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testExplicitBookmarkGroupEligibilityAcceptsClosedAndSplitRoots() throws {
         let state = try makeState()
-        let folderGuid = "group-folder"
-        let liveGuid = "group-live-normal"
-        let closedGuid = "group-closed-normal"
-        let splitGuid = "group-split"
-        state.localStore.createDirectory(
-            title: "Folder",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: folderGuid,
-            spaceId: state.spaceId
-        )
-        state.localStore.createBookmark(
-            url: "https://live.example",
-            title: "Live",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: liveGuid,
-            spaceId: state.spaceId
-        )
-        state.localStore.createBookmark(
-            url: "https://closed.example",
-            title: "Closed",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: closedGuid,
-            spaceId: state.spaceId
-        )
-        state.localStore.createBookmark(
-            url: "https://left.example",
-            title: "Split",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: splitGuid,
-            spaceId: state.spaceId,
-            secondaryUrl: "https://right.example"
-        )
+        let folderGuid = CoreBackedStore.submitFolder(in: state, title: "Folder")
+        let liveGuid = CoreBackedStore.submitBookmark(in: state, url: "https://live.example", title: "Live")
+        let closedGuid = CoreBackedStore.submitBookmark(in: state, url: "https://closed.example", title: "Closed")
+        let splitGuid = CoreBackedStore.submitBookmark(in: state, url: "https://left.example", title: "Split", secondaryUrl: "https://right.example")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: folderGuid) != nil &&
                 state.bookmarkManager.bookmark(withGuid: liveGuid) != nil &&
@@ -597,15 +463,7 @@ final class BookmarkManagerScopeTests: XCTestCase {
 
     func testAddingExplicitBookmarkAlreadyInTargetGroupIsANoOp() throws {
         let state = try makeState()
-        let bookmarkGuid = "bookmark-already-in-target-group"
-        state.localStore.createBookmark(
-            url: "https://bookmark.example",
-            title: "Bookmark",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: bookmarkGuid,
-            spaceId: state.spaceId
-        )
+        let bookmarkGuid = CoreBackedStore.submitBookmark(in: state, url: "https://bookmark.example", title: "Bookmark")
         guard waitUntil(condition: {
             state.bookmarkManager.bookmark(withGuid: bookmarkGuid) != nil
         }) else { return }
@@ -666,20 +524,12 @@ final class BookmarkManagerScopeTests: XCTestCase {
         XCTAssertEqual(state.multiSelection, originalMultiSelection)
     }
 
+    /// A window over a new account's core store (step T).
     private func makeState(
-        accountId: String = UUID().uuidString,
         profileId: String = LocalStore.defaultProfileId,
         spaceId: String = LocalStore.defaultSpaceId
     ) throws -> BrowserState {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        tempDirectories.append(directory)
-        let store = LocalStore(
-            account: Account(userID: accountId),
-            storeDirectoryURL: directory
-        )
-        stores.append(store)
+        let store = try CoreBackedStore.makeBlocking().store
         return BrowserState(
             windowId: 17,
             localStore: store,

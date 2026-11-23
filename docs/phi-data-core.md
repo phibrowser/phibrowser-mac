@@ -523,13 +523,59 @@ temporary root, so the real data folder is then neither read nor written and the
 empty store. That is accepted as the price of a seam without opt-in. Hostless witness:
 `DataGuardsTests.testATestProcessKeepsTheCoreOutOfTheRealDataFolder`.
 
-The fixture `CoreBackedStore` (`Tests/PhiBrowserTests`) mounts a new account's store, writes its
-first rows as the app does and seeds through the core's commands (`addBookmark`); the account's
-`LocalStore` facades answer the core's. Converted: `BookmarkStoreFirstDeliveryTests`. The other
-31 broken files still need it, each for its own seeding (see the step's record in core
-`docs/m5-plan.md`). Compiled with `build-for-testing` in both configurations; never run. The
-removal of the legacy layers took four more files out of the test target, to convert as well (the
-list is in "The removal of the legacy layers").
+The fixture `CoreBackedStore` (`Tests/PhiBrowserTests/CoreBackedStoreFixture.swift`) mounts a new
+account's store (it asserts that the core's directory is under `DataCoreTestIsolation.root`),
+writes its first rows as the app does (the native Profile list it is given; the first Profile owns
+the default Space `default-space`), makes the account's `localStorage` a `LocalStore` in a
+temporary directory, and seeds only through the core's commands and the app's facades: Spaces
+(`addSpace`, `editSpace`, `rebindSpace`, `seedSpaces` by key, the first key becoming the default
+Space), URL rules (`addRule`), bookmarks and folders (`addBookmark`, `addFolder`, or
+`submitBookmark`/`submitFolder`, which answer the ID that the core planned at submission, as the
+legacy writes answered at once), Pins (`addPin`, the Pin scope with `changePinScope`). The core
+mints every ID, so a test takes the IDs that the seeding answers (a test that named rows by key
+maps the key to the minted ID). Reads for assertions go through the facades
+(`storedBookmarks(parentId:profileId:spaceId:)` and `storedBookmark(with:)` on `LocalStore`, test
+code only, give the facade's rows the member names of the legacy row). A synchronous test seeds
+through `blocking`/`makeBlocking`, which spin the main run loop; an asynchronous test uses the
+`async` calls, because a run loop nested in a main-actor job does not drain the main queue.
+
+The conversion (2026-11-22, the implementer's choices; the standard is the coordinator's: each file
+compiles in `build-for-testing` in both configurations, mounts only through the fixture, seeds only
+through the core and asserts what the app does on this branch). Nothing here ran: the app-hosted
+tests are never run on this machine. 41 files: 33 converted, 7 deleted, 1 kept; 737 test functions
+before, 491 after. The four files that the removal of the legacy layers had taken out of the target
+are deleted or converted, and the target's exception set (`DC0A…6C`) is gone.
+
+| File (tests before → after) | Decision | What changed, and the rule where the core's differs |
+| --- | --- | --- |
+| The 12 that bind a `SpaceManager` (`ContentFullscreenFloatingSidebar` 10, `FloatingSidebarResize` 12, `FloatingSidebarSpring` 5, `FloatingTrafficLightsOptionZoom` 4, `PeekPanelSize` 17, `ShellFullscreenOwner` 7, `ShellWindowTitle` 5, `TabSwitchAllSpaces` 4, `SpaceSwipeTransition` 12, `SpaceDeletion` 5, `HostedSidebarState` 50, `LaunchDataDirectory` 9; unchanged counts) | Converted | Spaces seeded through the core by key (the first key is the default Space renamed), a wait until the manager shows them; `SpaceDeletion` reads the strip instead of `getAllSpaces`; `LaunchDataDirectory`'s reopen test reopens the core's store of the account |
+| `SpaceStoreLifetime` (7 → 4) | Converted, 3 deleted | Each account a core store with its Profile, Space and rule; the store identity is the `LocalStore` instance. Deleted: the retained presentation after a terminal close (the core hands value rows, no managed object outlives a close), the empty target (a bound store always gets its first rows), the legacy publishers' completion (removed; witness `ReadModelTests.testTheEndOfTheMountPublishesNothing`). The queued-save test became a late change of the source store after the rebind |
+| The 10 that seed bookmarks (`BookmarkFaviconOriginNavigation` 7, `BookmarkManagerScope` 15, `BrowserStateAutoPeekLink` 13, `BrowserStateBookmarkLayout` 21, `BrowserStateGroupTabsOpenedFromLinks` 24, `BrowserStateSplitBookmarkPaneMark` 20, `BrowserStateSplitBookmarkRestore` 14, `BrowserStateTabGroupBlock` 17, `SidebarDiffableSnapshot` 36, `BookmarkStoreFirstDelivery` 3; unchanged counts) | Converted | Bookmarks, folders and Spaces through the core; a caller-chosen guid became the minted or planned ID; stored rows read through the facade (`record`, `tree`). `BookmarkManagerScope`'s scope test asserts the fixture account's ID instead of a fixed one |
+| `BrowserStateMultiSelection` (83 → 78) | Converted, 5 deleted | 57 legacy writes became facade submissions; the Pin check reads the Pin facade. Deleted: the five tests that called the legacy store's `moveBookmarks`/`cloneBookmarks` directly (legacy behaviour; witnesses `BookmarkAdapterTests.testSelectionsSpaceMovesDeletionsAndCopies`, `BookmarkFacadeTests.testAFolderSelectedAloneIsCopiedWhole`, `testACopyListsTheTreeOrderAndLeavesUnknownRowsOut`) |
+| `BrowserStateTabBinding` (18) | Converted | Pins and bookmarks through the core; the Space-scope seed makes a Pin under the Profile scope and changes the scope to Space through the core (the core copies it under new IDs, as the legacy migration did) |
+| `BrowserStatePinnedTabEditCrossSpace` (25 → 17) | Converted, 8 deleted | The Pin seeded and edited through the Pin facade, read with `record(id:)`. Deleted: the five favicon persistence tests and the non-canonical favicon write (they drove the legacy row's favicon writers), and the two scope-migration rebind tests (legacy lineage); witnesses `PinAdapterTests.testAScopeConversionDeliversItsNewIdsThroughTheFollowerAndThroughTheCommand`, `testWithoutTheNewIdsAPlaceRebindsByUrlOrDrops`. The window's favicon persistence through the facade is witnessed by nothing that runs |
+| `BrowserStatePinnedTabScopeVariantSync` (5 → 2) | Converted, 3 deleted | The unpin and the detach of removed Pins seeded through the core. Deleted: the variant merge of a widening and its lineage rebind (the core's rule: copies that differ only in device data merge, others stay; witnesses `PinAdapterTests.testAWideningMergesCopiesThatDifferInPlaceAndIconAndRemapsBothToOnePin`, `testAWideningLeavesAMemberWhoseCopiesDifferWithoutItsSplit`) |
+| `FaviconBackfill` (19) | Converted | The migrated Space, bookmarks, splits and Pins through the core; images written and read through the facades (`setImage`, `record(id:).favicon`) |
+| `LibrarySpaceContents` (11 → 7) | Converted, 4 deleted | Profiles `p`, `q` and Spaces through the core; the move through the facade's `moveToSpace`; the rename and the change of Profile through the core's Space commands. Deleted: the legacy store's cross-Space folder move, its cycle and stale-scope refusals, and its two bookmark/Pin conversions (witnesses `BookmarkAdapterTests.testAMoveTranslatesTheAppIndexAndAMissingFolderIsRefused`, `PinAdapterTests.testTheRemapOfAConversionAndOfATransfer`) |
+| `LocalStoreProfile` (41 → 25) | Converted, 16 deleted | The migration and the backup import's `upsertProfileDisplayNames` stay on a legacy store alone (kept code); the BrowserState tests on the core; the import persistence reads the facade. Deleted: the legacy readers' tests (`getAllPinnedTabs`, `fetchBookmarks`, `fetchBookmarkTabs`, `updateLastSeen`), the legacy Arc and Chromium import writers and their reorder (the import goes through `importBookmarks`; witness `BookmarkImportTests`), and the persisted pinned URL refresh (covered by the converted `testPinnedTabURLEditRefreshesClosedCopyInOtherSpace`) |
+| `SpaceManagerDefaultSpaceProfileBinding` (7 → 6) | Converted | The two legacy `ensureDefaultSpace` tests became one: the first rows give the default Space to the owner Profile (read from the core) |
+| `SyncableSettingsTests` (45 → 4; moved out of `Sync/Phi`) | Converted | The registry that stays: the eleven keys (the two legacy mirror members are gone), the layout's read fallback, a value that does not fit is dropped. The engine half's 41 tests went with it (witness `SyncedSettingsTests`) |
+| `LocalStoreWriteRollback` (1) | Kept, reads changed | The legacy store's writer queue (kept); reads the rows through `getMainContext` instead of the removed `getTab`/`getAllTabs` |
+| `LocalStoreBookmarkThrowing` (41), `LocalStorePinnedTabTransfer` (24), `LocalStoreURLRuleThrowing` (51) | Deleted | The legacy writers they tested are removed; the core owns the rules (witnesses `BookmarkAdapterTests`, `BookmarkFacadeTests`, `PinAdapterTests`, `PinFacadeTests`, `RuleTests`, and the core's own suites) |
+| `PinnedTabScopeTests` (28), `SpaceCreationOrderTests` (4), `LocalStoreProfileDeletionTests` (2) | Deleted | Legacy Pin scope migration, Space order and Profile cascade, removed with their writers (witnesses `PinAdapterTests`, `SpacesTests.testACreationNamesItsSpaceBeforeItIsSentAndLandsAfterItsAnchor`, `ProfileDeletionTests`) |
+| `GuestDataMigrationTests` (15) | Deleted | The legacy guest import, which sign-in no longer runs (owner's decision of 2026-11-17: a guest's data is not moved into the account in M5); witness `GuestTests` for the guest's store |
+
+The per-file record with every removed test name is the implementer's scratchpad `a7/counts.tsv`.
+Two harnesses that extracted removed legacy code are deleted with their fixtures:
+`test-bookmark-query.sh` (`Tests/BookmarkQuery`, the legacy bookmark publisher's query) and
+`test-bookmark-notifications.sh` (`Tests/BookmarkNotifications`, its save evidence).
+`test-omnibox-local-store.sh` extracts the Pin scope reader up to `browserDataSettings`'s end now.
+
+What nothing covers after the conversion: the deleted app-level behaviours that the core does not
+witness hostless (a window's favicon persistence through the Pin facade, the live tab's rebind
+after the core's scope conversion in a window), and every converted test's run. Assertions that
+compare stored URLs keep the legacy spelling; whether the core's normalization keeps it is
+unverified until a run.
 
 ## Device management (step A7b)
 
@@ -589,7 +635,7 @@ run (`test-sidebar-media-ui` uses the network, `test-sidebar-footer` and
 | Harness | Cause | Verdict |
 | --- | --- | --- |
 | `test-shortcuts` | `ShortcutsKey.keycapTokens` moved to `Shortcuts+Custom.swift`, which the harness did not compile | Code that stays: repaired in the harness (it extracts the self-contained `ShortcutsKey` extension); passes, 34 tests |
-| `test-bookmark-notifications` | The extracted legacy writer now names `OmniboxNativeQueryError` and `postOmniboxNativeDataWillChange` (omnibox commit `92ba12c5`) | Replaced: the legacy store's bookmark notifications; the bookmark facade over the core is covered by the hostless `DataCoreBookmarkStore` witnesses. With the two names stubbed the harness ran until its injected save failure, which aborts inside SwiftData on this macOS; left as is |
+| `test-bookmark-notifications` | The extracted legacy writer now names `OmniboxNativeQueryError` and `postOmniboxNativeDataWillChange` (omnibox commit `92ba12c5`) | Replaced: the legacy store's bookmark notifications; the bookmark facade over the core is covered by the hostless `DataCoreBookmarkStore` witnesses. With the two names stubbed the harness ran until its injected save failure, which aborts inside SwiftData on this macOS; left as is. Deleted on 2026-11-22 with the code it extracted ("The legacy store's writers") |
 | `test-sync-convergence` | The slicer looks for `enum PinnedTabScope` in `LocalStore+PinnedTabScope.swift` (moved to `PinStore.swift` in P1); past that, `PhiPreferences`' new `SidebarPosition` and `PeekPanelSize` | Legacy engine: A9 |
 | `test-sync-helper` | `SyncHelper.swift` needs `SyncAttentionReporter`, which the harness does not compile | Legacy sync helper: A9 |
 | `test-sync-pairing` | The mapping-pass fixture names `SyncLaunchAnalytics`, which the harness does not compile | Legacy key layer: A9 |
@@ -681,6 +727,8 @@ round meanwhile does with data of that kind that another client wrote:
 | Device management (A7b) | Built ("Device management (step A7b)"). The removal of this Mac and the reset cannot work against the real service until it deploys `PUT /keys/v1/revoke-operations/{operation}` (the owner's decision of 2026-11-22); the reconfiguration needs no service call. Approving, denying and removing another device wait for the join by approval |
 | Backup, import, Phi's Time Machine (open point 17) | Guarded on this branch ("The data folder guards (G)"): browser data is not backed up, imports and restores are refused; the owner's questions are open |
 | Device management of another device | A Mac that a cancelled join left registered stays in the account's devices until it is removed from itself or from another client; a removed Mac (`revoked`) stays on a stop page |
+| The app-hosted tests | Converted to the core's fixture or deleted (step T, "The app-hosted tests and the core (step T)"); every file compiles in both configurations, none ran. A run of `PhiBrowserTests` on a machine that may run the app is needed, and it is where assertions that differ under the core's rules show |
+| The legacy store's writers | Removed where nothing called them ("The legacy store's writers"); what still reads or writes legacy rows is the gate's allowlist, each with its guard |
 | The join (A5) | Built since step A5 ("Joining an account"); "use your account's data" (replacing this Mac's data at the pairing) is built since X-Mac ("Use your account's data (X-Mac)"); the windows of the default Space keep their tabs (a decision is open there), and none of it ran. A device of the account that runs a legacy client would still join through the legacy key layer and sync with the legacy engine, two clients of different kinds on one account, which only the coordinated cutover allows; the pre-release notice asks for a test account, and it is removed at the coordinated delivery |
 
 What only a run with a real test account can show (this machine never runs the app, and the
@@ -1085,18 +1133,9 @@ engine paths above; `LegacyModel/` (the two mapping stores, `SyncPairingState` a
 `SyncableSettings` and the proto are used by the settings cache); `DeviceKeyStore`,
 `PhiKeyCrypto`, `DataCoreSyncBackend`; the Settings hosting controllers of the Sync pane;
 `SpaceManager.ruleTieBreakKeyResolver` (its only setter is gone; it answers nil as it did here).
-Still compiled and not called (found by a name scan, `a5/dead2.txt` in the implementer's
-scratchpad, 101 functions): legacy store writers whose callers moved to the core in earlier steps,
-for example `convertBookmarksToPinnedTabs*`, `transferPinnedTab*`, `deleteProfileRowCascade*`,
-`healDuplicatePinnedTabRowsBody`, `saveChromiumBookmarksToLocalStore`. They are not engine code and
-are left for the removal of the legacy store type.
-
-**Remaining direct writers of the legacy store** (a name search; the facades share method names, so
-the proof is the compiler once the type goes): the backup import
-(`AppController+UserDataBackup`: `upsertProfileDisplayNames`, direct `ModelContext` writes at
-`:1260-1280`), refused by guard I1; the legacy guest migration (`GuestDataMigration`, 23 direct
-writes), which sign-in no longer runs ("The guest's store"). No other caller outside the store was
-found.
+The legacy store functions that were still compiled and no longer called (a name scan then,
+`a5/dead2.txt`, 101 functions) are removed since ("The legacy store's writers"), as are the
+remaining direct writers' alternatives; what still writes the legacy store is listed there.
 
 **Tests.** Deleted: 57 app-hosted files with 1,408 test functions (everything under
 `Tests/PhiBrowserTests/Sync` except the six below, `LocalStorePairingResetTests`,
@@ -1110,14 +1149,12 @@ found.
 `test-sync-profile-pause.sh` (the kept `SyncProfileMappingPause`) stays and passes. The hostless
 suite lost no test.
 
-App-hosted files taken out of the test target (a membership exception of the synchronized
-`PhiBrowserTests` folder, project entry `DC0A…6C`), to convert to `CoreBackedStore`; each tests
-kept legacy-store or registry behaviour together with deleted landing code:
-
-- `LocalStoreBookmarkThrowingTests.swift` (41 tests)
-- `LocalStorePinnedTabTransferTests.swift` (24 tests)
-- `LocalStoreURLRuleThrowingTests.swift` (51 tests)
-- `Sync/Phi/SyncableSettingsTests.swift` (45 tests)
+App-hosted files taken out of the test target then (a membership exception of the synchronized
+`PhiBrowserTests` folder, project entry `DC0A…6C`): `LocalStoreBookmarkThrowingTests` (41 tests),
+`LocalStorePinnedTabTransferTests` (24), `LocalStoreURLRuleThrowingTests` (51) and
+`Sync/Phi/SyncableSettingsTests` (45). Since the conversion of step T the first three are deleted,
+the fourth is converted (`SyncableSettingsTests`), and the exception set is gone ("The app-hosted
+tests and the core (step T)").
 
 Docs: `docs/sync.md` and `docs/sync-e2e-test-cases.md` carry a note that the code they describe is
 removed on this branch; `docs/analytics.md` and `AGENTS.md` no longer point at deleted files.
@@ -1127,6 +1164,53 @@ Project file (edited as text): the group `LocalStorage/LegacyModel` is `DC0A…6
 exception set `DC0A…6C`; the moved files keep their file references; the deleted files' four entries
 each and the seven emptied `Sync` groups are gone. Nothing of this ran: the builds and
 `build-for-testing` compile it, the hostless suite and the harnesses run what they cover.
+
+## The legacy store's writers (2026-11-22)
+
+The coordinator's ruling (2026-11-22, not the owner's): the legacy store stays as the M6 import
+source, as data and as the reader of that data: its type, schema versions and migrations
+(`LocalStore`, `TabDataModel*`, the `TabDataModelSchema*` versions), the model types in
+`Sources/LocalStorage/LegacyModel`, and whatever the guarded backup import, the guest data migration
+and the backup export still call. Everything else of the legacy store that writes or reads the moved
+families and has no caller in either configuration is removed. Which functions those are, the
+compiler said: every member function of the six store files got a deprecation attribute for one
+build of each configuration (`build-for-testing` for the canary one, so the tests' calls showed
+too), and the warnings named every caller outside a deprecated body (the open-source and canary
+app builds named the same 13 functions, all of them kept below); the rest was closed over the
+kept functions' bodies by name and removed in four groups, each followed by a build of both
+configurations. The implementer's scratchpad has the lists (`a7/uses_canary.txt`, `a7/dead.txt`,
+`a7/removed.tsv`).
+
+| Group | Removed |
+| --- | --- |
+| Bookmarks (`LocalStore+Bookmark.swift`, 2,772 → 284 lines) | 69 functions: every legacy bookmark writer and reader (`createBookmark*`, `createDirectory*`, `moveBookmark*`, `cloneBookmarks*`, `updateBookmark*`, `deleteBookmark*`, the conversions with Pins, `saveArc/ChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders*`, `importBookmarkChunkBody`, `fetchBookmark(s)`, `fetchBookmarkTabs`, `bookmarksPublisher`, the root and tag helpers, the test hooks); `BookmarkPinConversionError`, `BookmarkSaveEvidence`, `defaultRootDirIdentifier` |
+| Pins and tab rows (`LocalStore+PinnedTabScope.swift` 1,210 → 56, `LocalStore+PinnedTabTransfer.swift` deleted, `LocalStore.swift` in part) | 76 functions: the scope change and its migration, merge and heal, every Pin writer and reader (`createPinnedTab*`, `moveOrCreatePinnedTab*`, `updateActivePinnedTab*`, `removeActivePinnedTab*`, `transferPinnedTab*`, the split writers, `getAllPinnedTabs`, `pinnedTabsPublisher`, `isPinnedTabInActiveScope`), the tab row writers (`updateTabURL/Title/Icon/Favicon*`, `updateLastSeen`, `deleteTab`, `getTab(s)`, `getAllTabs`, `getOpenTabs`), `saveMainContext`, `backupDatabase`, `notificationContainsChanges`, `tabType`; the scope's MainActor reads `pinnedTabScope()`/`pinnedTabScopeIfReadable` and the generation counter; the merge's private types, `PinnedTabSnapshot`, `PinWriteRefusal.legacyError`, the transfer's five types; nine unused cases of `LocalStoreWriteError` |
+| Spaces and Profiles (`LocalStore+Space.swift` 530 → 20, `LocalStore.swift` in part) | 27 functions: `createSpace*`, `updateSpace*`, `deleteSpace*`, `deleteSpaceCascade*`, `deleteSpaceOwnedRows*`, `changeSpaceProfile*`, `reorderSpaces*`, `ensureDefaultSpace`, `getAllSpaces`, `spaceCount`, `spacesPublisher`, `deleteProfileRowCascade*`, the MainActor `profile(with:createIfNeeded:)`; `SpaceCascadeOrigin` |
+| URL rules (`LocalStore+SpaceURLRule.swift` 459 → 137) | 6 functions: `applyURLRuleEdits*`, `getAllURLRules`, `getURLRules`, `readableURLRules`, `urlRulesPublisher` |
+| Outside the store | `Tab.init(with: TabDataModel)`, the legacy row reader of the Pin list, which nothing called |
+
+In all 178 functions of the store and one initializer, about 5,600 lines of `Sources`. No
+behaviour of the app changed: nothing in either configuration called them (the builds after each
+group are the proof).
+
+What stays, and why:
+
+| Kept | Caller | Why |
+| --- | --- | --- |
+| `LocalStore` and its container, `init`, `migrateOldDatabaseIfNeeded`, `runRequiresNewerAppAlert`, the compatibility controller, `TabDataModel*`, every schema version, `LegacyModel/` | The store's open | The M6 import source and its migrations, as data |
+| `bookmarkRoot(profileId:spaceId:in:createIfNeeded:)`, `profile(with:in:createIfNeeded:)` | `GuestDataMigration` | The legacy guest data migration, kept by the ruling; sign-in no longer runs it ("The guest's store") |
+| `upsertProfileDisplayNames` | `AppController+UserDataBackup` (the backup import) | Refused on this branch by guard I1 ("The data folder guards (G)"); it and the import's direct `ModelContext` writes are the backup import's |
+| The writer queue (`performBackgroundWrite`, `enqueueBackgroundWrite`, `performBackgroundWriteAndWait`, `performBackgroundWriteAndWaitThrowing`, `performFinalBackgroundOperationAndClose`) | `GuestDataMigration`, the omnibox's admitted jobs, the harness `test-omnibox-local-store.sh` | Generic, not a family writer; the omnibox's read admission and selection run on it |
+| `readForOmnibox`, `performOmniboxSelection`, `makeOmniboxQueryCoordinator`, `pinnedTabScope(in:)` with `browserDataSettings` | `LocalStore+Omnibox` | The omnibox reads the core's bookmark and Pin sources; its legacy fallback (the Pin scope row and `OmniboxNativeSnapshotReader`'s row reader) runs only for a store without the core's sources, and `Account.localStorage` gives every store both |
+| `closeForAccountDirectoryRemoval`, `getMainContext` | Tests (the fixture, the kept legacy store tests) | Lifecycle and the generic accessor of the legacy container; no app code calls them, and the gate refuses a new call ("The call-site gate" in the call-site list) |
+| `chromiumImportRows`, `arcImportRows`, `normalizedURL`, `normalizedRule`/`normalizedHost`/`normalizedPathPrefix`, `URLRuleDraft`, `LocalStoreWriteError` (three cases) | The importers, the rule editors, `SpaceManager`, the guest migration | Pure functions and value types that build the core's commands; they touch no row |
+
+The remaining direct readers and writers of legacy rows in built code, each with its guard, are
+the allowlist of the call-site gate (`build-scripts/check-data-core-call-sites.py`): the guest data
+migration (not run), the backup import (refused by guard I1) and export (reads the legacy files as
+data), the omnibox's legacy fallback (unreachable while `Account.localStorage` sets the sources),
+and an open-store check of the omnibox's admission. The tests that called the removed functions
+were converted or deleted with them ("The app-hosted tests and the core (step T)").
 
 ## The account deletion through the core (step D, 2026-11-22)
 
@@ -2248,13 +2332,12 @@ The release acceptance check of `docs/open-source-build.md` (a network capture o
 clean launch) stays the product's check.
 
 Legacy code that stays in the tree, compiled in every build and reached by none of the
-app's paths: the legacy store's bodies (`LocalStore+Bookmark`, `LocalStore+PinnedTabScope`,
-`LocalStore+PinnedTabTransfer`, `LocalStore+Space`, `LocalStore+SpaceURLRule`), the legacy
-omnibox row reader, the legacy theme maps of `AccountUserDefaults`, the legacy sync
-engine (`Sources/Sync`), the guest import (`GuestDataMigration`) and the backup flows'
-reads of the legacy store. They stay as the M6 import's reference, for the backup and
-guest flows (open point 17), and because the hostless harnesses under `Tests/` and
-`build-scripts/` and the app-hosted tests compile them. Deleted with the slice:
+app's paths: what is left of the legacy store after its uncalled writers and readers were
+removed ("The legacy store's writers"), the legacy omnibox row reader, the legacy theme maps
+of `AccountUserDefaults`, the guest import (`GuestDataMigration`) and the backup flows'
+reads of the legacy store. They stay as the M6 import source, for the backup and guest flows
+(open point 17), and the call-site gate refuses a new use of them outside its allowlist. The
+legacy sync engine (`Sources/Sync`) is removed ("The removal of the legacy layers"). Deleted with the slice:
 `LegacyBookmarkStore.swift`, `LegacyPinStore.swift` (with `LegacyPinStoreState` and
 `LocalStore.legacyPinState`), the app's temporary Pin scope follower in
 `PhiChromiumCoordinator` (`preparePinnedTabScopeFollow`, `followPinnedTabScopeNow`,
@@ -2301,7 +2384,7 @@ Machine).
   and save, so new entries are inserted as text with fixed identifiers, as the
   project's other hand-made entries are, and the gem only checks them.
 
-## State (2026-11-17)
+## State (2026-11-22)
 
 | Item | State |
 | --- | --- |
@@ -2309,4 +2392,4 @@ Machine).
 | Build | `PhiBrowser-canary`, `Debug-Canary`, arm64, without code signing: succeeds with the package, last built at that pin. The app's debug library holds the twenty `phi_core_*` calls and has minimum macOS 14.0 |
 | Use | `AppController` logs the linked core versions after launch. `SpaceManager` opens the account's core at bind and waits at most half a second for its first data, takes its Spaces from the read model (without the Spaces of an unavailable Profile) and writes them through the core; new Profiles and the user's rename go through the core's Profile works, and the pickers leave out the Profiles that the store holds as unavailable ("Profiles"); the bookmarks are read and written through the core since step B2 ("The Bookmarks family"), and the legacy Pin code reads the Pin scope's Space owners through the interim lookup; it sends the first rows of an empty account and closes at unbind; the guest mounts a store of its own that never syncs, and sign-in no longer runs the legacy guest import ("The guest's store"). The mount's effects go to `DataCoreEffects`, and the account deletion closes the mounts before it moves the data directory. The native Profile effects are answered with the device's record (`Phi Native Profiles.json`), the Space effects with the windows, and the hints for Chromium go to the bridge; no effect or hint has come yet in the app. Each mount has a read model, which no reader uses yet |
 | Run | Not run. A local build shares the installed Canary's user data, and no account may use the new store before the coordinated delivery |
-| Data | The Spaces with their themes, the URL rules, the ten synced settings, the Profiles' creation and rename the bookmarks (since step B2) and the Pins (since step P2) are read and written through the core, and the user's deletion of a Profile stays legacy until R5. An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. Since steps A3 and A4 the app sets up an account that holds no keys and unlocks a paired store after each mount, so a paired account syncs through the core ("The first-time setup", "Unlock and rounds"; not ready for users). The legacy engine and key layer are removed ("The removal of the legacy layers") |
+| Data | The Spaces with their themes, the URL rules, the eleven synced settings, the Profiles' creation, rename and the user's deletion (R5), the bookmarks (since step B2) and the Pins (since step P2), with their device-local images and last seen, are read and written through the core; the legacy store keeps only the M6 source paths ("The legacy store's writers"), and the call-site gate checks that ("The call-site gate" in the call-site list). An account without legacy data, and a guest without legacy data, gets a core store with its first rows. The app answers every effect of the core (the sync service, the device key, the invalidation stream, the native Profiles and the windows of a Space) and passes the hints for Chromium on. Since steps A3 and A4 the app sets up an account that holds no keys and unlocks a paired store after each mount, so a paired account syncs through the core ("The first-time setup", "Unlock and rounds"; not ready for users). The legacy engine and key layer are removed ("The removal of the legacy layers") |

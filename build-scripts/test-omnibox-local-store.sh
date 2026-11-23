@@ -17,9 +17,9 @@ methods_start = source.index('    func performBackgroundWrite(')
 methods_end = source.index('    /// Drains all submitted writes', methods_start)
 scope_source = (root / 'Sources/LocalStorage/LocalStore+PinnedTabScope.swift').read_text()
 scope_start = scope_source.index('    func pinnedTabScope(in context:')
-scope_end = scope_source.index('    func pinnedTabs(', scope_start)
+scope_end = scope_source.index('    private func browserDataSettings(', scope_start)
 settings_start = scope_source.index('    private func browserDataSettings(')
-settings_end = scope_source.index('    private func migratePinnedTabs(', settings_start)
+settings_end = scope_source.index('\n}', settings_start) + 1
 fixture = (root / 'Tests/OmniboxLocalStore/main.swift').read_text()
 for marker, code in [
     ('/* PRODUCTION_ACTOR */', actor),

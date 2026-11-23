@@ -14,6 +14,9 @@ import XCTest
 @MainActor
 final class FloatingSidebarResizeTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -28,6 +31,10 @@ final class FloatingSidebarResizeTests: XCTestCase {
     private let maxWidth = MainSplitViewController.leftItemMaxWidth
     private let inset = FloatingSidebarHostViewController.floatingSidebarInset
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
@@ -35,16 +42,13 @@ final class FloatingSidebarResizeTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveSidebarPosition(.left)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "floating-sidebar-resize-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        context.insert(SpaceModel(spaceId: "first", profileId: LocalStore.defaultProfileId,
-            name: "first", colorHex: "#AAAAAA", iconName: "target", sortOrder: 0))
-        try context.save()
-        manager.bind(to: store.account)
+        core = try await CoreBackedStore.make()
+        store = core.store
+        accountDirectory = core.account.userDataStorage
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces(["first"])
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drainMainQueue()
     }
 
@@ -54,7 +58,7 @@ final class FloatingSidebarResizeTests: XCTestCase {
         slots.removeAll()
         webViews.removeAll()
         await drainMainQueue()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -305,12 +309,12 @@ final class FloatingSidebarResizeTests: XCTestCase {
 
     /// A shell presenting one Space with one focused, mounted tab.
     private func makeSlot() throws -> SpaceWindowSlot {
-        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: "first")
+        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: sid("first"))
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
         nextWindowId += 1
         let state = UnseededBrowserState(windowId: nextWindowId, localStore: store,
-            profileId: LocalStore.defaultProfileId, spaceId: "first", isIncognito: false)
+            profileId: LocalStore.defaultProfileId, spaceId: sid("first"), isIncognito: false)
         let webView = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         webViews.append(webView)
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://first.example/")
@@ -321,9 +325,9 @@ final class FloatingSidebarResizeTests: XCTestCase {
         state.updateNormalTabs()
         state.focusingTab = tab
         let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
-            profileId: state.profileId, spaceId: "first", account: store.account,
+            profileId: state.profileId, spaceId: sid("first"), account: store.account,
             slot: slot, browserState: state, dormant: true)
-        slot.registerWindow(session, for: "first")
+        slot.registerWindow(session, for: sid("first"))
         XCTAssertTrue(session.isPresented, "precondition: the Space is presented")
         slot.shell?.window.orderFront(nil)
         let deadline = Date().addingTimeInterval(2)

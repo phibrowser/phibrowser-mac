@@ -551,7 +551,6 @@
 		CCAA000A2F00010000000001 /* TabDataModelSchemaV9.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAA000A2F00010000000002 /* TabDataModelSchemaV9.swift */; };
 		CCAA000B2F00010000000001 /* LocalStore+PinnedTabScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAA000B2F00010000000002 /* LocalStore+PinnedTabScope.swift */; };
 		CCAA000C2F00010000000001 /* BrowserState+PinnedTabScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAA000C2F00010000000002 /* BrowserState+PinnedTabScope.swift */; };
-		CCAA000D2F00010000000001 /* LocalStore+PinnedTabTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAA000D2F00010000000002 /* LocalStore+PinnedTabTransfer.swift */; };
 		CCAA000E2F00010000000001 /* BrowserState+PinnedTabTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAA000E2F00010000000002 /* BrowserState+PinnedTabTransfer.swift */; };
 		CCB53DC32E6EBF68004BF233 /* OmniBoxViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB53DC22E6EBF68004BF233 /* OmniBoxViewController.swift */; };
 		CCB53DCB2E6EC437004BF233 /* OmniBoxSuggestionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB53DC72E6EC437004BF233 /* OmniBoxSuggestionView.swift */; };
@@ -1398,7 +1397,6 @@
 		CCAA000A2F00010000000002 /* TabDataModelSchemaV9.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabDataModelSchemaV9.swift; sourceTree = "<group>"; };
 		CCAA000B2F00010000000002 /* LocalStore+PinnedTabScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+PinnedTabScope.swift"; sourceTree = "<group>"; };
 		CCAA000C2F00010000000002 /* BrowserState+PinnedTabScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserState+PinnedTabScope.swift"; sourceTree = "<group>"; };
-		CCAA000D2F00010000000002 /* LocalStore+PinnedTabTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+PinnedTabTransfer.swift"; sourceTree = "<group>"; };
 		CCAA000E2F00010000000002 /* BrowserState+PinnedTabTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserState+PinnedTabTransfer.swift"; sourceTree = "<group>"; };
 		CCB53DC22E6EBF68004BF233 /* OmniBoxViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniBoxViewController.swift; sourceTree = "<group>"; };
 		CCB53DC62E6EC437004BF233 /* OmniBoxModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniBoxModels.swift; sourceTree = "<group>"; };
@@ -1561,19 +1559,6 @@
 		DC0A0000000000000000004E /* DataCoreSyncPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncPaneView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
-/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		DC0A0000000000000000006C /* Exceptions for "PhiBrowserTests" folder in "PhiBrowserTests" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				LocalStoreBookmarkThrowingTests.swift,
-				LocalStorePinnedTabTransferTests.swift,
-				LocalStoreURLRuleThrowingTests.swift,
-				Sync/Phi/SyncableSettingsTests.swift,
-			);
-			target = B0C469562E3B10E2007F0C7A /* PhiBrowserTests */;
-		};
-/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
-
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		37686B012F1103F300DC3990 /* Configs */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
@@ -1582,9 +1567,6 @@
 		};
 		B0C4695A2E3B10E2007F0C7A /* PhiBrowserTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				DC0A0000000000000000006C /* Exceptions for "PhiBrowserTests" folder in "PhiBrowserTests" target */,
-			);
 			path = PhiBrowserTests;
 			sourceTree = "<group>";
 		};
@@ -2738,7 +2720,6 @@
 				6A4750023B12345600000101 /* BrowserMigrationPlanner.swift */,
 				6A4750023B12345600000401 /* BrowserMigrationSpaceIconResolver.swift */,
 				CCAA000B2F00010000000002 /* LocalStore+PinnedTabScope.swift */,
-				CCAA000D2F00010000000002 /* LocalStore+PinnedTabTransfer.swift */,
 				CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */,
 				DC0A00000000000000000038 /* BookmarkStore.swift */,
 				DC0A0000000000000000003C /* PinStore.swift */,
@@ -3901,7 +3882,6 @@
 				6A4750023B12345600000302 /* BrowserMigrationRunner.swift in Sources */,
 				6A4750023B12345600000602 /* FaviconBackfill.swift in Sources */,
 				CCAA000B2F00010000000001 /* LocalStore+PinnedTabScope.swift in Sources */,
-				CCAA000D2F00010000000001 /* LocalStore+PinnedTabTransfer.swift in Sources */,
 				37FA01022FDA000100000002 /* LocalStoreBackupPolicy.swift in Sources */,
 				37FA01032FDA000100000003 /* LocalStoreCompatibilityConfiguration.swift in Sources */,
 				37FA01042FDA000100000004 /* LocalStoreCompatibilityController.swift in Sources */,

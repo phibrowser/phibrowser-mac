@@ -51,6 +51,7 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         if let originalSetting {
             UserDefaults.standard.set(originalSetting, forKey: settingKey)
         } else {
@@ -70,8 +71,7 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        let store = LocalStore(account: Account(userID: UUID().uuidString),
-                               storeDirectoryURL: directory)
+        let store = try CoreBackedStore.makeBlocking().store
         return BrowserState(windowId: 7, localStore: store, profileId: "Default",
                             isKioskWindow: isKioskWindow,
                             isAgentSpace: isAgentSpace,
@@ -113,19 +113,12 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
     }
 
     /// Adds an open Bookmark Tab, live as tab 9, showing a doc.
-    private func seedBookmarkOpener(_ state: BrowserState) {
-        state.localStore.createBookmark(url: "https://docs.example",
-                                        title: "Docs",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: "bookmark-docs",
-                                        spaceId: state.spaceId)
-        guard waitUntil({ state.bookmarkManager.bookmark(withGuid: "bookmark-docs") != nil }) else {
-            return
-        }
-        state.bookmarkManager.bookmark(withGuid: "bookmark-docs")?.isOpened = true
+    private func seedBookmarkOpener(_ state: BrowserState) throws {
+        // Seeded through the core (step T), which gives the bookmark its ID.
+        let id = try CoreBackedStore.bookmark(in: state, url: "https://docs.example", title: "Docs")
+        state.bookmarkManager.bookmark(withGuid: id)?.isOpened = true
         state.tabs.append(Tab(guid: 9, url: "https://docs.example/page", isActive: false, index: 3,
-                              title: "A Doc", customGuid: "bookmark-docs"))
+                              title: "A Doc", customGuid: id))
         state.updateNormalTabs()
     }
 
@@ -326,7 +319,7 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
         let bridge = FakeTabGroupBridge()
         let state = try makeState(bridge: bridge)
         seed(state)
-        seedBookmarkOpener(state)
+        try seedBookmarkOpener(state)
 
         arrive(state, context: linkContext(opener: 9))
 
@@ -337,7 +330,7 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
         let bridge = FakeTabGroupBridge()
         let state = try makeState(bridge: bridge)
         seed(state)
-        seedBookmarkOpener(state)
+        try seedBookmarkOpener(state)
         arrive(state, context: linkContext(opener: 9))
 
         arrive(state, guid: 11, context: linkContext(opener: 9))
@@ -349,19 +342,11 @@ final class BrowserStateGroupTabsOpenedFromLinksTests: XCTestCase {
         let bridge = FakeTabGroupBridge()
         let state = try makeState(bridge: bridge)
         seed(state)
-        state.localStore.createBookmark(url: "https://www.news.example/article",
-                                        title: "Split",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: "bookmark-split",
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://b.example")
-        guard waitUntil({ state.bookmarkManager.bookmark(withGuid: "bookmark-split") != nil }) else {
-            return
-        }
+        let splitBookmark = try CoreBackedStore.bookmark(in: state, url: "https://www.news.example/article",
+                                                         title: "Split", secondaryUrl: "https://b.example")
         state.splits = [SplitGroup(id: "split-1-2", tabIds: [1, 2], layout: .vertical,
                                    fractions: [0.5, 0.5])]
-        state.splitBookmarkBindings["bookmark-split"] = "split-1-2"
+        state.splitBookmarkBindings[splitBookmark] = "split-1-2"
         state.updateNormalTabs()
 
         arrive(state, context: linkContext(opener: 1))

@@ -16,6 +16,9 @@ import XCTest
 @MainActor
 final class ShellWindowTitleTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
+    /// The IDs that the core gave the two Spaces, in order.
+    private var spaceIds: [String] = []
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -29,19 +32,16 @@ final class ShellWindowTitleTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "shell-title-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
-        // A switch goes only to a Space the manager knows.
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        for (index, name) in ["First Space", "Second Space"].enumerated() {
-            context.insert(SpaceModel(spaceId: Self.spaceIds[index], profileId: LocalStore.defaultProfileId,
-                name: name, colorHex: "#AAAAAA", iconName: "target", sortOrder: index))
-        }
-        try context.save()
-        manager.bind(to: store.account)
+        core = try await CoreBackedStore.make()
+        store = core.store
+        accountDirectory = core.account.userDataStorage
+        // A switch goes only to a Space the manager knows. Seeded through the
+        // core (step T): the core gives each Space its ID.
+        let keys = ["First Space", "Second Space"]
+        let ids = try await core.seedSpaces(keys)
+        spaceIds = keys.compactMap { ids[$0] }
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIds, by: manager)
         await drainMainQueue()
     }
 
@@ -52,7 +52,7 @@ final class ShellWindowTitleTests: XCTestCase {
         chromiumWindows.forEach { $0.close() }
         chromiumWindows.removeAll()
         await drainMainQueue()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -87,7 +87,7 @@ final class ShellWindowTitleTests: XCTestCase {
         second.title = "Second page, next tab"
         XCTAssertEqual(shell.title, "First page", "a background instance leaves the shell's title alone")
 
-        slot.activate(spaceId: Self.spaceIds[1], animated: false)
+        slot.activate(spaceId: spaceIds[1], animated: false)
         XCTAssertTrue(slot.visibleController === sessions[1], "precondition: the switch presented the second Space")
         first.title = "First page, next tab"
 
@@ -125,15 +125,13 @@ final class ShellWindowTitleTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private static let spaceIds = ["first", "second"]
-
     /// A shell presenting the first of two Space instances, neither with its
     /// Browser yet.
     private func makeSlot() throws -> (SpaceWindowSlot, [SpaceSessionController]) {
-        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: Self.spaceIds[0])
+        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: spaceIds[0])
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
-        let sessions = Self.spaceIds.map { spaceId in
+        let sessions = spaceIds.map { spaceId in
             nextWindowId += 1
             let state = UnseededBrowserState(windowId: nextWindowId, localStore: store,
                 profileId: LocalStore.defaultProfileId, spaceId: spaceId)

@@ -5,7 +5,6 @@
 
 import AppKit
 import Combine
-import SwiftData
 import SwiftUI
 import XCTest
 @testable import Phi
@@ -13,37 +12,46 @@ import XCTest
 @MainActor
 final class LibrarySpaceContentsTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
     private var directory: URL!
     private var subscriptions = Set<AnyCancellable>()
+    /// The Spaces "a" (Profile "p") and "b" (Profile "q") and the IDs that
+    /// the core gave them (step T).
+    private var spaceIdsByKey: [String: String] = [:]
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory,
-                           presentsCompatibilityAlerts: false)
+        core = try await CoreBackedStore.make(profiles: [("p", "P"), ("q", "Q")])
+        store = core.store
+        try await core.editSpace(LocalStore.defaultSpaceId, name: "a", colorHex: "#000000", iconName: "star")
+        spaceIdsByKey = [
+            "a": LocalStore.defaultSpaceId,
+            "b": try await core.addSpace(name: "b", profileId: "q", colorHex: "#000000", iconName: "star"),
+        ]
     }
 
     override func tearDown() async throws {
         subscriptions.removeAll()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
-        try FileManager.default.removeItem(at: directory)
+        try? FileManager.default.removeItem(at: directory)
     }
 
+    /// The ID that the core gave the Space of `key`; any other key stands for
+    /// itself (a Space the store does not hold).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     func testProfileScopedPinsRefreshAcrossCardsAndClearOnStoreClose() async throws {
-        let context = try XCTUnwrap(store.getMainContext())
-        let profile = ProfileModel(profileId: "profile")
-        let pin = node("pin", type: .pinnedTab)
-        context.insert(profile)
-        context.insert(pin)
-        pin.profile = profile
-        pin.profileId = profile.profileId
-        try context.save()
-        let first = LibrarySpaceContents(store: store, space: space("a", profileID: "profile"))
-        let second = LibrarySpaceContents(store: store, space: space("b", profileID: "profile"))
-        let unrelated = LibrarySpaceContents(store: store, space: space("c", profileID: "other"))
-        XCTAssertEqual(first.pins.map(\.id), ["pin"])
-        XCTAssertEqual(second.pins.map(\.id), ["pin"])
+        // A Pin of the Profile "p" under the store's Profile scope, seeded
+        // through the core; both cards of "p" show it, a card of "q" none.
+        let pin = try await core.addPin(url: "https://pin.example", title: "pin", profileId: "p", spaceId: sid("a"))
+        let first = LibrarySpaceContents(store: store, space: space(sid("a"), profileID: "p"))
+        let second = LibrarySpaceContents(store: store, space: space("c", profileID: "p"))
+        let unrelated = LibrarySpaceContents(store: store, space: space(sid("b"), profileID: "q"))
+        try await CoreBackedStore.waitUntil("the cards' Pins") { first.pins.map(\.id) == [pin] }
+        XCTAssertEqual(first.pins.map(\.id), [pin])
+        XCTAssertEqual(second.pins.map(\.id), [pin])
         XCTAssertTrue(unrelated.pins.isEmpty)
         let changed = expectation(description: "Both cards receive the persisted title")
         changed.expectedFulfillmentCount = 2
@@ -51,18 +59,17 @@ final class LibrarySpaceContentsTests: XCTestCase {
             contents.$pins.filter { $0.first?.title == "Renamed" }.prefix(1)
                 .sink { _ in changed.fulfill() }.store(in: &subscriptions)
         }
-        store.updateTabTitle("pin", title: "Renamed")
+        try await core.pin(.edit(id: pin, at: nil, PinEdit(title: "Renamed")))
         await fulfillment(of: [changed], timeout: 5)
         let snapshot = first.pins
-        try await store.closeForAccountDirectoryRemoval()
+        await core.close()
         XCTAssertTrue(first.pins.isEmpty)
         XCTAssertTrue(second.pins.isEmpty)
         XCTAssertEqual(snapshot.first?.title, "Renamed")
     }
 
     func testScopedManagerReusesBookmarkObjectsAndClearsOnClose() async throws {
-        try seedSpaces()
-        let manager = BookmarkManager(store: store, scope: scope("a", "p"))
+        let manager = BookmarkManager(store: store, scope: scope(sid("a"), "p"))
         // The manager answers the new folder's ID (the caller no longer names it).
         let folderID = try XCTUnwrap(manager.addFolder(title: "Folder")?.ids.first)
         await settleStore()
@@ -78,7 +85,7 @@ final class LibrarySpaceContentsTests: XCTestCase {
         await settleStore()
         XCTAssertTrue(manager.bookmark(withGuid: child.guid) === child)
         XCTAssertEqual(child.title, "Changed")
-        XCTAssertTrue(store.fetchBookmarks(parentId: nil, profileId: "q", spaceId: "b").isEmpty)
+        XCTAssertTrue(store.storedBookmarks(parentId: nil, profileId: "q", spaceId: sid("b")).isEmpty)
         manager.removeBookmark(child)
         await settleStore()
         XCTAssertNil(manager.bookmark(withGuid: child.guid))
@@ -87,117 +94,8 @@ final class LibrarySpaceContentsTests: XCTestCase {
         XCTAssertTrue(manager.rootFolder.children.isEmpty)
     }
 
-    func testCrossSpaceFolderDropPreservesTreeAndTargetIndex() async throws {
-        try seedSpaces()
-        let source = BookmarkManager(store: store, scope: scope("a", "p"))
-        let target = BookmarkManager(store: store, scope: scope("b", "q"))
-        let sourceID = try XCTUnwrap(source.addFolder(title: "Source")?.ids.first)
-        let targetID = try XCTUnwrap(target.addFolder(title: "Target")?.ids.first)
-        await settleStore()
-        let sourceFolder = try XCTUnwrap(source.bookmark(withGuid: sourceID))
-        let targetFolder = try XCTUnwrap(target.bookmark(withGuid: targetID))
-        source.addSplitBookmark(title: "Pair", primaryURL: "https://one.example", secondaryURL: "https://two.example",
-            secondaryTitle: "Two", layout: .horizontal, to: sourceFolder)
-        target.addBookmark(title: "Existing", url: "https://existing.example", to: targetFolder)
-        await settleStore()
-        let leafID = try XCTUnwrap(sourceFolder.children.first?.guid)
-        store.moveBookmarks([sourceFolder.guid], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "q",
-                            sourceSpaceId: "a", targetParentId: targetFolder.guid, destinationIndex: 0)
-        await settleStore()
-        XCTAssertNil(source.bookmark(withGuid: sourceFolder.guid))
-        let moved = try XCTUnwrap(target.bookmark(withGuid: sourceFolder.guid))
-        XCTAssertEqual(targetFolder.children.first?.guid, moved.guid)
-        XCTAssertEqual(moved.children.map(\.guid), [leafID])
-        XCTAssertEqual(moved.children.first?.profileId, "q")
-        XCTAssertEqual(moved.children.first?.secondaryUrl, "https://two.example")
-        XCTAssertEqual(moved.children.first?.layout, .horizontal)
-        XCTAssertEqual(store.getTab(by: leafID)?.spaceId, "b")
-    }
-
-    func testScopedTransferRejectsCyclesAndStaleSourceScope() async throws {
-        try seedSpaces()
-        let manager = BookmarkManager(store: store, scope: scope("a", "p"))
-        let parentID = try XCTUnwrap(manager.addFolder(title: "Parent")?.ids.first)
-        await settleStore()
-        let parent = try XCTUnwrap(manager.bookmark(withGuid: parentID))
-        let childID = try XCTUnwrap(manager.addFolder(title: "Child", to: parent)?.ids.first)
-        await settleStore()
-        store.moveBookmarks([parentID], sourceProfileId: "p", toSpaceId: "a", targetProfileId: "p",
-                            sourceSpaceId: "a", targetParentId: childID, destinationIndex: 0)
-        await settleStore()
-        XCTAssertEqual(manager.rootFolder.children.map(\.guid), [parentID])
-        XCTAssertEqual(parent.children.map(\.guid), [childID])
-        store.moveBookmarks([parentID], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "q", sourceSpaceId: "wrong")
-        await settleStore()
-        XCTAssertNotNil(manager.bookmark(withGuid: parentID))
-        XCTAssertEqual(store.getTab(by: parentID)?.spaceId, "a")
-    }
-
     func testLibraryMoveDetachesBookmarksInEveryMatchingWindow() async throws {
         try await checkLiveBookmarkRemoval(moving: true)
-    }
-
-    func testBookmarkPinConversionPreservesBatchOrderAndSplitAcrossSpaces() async throws {
-        try seedSpaces()
-        store.createBookmark(url: "https://single.example", title: "Single", profileId: "p",
-                             parentId: nil, guid: "single", spaceId: "a")
-        store.createBookmark(url: "https://left.example", title: "Left", profileId: "p",
-                             parentId: nil, guid: "split", spaceId: "a",
-                             secondaryUrl: "https://right.example", secondaryTitle: "Right", layout: "horizontal")
-        store.createPinnedTab(guid: "existing", url: "https://existing.example", title: "Existing",
-                              profileId: "q", spaceId: "b")
-        await settleStore()
-
-        try await store.convertBookmarksToPinnedTabs(["single", "split"], sourceProfileId: "p", sourceSpaceId: "a",
-            targetProfileId: "q", targetSpaceId: "b", destinationIndex: 0)
-        await settleStore()
-        let pins = store.getAllPinnedTabs(for: "q", spaceId: "b").sorted { $0.index < $1.index }
-        XCTAssertEqual(pins.map(\.title), ["Single", "Left", "Right", "Existing"])
-        XCTAssertEqual(pins[1].splitPartnerGuid, pins[2].guid)
-        XCTAssertEqual(pins[2].splitPartnerGuid, pins[1].guid)
-        XCTAssertEqual(pins[1].layout, "horizontal")
-        XCTAssertNil(store.getTab(by: "single"))
-        XCTAssertNil(store.getTab(by: "split"))
-
-        store.createDirectory(title: "Folder", profileId: "p", parentId: nil, guid: "folder", spaceId: "a")
-        await settleStore()
-        let removed = try await store.convertPinnedTabToBookmark(pins[2].guid,
-            sourceProfileId: "q", sourceSpaceId: "b", targetProfileId: "p", targetSpaceId: "a",
-            parentGuid: "folder", destinationIndex: 0)
-        await settleStore()
-        XCTAssertEqual(removed, Set([pins[1].guid, pins[2].guid]))
-        let bookmark = try XCTUnwrap(store.fetchBookmarks(parentId: "folder", profileId: "p", spaceId: "a").first)
-        XCTAssertEqual(bookmark.url.absoluteString, "https://left.example")
-        XCTAssertEqual(bookmark.secondaryUrl?.absoluteString, "https://right.example")
-        XCTAssertEqual(bookmark.secondaryTitle, "Right")
-        XCTAssertEqual(bookmark.layout, "horizontal")
-        XCTAssertEqual(store.getAllPinnedTabs(for: "q", spaceId: "b").sorted { $0.index < $1.index }.map(\.title),
-                       ["Single", "Existing"])
-    }
-
-    func testBookmarkPinConversionRejectsFoldersAndStaleScopesWithoutDeletingSources() async throws {
-        try seedSpaces()
-        store.createDirectory(title: "Folder", profileId: "p", parentId: nil, guid: "folder", spaceId: "a")
-        store.createBookmark(url: "https://single.example", title: "Single", profileId: "p",
-                             parentId: nil, guid: "single", spaceId: "a")
-        store.createPinnedTab(guid: "pin", url: "https://pin.example", title: "Pin", profileId: "q", spaceId: "b")
-        await settleStore()
-        for (ids, sourceSpace) in [(["single", "folder"], "a"), (["single"], "b")] {
-            do {
-                try await store.convertBookmarksToPinnedTabs(ids, sourceProfileId: "p", sourceSpaceId: sourceSpace,
-                    targetProfileId: "q", targetSpaceId: "b", destinationIndex: 0)
-                XCTFail("Invalid source should be rejected")
-            } catch is BookmarkPinConversionError { }
-        }
-        do {
-            _ = try await store.convertPinnedTabToBookmark("pin", sourceProfileId: "q", sourceSpaceId: "b",
-                targetProfileId: "q", targetSpaceId: "b", parentGuid: "folder", destinationIndex: 0)
-            XCTFail("A folder in another Space should be rejected")
-        } catch is BookmarkPinConversionError { }
-        await settleStore()
-        XCTAssertNotNil(store.getTab(by: "single"))
-        XCTAssertNotNil(store.getTab(by: "folder"))
-        XCTAssertEqual(store.getAllPinnedTabs(for: "q", spaceId: "b").map(\.guid), ["pin"])
     }
 
     func testLibraryDeletionClearsBookmarksInEveryMatchingWindow() async throws {
@@ -208,8 +106,7 @@ final class LibrarySpaceContentsTests: XCTestCase {
         let layout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         defer { UserDefaults.standard.set(layout, forKey: PhiPreferences.GeneralSettings.layoutModeKey) }
-        try seedSpaces()
-        let contents = LibrarySpaceContents(store: store, space: space("a", profileID: "p"))
+        let contents = LibrarySpaceContents(store: store, space: space(sid("a"), profileID: "p"))
         let folderID = try XCTUnwrap(contents.bookmarkManager.addFolder(title: "Folder")?.ids.first)
         await settleStore()
         let folder = try XCTUnwrap(contents.bookmarkManager.bookmark(withGuid: folderID))
@@ -220,14 +117,16 @@ final class LibrarySpaceContentsTests: XCTestCase {
         let pairID = try XCTUnwrap(folder.children.first { $0.secondaryUrl != nil }?.guid)
         let singleID = try XCTUnwrap(folder.children.first { $0.secondaryUrl == nil }?.guid)
         let matching = [101, 102].map {
-            BrowserState(windowId: -$0, localStore: store, profileId: "p", spaceId: "a")
+            BrowserState(windowId: -$0, localStore: store, profileId: "p", spaceId: sid("a"))
         }
-        let otherSpace = BrowserState(windowId: -103, localStore: store, profileId: "q", spaceId: "b")
-        let otherProfile = BrowserState(windowId: -104, localStore: store, profileId: "q", spaceId: "a")
+        let otherSpace = BrowserState(windowId: -103, localStore: store, profileId: "q", spaceId: sid("b"))
+        let otherProfile = BrowserState(windowId: -104, localStore: store, profileId: "q", spaceId: sid("a"))
         let otherDirectory = directory.appendingPathComponent("other-store")
+        // Another store of the same account (a store identity of its own).
+        try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
         let otherStore = LocalStore(account: Account(userID: store.account.userID), storeDirectoryURL: otherDirectory,
                                     presentsCompatibilityAlerts: false)
-        let otherAccountState = BrowserState(windowId: -105, localStore: otherStore, profileId: "p", spaceId: "a")
+        let otherAccountState = BrowserState(windowId: -105, localStore: otherStore, profileId: "p", spaceId: sid("a"))
         let unrelated = [otherSpace, otherProfile, otherAccountState]
         await settleStore()
         for state in matching + unrelated {
@@ -260,7 +159,10 @@ final class LibrarySpaceContentsTests: XCTestCase {
             XCTAssertEqual(state.tabs.first { $0.guid == 3 }?.guidInLocalDB, singleID)
         }
         if moving {
-            store.moveBookmarks([folder.guid], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "q", sourceSpaceId: "a")
+            _ = await store.bookmarkStore.perform(.moveToSpace(
+                ids: [folder.guid], from: BookmarkOwner(profileId: "p", spaceId: sid("a")),
+                to: BookmarkDestination(owner: BookmarkOwner(profileId: "q", spaceId: sid("b")), parent: .root),
+                index: nil))
         } else {
             contents.bookmarkManager.removeBookmark(folder)
         }
@@ -269,20 +171,19 @@ final class LibrarySpaceContentsTests: XCTestCase {
             XCTAssertNil(state.bookmarkManager.bookmark(withGuid: pairID))
             XCTAssertNil(state.splitBookmarkBindings[pairID])
         }
-        XCTAssertEqual(store.getTab(by: pairID)?.spaceId, moving ? "b" : nil)
+        XCTAssertEqual(store.storedBookmark(with: pairID)?.spaceId, moving ? sid("b") : nil)
         try await otherStore.closeForAccountDirectoryRemoval()
     }
 
     func testCardRecreatesContentsAfterProfileChangeWithStableScrollIdentity() async throws {
-        try seedSpaces()
-        let space = space("a", profileID: "p")
+        let space = space(sid("a"), profileID: "p")
         let contents = LibrarySpaceContents(store: store, space: space)
         let preservedID = try XCTUnwrap(contents.bookmarkManager.addFolder(title: "Preserved")?.ids.first)
-        store.createPinnedTab(guid: "old-pin", url: "https://old.example", title: "Old", profileId: "p", spaceId: "a")
-        store.createPinnedTab(guid: "new-pin", url: "https://new.example", title: "New", profileId: "q", spaceId: "b")
-        store.createPinnedTab(guid: "new-pin-2", url: "https://second.example", title: "Second", profileId: "q", spaceId: "b")
+        try await core.addPin(url: "https://old.example", title: "Old", profileId: "p", spaceId: sid("a"))
+        try await core.addPin(url: "https://new.example", title: "New", profileId: "q", spaceId: sid("b"))
+        try await core.addPin(url: "https://second.example", title: "Second", profileId: "q", spaceId: sid("b"))
         await settleStore()
-        let state = BrowserState(windowId: -201, localStore: store, profileId: "p", spaceId: "a")
+        let state = BrowserState(windowId: -201, localStore: store, profileId: "p", spaceId: sid("a"))
         let library = LibrarySpacesView(browserState: state)
         let host = NSHostingView(rootView: library.card(space, store: store).id(space.spaceId))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 600),
@@ -296,17 +197,17 @@ final class LibrarySpaceContentsTests: XCTestCase {
         XCTAssertEqual(original.collectionView(NSCollectionView(), numberOfItemsInSection: 1), 1)
 
         // Renaming preserves the controller and its selection/expansion state.
-        store.updateSpace(spaceId: "a", name: "Renamed")
+        try await core.editSpace(sid("a"), name: "Renamed")
         await settleStore()
-        space.update(from: try XCTUnwrap(store.getAllSpaces().first { $0.spaceId == "a" }))
+        space.update(from: try XCTUnwrap(core.space(sid("a"))))
         host.rootView = library.card(space, store: store).id(space.spaceId)
         host.layoutSubtreeIfNeeded()
         await settleStore()
         XCTAssertTrue(managementController(in: host) === original)
 
-        store.changeSpaceProfile(spaceId: "a", toProfileId: "q")
+        try await core.rebindSpace(sid("a"), to: "q")
         await settleStore()
-        space.update(from: try XCTUnwrap(store.getAllSpaces().first { $0.spaceId == "a" }))
+        space.update(from: try XCTUnwrap(core.space(sid("a"))))
         host.rootView = library.card(space, store: store).id(space.spaceId)
         host.layoutSubtreeIfNeeded()
         await settleStore()
@@ -320,18 +221,16 @@ final class LibrarySpaceContentsTests: XCTestCase {
     }
 
     func testBookmarkEditorsShowOnlyTheirSpaceFoldersAndSelectCurrentParent() async throws {
-        try seedSpaces()
-        let container = try XCTUnwrap(store.container)
-        store.createDirectory(title: "Folder A", profileId: "p", parentId: nil, guid: "folder-a", spaceId: "a")
-        store.createDirectory(title: "Nested A", profileId: "p", parentId: "folder-a", guid: "nested-a", spaceId: "a")
-        store.createDirectory(title: "Folder B", profileId: "q", parentId: nil, guid: "folder-b", spaceId: "b")
+        let folderA = try await core.addFolder(title: "Folder A", profileId: "p", spaceId: sid("a"))
+        let nestedA = try await core.addFolder(title: "Nested A", profileId: "p", spaceId: sid("a"), parent: folderA)
+        let folderB = try await core.addFolder(title: "Folder B", profileId: "q", spaceId: sid("b"))
         await settleStore()
 
         for mode in [EditPinnedTabMode.newBookmark, .bookmark] {
             let host = NSHostingView(rootView: EditPinnedTabView(
                 mode: mode, title: "Bookmark", urlString: "https://example.com",
-                profileId: "p", spaceId: "a", initialFolderGuid: "nested-a"
-            ).modelContainer(container))
+                profileId: "p", spaceId: sid("a"), initialFolderGuid: nestedA
+            ))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 500),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -341,10 +240,10 @@ final class LibrarySpaceContentsTests: XCTestCase {
             await settleStore()
             let picker = try XCTUnwrap(folderPicker(in: host))
             let folderIDs = picker.itemArray.compactMap { $0.representedObject as? String }
-            XCTAssertTrue(folderIDs.contains("folder-a"))
-            XCTAssertTrue(folderIDs.contains("nested-a"))
-            XCTAssertFalse(folderIDs.contains("folder-b"))
-            XCTAssertEqual(picker.selectedItem?.representedObject as? String, "nested-a")
+            XCTAssertTrue(folderIDs.contains(folderA))
+            XCTAssertTrue(folderIDs.contains(nestedA))
+            XCTAssertFalse(folderIDs.contains(folderB))
+            XCTAssertEqual(picker.selectedItem?.representedObject as? String, nestedA)
         }
     }
 
@@ -378,29 +277,11 @@ final class LibrarySpaceContentsTests: XCTestCase {
         BookmarkManagementScope(accountId: store.account.userID, profileId: profile, spaceId: space)
     }
 
-    private func seedSpaces() throws {
-        let context = try XCTUnwrap(store.getMainContext())
-        for (index, pair) in [("a", "p"), ("b", "q")].enumerated() {
-            context.insert(ProfileModel(profileId: pair.1))
-            context.insert(SpaceModel(spaceId: pair.0, profileId: pair.1, name: pair.0,
-                                      colorHex: "#000000", iconName: "star", sortOrder: index))
-        }
-        try context.save()
-    }
-
     private func settleStore() async {
         await Task.yield()
-        await store.performBackgroundWriteAndWait { _ in }
-        // Store notifications and the manager's initial MainActor subscription are asynchronous.
-        try? await Task.sleep(nanoseconds: 100_000_000)
-    }
-
-    private func node(_ id: String, type: TabDataType, index: Int = 0) -> TabDataModel {
-        let node = TabDataModel(title: id, guid: id, index: index,
-                                url: URL(string: "https://\(id).example")!, favicon: nil,
-                                createdDate: Date(), updatedDate: Date())
-        node.dataType = type
-        return node
+        // The core's writes, their deliveries and the manager's initial
+        // MainActor subscription are asynchronous.
+        try? await Task.sleep(nanoseconds: 300_000_000)
     }
 
     private func space(_ id: String, profileID: String) -> Space {

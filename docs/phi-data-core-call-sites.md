@@ -9,8 +9,8 @@ store owner, the twelve `getAllSpaces` calls of `SpaceManager`, the declarations
 `LocalStore+Space.swift`, the ten `pinnedTabScope()` callers, the last-seen callers
 and the theme keys were checked again by hand; the other entries were not. Line
 numbers are of that revision. Code under `Tests/` (120 files name the store) is not
-listed. The list is a guide, not the gate: the gate is that the branch compiles
-after the legacy store type is gone.
+listed. The list is a guide; the checked audit of 2026-11-22 and its gate are in "The
+call-site audit and the gate (2026-11-22)" at the end.
 
 ## How the legacy store is used
 
@@ -622,12 +622,11 @@ The legacy key layer and sync engine are deleted ([the integration page](phi-dat
 | `SpaceManager.applyRemoteRebind`, `applyRemoteThemeState`, `applyRemoteHidden`, `applyAccountDefaultSpace*` | The engine's Space landing |
 | The account-wide change publishers of `LocalStore` | The engine's local-change triggers (readers, not writers) |
 
-Remaining direct writers (a name search; the facades share method names, so the proof is the
-compiler once the store type goes): the backup import (`AppController+UserDataBackup`:
+Remaining direct writers then: the backup import (`AppController+UserDataBackup`:
 `upsertProfileDisplayNames` and direct `ModelContext` writes), refused by guard I1, and the legacy
-guest migration (`GuestDataMigration`), which sign-in no longer runs. About a hundred legacy store
-functions are compiled and no longer called (the implementer's scratchpad `a5/dead2.txt`); they go
-with the store type.
+guest migration (`GuestDataMigration`), which sign-in no longer runs. The legacy store functions
+that were compiled and no longer called are removed since ([the integration page](phi-data-core.md),
+"The legacy store's writers"); the checked list is "The call-site audit and the gate (2026-11-22)".
 
 ### Step D, the account deletion through the core (core ABI 1.50, 2026-11-22)
 
@@ -694,3 +693,174 @@ Steps 2 to 4 need the items marked in bold above from the core first where a
 family depends on them. Step 2 has what it needs since core `2fbd97f` (Space
 deletion through effects), except the cold-start read and the sync of Spaces,
 which needs the core's driver.
+
+## The call-site audit and the gate (2026-11-22)
+
+The core plan's obligations O34 (the call-site audit) and O35 (the retained-writer negative control)
+on the Mac side. Everything here was produced from a search of the built sources (`Sources/**/*.swift`,
+comments and string literals left out by the gate's own reader), not from memory: the commands are
+in the implementer's scratchpad `a7/audit.md`, every site with its line in `a7/audit_sites.tsv`.
+Both configurations compile the same `Sources` tree; `#if` branches are searched as text, so a
+site of either configuration is listed.
+
+### Who reads and writes each family
+
+Per family, every reader (R) and writer (W) of the app's built code by file and enclosing function
+(the number of sites when more than one), and the facade or read-model path it goes through. No
+reader or writer of a family goes around these paths, except the legacy paths in the next table.
+
+#### Profiles
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `DataCore/AccountDataCore.swift` | `refreshChromiumKeys` | read model `profiles` |
+| R | `DataCore/DataCoreAvailability.swift` | `unavailableProfiles`, `profileUpdates`, `decide` | read model `profiles` |
+| R | `DataCore/DataCoreReadModel.swift` | `(type level)`, `ended`, `apply` | read model `profiles` |
+| R | `States/Space/SpaceManager.swift` | `coreSpaceFallback` | read model `profiles` |
+| R | `UserInterface/Common/SyncedDeletionConfirmation.swift` | `appliesToProfile` | read model `profiles` |
+| W | `Application/AppController+Menu.swift` | `newProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `Application/AppController+UserDataBackup.swift` | `createNextProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `DataCore/AccountDataCore.swift` | `followNativeProfiles` (2) | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `DataCore/AccountDataCore.swift` | `resumeOpenAdditions` | Profile writer (`DataCoreProfileWriter`) |
+| W | `DataCore/DataCoreProfileWriter.swift` | `logDescription` | Profile writer (`DataCoreProfileWriter`) |
+| W | `DataCore/DataCoreProfileWriter.swift` | `add`, `rename`, `resumeOpenAdditions` (2) | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `DataCore/DataCoreProfiles.swift` | `creationAnswer` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `States/AgentSpace/AgentSpaceManager.swift` | `ensureAgentFallbackProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `States/AgentSpace/AgentSpaceRouter+Management.swift` | `handleProfilesCreate`, `handleProfilesRename` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `States/BrowserMigrationRunner.swift` | `create` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `States/ProfileManager.swift` | `addProfile`, `renameLocalProfile`, `followNativeProfilesInStore` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `States/Space/SpaceManager.swift` | `coreProfileWriter` (2) | Profile writer (`DataCoreProfileWriter`) |
+| W | `UserInterface/Preferences/Profiles/ProfilesSettingsView.swift` | `newProfile`, `commitRename` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `UserInterface/Sidebar/Spaces/CreateSpacePanel.swift` | `promptCreateProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+
+#### Spaces and themes
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `Application/AppController+Menu.swift` | `exportBookmarks` | read model strip (`DataCoreSpaceRows`) |
+| R | `DataCore/DataCoreAppBridges.swift` | `spaces` | read model strip (`DataCoreSpaceRows`) |
+| R | `DataCore/DataCoreChromiumProfiles.swift` | `importing` | read model strip (`DataCoreSpaceRows`) |
+| R | `DataCore/DataCoreSpaces.swift` | `reorder` | read model strip (`DataCoreSpaceRows`) |
+| R | `States/Space/SpaceManager.swift` | `migrateLegacyFollowGlobalPinsIfNeeded`, `isProfileInUse`, `performColdStartRepair`, `boundProfileId`, `spacesKnownForWindowAttribution`, `createSpace`, `finishDeletingSpace` (2), `handleLoginCompleted`, `bind` (5), `storeSpacesIfLoaded`, `storeSpaces`, `republishCoreSpaces` (4) | read model strip (`DataCoreSpaceRows`) |
+| R | `UserInterface/Onboarding/Importer/BrowserMigrationWizard.swift` | `currentSpaceCount` | read model strip (`DataCoreSpaceRows`) |
+| W | `DataCore/DataCoreSpaceThemes.swift` | `setTheme`, `setPresentation` | theme writes (`setTheme`, `presentation` commands) |
+| W | `DataCore/DataCoreSpaces.swift` | `reserveCreation`, `create`, `edit`, `reorder` (2), `rebind`, `setDefault` | Space writer (`coreSpaceWriter()`, `DataCoreSpaceCommands`) |
+| W | `States/Space/SpaceManager.swift` | `prewarmAgentContent`, `createSpace`, `finishDeletingSpace`, `applyRuleEdits`, `coreSpaceWriter`, `editCoreSpace`, `reorderCoreSpaces`, `rebindCoreSpace`, `sendCoreThemeWrite` | Space writer (`coreSpaceWriter()`, `DataCoreSpaceCommands`) |
+
+#### Bookmarks
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `AccountController/Account.swift` | `shouldDiscardAnonymousLaunchLifecycleEvent` | omnibox's core source |
+| R | `Application/Apple Scripts/PhiScriptingService.swift` | `makeLiveBookmarkSnapshots` | bookmark facade reads |
+| R | `ChromiumBridge/OmniboxNativeSearchAdapter.swift` | `init` (3) | omnibox's core source |
+| R | `DataCore/AccountDataCore.swift` | `shared`, `init` (2) | omnibox's core source |
+| R | `LocalStorage/LocalStore+Omnibox.swift` | `readOmniboxSnapshot`, `performOmniboxEntitySelection` | omnibox's core source |
+| R | `LocalStorage/LocalStore.swift` | `performThrowing` | omnibox's core source |
+| R | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `paneListDescriptor` | omnibox's core source |
+| R | `States/AgentSpace/AgentSpaceRouter+Management.swift` | `handleBookmarksList`, `bookmarkParent`, `agentBookmark` | bookmark facade reads |
+| R | `States/BrowserMigrationRunner.swift` | `backfillFavicons` | bookmark facade reads |
+| R | `States/FaviconBackfill.swift` | `rowWithoutIcon` | bookmark facade reads |
+| R | `UserInterface/Library/Space/LibrarySpaceManagementView.swift` | `loadView`, `validBookmark`, `validBookmarkFolder` | bookmark facade reads |
+| R | `UserInterface/Onboarding/Importer/BrowserDataImporter.swift` | `backfillFavicons` | bookmark facade reads |
+| R | `UserInterface/Sidebar/TabList/BookmarkModel.swift` | `bindStore` | bookmark facade reads |
+| W | `States/AgentSpace/AgentSpaceRouter+Management.swift` | `handleBookmarksAdd`, `handleBookmarksAddFolder`, `handleBookmarksUpdate`, `handleBookmarksMove`, `handleBookmarksRemove` | bookmark facade writes |
+| W | `States/BrowserState+Bookmark.swift` | `createDirectory`, `addBookmark`, `addSplitBookmarkFromTab`, `addSplitBookmarkInNewFolder`, `openBookmark`, `handleBookmarkTabOpened`, `replaceSavedURLForBookmark` | bookmark facade writes |
+| W | `States/BrowserState+Omnibox.swift` | `dispatchOmniboxEntity` | bookmark facade writes |
+| W | `States/BrowserState.swift` | `commitBookmarkSpaceMove`, `commitBookmarkSpaceClone`, `moveSelectedBookmarks`, `deleteMultiSelectedBookmarks`, `moveNormalTab`, `convertGroupToBookmarks` | bookmark facade writes |
+| W | `States/FaviconBackfill.swift` | `askFirstAndWrite` | bookmark facade writes |
+| W | `UserInterface/Library/Space/LibrarySpaceManagementView.swift` | `moveBookmarks` | bookmark facade writes |
+| W | `UserInterface/Onboarding/Importer/BrowserDataImporter.swift` | `persistImportedBookmarks` | bookmark facade writes |
+| W | `UserInterface/Sidebar/TabList/BookmarkModel.swift` | `updateFolderIcon`, `updateSplitLayout`, `paneTitle`, `moveBookmark`, `moveBookmarks`, `mappedBookmarks` | bookmark facade writes |
+
+#### Pins and the Pin scope
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `AccountController/Account.swift` | `shouldDiscardAnonymousLaunchLifecycleEvent` | omnibox's core source |
+| R | `ChromiumBridge/OmniboxNativeSearchAdapter.swift` | `init` (3) | omnibox's core source |
+| R | `DataCore/AccountDataCore.swift` | `shared`, `init` (4) | omnibox's core source |
+| R | `LocalStorage/LocalStore+Omnibox.swift` | `readOmniboxSnapshot`, `performOmniboxEntitySelection` | omnibox's core source |
+| R | `LocalStorage/LocalStore.swift` | `performThrowing` | omnibox's core source |
+| R | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `read` | omnibox's core source |
+| R | `States/AgentSpace/AgentSpaceRouter+Management.swift` | `handlePinnedTabsList`, `handlePinnedTabsUpdate`, `handlePinnedTabsRemove` | Pin facade reads |
+| R | `States/BrowserState.swift` | `pinnedTabEditingURL`, `addPinnedTabObserver`, `loadInitialPinnedTabs` | Pin facade reads |
+| R | `States/FaviconBackfill.swift` | `rowWithoutIcon` | Pin facade reads |
+| R | `UserInterface/Library/Space/LibrarySpaceContents.swift` | `init` | Pin facade reads |
+| R | `UserInterface/Library/Space/LibrarySpaceManagementView.swift` | `editPin` (2) | Pin facade reads |
+| R | `UserInterface/Preferences/Spaces/SpacesSettingsView.swift` | `requestPinnedTabScopeChange`, `loadPinnedTabScope` | Pin facade reads |
+| W | `States/AgentSpace/AgentSpaceRouter+Management.swift` | `handlePinnedTabsAdd`, `handlePinnedTabsUpdate`, `handlePinnedTabsRemove` | Pin facade writes |
+| W | `States/BrowserMigrationRunner.swift` | `persistPinnedTabs` | Pin facade writes |
+| W | `States/BrowserState+Omnibox.swift` | `dispatchOmniboxEntity`, `openOmniboxSplit` | Pin facade writes |
+| W | `States/BrowserState+PinnedTabScope.swift` | `installPinImageWriter`, `replaceSavedURLForPinnedTab` | Pin facade writes |
+| W | `States/BrowserState+PinnedTabTransfer.swift` | `commitCrossWindowPinnedDrop`, `commitCrossWindowNormalTabDropToPinned` | Pin facade writes |
+| W | `States/BrowserState+Split.swift` | `unpinClosedPinnedSplit`, `dbGuid` (2), `pinSplit`, `persistPinnedSplit`, `clearPinnedSplit`, `updatePinnedSplitLayout`, `demotePinnedTabLeavingPlaceholder`, `demotePinnedSplitLeavingPlaceholder` (2) | Pin facade writes |
+| W | `States/BrowserState.swift` | `openOrFocusPinnedTab` (2), `reattachToPinnedRecordIfNeeded`, `toggleTabPinStatus` (2), `movePinnedTab`, `movePinnedSplit`, `moveNormalTabToPinned`, `movePinnedTabOut` (5), `unpinSplitPanesIntoNormalList`, `savePinnedSplitAsBookmark`, `moveBookmarkOut`, `savePinnedSplitFromBookmark` | Pin facade writes |
+| W | `States/FaviconBackfill.swift` | `askFirstAndWrite` | Pin facade writes |
+| W | `States/ProfileManager.swift` | `removeLocalRows` | Pin facade writes |
+| W | `UserInterface/Library/Space/LibrarySpaceManagementView.swift` | `collectionView`, `acceptBookmarksAsPins`, `acceptPinAsBookmark`, `populatePinMenu`, `addMoveActions`, `editPin` (3) | Pin facade writes |
+| W | `UserInterface/Preferences/Spaces/SpacesSettingsView.swift` | `requestPinnedTabScopeChange`, `cancelPendingPinnedTabScope` | Pin facade writes |
+| W | `UserInterface/Sidebar/TabList/Tab+Sidebar.swift` | `setPinnedTabIcon`, `applyPinnedTabEdit` | Pin facade writes |
+
+#### URL rules
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `States/Space/SpaceManager.swift` | `storeURLRules` | rule rows (`DataCoreRuleRows`) |
+| W | `DataCore/DataCoreRules.swift` | `editRules` | rule writer (`editRules`) |
+| W | `States/Space/SpaceManager.swift` | `applyRuleEdits` | rule writer (`editRules`) |
+
+#### The eleven synced settings
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| R | `DataCore/DataCoreSyncedSettings.swift` | `deliver` | settings snapshot (`DataCoreSettingRows`, the cache's `follow`) |
+| R | `States/Space/SpaceManager.swift` | `ensureDataCoreFirstRowsIfReady`, `coreSettingsMirror`, `followCoreSettings` | settings snapshot (`DataCoreSettingRows`, the cache's `follow`) |
+| W | `DataCore/DataCoreSyncedSettings.swift` | `editSetting`, `send` (2) | setting writes (`editSetting`, `DataCoreSettingRows.edit(s)`) |
+
+#### Device-local images and last seen
+
+| R/W | File | Functions (sites) | Through |
+| --- | --- | --- | --- |
+| W | `States/BrowserState+Bookmark.swift` | `openBookmark`, `handleBookmarkTabOpened` | images (`setImage`) and last seen (`markSeen`) through the facades |
+| W | `States/BrowserState+Omnibox.swift` | `dispatchOmniboxEntity` (2), `openOmniboxSplit` | images (`setImage`) and last seen (`markSeen`) through the facades |
+| W | `States/BrowserState+PinnedTabScope.swift` | `installPinImageWriter` | images (`setImage`) and last seen (`markSeen`) through the facades |
+| W | `States/BrowserState.swift` | `openOrFocusPinnedTab` (2), `reattachToPinnedRecordIfNeeded` | images (`setImage`) and last seen (`markSeen`) through the facades |
+| W | `States/FaviconBackfill.swift` | `askFirstAndWrite` (2) | images (`setImage`) and last seen (`markSeen`) through the facades |
+| W | `UserInterface/Sidebar/TabList/BookmarkModel.swift` | `mappedBookmarks` | images (`setImage`) and last seen (`markSeen`) through the facades |
+
+### The legacy store's readers and writers that remain
+
+A direct reader or writer of legacy rows that stays in built code, with what makes it unreachable or
+why it is allowed. This is the gate's allowlist; the gate fails on any other.
+
+| File | What it names | Why it is allowed |
+| --- | --- | --- |
+| `LocalStorage/LocalStore.swift`, `LocalStore+*.swift` | The legacy store's container, migrations and writer queue, the guest migration's bookmark root and Profile row, the backup import's `upsertProfileDisplayNames`, the omnibox's legacy fallback reads | The legacy store itself, kept as the M6 import source ([the integration page](phi-data-core.md), "The legacy store's writers") |
+| `LocalStorage/TabDataModel/*`, `Compatibility/*`, `LegacyModel/*` | The legacy models, schema versions and their migration plan | Data of the M6 import source |
+| `LocalStorage/GuestDataMigration.swift` | Legacy rows of the guest and of an account (29 sites) | The legacy guest data migration, kept by the ruling; sign-in no longer runs it, so no path reaches it ("The guest's store") |
+| `Application/AppController+UserDataBackup.swift` | The backup export's reads of the legacy files and the backup import's writes (10 sites) | The import is refused by guard I1; the export reads the legacy files as data ("The data folder guards (G)") |
+| `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `OmniboxNativeSnapshotReader`'s legacy row reader | Reached only for a store without the core's bookmark and Pin sources; `Account.localStorage` gives every store both |
+| `States/BrowserState+Omnibox.swift` | `localStore.container != nil` | Whether the store is open, which gates the omnibox's admitted jobs on the store's writer queue; it reads no row |
+
+`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (69 on this
+tree) with its reason.
+
+### The call-site gate
+
+`build-scripts/check-data-core-call-sites.py` reads `Sources/**/*.swift` (comments and string literals
+left out) and fails, naming file, line and rule, when built code outside the allowlist above names:
+a name of the legacy store functions removed on this branch (129 names as calls; 34 names that another
+declaration of the app shares, or that the getters and split writers share, by the legacy call shape; only the store's private generic helpers such as `insert`, `children` and `clamp` are not matched), one of the legacy store's kept readers and
+writers (the guest migration's bookmark root and Profile row, the backup import's Profile writer,
+the Pin scope row, `getMainContext`, `mainContext`, the writer queue, the omnibox's legacy reads),
+or a direct access to the legacy models (`FetchDescriptor` of a legacy model, a legacy row made,
+`ModelContext(`/`ModelContainer(`, a store's `container`). It runs nothing of the app and needs no
+build. On this tree: 646 files, 176 rules, 69 allowlisted hits, 0 violations, exit 0.
+
+Negative control (scratchpad `a7/negative_control.sh`, output `a7/negative_control.out`): with one
+direct legacy writer call appended to `Sources/States/ProfileManager.swift` in a scratch edit
+(`store.upsertProfileDisplayNames(["Default": "Scratch"])` in a new method), the gate failed with exit
+1 and named it (`Sources/States/ProfileManager.swift:718: error: KEPT legacy store call site
+'upsertProfileDisplayNames' outside the allowlist`); with the file restored (SHA-256 and `cmp` equal to
+the copy taken before) it passed again (exit 0, 0 violations).

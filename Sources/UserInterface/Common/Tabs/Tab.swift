@@ -1052,37 +1052,8 @@ extension Tab: CustomStringConvertible {
 }
 
 extension Tab {
-    convenience init(with dbModel: TabDataModel) {
-        self.init(guid: -1,
-                  url: dbModel.url.absoluteString,
-                  isActive: false,
-                  index: dbModel.index,
-                  title: dbModel.title,
-                  webContentView: nil,
-                  customGuid: dbModel.guid,
-                  profileId: dbModel.profile?.profileId ?? dbModel.profileId,
-                  faviconData: dbModel.favicon)
-        self.isOpenned = false
-        self.isPinned = (dbModel.dataType == .pinnedTab)
-        self.allowsProfileScopedFaviconPersistence =
-            dbModel.profile != nil || dbModel.profileId?.isEmpty == false
-        self.storedTitle = dbModel.title
-        if dbModel.dataType == .pinnedTab {
-            self.pinnedIcon = dbModel.icon == "default" ? nil : dbModel.icon
-            self.pinnedLineageId = dbModel.pinLineageId ?? dbModel.guid
-            self.pinnedUrl = dbModel.url.absoluteString
-            self.pinnedCreatedDate = dbModel.createdDate
-            self.splitPartnerGuid = dbModel.splitPartnerGuid
-            self.splitPaneGuids = dbModel.decodedSplitPaneGuids
-            if dbModel.splitPartnerGuid?.isEmpty == false || !self.splitPaneGuids.isEmpty {
-                self.splitLayout = dbModel.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
-            }
-            self.lastSeen = dbModel.lastSeen
-        }
-    }
-
-    /// A pinned record built from the Pin facade's value, as `init(with:)`
-    /// builds one from a legacy row.
+    /// A pinned record built from the Pin facade's value. (The legacy
+    /// `init(with:)` from a legacy row is removed: nothing read one.)
     convenience init(pin: PinRecord) {
         self.init(guid: -1,
                   url: pin.url,

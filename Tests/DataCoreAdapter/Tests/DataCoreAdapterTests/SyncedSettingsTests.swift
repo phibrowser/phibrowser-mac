@@ -287,6 +287,71 @@ final class SyncedSettingsTests: XCTestCase {
         await other.close()
     }
 
+    /// Only the mount that the mirror follows changes the app's values (the
+    /// core plan's obligation on settings writes): the answer of a write of
+    /// an earlier mount that comes after another mount is followed changes
+    /// nothing, and a mount that ended delivers nothing.
+    func testOnlyTheFollowedMountAppliesItsSettings() async throws {
+        let cache = TestCache()
+        cache.values = settingValues(capture)
+        let mirror = DataCoreSettingsMirror(cache: cache.cache)
+        let first = try await TemporaryStore()
+        try await first.writeFirstRows(preferences: capture)
+        let firstModel = await started(first)
+        // The second mount stands ready, so that nothing below has to wait
+        // between the first mount's writes and the change of the mount.
+        let second = try await TemporaryStore(account: "other-account")
+        var secondCapture = capture
+        secondCapture[5] = DataCoreSettingRows.edit(.layoutMode, .text("performance"))
+        try await second.writeFirstRows(preferences: secondCapture)
+        let secondModel = await started(second)
+        let delivered = try XCTUnwrap(registers(secondModel))
+
+        mirror.follow(firstModel)
+        mirror.deliver(try XCTUnwrap(registers(firstModel)), from: firstModel)
+        // Two writes go out on the first mount: a value that the core
+        // refuses, whose answer would put the first store's value back into
+        // the cache, and a value that it takes, whose answer would be noted as
+        // the value that the core holds.
+        cache.values[.layoutMode] = .text("sideways")
+        cache.values[.appearance] = .integer(0)
+        let sent = mirror.cacheChanged()
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(mirror.sending, [.layoutMode: .text("sideways"), .appearance: .integer(0)])
+        // Before either is answered (nothing has waited since they were
+        // sent), the other mount is followed and delivers.
+        mirror.follow(secondModel)
+        XCTAssertEqual(mirror.sending, [:])
+        mirror.deliver(delivered, from: secondModel)
+        XCTAssertEqual(cache.values[.layoutMode], .text("performance"))
+        XCTAssertEqual(cache.values[.appearance], .integer(2))
+        let stores = cache.stores.count
+
+        // The first mount's answers arrive late and change nothing here:
+        // neither the cache nor what the mirror knows of the followed store.
+        for task in sent { await task.value }
+        XCTAssertEqual(cache.values[.layoutMode], .text("performance"))
+        XCTAssertEqual(cache.values[.appearance], .integer(2))
+        XCTAssertEqual(cache.stores.count, stores)
+        XCTAssertEqual(mirror.sending, [:])
+        XCTAssertEqual(mirror.core, delivered)
+        // The first store took its own write: the answer was real, only late.
+        await eventually { self.registers(firstModel)?.values[.appearance] == .integer(0) }
+        XCTAssertEqual(registers(firstModel)?.values[.appearance], .integer(0))
+
+        // A mount that ended delivers nothing, even while it is the followed one.
+        secondModel.end()
+        var late = delivered
+        late.values[.theme] = .text("default")
+        XCTAssertTrue(mirror.deliver(late, from: secondModel).isEmpty)
+        XCTAssertEqual(cache.values[.theme], .text("ocean"))
+        XCTAssertEqual(cache.stores.count, stores)
+        XCTAssertEqual(mirror.core, delivered)
+        firstModel.end()
+        await first.close()
+        await second.close()
+    }
+
     func testTheFirstRowsWithinAMountKeepTheCacheAndSendWhatChangedSince() async throws {
         let cache = TestCache()
         cache.values = settingValues(capture)

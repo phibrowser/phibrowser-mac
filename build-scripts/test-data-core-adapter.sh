@@ -15,6 +15,10 @@ task_package="$task_root/Tests/DataCoreAdapter"
 task_deps="$task_package/.deps"
 task_core="${PHI_DATA_CORE_PATH:-$task_root/../phi-data-core}"
 task_binding="$task_core/bindings/swift"
+# The call-site gate first (docs/phi-data-core-call-sites.md): built code
+# outside the allowlist that names a legacy store reader or writer of a moved
+# family fails here, before anything is compiled. It reads source files only.
+python3 "$task_root/build-scripts/check-data-core-call-sites.py"
 if [[ ! -d "$task_binding/PhiCore.xcframework" ]]; then
   echo "The core binding at $task_binding has no PhiCore.xcframework; run scripts/test-swift-binding.sh there." >&2
   exit 1

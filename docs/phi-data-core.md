@@ -1236,6 +1236,18 @@ takes only the account's directory. Read in the code only: the Keychain existenc
 deletions, the call in the finalize and the finish at a mount. Needs a real run: an account
 deletion with a signed host.
 
+## The settings of the followed mount only (2026-11-22)
+
+The core plan's obligation on settings writes asks that only the active mount applies account
+settings to app-global UI. `DataCoreSettingsMirror` meets it by the identity of the mount that it
+follows, not by a token on each write: a delivery and the answer of a write are taken only from the
+followed mount's read model while that model has not ended. Witnessed hostless
+(`SyncedSettingsTests.testOnlyTheFollowedMountAppliesItsSettings`): two writes of an earlier mount,
+one that the core refuses and one that it takes, are answered after another mount is followed and
+has delivered, and neither the app's values nor what the mirror knows of the followed store change;
+a mount that ended delivers nothing. Two mutation controls (the answer's guard and the delivery's
+guard removed) fail that test. No code changed in this step.
+
 ## Held input (step M8, 2026-11-22)
 
 Core ABI 1.47 answers how much input a store holds and why (`readHeldInput`): what it received

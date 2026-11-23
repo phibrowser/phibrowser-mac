@@ -704,6 +704,8 @@ which needs the core's driver.
 
 ## The call-site audit and the gate (2026-11-22)
 
+Since the step of the same day the gate runs with the hostless suite: `build-scripts/test-data-core-adapter.sh` calls `check-data-core-call-sites.py` first and stops when it fails. It is not an Xcode build phase: the project's script sandbox lets a phase read only the files that it declares, and the gate reads every built source. A build that is made without the hostless suite does not run it.
+
 The core plan's obligations O34 (the call-site audit) and O35 (the retained-writer negative control)
 on the Mac side. Everything here was produced from a search of the built sources (`Sources/**/*.swift`,
 comments and string literals left out by the gate's own reader), not from memory: the commands are

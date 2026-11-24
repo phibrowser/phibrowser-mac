@@ -318,6 +318,19 @@ final class DeviceManagementTests: XCTestCase {
         XCTAssertNotNil(store.activeKey)
     }
 
+    /// The first run of this branch's build (2026-11-24): the store's refusal
+    /// for now is told apart from a work that could not be sent.
+    func testAStoreThatRefusesTheCleanupForNowIsNamed() {
+        var refusal = Phi_Host_V1_StoreError()
+        refusal.code = .cleanupPending
+        XCTAssertEqual(DataCoreCleanupFailure(AccountSessionError.failed(refusal)), .blocked)
+        var other = Phi_Host_V1_StoreError()
+        other.code = .recoveryRequired
+        XCTAssertEqual(DataCoreCleanupFailure(AccountSessionError.failed(other)), .unavailable)
+        XCTAssertEqual(DataCoreCleanupFailure(AccountSessionError.closed), .unavailable)
+        XCTAssertNotEqual(DataCoreCleanupText.message(.blocked), DataCoreCleanupText.message(.unavailable))
+    }
+
     func testTheRecordAndTheArtifactsOfThisBranch() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cleanup-record-\(UUID().uuidString)", isDirectory: true)

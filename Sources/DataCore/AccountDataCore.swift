@@ -279,18 +279,26 @@ final class AccountDataCore: @unchecked Sendable {
     /// the record, so that the next mount sends the same work again; any
     /// other answer of that mode clears it. Nil without a mount that may sync.
     func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async -> Phi_Host_V1_SyncCleanup? {
-        guard syncAllowed, let session = try? await session() else { return nil }
+        try? await runCleanupResult(mode).get()
+    }
+
+    /// `runCleanup` with the reason of a work that gave no answer: the
+    /// store's refusal for now (`blocked`) apart from everything else.
+    func runCleanupResult(_ mode: Phi_Host_V1_SyncCleanupMode) async
+        -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
+        guard syncAllowed, let session = try? await session() else { return .failure(.unavailable) }
         let answer: Phi_Host_V1_SyncCleanup
         do {
             switch mode {
             case .removeThisDevice: answer = try await session.removeThisDevice()
             case .resetAccountSyncData: answer = try await session.resetAccountSyncData()
             case .reconfigure: answer = try await session.reconfigureSync()
-            case .unspecified, .UNRECOGNIZED(_): return nil
+            case .unspecified, .UNRECOGNIZED(_): return .failure(.unavailable)
             }
         } catch {
-            AppLogWarn("[PhiDataCore] account \(accountID) cleanup could not be sent: \(type(of: error))")
-            return nil
+            let failure = DataCoreCleanupFailure(error)
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer: \(failure) (\(error))")
+            return .failure(failure)
         }
         let pending: Int? = switch answer.outcome {
         case .pending: answer.mode.rawValue
@@ -300,7 +308,7 @@ final class AccountDataCore: @unchecked Sendable {
         }
         try? cleanupRecord.update { $0.pending = pending }
         AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
-        return answer
+        return .success(answer)
     }
 
     /// Deletes this device's data of the account through the core (ABI

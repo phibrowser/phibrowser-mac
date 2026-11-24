@@ -278,8 +278,39 @@ final class DataCoreCleanupEffects: @unchecked Sendable {
     }
 }
 
+/// Why a cleanup work gave no answer.
+enum DataCoreCleanupFailure: Error, Equatable {
+    /// The store refuses the cleanup for now (its `cleanupPending`): a pinned
+    /// tab conflict waits for a decision, or an operation on this Mac is
+    /// still in progress. Found in the first run of this branch's build
+    /// (2026-11-24): the pane said "Couldn't connect to sync" for it.
+    case blocked
+    /// The work could not be sent, or failed for another reason.
+    case unavailable
+
+    init(_ error: Error) {
+        if case AccountSessionError.failed(let store) = error, store.code == .cleanupPending {
+            self = .blocked
+        } else {
+            self = .unavailable
+        }
+    }
+}
+
 /// What the Sync pane says for a cleanup's answer (step A7b).
 enum DataCoreCleanupText {
+    static func message(_ failure: DataCoreCleanupFailure) -> String {
+        switch failure {
+        case .blocked:
+            NSLocalizedString("sync.core.cleanup.blocked",
+                              value: "Phi can’t do this on this Mac yet. A pinned tab conflict or an operation that is still in progress has to be settled first.",
+                              comment: "Sync settings - the store refuses a removal, a reset or a new setup for now")
+        case .unavailable:
+            NSLocalizedString("sync.setup.connectionFailed", value: "Couldn’t connect to sync. Check your connection and try again.",
+                              comment: "Sync setup request failed")
+        }
+    }
+
     static func message(_ cleanup: Phi_Host_V1_SyncCleanup) -> String {
         switch cleanup.outcome {
         case .deviceRemoved:

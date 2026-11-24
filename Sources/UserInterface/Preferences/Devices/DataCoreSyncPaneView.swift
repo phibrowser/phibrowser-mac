@@ -121,10 +121,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
         confirming = nil
         cleanupRunning = true
         defer { cleanupRunning = false }
-        let answer = await core.runCleanup(mode)
-        cleanupMessage = answer.map(DataCoreCleanupText.message)
-            ?? NSLocalizedString("sync.setup.connectionFailed", value: "Couldn’t connect to sync. Check your connection and try again.",
-                                 comment: "Sync setup request failed")
+        switch await core.runCleanupResult(mode) {
+        case .success(let answer): cleanupMessage = DataCoreCleanupText.message(answer)
+        case .failure(let failure): cleanupMessage = DataCoreCleanupText.message(failure)
+        }
         cleanupPending = (try? core.cleanupRecord.read())?.pending != nil
         await refreshDevices()
     }

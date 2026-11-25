@@ -20,8 +20,21 @@ extension AppController: SPUUpdaterDelegate {
         updater.checkForUpdates()
     }
     
+    /// The data core integration branch does not update itself (the owner's
+    /// decision of 2026-11-25). Its feed is the released channel's, whose
+    /// builds are clients of the legacy store: in the first run of this
+    /// branch's build (2026-11-24) the updater replaced it with the released
+    /// nightly, which then opened a directory that the core had made. This
+    /// constant and its use go away at the coordinated delivery, when the
+    /// released builds are core builds (docs/phi-data-core.md).
+    static let updatesDisabledOnIntegrationBranch = true
+
     @MainActor
     func setupSparkle() {
+        if Self.updatesDisabledOnIntegrationBranch {
+            AppLogInfo("Sparkle: not started on the data core integration branch")
+            return
+        }
         let userDriver = PhiSparkleUserDriver()
         let updater = SPUUpdater(
             hostBundle: Bundle.main,

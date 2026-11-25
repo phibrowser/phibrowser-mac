@@ -89,14 +89,30 @@ final class DataCoreSyncPaneModel: ObservableObject {
         let flow = DataCoreSetupFlow(works: works, deviceName: Host.current().localizedName ?? "Mac",
                                      replace: core.replaceContext,
                                      note: { AppLogInfo($0) },
-                                     onPaired: { [weak core] in core?.startSync(reason: "setup") })
+                                     onPaired: { [weak self, weak core] in
+                                         core?.startSync(reason: "setup")
+                                         Task { @MainActor in await self?.setupPaired() }
+                                     })
         setup = flow
         Task { await flow.start() }
     }
 
+    /// After a setup paired this Mac (findings V3 and V6 of the device run):
+    /// the note of an earlier cleanup ("This Mac was removed…") no longer
+    /// describes this Mac, and the account's list has this Mac in it.
+    func setupPaired() async {
+        cleanupMessage = nil
+        await refreshDevices()
+    }
+
     /// Closes the setup sheet. The flow, and with it a recovery code that a page
-    /// still held, is dropped.
-    func closeSetup() { setup = nil }
+    /// still held, is dropped. The device list is read again, because a setup
+    /// that paired, or one that was left half way, can have changed it.
+    func closeSetup() {
+        guard setup != nil else { return }
+        setup = nil
+        Task { await refreshDevices() }
+    }
 
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }

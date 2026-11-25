@@ -216,6 +216,11 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
     /// The confirmations, in order; the last one repeats.
     var pairings: [Phi_Host_V1_PairingOutcome] = [.paired]
     var evaluation: Phi_Host_V1_PairingEvaluationState = .evaluated
+    /// As the core answers: the choices are complete only when they name the
+    /// Space; a suggestion in the options is not a choice.
+    var completeNeedsTheSpaceChoice = false
+    /// The choices of each evaluation, in order.
+    private(set) var evaluatedChoices: [Phi_Host_V1_PairingChoices] = []
     var pairingCancellation: Phi_Host_V1_PairingCancellationOutcome = .nothingStaged
     var joinCancellation: Phi_Host_V1_JoinCancellationOutcome = .cancelled
     var deviceRegistered = true
@@ -352,6 +357,7 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
 
     func evaluatePairing(choices: Phi_Host_V1_PairingChoices) async throws -> Phi_Host_V1_PairingEvaluation {
         calls.append("evaluate")
+        evaluatedChoices.append(choices)
         var answer = Phi_Host_V1_PairingEvaluation()
         answer.state = evaluation
         var options = Phi_Host_V1_PairingOptions()
@@ -372,7 +378,7 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
         space.options = ["acct-space"]
         space.suggestion = "acct-space"
         options.spaces = [space]
-        options.complete = true
+        options.complete = !completeNeedsTheSpaceChoice || choices.spaces.contains { $0.space == "space-1" }
         answer.options = options
         return answer
     }
@@ -509,6 +515,40 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertEqual(sent.spaces.map(\.space), ["space-1"])
         XCTAssertEqual(sent.spaces.first?.target, .addAsNew(Phi_Host_V1_Empty()))
         XCTAssertEqual(works.calls.filter { $0 == "join" }.count, 2)
+    }
+
+    /// Finding V4 of the device run: the Space that the evaluation suggests is
+    /// shown as the row's selection, so the flow evaluates it as a choice.
+    /// The options then say "complete" without the user picking the value
+    /// that is already shown, and the confirmation sends that row.
+    func testASuggestedSpaceIsEvaluatedAsAChoiceSoThatTheRowsAreComplete() async throws {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        works.completeNeedsTheSpaceChoice = true
+        works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+        let setup = flow(works)
+        await setup.start()
+        await setup.begin()
+        setup.noticeAccepted()
+        await setup.join(works.joinCode)
+        XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
+        let draft = try XCTUnwrap(setup.pairing)
+        XCTAssertEqual(draft.spaces["space-1"], .accountSpace("acct-space"))
+        // The first evaluation carried no Space row; the second carried the
+        // suggestion, and its answer is the one that the pages show.
+        XCTAssertEqual(works.evaluatedChoices.map { $0.spaces.map(\.accountSpace) }, [[], ["acct-space"]])
+        XCTAssertEqual(draft.options?.complete, true)
+        // The user's own choice is still evaluated once, and is what is sent.
+        await setup.choose(space: "space-1", .addAsNew)
+        XCTAssertEqual(works.evaluatedChoices.count, 3)
+        XCTAssertEqual(setup.pairing?.options?.complete, true)
+        await setup.choose(space: "space-1", .accountSpace("acct-space"))
+        setup.pairingContinue()
+        setup.pairingContinue()
+        await setup.confirmPairing()
+        XCTAssertEqual(setup.page, .done)
+        let sent = try XCTUnwrap(works.confirmedChoices.last ?? nil)
+        XCTAssertEqual(sent.spaces.map(\.accountSpace), ["acct-space"])
     }
 
     /// A stale pairing is reviewed again and never confirmed with the old rows:

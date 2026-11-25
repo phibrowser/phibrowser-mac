@@ -776,11 +776,25 @@ final class DataCoreSetupFlow: ObservableObject {
         let current: DataCorePairingStep
         if let step { current = step } else if case .pairing(let shown, _) = page { current = shown } else { current = .profiles }
         do {
-            let evaluation = try await works.evaluatePairing(choices: draft.choices)
+            var sent = draft.choices
+            let evaluation = try await works.evaluatePairing(choices: sent)
             switch evaluation.state {
             case .evaluated:
                 var next = draft
                 next.take(evaluation.options)
+                // What the draft took where the user chose nothing (the
+                // suggested Space of the account) is shown as the row's
+                // selection, so it is evaluated as a choice: otherwise the
+                // options say "incomplete" for rows that look chosen, and
+                // Finish stays off until the user picks the same value again
+                // (finding V4 of the device run, 2026-11-24). Bounded: a
+                // taken value can bring at most a few more.
+                for _ in 0..<3 where next.choices != sent {
+                    sent = next.choices
+                    let again = try await works.evaluatePairing(choices: sent)
+                    guard again.state == .evaluated else { break }
+                    next.take(again.options)
+                }
                 pairing = next
                 show(.pairing(current, note: pageNote))
             case .choicesRefused:

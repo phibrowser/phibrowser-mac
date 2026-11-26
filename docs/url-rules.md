@@ -251,6 +251,16 @@ sender.
 
 ## Native authentication windows
 
+For an OS web authentication session, the framework asks the native client
+to resolve the starting URL before it opens the authorization page. A host
+rule for a user Space selects its Profile. An unmatched URL or an explicit
+Kiosk target uses Chromium's usual startup Profile. An Incognito rule requires
+an off-the-record Profile. The OS ephemeral preference follows Chromium's
+existing policy handling. An Ask rule selects the identity in the existing
+Space chooser. Dismissing it, losing its host, or failing to load the selected
+identity cancels the request. An OS cancellation also withdraws a queued or
+visible chooser.
+
 When the framework creates a Kiosk with presentation kind
 `webAuthenticationSession`, Chromium owns the OS request, its WebContents
 and its completion or cancellation. The native Kiosk displays the current

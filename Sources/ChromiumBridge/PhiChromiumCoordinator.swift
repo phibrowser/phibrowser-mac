@@ -18,6 +18,8 @@ import SwiftUI
     /// match for the same window queues behind (rather than stacks on or
     /// replaces) the prompt and dismissal can tear the right one down.
     private var activeChoosers: [Int64: NSWindow] = [:]
+    private typealias AuthSelection = (requestID: UUID, finish: (String?) -> Void)
+    private var activeAuthSelections: [Int64: AuthSelection] = [:]
     /// Ask requests that arrived while a chooser was already up for the same
     /// source window, in arrival order. One chooser is shown at a time; the
     /// next one is presented when the current one is answered or declined, so
@@ -26,7 +28,8 @@ import SwiftUI
     private var pendingChooserRequests: [Int64: [(urlString: String,
                                                   defaultSpaceId: String,
                                                   sourceIsNewTab: Bool,
-                                                  ordinaryNewTab: Bool)]] = [:]
+                                                  ordinaryNewTab: Bool,
+                                                  auth: AuthSelection?)]] = [:]
     /// `willClose` observers for the source windows hosting an active chooser,
     /// keyed the same way. Drained in lockstep with `activeChoosers` so a
     /// source window closing mid-prompt can't leak its overlay NSWindow (the
@@ -2083,6 +2086,71 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         return true
     }
 
+    func resolveAuthenticationKiosk(for url: URL, requestID: UUID,
+                                    completion: @escaping (Bool, String?, Bool) -> Void) {
+        MainActor.assumeIsolated {
+            let manager = SpaceManager.shared
+            guard canOpenExternalLinksInKiosk(), manager.hasLoadedURLRules,
+                  let storeID = manager.storeIdentifier else {
+                completion(false, nil, false)
+                return
+            }
+            let finish: (String?) -> Void = { [weak self] spaceID in
+                guard let spaceID, self?.canOpenExternalLinksInKiosk() == true,
+                      manager.acceptsStoreAction(from: storeID), manager.isLiveURLRuleTarget(spaceID) else {
+                    completion(false, nil, false)
+                    return
+                }
+                if spaceID == SpaceManager.kioskRuleTargetId {
+                    completion(true, nil, false)
+                } else if SpaceManager.isIncognitoSpaceId(spaceID) {
+                    completion(true, nil, true)
+                } else {
+                    let profile = manager.profileId(forURLRuleTargetSpaceId: spaceID)
+                    completion(profile?.isEmpty == false, profile, false)
+                }
+            }
+            let rules = manager.allRules.filter { manager.isLiveURLRuleTarget($0.spaceId) }
+            switch ExternalKioskURLRuleResolver.decision(for: url, rules: rules) {
+            case .useKiosk:
+                finish(SpaceManager.kioskRuleTargetId)
+            case let .useKioskWithSpaceIdentity(target), let .openInSpace(target):
+                finish(target)
+            case let .ask(defaultSpaceId):
+                let controllers = SpaceSessionControllersManager.shared
+                let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
+                guard let source = candidates.first(where: {
+                    $0.isPresentedOrLegacy && $0.window?.isVisible == true
+                }) else {
+                    finish(nil)
+                    return
+                }
+                // The chooser selects only an identity. Chromium retains the OS
+                // request and its URL, including any OAuth query parameters.
+                presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
+                               sourceWindowId: Int64(source.windowId), sourceIsNewTab: false,
+                               auth: (requestID, finish))
+            }
+        }
+    }
+
+    func cancelAuthenticationKioskSelection(_ requestID: UUID) {
+        MainActor.assumeIsolated {
+            for (windowID, queue) in pendingChooserRequests {
+                if let index = queue.firstIndex(where: { $0.auth?.requestID == requestID }) {
+                    var remaining = queue
+                    remaining.remove(at: index)
+                    pendingChooserRequests[windowID] = remaining.isEmpty ? nil : remaining
+                    return
+                }
+            }
+            if let windowID = activeAuthSelections.first(where: { $0.value.requestID == requestID })?.key {
+                dismissChooser(windowId: windowID)
+                presentNextQueuedChooser(windowId: windowID)
+            }
+        }
+    }
+
     /// A navigation matched a Space URL rule whose action is "ask every time"
     /// and Chromium cancelled it. Dims the source window and presents the
     /// destination chooser (current Space first, Kiosk in a separate final
@@ -2110,12 +2178,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false) {
+    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false, auth: AuthSelection? = nil) {
         if activeChoosers[sourceWindowId] != nil {
             pendingChooserRequests[sourceWindowId, default: []].append(
                 (urlString: urlString,
                  defaultSpaceId: defaultSpaceId,
-                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab))
+                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab, auth: auth))
             return
         }
         let manager = SpaceManager.shared
@@ -2124,6 +2192,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
               let controller = SpaceSessionControllersManager.shared
                   .controller(for: Int(sourceWindowId)),
               let sourceWindow = controller.window else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             // A Kiosk default with no source Browser: the Kiosk sentinel in
             // `routeAskedURL` inherits the source Browser's profile, which
             // is gone, so open a Kiosk directly and fall back to the default
@@ -2154,6 +2226,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // a redirect after a switch). Nobody can answer for it, so the
         // navigation stays where it started, as a decline would keep it.
         guard controller.isPresentedOrLegacy else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             AppLogInfo("[SpaceChooser] source window \(sourceWindowId) is not on screen; keeping the URL in its Space")
             manager.routeAskedURL(urlString,
                                   toSpaceId: nil,
@@ -2228,12 +2304,14 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let boxBackground = Color(
             nsColor: currentTheme.color(for: .windowOverlayBackground, appearance: appearance))
 
+        let resolve = auth?.finish ?? { chosen in
+            manager.routeAskedURL(urlString, toSpaceId: chosen, sourceWindowId: sourceWindowId,
+                                  sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+        }
         let chooser = SpaceChooserView(items: items, boxBackground: boxBackground) { [weak self] chosen in
+            if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: chosen,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+            resolve(chosen)
             self?.presentNextQueuedChooser(windowId: sourceWindowId)
         }
 
@@ -2255,12 +2333,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         sourceWindow.addChildWindow(overlay, ordered: .above)
         overlay.makeKeyAndOrderFront(nil)
         self.activeChoosers[sourceWindowId] = overlay
-        self.chooserDeclines[sourceWindowId] = {
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: nil,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
-        }
+        activeAuthSelections[sourceWindowId] = auth
+        self.chooserDeclines[sourceWindowId] = { resolve(nil) }
         // Tear the prompt down if the source window closes underneath it,
         // so a stranded entry can't accumulate for the session. The token
         // is removed in `dismissChooser`. Hosted mode watches the source
@@ -2270,7 +2344,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             object: controller.lifecycleWindow ?? sourceWindow,
             queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    let selection = self?.activeAuthSelections[sourceWindowId]
                     self?.dismissChooser(windowId: sourceWindowId)
+                    selection?.finish(nil)
                     self?.dropQueuedChoosers(windowId: sourceWindowId)
                 }
             }
@@ -2289,7 +2365,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             presentChooser(forURL: next.urlString,
                            defaultSpaceId: next.defaultSpaceId,
                            sourceWindowId: windowId,
-                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab)
+                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab, auth: next.auth)
         }
     }
 
@@ -2299,6 +2375,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func dropQueuedChoosers(windowId: Int64) {
         guard let queue = pendingChooserRequests.removeValue(forKey: windowId),
               !queue.isEmpty else { return }
+        for request in queue { request.auth?.finish(nil) }
         AppLogWarn("[SpaceChooser] source window \(windowId) closed; dropping \(queue.count) queued ask prompt(s)")
     }
 
@@ -2372,6 +2449,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // behind this one either; keep each URL in its Space, in order.
         let queued = pendingChooserRequests.removeValue(forKey: windowId) ?? []
         for request in queued {
+            if let auth = request.auth {
+                auth.finish(nil)
+                continue
+            }
             MainActor.assumeIsolated {
                 SpaceManager.shared.routeAskedURL(request.urlString,
                                                   toSpaceId: nil,
@@ -2383,6 +2464,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     private func dismissChooser(windowId: Int64) {
+        activeAuthSelections.removeValue(forKey: windowId)
         chooserDeclines.removeValue(forKey: windowId)
         if let token = chooserCloseObservers.removeValue(forKey: windowId) {
             NotificationCenter.default.removeObserver(token)

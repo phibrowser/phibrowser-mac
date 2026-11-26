@@ -577,6 +577,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// On the UI thread, resolve the starting URL once. A nil profile uses
+/// Chromium's normal profile selection. A declined request must not navigate.
+/// Clients implementing this callback also host the read-only authentication Kiosk.
+- (void)resolveAuthenticationKioskForURL:(NSURL *)url
+                               requestID:(NSUUID *)requestID
+                              completion:(void (^)(BOOL proceed, NSString * _Nullable profileId, BOOL incognito))completion
+    NS_SWIFT_NAME(resolveAuthenticationKiosk(for:requestID:completion:));
+- (void)cancelAuthenticationKioskSelection:(NSUUID *)requestID
+    NS_SWIFT_NAME(cancelAuthenticationKioskSelection(_:));
+
 /// A companion app's page action was chosen in the web-content right-click
 /// menu (the list `setPageActionContextMenu:` pushed). The Mac client sends
 /// `pageActions.invoked` to the channel `channelId` that registered

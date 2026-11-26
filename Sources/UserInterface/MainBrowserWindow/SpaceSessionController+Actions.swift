@@ -9,6 +9,7 @@ import SwiftData
 
 extension SpaceSessionController {
     @IBAction func newBrowserTab(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // While the agent controls this Space, the watching user can't add tabs
         // to its workspace. This is the choke point for every New Tab affordance
         // — the sidebar "+" cell and floating button, the horizontal strip, and
@@ -107,6 +108,7 @@ extension SpaceSessionController {
     }
 
     @IBAction func openLocationBar(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         var addressView = sender as? NSView
         if addressView == nil,
            PhiPreferences.GeneralSettings.loadLayoutMode() != .performance {
@@ -133,6 +135,7 @@ extension SpaceSessionController {
     }
     
     @objc func toggleOmniBox(fromAddressBar: Bool, addressView: NSView? = nil) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         if searchTabsContainerViewController?.hasShown ?? false {
             searchTabsContainerViewController?.hideSearchTabs()
         }

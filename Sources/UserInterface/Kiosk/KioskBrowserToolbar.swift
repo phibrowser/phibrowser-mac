@@ -178,7 +178,22 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     }
 
     func updateAddress(with url: String?) {
-        addressField.stringValue = displayAddressText(for: url)
+        if browserState.isWebAuthenticationSession {
+            // Keep the security origin visible without exposing OAuth parameters
+            // or confusing a URL username with the host receiving credentials.
+            guard let url, let parts = URLComponents(string: url), let scheme = parts.scheme else {
+                addressField.stringValue = ""
+                return
+            }
+            if let host = parts.encodedHost {
+                let port = parts.port.map { ":\($0)" } ?? ""
+                addressField.stringValue = "\(scheme)://\(host)\(port)"
+            } else {
+                addressField.stringValue = "\(scheme):"
+            }
+        } else {
+            addressField.stringValue = displayAddressText(for: url)
+        }
     }
 
     func showSpaceSelectionMenu() {
@@ -190,7 +205,7 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     }
 
     func updateCanGoBack(_ canGoBack: Bool) {
-        guard self.canGoBack != canGoBack else { return }
+        guard !browserState.isWebAuthenticationSession, self.canGoBack != canGoBack else { return }
         self.canGoBack = canGoBack
 
         if canGoBack, backButtonHostingView.isHidden {
@@ -224,7 +239,7 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     }
 
     var addressBarAnchorView: NSView {
-        addressBarContainer
+        browserState.isWebAuthenticationSession ? addressField : addressBarContainer
     }
 
     var controlCenterYsForTesting: [CGFloat] {
@@ -243,6 +258,23 @@ final class KioskBrowserToolbar: NSVisualEffectView {
         material = .headerView
         blendingMode = .withinWindow
         state = .active
+
+        if browserState.isWebAuthenticationSession {
+            addressField.isEditable = false
+            addressField.isSelectable = false
+            addressField.isBezeled = false
+            addressField.drawsBackground = false
+            addressField.alignment = .center
+            addressField.lineBreakMode = .byTruncatingHead
+            addSubview(addressField)
+            addressField.snp.makeConstraints { make in
+                make.leading.equalToSuperview().offset(Layout.trafficLightInset)
+                make.trailing.equalToSuperview().inset(12)
+                make.centerY.equalToSuperview()
+                make.height.equalTo(Layout.addressBarHeight)
+            }
+            return
+        }
 
         addressBarContainer.wantsLayer = true
         addressBarContainer.layer?.cornerCurve = .circular

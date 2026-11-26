@@ -428,8 +428,7 @@ final class KioskBrowserStateTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(request.anchorInScreen.x, -240.5)
-        XCTAssertEqual(request.anchorInScreen.y, 720.25)
+        XCTAssertEqual(request, .cursorZoom(NSPoint(x: -240.5, y: 720.25)))
         XCTAssertNil(
             KioskWindowPresentationRequest(
                 bridgeContext: [
@@ -439,6 +438,51 @@ final class KioskBrowserStateTests: XCTestCase {
                 ]
             )
         )
+    }
+
+    func testAuthenticationKioskShowsOnlyTheReadOnlyOrigin() throws {
+        XCTAssertEqual(KioskWindowPresentationRequest(bridgeContext: ["kind": "webAuthenticationSession"]),
+                       .webAuthenticationSession)
+        let toolbar = KioskBrowserToolbar(state: try makeState(isWebAuthenticationSession: true))
+        toolbar.updateAddress(with: "https://username@login.example.test:8443/authorize?state=private")
+        let field = try XCTUnwrap(findTextField(in: toolbar))
+        XCTAssertEqual(field.stringValue, "https://login.example.test:8443")
+        XCTAssertFalse(field.isEditable)
+        toolbar.updateCanGoBack(true)
+        XCTAssertTrue(toolbar.addressBarAnchorView === field)
+        toolbar.configureActions(onProfileSelection: { _ in XCTFail("Unexpected profile switch") },
+                                 onSpaceSelection: { _ in XCTFail("Unexpected Space switch") },
+                                 onOmniBoxRequest: { XCTFail("Authentication location must be read-only") })
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+                                                     modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        field.mouseDown(with: click)
+        toolbar.updateAddress(with: "https://account.example.test/callback")
+        XCTAssertEqual(field.stringValue, "https://account.example.test")
+    }
+
+    func testAuthenticationKioskConsumesLocationAndNewTabCommands() throws {
+        let state = try makeState()
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 640, height: 640))
+        let controller = KioskBrowserWindowController(
+            window: window,
+            windowId: state.windowId,
+            browserType: .kioskIncognito,
+            profileId: state.profileId,
+            presentationRequest: .webAuthenticationSession,
+            account: state.localStore.account
+        )
+        defer {
+            window.close()
+            withExtendedLifetime(controller) {}
+        }
+        XCTAssertTrue(controller.browserState.isIncognito)
+        XCTAssertTrue(controller.handleCommand(.IDC_FOCUS_LOCATION))
+        XCTAssertTrue(controller.handleCommand(.IDC_NEW_TAB))
+        controller.openLocationBar(nil)
+        controller.newBrowserTab(nil)
+        XCTAssertNil(controller.omniBoxContainerViewController)
+        XCTAssertTrue(controller.browserState.tabs.isEmpty)
     }
 
     func testKioskCursorPresentationCentersAndConstrainsFinalFrame() {
@@ -998,7 +1042,8 @@ final class KioskBrowserStateTests: XCTestCase {
 
     private func makeState(
         profileId: String = LocalStore.defaultProfileId,
-        isIncognito: Bool = false
+        isIncognito: Bool = false,
+        isWebAuthenticationSession: Bool = false
     ) throws -> KioskBrowserState {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1017,7 +1062,8 @@ final class KioskBrowserStateTests: XCTestCase {
             windowId: 73,
             localStore: store,
             profileId: profileId,
-            isIncognito: isIncognito
+            isIncognito: isIncognito,
+            isWebAuthenticationSession: isWebAuthenticationSession
         )
     }
 

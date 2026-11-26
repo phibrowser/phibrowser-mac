@@ -248,3 +248,12 @@ Shortcuts or the `open` command, may carry no usable sender or name the relay.
 App rules then do not apply and the URL follows the existing path. The
 frontmost application is never used as a fallback because it is often not the
 sender.
+
+## Native authentication windows
+
+When the framework creates a Kiosk with presentation kind
+`webAuthenticationSession`, Chromium owns the OS request, its WebContents
+and its completion or cancellation. The native Kiosk displays the current
+scheme, host and port in a read-only location field. It disables the omnibox,
+Profile changes and transfers to a Space for the lifetime of that window.
+A framework that creates an ordinary authentication popup still owns its UI.

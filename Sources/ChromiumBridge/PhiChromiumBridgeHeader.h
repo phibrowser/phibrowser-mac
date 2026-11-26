@@ -803,9 +803,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
             restoredFromWindowId:(int64_t)restoredFromWindowId
                  restoredSpaceId:(NSString * _Nullable)restoredSpaceId
           restoredClosedWindowId:(int64_t)restoredClosedWindowId;
-/// Presentation-aware variant of the above. `presentationContext` is present
-/// only for user-triggered Kiosk opens that native UI should animate. Current
-/// keys are kind (`cursorZoom`) and the screen-coordinate anchorX / anchorY.
+/// Kiosk presentation context. The cursorZoom kind carries screen-coordinate
+/// anchorX / anchorY. The webAuthenticationSession kind requests a read-only
+/// location indicator for the lifetime of the window.
 - (void)mainBrowserWindowCreated:(NSWindow *)window
                             type:(ChromiumBrowserType)browserType
                        profileId:(NSString *)profileId

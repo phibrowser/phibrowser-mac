@@ -6104,6 +6104,8 @@ final class SpaceManager: ObservableObject {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
             return
         }
+        // The OS request is bound to this window's WebContents until completion.
+        guard (sourceState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // A Kiosk carries the default Space id only as a BrowserState placeholder;
         // it does not belong to that Space. Keep the ordinary same-Space no-op,
         // but let Kiosk transfer into the real default Space.

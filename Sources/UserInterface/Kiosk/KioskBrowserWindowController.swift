@@ -43,24 +43,27 @@ enum KioskWindowFramePersistence {
     }
 }
 
-struct KioskWindowPresentationRequest: Equatable {
-    private static let cursorZoomKind = "cursorZoom"
-
-    let anchorInScreen: NSPoint
+enum KioskWindowPresentationRequest: Equatable {
+    case cursorZoom(NSPoint)
+    case webAuthenticationSession
 
     init?(bridgeContext: [String: Any]?) {
+        if bridgeContext?["kind"] as? String == "webAuthenticationSession" {
+            self = .webAuthenticationSession
+            return
+        }
         guard let bridgeContext,
-              bridgeContext["kind"] as? String == Self.cursorZoomKind,
+              bridgeContext["kind"] as? String == "cursorZoom",
               let anchorX = bridgeContext["anchorX"] as? NSNumber,
               let anchorY = bridgeContext["anchorY"] as? NSNumber,
               anchorX.doubleValue.isFinite,
               anchorY.doubleValue.isFinite else {
             return nil
         }
-        anchorInScreen = NSPoint(
+        self = .cursorZoom(NSPoint(
             x: anchorX.doubleValue,
             y: anchorY.doubleValue
-        )
+        ))
     }
 }
 
@@ -224,7 +227,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
             windowId: windowId,
             localStore: account.localStorage,
             profileId: profileId,
-            isIncognito: browserType == .kioskIncognito
+            isIncognito: browserType == .kioskIncognito,
+            isWebAuthenticationSession: presentationRequest == .webAuthenticationSession
         )
         super.init(
             window: window,
@@ -240,9 +244,11 @@ final class KioskBrowserWindowController: SpaceSessionController {
             window,
             presentationRequest: presentationRequest
         )
-        configureKioskActions()
-        claimReturnApplicationForFirstTab()
-        observeFocusForReturnApplication(of: window)
+        if !state.isWebAuthenticationSession {
+            configureKioskActions()
+            claimReturnApplicationForFirstTab()
+            observeFocusForReturnApplication(of: window)
+        }
     }
 
     @MainActor
@@ -298,7 +304,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
 
     @MainActor
     func switchProfile(to targetProfileId: String) {
-        guard targetProfileId != profileId,
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true,
+              targetProfileId != profileId,
               pendingProfileId == nil,
               window?.styleMask.contains(.fullScreen) != true,
               ProfileManager.shared.userAssignableProfiles.contains(where: {
@@ -764,7 +771,9 @@ final class KioskBrowserWindowController: SpaceSessionController {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.animationBehavior = .none
-        if let zoomButton = window.standardWindowButton(.zoomButton) {
+        if presentationRequest == .webAuthenticationSession {
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+        } else if let zoomButton = window.standardWindowButton(.zoomButton) {
             zoomButton.target = self
             zoomButton.action = #selector(openFocusedTabInDefaultSpace(_:))
         }
@@ -775,11 +784,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
         trafficLightPositioner = positioner
         positioner.start()
 
-        if let presentationRequest {
-            prepareCursorPresentation(
-                of: window,
-                request: presentationRequest
-            )
+        if case let .cursorZoom(anchor) = presentationRequest {
+            prepareCursorPresentation(of: window, anchor: anchor)
         } else {
             placeOnPresentationScreen(window)
         }
@@ -857,15 +863,15 @@ final class KioskBrowserWindowController: SpaceSessionController {
 
     private func prepareCursorPresentation(
         of window: NSWindow,
-        request: KioskWindowPresentationRequest
+        anchor: NSPoint
     ) {
         let screen = NSScreen.screens.first {
-            $0.frame.contains(request.anchorInScreen)
+            $0.frame.contains(anchor)
         } ?? window.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? window.frame
         let targetFrame = KioskWindowPresentationGeometry.finalFrame(
             size: window.frame.size,
-            centeredAt: request.anchorInScreen,
+            centeredAt: anchor,
             constrainedTo: visibleFrame
         )
 
@@ -884,7 +890,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
         window.setFrame(
             KioskWindowPresentationGeometry.initialFrame(
                 growingTo: targetFrame,
-                from: request.anchorInScreen
+                from: anchor
             ),
             display: false
         )

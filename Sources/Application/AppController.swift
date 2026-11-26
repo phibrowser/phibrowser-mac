@@ -287,7 +287,7 @@ import PhiDataCore
         kioskGlobalShortcutRegistrar.start()
         
         #if ATHENA_CANARY_TRIAL
-        if permitsSentinelLaunch { openTrialAthenaWhenSignedIn() }
+        if permitsSentinelLaunch { reconcileTrialAthenaSession() }
         #else
         if permitsSentinelLaunch,
            ApplicationState.shared.isAuthenticated {
@@ -312,7 +312,8 @@ import PhiDataCore
     private var trialAthenaOperation: Task<Void, Never>?
 
     @MainActor
-    private func openTrialAthenaWhenSignedIn() {
+    private func reconcileTrialAthenaSession() {
+        applyTrialAthenaExtensionPolicy()
         guard ApplicationState.shared.isAuthenticated else {
             handledTrialAthenaSignIn = false
             return
@@ -322,6 +323,22 @@ import PhiDataCore
         if PhiPreferences.AthenaSettings.openAtStartup.loadValue(),
            PhiPreferences.AthenaSettings.enabled.loadValue() {
             requestTrialAthena(open: true)
+        }
+    }
+
+    @MainActor
+    func trialAthenaEnabledDidChange(_ enabled: Bool) {
+        applyTrialAthenaExtensionPolicy()
+        requestTrialAthena(open: enabled)
+    }
+
+    @MainActor
+    private func applyTrialAthenaExtensionPolicy() {
+        let bridge = ChromiumLauncher.sharedInstance().bridge
+        if PhiChromiumCoordinator.shared.shouldEnablePhiExtensions() {
+            bridge?.enablePhiExtensions()
+        } else {
+            bridge?.disablePhiExtensions(false)
         }
     }
 
@@ -1502,7 +1519,7 @@ import PhiDataCore
     @objc private func browserAccessStateDidChange(_ notification: Notification) {
         Task { @MainActor in
             #if ATHENA_CANARY_TRIAL
-            if hasFinishedLaunching { openTrialAthenaWhenSignedIn() }
+            if hasFinishedLaunching { reconcileTrialAthenaSession() }
             #else
             AuthenticatedSentinelSessionLifecycle.reconcile()
             #endif

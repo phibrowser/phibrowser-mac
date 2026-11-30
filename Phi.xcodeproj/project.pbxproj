@@ -653,6 +653,7 @@
 		CCCD5E362EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCD5E352EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift */; };
 		CCCD5E382EB1C36300E78FC1 /* PiCompanionExtensionCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCD5E372EB1C36300E78FC1 /* PiCompanionExtensionCleanup.swift */; };
 		CCD3246D2EB1EFB600AA0B85 /* PinnedExtensionItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD3246C2EB1EFB600AA0B85 /* PinnedExtensionItem.swift */; };
+		CCD3246D2EB1EFB600AA0B8A /* PinnedAddItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD3246C2EB1EFB600AA0B8A /* PinnedAddItem.swift */; };
 		CCD87CC42EC2E7E000148E3F /* LocalStore+Bookmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */; };
 		CCD87CC62EC2E7E000148E3F /* LocalStore+Space.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD87CC52EC2E7E000148E3F /* LocalStore+Space.swift */; };
 		CCDEC82F2E83D6B200D91BE9 /* AppController+Sparkle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCDEC82E2E83D6B200D91BE9 /* AppController+Sparkle.swift */; };
@@ -1540,6 +1541,7 @@
 		CCCD5E352EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DefaultExtensionManifestWriter.swift; sourceTree = "<group>"; };
 		CCCD5E372EB1C36300E78FC1 /* PiCompanionExtensionCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiCompanionExtensionCleanup.swift; sourceTree = "<group>"; };
 		CCD3246C2EB1EFB600AA0B85 /* PinnedExtensionItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedExtensionItem.swift; sourceTree = "<group>"; };
+		CCD3246C2EB1EFB600AA0B8A /* PinnedAddItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedAddItem.swift; sourceTree = "<group>"; };
 		CCD87CC32EC2E7E000148E3F /* LocalStore+Bookmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+Bookmark.swift"; sourceTree = "<group>"; };
 		CCD87CC52EC2E7E000148E3F /* LocalStore+Space.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+Space.swift"; sourceTree = "<group>"; };
 		CCDEC82E2E83D6B200D91BE9 /* AppController+Sparkle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Sparkle.swift"; sourceTree = "<group>"; };
@@ -3093,6 +3095,7 @@
 				CC6B00312E7941C300D4F133 /* PinnedTabItem.swift */,
 				CCAA00012F00010000000002 /* PinnedSplitItem.swift */,
 				CCD3246C2EB1EFB600AA0B85 /* PinnedExtensionItem.swift */,
+				CCD3246C2EB1EFB600AA0B8A /* PinnedAddItem.swift */,
 				CCCA86772EB316CC0071E30A /* ReorderingCollectionView.swift */,
 			);
 			path = PinnedTab;
@@ -3804,6 +3807,7 @@
 				376CE4032F2891670093D937 /* NotificationCardManager.swift in Sources */,
 				376CE4042F2891670093D937 /* WindowThemeMessageRouter.swift in Sources */,
 				CCD3246D2EB1EFB600AA0B85 /* PinnedExtensionItem.swift in Sources */,
+				CCD3246D2EB1EFB600AA0B8A /* PinnedAddItem.swift in Sources */,
 				CCB53DD02E6EC437004BF233 /* OmniBoxContainerViewController.swift in Sources */,
 				CC8B76B12EA8D7B70075F58C /* AppController+Debug.swift in Sources */,
 				DB6F00000000000000000002 /* DebugFrameRateMonitor.swift in Sources */,

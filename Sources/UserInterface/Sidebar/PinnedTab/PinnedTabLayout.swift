@@ -9,6 +9,7 @@ class PinnedTabLayout: NSCollectionViewLayout {
     enum Section: Int {
         case extensions = 0
         case tabs = 1
+        case add = 2
     }
 
     private struct SectionMetrics {
@@ -25,6 +26,7 @@ class PinnedTabLayout: NSCollectionViewLayout {
         let contentWidth: CGFloat
         let tabCount: Int
         let extensionCount: Int
+        let addCount: Int
     }
 
     private enum Constants {
@@ -83,8 +85,8 @@ class PinnedTabLayout: NSCollectionViewLayout {
         (extensionMetrics.numberOfColumns, extensionMetrics.numberOfRows, extensionMetrics.itemSize)
     }
 
-    func configure(parentWidth: CGFloat, tabCount: Int, extensionCount: Int) {
-        let input = LayoutInput(contentWidth: parentWidth, tabCount: tabCount, extensionCount: extensionCount)
+    func configure(parentWidth: CGFloat, tabCount: Int, extensionCount: Int, addCount: Int = 0) {
+        let input = LayoutInput(contentWidth: parentWidth, tabCount: tabCount, extensionCount: extensionCount, addCount: addCount)
         if lastPreparedInput != input {
             pendingConfiguredWidth = parentWidth
             invalidateLayout()
@@ -99,8 +101,9 @@ class PinnedTabLayout: NSCollectionViewLayout {
 
         let extensionCount = numberOfItems(in: .extensions, collectionView: collectionView)
         let tabCount = numberOfItems(in: .tabs, collectionView: collectionView)
+        let addCount = numberOfItems(in: .add, collectionView: collectionView)
         let contentWidth = pendingConfiguredWidth ?? collectionView.bounds.width
-        let input = LayoutInput(contentWidth: contentWidth, tabCount: tabCount, extensionCount: extensionCount)
+        let input = LayoutInput(contentWidth: contentWidth, tabCount: tabCount, extensionCount: extensionCount, addCount: addCount)
 
         guard input != lastPreparedInput else {
             return
@@ -147,7 +150,8 @@ private extension PinnedTabLayout {
         let tabMaxColumns = tabColumnsLimit(for: input.contentWidth)
         let extensionMaxColumns = extensionColumnsLimit(for: input.contentWidth)
         extensionMetrics = metrics(for: input.extensionCount, itemHeight: Constants.extensionHeight, minimumWidth: Constants.extensionMinimumWidth, contentWidth: input.contentWidth, columnLimit: extensionMaxColumns)
-        tabMetrics = metrics(for: input.tabCount, itemHeight: Constants.tabHeight, minimumWidth: Constants.tabMinimumWidth, contentWidth: input.contentWidth, columnLimit: tabMaxColumns)
+        // The "+" tile takes the next cell of the tab grid after the last pin.
+        tabMetrics = metrics(for: input.tabCount + input.addCount, itemHeight: Constants.tabHeight, minimumWidth: Constants.tabMinimumWidth, contentWidth: input.contentWidth, columnLimit: tabMaxColumns)
 
         let hasExtensions = extensionMetrics.numberOfItems > 0
         let hasTabs = tabMetrics.numberOfItems > 0
@@ -250,16 +254,20 @@ private extension PinnedTabLayout {
     private func layout(section: Section, metrics: SectionMetrics, yOffset: inout CGFloat) {
         guard metrics.numberOfItems > 0, metrics.numberOfColumns > 0, let collectionView else { return }
         let itemsInSection = min(metrics.numberOfItems, numberOfItems(in: section, collectionView: collectionView))
-        guard itemsInSection > 0 else { return }
+        // The tab grid continues into the "+" tile's section.
+        let trailingItems = section == .tabs ? min(metrics.numberOfItems - itemsInSection, numberOfItems(in: .add, collectionView: collectionView)) : 0
+        guard itemsInSection + trailingItems > 0 else { return }
 
-        for itemIndex in 0..<itemsInSection {
+        for itemIndex in 0..<(itemsInSection + trailingItems) {
             let row = itemIndex / metrics.numberOfColumns
             let column = itemIndex % metrics.numberOfColumns
 
             let originX = Constants.insets.left + CGFloat(column) * (metrics.itemSize.width + Constants.spacing)
             let originY = yOffset + CGFloat(row) * (metrics.itemSize.height + Constants.spacing)
 
-            let indexPath = IndexPath(item: itemIndex, section: section.rawValue)
+            let indexPath = itemIndex < itemsInSection
+                ? IndexPath(item: itemIndex, section: section.rawValue)
+                : IndexPath(item: itemIndex - itemsInSection, section: Section.add.rawValue)
             let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
             attributes.frame = NSRect(x: originX, y: originY, width: metrics.itemSize.width, height: metrics.itemSize.height)
             cachedAttributes[indexPath] = attributes

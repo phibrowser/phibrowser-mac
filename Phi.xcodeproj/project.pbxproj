@@ -373,6 +373,7 @@
 		8E2A91272FB18051003E1F05 /* TabGroupDragContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E2A91252FB18051003E1F05 /* TabGroupDragContext.swift */; };
 		8E2A91282FB18051003E1F05 /* TabGroupDragController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E2A91262FB18051003E1F05 /* TabGroupDragController.swift */; };
 		8E486A752F3ED68600078DEC /* StatusURLView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E486A742F3ED68600078DEC /* StatusURLView.swift */; };
+		10651931BAEB87A093756B42 /* LinkPreviewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 676DD58A1130371186E7E17C /* LinkPreviewController.swift */; };
 		8E486A772F3EEF8A00078DEC /* StatusURLViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E486A762F3EEF8A00078DEC /* StatusURLViewModel.swift */; };
 		8E4C94962F10AEED00B09A80 /* TabBackgroundLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4C94952F10AEED00B09A80 /* TabBackgroundLayer.swift */; };
 		8E4C949A2F10D01500B09A80 /* TabStripLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4C94992F10D01500B09A80 /* TabStripLayout.swift */; };
@@ -1311,6 +1312,7 @@
 		8E2A91252FB18051003E1F05 /* TabGroupDragContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabGroupDragContext.swift; sourceTree = "<group>"; };
 		8E2A91262FB18051003E1F05 /* TabGroupDragController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabGroupDragController.swift; sourceTree = "<group>"; };
 		8E486A742F3ED68600078DEC /* StatusURLView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusURLView.swift; sourceTree = "<group>"; };
+		676DD58A1130371186E7E17C /* LinkPreviewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkPreviewController.swift; sourceTree = "<group>"; };
 		8E486A762F3EEF8A00078DEC /* StatusURLViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusURLViewModel.swift; sourceTree = "<group>"; };
 		8E4C94952F10AEED00B09A80 /* TabBackgroundLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabBackgroundLayer.swift; sourceTree = "<group>"; };
 		8E4C94992F10D01500B09A80 /* TabStripLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabStripLayout.swift; sourceTree = "<group>"; };
@@ -3498,6 +3500,7 @@
 				376195472F5152A30094A78E /* Header */,
 				8E486A762F3EEF8A00078DEC /* StatusURLViewModel.swift */,
 				8E486A742F3ED68600078DEC /* StatusURLView.swift */,
+				676DD58A1130371186E7E17C /* LinkPreviewController.swift */,
 				37D6E3662F18FDA700129557 /* WebContentContainerViewController.swift */,
 				A7E1C0010000000000000001 /* PageOverlayView.swift */,
 				F923139258EC4FF6A18F103D /* WindowDragNotchView.swift */,
@@ -4315,6 +4318,7 @@
 				E7B3C1A92F1A000100000002 /* SplitBookmarkExtraPane.swift in Sources */,
 				CC6335F92E4DF65700A176DA /* PhiLogFormatter.swift in Sources */,
 				8E486A752F3ED68600078DEC /* StatusURLView.swift in Sources */,
+				10651931BAEB87A093756B42 /* LinkPreviewController.swift in Sources */,
 				37C1B2A42EE162EE00DD4496 /* DownloadItemRow.swift in Sources */,
 				CCB53DC32E6EBF68004BF233 /* OmniBoxViewController.swift in Sources */,
 				CC8B74BE2EA8B66E0075F58C /* Sentry.swift in Sources */,

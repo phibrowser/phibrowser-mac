@@ -4153,6 +4153,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                               !url.hasPrefix("about:") &&
                               !url.hasPrefix("chrome:")
             windowController.browserState.targetURL = shouldDisplay ? url : ""
+            MainActor.assumeIsolated {
+                LinkPreviewController.shared.hoveredLinkChanged(
+                    to: shouldDisplay ? url : "",
+                    isIncognito: windowController.browserState.isIncognito)
+            }
         }
     }
 }

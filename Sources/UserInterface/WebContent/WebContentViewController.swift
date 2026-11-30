@@ -1437,7 +1437,10 @@ class WebContentViewController: NSViewController {
     /// Sets up the internal layout for the left content container.
     private func setupLeftContainerLayout() {
         leftContainerView.wantsLayer = true
-        leftContainerView.layer?.cornerCurve = .continuous
+        // Circular, as Chromium rounds the page drawn in the content surface:
+        // a continuous clip cuts inside the page's corner, so the operating
+        // mask clipped here would leave a sliver of page outside it.
+        leftContainerView.layer?.cornerCurve = .circular
         leftContainerView.layer?.cornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius
         leftContainerView.layer?.masksToBounds = true
         // Border visibility is updated later based on the current layout mode.
@@ -1502,7 +1505,8 @@ class WebContentViewController: NSViewController {
             make.edges.equalTo(splitViewContainer)
         }
         splitViewContainer.wantsLayer = true
-        splitViewContainer.layer?.cornerCurve = .continuous
+        // Circular like leftContainerView, to match the page's corner.
+        splitViewContainer.layer?.cornerCurve = .circular
         splitViewContainer.layer?.cornerRadius = LiquidGlassCompatible.webContentContainerCornerRadius
         splitViewContainer.layer?.masksToBounds = true
         splitViewContainer.snp.makeConstraints { make in

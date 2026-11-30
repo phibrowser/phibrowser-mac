@@ -423,7 +423,7 @@ class WebContentContainerViewController: NSViewController {
     private lazy var pageAreaBackdrop: NSView = {
         let view = NSView()
         view.wantsLayer = true
-        view.layer?.cornerCurve = .continuous
+        view.layer?.cornerCurve = .circular
         view.layer?.cornerRadius = contentLayout.containerCornerRadius
         view.phiLayer?.setBackgroundColor(ThemedColor.extensionSurfaceBackground)
         return view
@@ -1790,7 +1790,8 @@ class WebContentContainerViewController: NSViewController {
         // frame would otherwise fill the card's corners square until
         // Chromium draws its own rounded one.
         hostingView.wantsLayer = true
-        hostingView.layer?.cornerCurve = .continuous
+        // Circular, as Chromium rounds the pages inside it.
+        hostingView.layer?.cornerCurve = .circular
         hostingView.layer?.cornerRadius = contentLayout.containerCornerRadius
     }
 

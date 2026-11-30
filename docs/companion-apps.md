@@ -155,8 +155,9 @@ every surface behave exactly as before.
 
 Build the native client with the Release-Canary configuration and add
 `ATHENA_CANARY_TRIAL` to its existing Swift compilation conditions. Package
-only `Phi Canary.app` at the ZIP root. The signed browser carries the stapled
-Athena Canary release ZIP as `Contents/Resources/Athena Canary.zip` and its
+only `Phi Canary.app` at the ZIP root. Each trial build compiles Athena Canary
+from the same Athena commit as the extensions. The signed browser carries
+the resulting stapled ZIP as `Contents/Resources/Athena Canary.zip` and its
 SHA-256 in `PhiAthenaPackageSHA256`. The builder verifies Athena's signature
 and notarization before embedding the archive. Omit the Sentinel login item.
 Both apps keep their Canary identifiers and shared sign-in. Quit regular Phi

@@ -5998,6 +5998,22 @@ class BrowserState {
         applyTabsRemoved([tabId])
     }
 
+    /// Back-swipe at the start of a tab's history. A tab that another tab
+    /// opened and that has nowhere to go back to closes, and focus returns
+    /// to the tab that opened it. Pinned tabs and tabs with no live opener
+    /// are left alone. Returns whether it closed the tab.
+    @MainActor
+    func closeFocusingTabOpenedFromLinkOnBackSwipe() -> Bool {
+        guard let tab = focusingTab, !tab.isPinned, !tab.canGoBack,
+              let openerId = nativeRelationGraph.openerByTabId[tab.guid],
+              tabs.contains(where: { $0.guid == openerId }) else {
+            return false
+        }
+        focusTabWithTabId(openerId)
+        closeTab(tab.guid)
+        return true
+    }
+
     /// Cleans up each removed tab, then publishes the surviving list once.
     /// Native view detachment and recently-closed metadata were handled synchronously.
     @MainActor

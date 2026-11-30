@@ -602,7 +602,7 @@ extension AppController {
             } else
             
             if menuRole == .app, let subMenu = menuItem.submenu {
-                #if !PHI_OSS_BUILD && !ATHENA_CANARY_TRIAL
+                #if !PHI_OSS_BUILD
                 subMenu.items.removeAll { $0.tag == AppController.checkForUpdateItemTag }
 
                 for (index, item) in subMenu.items.enumerated() {

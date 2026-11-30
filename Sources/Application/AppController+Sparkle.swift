@@ -20,8 +20,24 @@ extension AppController: SPUUpdaterDelegate {
         updater.checkForUpdates()
     }
     
+    #if ATHENA_CANARY_TRIAL
+    private static let trialFeedURL = "https://ota.phibrowser.com/phi-athena-canary-nightly/appcast/PhiBrowserMacUpdate.xml"
+
+    // Regular and trial Canary share defaults. A saved Sparkle feed override
+    // from the other browser must not switch this installation to its channel.
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        Self.trialFeedURL
+    }
+    #endif
+
     @MainActor
     func setupSparkle() {
+        #if ATHENA_CANARY_TRIAL
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == Self.trialFeedURL else {
+            AppLogError("Sparkle: Athena trial update feed is missing or misconfigured")
+            return
+        }
+        #endif
         let userDriver = PhiSparkleUserDriver()
         let updater = SPUUpdater(
             hostBundle: Bundle.main,
@@ -62,11 +78,13 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        #if !ATHENA_CANARY_TRIAL
         // Stop the watchdog BEFORE requesting termination so it does not
         // relaunch Sentinel during the Sparkle install (which would recreate
         // the "Sentinel survives the OTA" bug).
         MainActor.assumeIsolated { SentinelWatchdog.shared.stop() }
         SentinelHelper.requestTerminationForBrowserUpdate()
+        #endif
         return true
     }
     

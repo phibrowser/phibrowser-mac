@@ -217,8 +217,13 @@ Athena engine data socket. The storage root is
 and the short socket directory is `/tmp/phi-athena-<storage path hash>/sockets`.
 Athena owns its private Runner control connection. Sentinel supervision and
 AI-data export stay disabled. Browser data can still be exported.
-The trial browser does not start its nightly updater. It shares Canary's user
-data and credentials. To switch back, first copy
+The trial browser uses the Phi Sparkle menu and automatic checks. Package it
+with `APPCAST_PATH=phi-athena-canary-nightly/appcast`. The trial checks its
+dedicated feed even when regular Canary has a saved feed override. Browser
+updates replace the full trial bundle, including its extensions and embedded
+companion installer. Installed Athena companions follow their own feed.
+Trials shipped without the browser updater require one manual replacement.
+The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,
 quit the trial apps, install a signed regular Canary with newer extensions,
 then run that command. It points the four shared registrations at the regular

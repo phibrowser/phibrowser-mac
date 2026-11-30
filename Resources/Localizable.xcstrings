@@ -156040,6 +156040,150 @@
           }
         }
       }
+    },
+    "addressBar.trackerShield.ads" : {
+      "comment" : "Tracker shield popover - Switch for ad blocking",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Block ads"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.trackers" : {
+      "comment" : "Tracker shield popover - Switch for tracker blocking",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Block trackers"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.cookieBanners" : {
+      "comment" : "Tracker shield popover - Switch for cookie banner blocking",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide cookie banners"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.site" : {
+      "comment" : "Tracker shield popover - Switch that turns blocking off or on for one site; %@ is the site's name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Blocking on %@"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.blockedCount" : {
+      "comment" : "Tracker shield popover - Caption under the number of requests content blocking stopped in this profile since it was loaded",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "requests blocked this session"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.loading" : {
+      "comment" : "Tracker shield popover - Status while the profile's blocking state is being read",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reading blocking status…"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.active" : {
+      "comment" : "Tracker shield popover - Status when content blocking is working",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Blocking is active"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.building" : {
+      "comment" : "Tracker shield popover - Status while the rule set is being rebuilt",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Updating block lists…"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.degraded" : {
+      "comment" : "Tracker shield popover - Status when blocking works only in part",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Blocking is partly working"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.disabled" : {
+      "comment" : "Tracker shield popover - Status when every blocking switch is off",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Blocking is off"
+          }
+        }
+      }
+    },
+    "addressBar.trackerShield.status.noLists" : {
+      "comment" : "Tracker shield popover - Status when a switch is on but no block list is downloaded",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Download a block list in Settings to start blocking"
+          }
+        }
+      }
+    },
+    "sidebar.addressBar.trackerShieldTooltip" : {
+      "comment" : "Sidebar address bar - Tracker shield button tooltip",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Blocked trackers"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

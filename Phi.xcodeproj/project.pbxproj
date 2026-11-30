@@ -632,6 +632,7 @@
 		CCBF0F9E2ECEC0BC005E729B /* DeeplinkHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF0F9D2ECEC0BC005E729B /* DeeplinkHandler.swift */; };
 		CCBF0FA02ECEC1AE005E729B /* AppController+Deeplink.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF0F9F2ECEC1AE005E729B /* AppController+Deeplink.swift */; };
 		CCBF8F352E61AB3A00B9A99E /* SideAddressBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8F342E61AB3A00B9A99E /* SideAddressBar.swift */; };
+		797E1ABC02CB675DE6DC03F8 /* TrackerShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44E4AA8E7D1B092921A0F7C0 /* TrackerShield.swift */; };
 		CCBF8F392E653A8C00B9A99E /* HoverableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8F382E653A8C00B9A99E /* HoverableView.swift */; };
 		CCBF8F422E653D9600B9A99E /* SidebarBottomBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8F412E653D9600B9A99E /* SidebarBottomBar.swift */; };
 		CCBF8F442E653F3400B9A99E /* SidebarItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8F432E653F3400B9A99E /* SidebarItem.swift */; };
@@ -1519,6 +1520,7 @@
 		CCBF0F9D2ECEC0BC005E729B /* DeeplinkHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeeplinkHandler.swift; sourceTree = "<group>"; };
 		CCBF0F9F2ECEC1AE005E729B /* AppController+Deeplink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Deeplink.swift"; sourceTree = "<group>"; };
 		CCBF8F342E61AB3A00B9A99E /* SideAddressBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideAddressBar.swift; sourceTree = "<group>"; };
+		44E4AA8E7D1B092921A0F7C0 /* TrackerShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerShield.swift; sourceTree = "<group>"; };
 		CCBF8F382E653A8C00B9A99E /* HoverableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverableView.swift; sourceTree = "<group>"; };
 		CCBF8F412E653D9600B9A99E /* SidebarBottomBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarBottomBar.swift; sourceTree = "<group>"; };
 		CCBF8F432E653F3400B9A99E /* SidebarItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarItem.swift; sourceTree = "<group>"; };
@@ -3156,6 +3158,7 @@
 			isa = PBXGroup;
 			children = (
 				CCBF8F342E61AB3A00B9A99E /* SideAddressBar.swift */,
+				44E4AA8E7D1B092921A0F7C0 /* TrackerShield.swift */,
 			);
 			path = AddressBar;
 			sourceTree = "<group>";
@@ -3810,6 +3813,7 @@
 				CC8B76B32EA8D7B70075F58C /* AppController+UserDataBackup.swift in Sources */,
 				8EB01BEB3010BCED0043E59D /* UserDataRemoval.swift in Sources */,
 				CCBF8F352E61AB3A00B9A99E /* SideAddressBar.swift in Sources */,
+				797E1ABC02CB675DE6DC03F8 /* TrackerShield.swift in Sources */,
 				CC24EF082E89251D00CE9DD7 /* AuthManager.swift in Sources */,
 				8EC70E162F0BBF3D009FE2CD /* BookmarkItemView.swift in Sources */,
 				B001795A2E49CF84007B4635 /* PhiChromiumCoordinator.swift in Sources */,

@@ -297,25 +297,70 @@ class AccountController {
         }
 
         Task {
-            guard let response = try? await APIClient.shared.getAccountProfile(),
-                  response.code == 0,
-                  self.account === account,
-                  response.data.auth0_id == account.userID else {
-                // The GET failed (or raced an account switch). If the cached
-                // profile still matches this account, refresh the avatar from
-                // it so a reachable avatar host still yields fresh bytes.
-                if self.account === account, let picture = cachedProfile?.picture {
-                    refreshAvatar(for: account, pictureURLString: picture)
-                }
-                return
-            }
-            account.userDefaults.set(
-                response.data,
-                forCodableKey: key,
-                ifCurrentDataEquals: cachedDataAtStart
+            let fetched = await fetchAndCacheProfile(
+                for: account,
+                cachedDataAtStart: cachedDataAtStart
             )
-            refreshAvatar(for: account, pictureURLString: response.data.picture)
+            // The GET failed (or raced an account switch). If the cached
+            // profile still matches this account, refresh the avatar from
+            // it so a reachable avatar host still yields fresh bytes.
+            if fetched == nil, self.account === account, let picture = cachedProfile?.picture {
+                refreshAvatar(for: account, pictureURLString: picture)
+            }
         }
+    }
+
+    /// Fetches the Core profile for `account` and stores it in the per-account
+    /// cache. Returns nil when the GET fails, answers for another identity, or
+    /// races an account switch. The conditional write preserves a newer
+    /// profile saved while the GET was in flight.
+    private func fetchAndCacheProfile(
+        for account: Account,
+        cachedDataAtStart: Data?
+    ) async -> Profile? {
+        guard let response = try? await APIClient.shared.getAccountProfile(),
+              response.code == 0,
+              self.account === account,
+              response.data.auth0_id == account.userID else {
+            return nil
+        }
+        account.userDefaults.set(
+            response.data,
+            forCodableKey: AccountUserDefaults.DefaultsKey.cachedProfile.rawValue,
+            ifCurrentDataEquals: cachedDataAtStart
+        )
+        refreshAvatar(for: account, pictureURLString: response.data.picture)
+        return response.data
+    }
+
+    /// The Core profile of the signed-in account: the cached copy when it
+    /// belongs to this account, otherwise a GET that also fills the cache.
+    /// Nil when nobody is signed in or Core cannot be reached.
+    ///
+    /// Core is the authority for the account's name and picture. The ID token
+    /// is not a substitute for `picture`: Auth0 keeps the avatar URL an
+    /// account had when it last uploaded, which Core may no longer serve.
+    func currentProfile() async -> Profile? {
+        guard ApplicationState.shared.isAuthenticated, let account else { return nil }
+        let key = AccountUserDefaults.DefaultsKey.cachedProfile.rawValue
+        let cachedDataAtStart = account.userDefaults.data(forKey: key)
+        if let cached: Profile = account.userDefaults.codableValue(forKey: key),
+           cached.auth0_id == account.userID {
+            return cached
+        }
+        guard let fetched = await fetchAndCacheProfile(
+            for: account,
+            cachedDataAtStart: cachedDataAtStart
+        ) else {
+            return nil
+        }
+        // A profile saved while the GET was in flight is newer than the
+        // response, and the conditional write kept it.
+        if let cached: Profile = account.userDefaults.codableValue(forKey: key),
+           cached.auth0_id == account.userID {
+            return cached
+        }
+        return fetched
     }
 
     /// Drops the locally cached account identity: the cached profile and

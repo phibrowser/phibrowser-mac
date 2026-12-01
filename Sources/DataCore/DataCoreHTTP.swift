@@ -140,20 +140,59 @@ enum DataCoreHTTP {
 
     /// Sends the effect's request and builds its answer. Without a token
     /// nothing is sent and the answer is "no response", as the core's
-    /// contract names it.
+    /// contract names it. `note` takes one line per request with its times
+    /// (`timing`); it carries no token, query, header or body.
     static func answer(_ effect: Phi_Host_V1_Effect, endpoint: DataCoreEndpoint,
-                       transport: DataCoreHTTPTransport) async -> Phi_Host_V1_EffectCompletion {
-        guard let token = await endpoint.token(), !token.isEmpty,
+                       transport: DataCoreHTTPTransport,
+                       note: (@Sendable (String) -> Void)? = nil) async -> Phi_Host_V1_EffectCompletion {
+        let asked = DispatchTime.now()
+        let held = await endpoint.token()
+        let tokenAt = DispatchTime.now()
+        guard let token = held, !token.isEmpty,
               let request = request(effect.http, endpoint: endpoint, token: token)
         else {
+            note?(timing(effect.http, outcome: "not sent", asked: asked, tokenAt: tokenAt, answered: tokenAt))
             return effect.httpNoResponse()
         }
-        switch await transport.send(request) {
+        let result = await transport.send(request)
+        let answered = DispatchTime.now()
+        switch result {
         case .response(let status, let headers, let body) where (100...599).contains(status):
+            note?(timing(effect.http, outcome: "status \(status), \(body.count) bytes",
+                         asked: asked, tokenAt: tokenAt, answered: answered))
             return effect.httpResponse(status: status, body: body,
                                        date: headers["Date"], retryAfter: headers["Retry-After"])
         case .response, .noResponse:
+            note?(timing(effect.http, outcome: "no response", asked: asked, tokenAt: tokenAt, answered: answered))
             return effect.httpNoResponse()
         }
+    }
+
+    /// The log line of one request: its method, its path without the query,
+    /// what came back, and the whole milliseconds that the token and the
+    /// request took. Nothing of the token, the query, a header or a body.
+    static func timing(_ http: Phi_Host_V1_HttpRequest, outcome: String,
+                       asked: DispatchTime, tokenAt: DispatchTime, answered: DispatchTime) -> String {
+        let method: String
+        switch http.method {
+        case .get: method = "GET"
+        case .put: method = "PUT"
+        case .post: method = "POST"
+        case .patch: method = "PATCH"
+        default: method = "?"
+        }
+        let path = http.path.prefix { $0 != "?" }
+        return "http \(method) \(path): \(outcome), token \(DataCoreTiming.milliseconds(asked, tokenAt)) ms, "
+            + "request \(DataCoreTiming.milliseconds(tokenAt, answered)) ms"
+    }
+}
+
+/// Whole milliseconds between two points of the monotonic clock, for the
+/// timing lines of the app's log.
+enum DataCoreTiming {
+    /// From `start` to `end`, zero when `end` is earlier.
+    static func milliseconds(_ start: DispatchTime, _ end: DispatchTime) -> UInt64 {
+        end.uptimeNanoseconds > start.uptimeNanoseconds
+            ? (end.uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000 : 0
     }
 }

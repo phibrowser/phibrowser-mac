@@ -130,4 +130,42 @@ final class HTTPTests: XCTestCase {
                                            token: syntheticToken)
         XCTAssertEqual(request?.url?.absoluteString, "https://sync.example.test/base/keys/v1/account")
     }
+
+    /// The timing line of a request (2026-12-01) names its method, its path
+    /// without the query and what came back; nothing of the token, the
+    /// query or the bodies.
+    func testTheTimingLineOfARequestCarriesNoTokenQueryOrBody() async {
+        let lines = TimingLines()
+        FakeHost.reset(.answer(status: 200, headers: [:], chunks: [Data("answer-body".utf8)], finish: true))
+        _ = await DataCoreHTTP.answer(
+            effect(.post, "/chromium-sync/phi/command/?client_id=device-key-1",
+                   body: Data("request-body".utf8), contentType: .octetStream),
+            endpoint: endpoint(),
+            transport: DataCoreURLSessionTransport(configuration: FakeHost.configuration()),
+            note: { lines.add($0) })
+        _ = await DataCoreHTTP.answer(
+            effect(.get, "/keys/v1/account"), endpoint: endpoint(token: nil),
+            transport: DataCoreURLSessionTransport(configuration: FakeHost.configuration()),
+            note: { lines.add($0) })
+        let all = lines.all
+        XCTAssertEqual(all.count, 2)
+        XCTAssertTrue(all[0].hasPrefix("http POST /chromium-sync/phi/command/: status 200, 11 bytes, token "), all[0])
+        XCTAssertTrue(all[0].hasSuffix(" ms"), all[0])
+        XCTAssertTrue(all[1].hasPrefix("http GET /keys/v1/account: not sent, token "), all[1])
+        for line in all {
+            for secret in [syntheticToken, "client_id", "device-key-1", "request-body", "answer-body", "Bearer"] {
+                XCTAssertFalse(line.contains(secret), line)
+            }
+        }
+    }
+}
+
+/// The lines that a `note` took, from any thread.
+final class TimingLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+
+    var all: [String] { lock.withLock { lines } }
 }

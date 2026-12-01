@@ -62,4 +62,21 @@ final class SyncReportTests: XCTestCase {
         feed.take(report { $0.problem = .offline }, mount: 1)
         XCTAssertNil(feed.report)
     }
+
+    /// 2026-12-01: the log gets one line when a round starts and one when it
+    /// ends, however many reports come in between.
+    func testTheRoundLogWritesTheStartAndTheEndOfARoundOnce() {
+        let lines = TimingLines()
+        let log = DataCoreRoundLog { lines.add($0) }
+        log.take(report { _ in })
+        XCTAssertEqual(lines.all, [])
+        log.take(report { $0.roundRunning = true })
+        log.take(report { $0.roundRunning = true; $0.failedRounds = 1 })
+        XCTAssertEqual(lines.all, ["sync round started"])
+        log.take(report { $0.problem = .offline; $0.failedRounds = 2 })
+        log.take(report { $0.problem = .offline; $0.failedRounds = 2 })
+        XCTAssertEqual(lines.all.count, 2)
+        XCTAssertTrue(lines.all[1].hasPrefix("sync round ended after "), lines.all[1])
+        XCTAssertTrue(lines.all[1].hasSuffix(" ms (problem offline, failed rounds 2)"), lines.all[1])
+    }
 }

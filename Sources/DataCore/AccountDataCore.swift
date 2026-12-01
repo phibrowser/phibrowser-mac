@@ -491,6 +491,7 @@ final class AccountDataCore: @unchecked Sendable {
         }
         let owner = self.owner
         let request: Phi_Host_V1_OpenRequest
+        let admissionStarted = DispatchTime.now()
         do {
             request = try admit(owner)
         } catch {
@@ -514,9 +515,14 @@ final class AccountDataCore: @unchecked Sendable {
         // nothing in it waits for the main actor (`DataCoreColdStart`): the
         // previous close, the mount, the wiring and the first reads run here,
         // and the read model is built on the main actor from the result.
+        let admitted = DispatchTime.now()
         let task = Task<AccountSession, Error>.detached { [self] in
+            // The phases of a mount, logged once it has delivered its first
+            // data: what the bounded wait at a launch is spent on.
+            let taskStarted = DispatchTime.now()
             // The account lock is free only after the previous mount has ended.
             await previousClose?.value
+            let previousClosed = DispatchTime.now()
             do {
                 // The effect handler is in place before the session takes its
                 // first event (ABI 1.36, `open(_:onEffect:)`): since ABI 1.34 the
@@ -528,6 +534,7 @@ final class AccountDataCore: @unchecked Sendable {
                 // main actor (`DataCoreColdStart`).
                 let relay = DataCoreEffectRelay()
                 let session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
+                let opened = DispatchTime.now()
                 // The app answers the requests to the sync service, the device
                 // key, the invalidation stream, the native Profiles and the
                 // windows of a Space, and passes the hints for Chromium on.
@@ -562,14 +569,23 @@ final class AccountDataCore: @unchecked Sendable {
                                               deletion: owner.syncs ? DataCoreAccountDeletionEffects(
                                                   keys: DataCoreKeychainDeviceKeys(accountID: accountID),
                                                   marker: removalMarker,
-                                                  note: { AppLogInfo($0) }) : nil)
+                                                  note: { AppLogInfo($0) }) : nil,
+                                              note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus
                 session.onSyncStatus { syncStatus.take($0, mount: number) }
                 if let status = session.syncStatus { syncStatus.take(status, mount: number) }
                 let syncReport = syncReport
-                session.onSyncReport { syncReport.take($0, mount: number) }
-                if let report = session.syncReport { syncReport.take(report, mount: number) }
+                // The start and the end of every round, for the times of the log.
+                let rounds = DataCoreRoundLog { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") }
+                session.onSyncReport {
+                    rounds.take($0)
+                    syncReport.take($0, mount: number)
+                }
+                if let report = session.syncReport {
+                    rounds.take(report)
+                    syncReport.take(report, mount: number)
+                }
                 // Step A6: what the app may hold changed; ask again.
                 session.onChromiumKeysChanged { [weak self] in
                     Task { @MainActor in self?.refreshChromiumKeys() }
@@ -590,8 +606,17 @@ final class AccountDataCore: @unchecked Sendable {
                 }
                 // The subscription to the changes comes before the first
                 // reads; the main thread builds the read model from them.
+                let wired = DispatchTime.now()
                 let first = await DataCoreFirstData.read(session)
+                let firstRead = DispatchTime.now()
                 handover.deliver(.success(first))
+                AppLogInfo("[PhiDataCore] mount phases of account \(accountID): "
+                    + "admission \(DataCoreTiming.milliseconds(admissionStarted, admitted)) ms, "
+                    + "task start \(DataCoreTiming.milliseconds(admitted, taskStarted)) ms, "
+                    + "previous close \(DataCoreTiming.milliseconds(taskStarted, previousClosed)) ms, "
+                    + "open \(DataCoreTiming.milliseconds(previousClosed, opened)) ms, "
+                    + "wiring \(DataCoreTiming.milliseconds(opened, wired)) ms, "
+                    + "first reads \(DataCoreTiming.milliseconds(wired, firstRead)) ms")
                 if current {
                     Self.resumeOpenAdditions(session, accountID: accountID)
                 }

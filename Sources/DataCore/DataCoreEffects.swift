@@ -26,7 +26,10 @@ extension AccountSession: DataCoreEffectAnswers {}
 /// invalidation stream, the native Profiles (`DataCoreProfiles`) and the
 /// windows of a Space (`DataCoreSpaceEffects`). An effect without an
 /// executor is declined. It never blocks the thread that hands it an effect:
-/// each answer runs in a task of its own. It logs no token, body or key.
+/// each answer runs in a task of its own. It logs no token, body or key:
+/// `note` takes one line per answered effect with its kind and the time the
+/// answer took (a request also its method, its path without the query and
+/// its status), which is what tells a slow round's wait apart in the log.
 final class DataCoreEffects: @unchecked Sendable {
     private weak var answers: DataCoreEffectAnswers?
     private let endpoint: DataCoreEndpoint
@@ -37,6 +40,7 @@ final class DataCoreEffects: @unchecked Sendable {
     private let spaces: DataCoreSpaceEffects?
     private let cleanup: DataCoreCleanupEffects?
     private let deletion: DataCoreAccountDeletionEffects?
+    private let note: (@Sendable (String) -> Void)?
 
     /// Without `profiles` the Profile effects are declined, without `spaces`
     /// the Space effects, without `cleanup` the three effects of the
@@ -50,7 +54,8 @@ final class DataCoreEffects: @unchecked Sendable {
          profiles: DataCoreProfiles? = nil,
          spaces: DataCoreSpaceEffects? = nil,
          cleanup: DataCoreCleanupEffects? = nil,
-         deletion: DataCoreAccountDeletionEffects? = nil) {
+         deletion: DataCoreAccountDeletionEffects? = nil,
+         note: (@Sendable (String) -> Void)? = nil) {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
@@ -59,24 +64,29 @@ final class DataCoreEffects: @unchecked Sendable {
         self.spaces = spaces
         self.cleanup = cleanup
         self.deletion = deletion
+        self.note = note
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
 
     /// Takes one effect of the session. It returns at once.
     func handle(_ effect: Phi_Host_V1_Effect) {
         guard let answers else { return }
+        let note = note
+        let asked = DispatchTime.now()
         switch effect.kind {
         case .http?:
             let endpoint = endpoint
             let transport = transport
             Task.detached {
-                let completion = await DataCoreHTTP.answer(effect, endpoint: endpoint, transport: transport)
+                let completion = await DataCoreHTTP.answer(effect, endpoint: endpoint, transport: transport,
+                                                           note: note)
                 try? answers.completeEffect(completion)
             }
         case .readDeviceKey?, .createDeviceKey?:
             let deviceKeys = deviceKeys
             Task.detached {
                 DataCoreDeviceKey.answer(effect, source: deviceKeys, answers: answers)
+                note?(Self.timing("device key", asked))
             }
         case .openInvalidationStream?:
             streams.open(effect)
@@ -88,6 +98,7 @@ final class DataCoreEffects: @unchecked Sendable {
             Task.detached {
                 let completion = await profiles.answer(effect)
                 try? answers.completeEffect(completion)
+                note?(Self.timing(Self.profileEffect(effect), asked))
             }
         case _ where DataCoreSpaceEffects.handles(effect):
             guard let spaces else {
@@ -97,6 +108,7 @@ final class DataCoreEffects: @unchecked Sendable {
             Task.detached {
                 let completion = await spaces.answer(effect)
                 try? answers.completeEffect(completion)
+                note?(Self.timing("Space windows", asked))
             }
         case _ where DataCoreCleanupEffects.handles(effect):
             guard let cleanup else {
@@ -118,6 +130,19 @@ final class DataCoreEffects: @unchecked Sendable {
             // No executor yet: the work that asked fails without waiting.
             try? answers.completeEffect(effect.declined())
         }
+    }
+
+    /// The log line of an answered effect: its kind and the whole
+    /// milliseconds since the app took it.
+    static func timing(_ kind: String, _ asked: DispatchTime) -> String {
+        "effect \(kind) answered after \(DataCoreTiming.milliseconds(asked, DispatchTime.now())) ms"
+    }
+
+    /// The native Profile list by its name, as a round waits for it; the
+    /// other Profile effects under one name.
+    static func profileEffect(_ effect: Phi_Host_V1_Effect) -> String {
+        if case .observeProfiles? = effect.kind { return "native Profile list" }
+        return "Profile"
     }
 
     /// The core closed the stream that this effect token opened.

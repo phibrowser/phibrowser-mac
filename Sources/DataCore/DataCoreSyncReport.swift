@@ -126,3 +126,33 @@ final class DataCoreSyncReportFeed: @unchecked Sendable {
         notify.forEach { $0(report) }
     }
 }
+
+/// One line of the log when a round starts and when it ends, from the sync
+/// report's `roundRunning`: the lines' times give how long a round took, and
+/// the end names the problem category and the count of failed rounds. Any
+/// thread.
+final class DataCoreRoundLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    private var started = DispatchTime.now()
+    private let note: @Sendable (String) -> Void
+
+    init(note: @escaping @Sendable (String) -> Void) {
+        self.note = note
+    }
+
+    func take(_ report: Phi_Host_V1_SyncReport) {
+        let line = lock.withLock { () -> String? in
+            guard report.roundRunning != running else { return nil }
+            running = report.roundRunning
+            if running {
+                started = DispatchTime.now()
+                return "sync round started"
+            }
+            return "sync round ended after \(DataCoreTiming.milliseconds(started, DispatchTime.now())) ms "
+                + "(problem \(report.problem), failed rounds \(report.failedRounds))"
+        }
+        if let line { note(line) }
+    }
+}
+

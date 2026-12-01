@@ -156,6 +156,13 @@ struct ExtensionList<Manager: ExtensionManagerProtocol>: View {
                             )
                         }
 
+                        // The page picks up the new rule set on its next load.
+                        WebsiteContentBlockingButton(
+                            browserState: browserState,
+                            urlString: rawURLString,
+                            onToggled: { browserState.focusingTab?.reload() }
+                        )
+
                         WebsiteSettingsButton(
                             browserState: browserState,
                             onMenuActionSelected: onRequestDismiss
@@ -553,6 +560,73 @@ struct WebsiteSecurityStatusRow: View {
         }
         .frame(height: 22)
         .padding(.horizontal, 4)
+    }
+}
+
+/// The popover counterpart of the address bar menu's "Content blocking on
+/// this site" item; hidden wherever `SiteContentBlockingToggle` has no row.
+struct WebsiteContentBlockingButton: View {
+    let urlString: String
+    let onToggled: () -> Void
+    private let profileId: String
+    private let isIncognito: Bool
+    @StateObject private var settings: ContentBlockingSettings
+    @State private var isHovered = false
+
+    init(browserState: BrowserState, urlString: String, onToggled: @escaping () -> Void) {
+        let profileId = browserState.profileId
+        self.urlString = urlString
+        self.onToggled = onToggled
+        self.profileId = profileId
+        self.isIncognito = browserState.isIncognito
+        _settings = StateObject(wrappedValue: ContentBlockingSettings(profileId: profileId))
+    }
+
+    var body: some View {
+        if let toggle = SiteContentBlockingToggle(
+            urlString: urlString, profileId: profileId,
+            isIncognito: isIncognito, settings: settings
+        ) {
+            Button {
+                toggle.toggle { accepted in
+                    // The facade completes on the main queue.
+                    MainActor.assumeIsolated {
+                        if accepted { onToggled() }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 14, alignment: .center)
+
+                    Text(SiteContentBlockingToggle.title)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .opacity(toggle.isBlocking == true ? 1 : 0)
+                }
+                .frame(height: 22)
+                .padding(.horizontal, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isHovered ? Color.gray.opacity(0.1) : Color.clear)
+                )
+            }
+            .buttonStyle(PlainButtonStyle())
+            .disabled(toggle.isBlocking == nil)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .onAppear { settings.refresh() }
+        }
     }
 }
 

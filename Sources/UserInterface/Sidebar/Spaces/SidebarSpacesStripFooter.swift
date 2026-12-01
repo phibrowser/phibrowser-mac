@@ -77,6 +77,7 @@ final class SidebarSpaceSwitcherView: NSView {
     private var laidOutSize: NSSize = .zero
     private var needsReload = true
     private var pendingTooltipWork: DispatchWorkItem?
+    private var iconPopover: NSPopover?
     private var trackingArea: NSTrackingArea?
     private var cancellables: Set<AnyCancellable> = []
     private var themeSubscription: AnyObject?
@@ -131,6 +132,10 @@ final class SidebarSpaceSwitcherView: NSView {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.activeSpaceChanged() }
+            .store(in: &cancellables)
+        slot.$iconPickerRequestToken
+            .dropFirst()
+            .sink { [weak self] _ in self?.presentIconPicker() }
             .store(in: &cancellables)
         themeSubscription = subscribe { [weak self] _, _ in
             self?.updateSelectionColor()
@@ -473,6 +478,42 @@ final class SidebarSpaceSwitcherView: NSView {
                                   theme: provider.currentTheme, appearance: provider.currentAppearance)
         tooltipController.present(spaceId: spaceId, card: AnyView(card), anchorScreenRect: screenRect,
                                   screen: window.screen)
+    }
+
+    /// Answers the menus' "Change Icon…" while the switcher sits at the bottom;
+    /// the header strip, detached then, answers it at the top.
+    private func presentIconPicker() {
+        guard !isHiddenOrHasHiddenAncestor, window != nil else { return }
+        if let owner = resolveOwnerController(), let visible = slot.visibleController, visible !== owner { return }
+        guard let spaceId = slot.activeSpaceId, let space = liveSpace(spaceId) else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentSize = NSSize(width: 262, height: IconPicker.preferredHeight)
+        popover.contentViewController = NSHostingController(rootView: IconPicker(
+            selected: IconPickerSelection.fromStorageValue(space.iconName),
+            showsGroups: true
+        ) { [weak self, weak popover] selection in
+            self?.manager.changeIcon(spaceId: space.spaceId, iconName: selection.storageValue,
+                                     expectedStoreIdentifier: space.storeIdentifier)
+            popover?.performClose(nil)
+        })
+        iconPopover?.performClose(nil)
+        iconPopover = popover
+        // The request arrives while the menu is still tracking.
+        RunLoop.main.perform(inModes: [.default]) { [weak self, weak popover] in
+            guard let self, let popover, self.iconPopover === popover,
+                  let window = self.window,
+                  let index = self.index(of: spaceId) else { return }
+            // A dot row widens the hovered slot; anchor on the active icon.
+            self.setHoveredSpace(nil, animated: false)
+            let widths = self.slotWidths()
+            let origins = Layout.slotOrigins(widths: widths, viewportWidth: self.viewportWidth,
+                                             scrollOffset: self.scrollOffset)
+            let slotRect = NSRect(x: origins[index], y: 0, width: widths[index], height: self.viewport.bounds.height)
+                .intersection(self.viewport.bounds)
+            HoverShield.cover(window, until: popover)
+            popover.show(relativeTo: slotRect, of: self.viewport, preferredEdge: .maxY)
+        }
     }
 
     private func activate(_ spaceId: String) {

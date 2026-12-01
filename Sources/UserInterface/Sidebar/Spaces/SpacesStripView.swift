@@ -534,7 +534,8 @@ struct SpacesStripView: View {
            visible !== owner {
             return
         }
-        guard let activeId = slot.activeSpaceId else { return }
+        // At the bottom the footer switcher presents it; this strip is detached.
+        guard !stripGeometry.showsPagination, let activeId = slot.activeSpaceId else { return }
         if showsEllipsisAffordance {
             iconEditSpaceId = activeId
         } else {

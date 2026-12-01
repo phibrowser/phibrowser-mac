@@ -538,8 +538,68 @@ row reads the journal on every load; closing the setup window reloads the pane.
 
 Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
 never the wire's RFC 3339. Logs carry the operation id, statuses and error codes
-only. The enrolled-Mac side (pending check, `account` SSE event, the "Was this
-you?" alert) is a separate client task and not part of this flow.
+only. A Mac set up for sync answers the request as the next section describes.
+
+### Answering a request to start over on a Mac that is set up for sync
+
+PHI-2002, the enrolled side (design §3.5 and §3.7). When another Mac has asked to
+start over, a Mac that holds the account key is asked "Was that you?" and can let
+that Mac join instead, decline, or leave the question open. Nothing here deletes or
+changes local sync state, and nothing here can make the server delete sooner: a Mac
+that comes online is account activity, so the server refuses the deletion at expiry
+whether or not anyone answers (`blocked`).
+
+**Owner.** `SyncResetApprovalCenter`, owned by `SyncKeyController`
+(`resetApprovals`), so it shares the account and key lifetime and `retire()` stops
+it. It asks only while this Mac holds the account key (`manager.currentARK != nil`);
+a Mac without it sends no request, and a pending request whose `device_key_id` is
+this Mac's own is ignored. Approval and decline go through `DeviceApprovalService`.
+
+**The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204
+none), single-flight: a trigger that arrives while a check is in flight shares its
+answer. A failed read keeps the last known request and prompts nothing. Triggers:
+
+| Trigger | Where |
+| --- | --- |
+| SSE `account` event (`reset_requested` or `reset_resolved`) | `PhiSyncInvalidationParser` returns `.account(kind)`; the coordinator hands `PhiSyncAccountNotice.event` to `PhiChromiumCoordinator`, which calls `check(.accountEvent)`. No data pull is scheduled |
+| A silent unlock that lands in `.unlocked` | `SyncKeyController.silentUnlockAndResolveOnce`, off the mapping pass's path |
+| Settings → Sync loads or polls its device list (every 3 s while open) | `DevicesSettingViewModel.refreshResetApproval()`, through `checkResetRequest` |
+| A native fallback tick while SSE is unhealthy (the 60-second cadence) | `PhiSyncInvalidationCoordinator.tick()` hands `.fallbackPoll`; a healthy stream's 300-second tick does not ask |
+
+**The alert.** When a check finds a request this process has not prompted for
+(`SyncResetPromptLedger`, process-wide, so a rebuilt controller does not prompt
+again), `SyncResetApprovalAlertPresenter` schedules an app-modal `NSAlert`: "Was
+that you?", the requesting Mac's name and platform, the request date and the planned
+deletion date. Like the setup window, the modal session is entered from a run-loop
+callout, never from a main-actor task; unlike it, only in `.default` mode, so the
+alert waits for any other modal session to end instead of stacking on it. When it
+comes up it first checks that the request is still the pending one. Buttons:
+
+| Button | Effect |
+| --- | --- |
+| **Yes, let that Mac join** | `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver. No verification code (ruled, design §8 e). Return is not bound to it. Success: "That Mac can now set up sync. Nothing was deleted." |
+| **No, it wasn't me** | `POST /reset-requests/{operation}/deny` with this Mac's `device_key_id`, then "Someone may have access to your account." with **Open Account Page** (`SyncHelpLinks.accountPageURL`, the account host of this build) |
+| **Not Now**, Escape | Decides nothing. The alert is not shown again this launch; the banner below carries the request |
+
+A failed answer shows the pane's approval error copy (no account key: "This device
+isn’t unlocked yet."; `not_pending` or a missing join row: "That request already
+expired."; otherwise the request-failed copy) and leaves the request pending. After
+any answer the center reads the pending request again with a fresh GET.
+
+**Settings → Sync.** While the pane is unlocked and a check answers a request, a
+banner above the device list shows the same facts with **Approve** and **Decline**,
+which run the same answers and show the same outcome alerts. The request's own join
+row stays in the waiting-for-approval list with its real expiry (`expires_at`) and
+"Asked to start sync over. Answer above." in place of a verification code (the
+requesting Mac shows none) and without buttons.
+
+**Join expiry.** `JoinRequestSummaryDTO` and `JoinRequestDTO` decode the optional
+`expires_at`; `DeviceApprovalService.listPendingApprovals` and
+`AccountKeyManager.pollJoin` use it as the deadline and fall back to `created_at`
+plus 15 minutes for a server that predates it (`JoinRequestLifetime`).
+
+No `UNUserNotificationCenter` notification is posted. Logs carry the operation id,
+the trigger and error codes; never the requesting Mac's name.
 
 ### Pairing page plan
 
@@ -1454,7 +1514,17 @@ data: {}
 event: invalidate
 data: {"namespace":"chromium:phi","data_types":[2000],"source_client_id":"producer-id"}
 
+event: account
+data: {"kind":"reset_requested"}
+
 ```
+
+`account` (PHI-2002) carries `kind` `reset_requested` or `reset_resolved` and nothing
+else; an unknown kind is ignored and a payload without a string `kind` is malformed.
+It is not a data hint: it schedules no pull and hands the owner an account notice
+(the pending reset-request check, "Answering a request to start over on a Mac that
+is set up for sync"). The fallback tick hands the same notice while the stream is
+unhealthy.
 
 `ready` schedules catch-up for native sync and, through the optional bridge, all
 eligible Chromium Profiles. `chromium:phi` with type 2000 requests a native pull;

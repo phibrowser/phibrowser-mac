@@ -55,6 +55,11 @@ final class AccountKeyManagerTests: XCTestCase {
             var resetRequestCancels: [(operationId: UUID, deviceKeyId: String)] = []
             var resetRequestExecutes: [(operationId: UUID, deviceKeyId: String)] = []
             var beforeResetRequestPut: (() -> Void)?
+            var pendingResetResults: [Result<PendingResetRequestDTO?, Error>] = []
+            var pendingResetGets = 0
+            var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] = []
+            var resetRequestDenyError: Error?
+            var approveJoinError: Error?
         }
 
         private let lock = NSLock()
@@ -215,9 +220,15 @@ final class AccountKeyManagerTests: XCTestCase {
             guard let dto = joinRequests[id] else { throw JoinRequestError.notFound }
             return dto
         }
+        /// Thrown by the next approvals (after recording the call), until cleared.
+        var approveJoinError: Error? {
+            get { locked { $0.approveJoinError } }
+            set { locked { $0.approveJoinError = newValue } }
+        }
         func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
-            locked { s in
+            try locked { s in
                 s.approveCalls.append((id, grantedArkEnvelope, resolvedByDeviceKeyId))
+                if let error = s.approveJoinError { throw error }
                 if let dto = s.joinRequests[id] {
                     s.joinRequests[id] = JoinRequestDTO(requestId: dto.requestId, requestingPublicKey: dto.requestingPublicKey,
                         name: dto.name, platform: dto.platform, status: "approved", grantedArkEnvelope: grantedArkEnvelope,
@@ -421,6 +432,31 @@ final class AccountKeyManagerTests: XCTestCase {
                 s.account = nil
                 s.initialized = false
                 s.envelopes = [:]
+            }
+        }
+
+        /// Answers for the next pending GETs; when empty, 204.
+        var pendingResetResults: [Result<PendingResetRequestDTO?, Error>] {
+            get { locked { $0.pendingResetResults } }
+            set { locked { $0.pendingResetResults = newValue } }
+        }
+        var pendingResetGets: Int { locked { $0.pendingResetGets } }
+        var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] { locked { $0.resetRequestDenies } }
+        var resetRequestDenyError: Error? {
+            get { locked { $0.resetRequestDenyError } }
+            set { locked { $0.resetRequestDenyError = newValue } }
+        }
+        func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+            try locked { s in
+                s.pendingResetGets += 1
+                guard !s.pendingResetResults.isEmpty else { return nil }
+                return try s.pendingResetResults.removeFirst().get()
+            }
+        }
+        func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try locked { s in
+                s.resetRequestDenies.append((operationId, deviceKeyId))
+                if let error = s.resetRequestDenyError { throw error }
             }
         }
     }

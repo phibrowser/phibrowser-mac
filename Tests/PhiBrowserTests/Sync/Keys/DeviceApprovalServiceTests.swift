@@ -56,6 +56,75 @@ final class DeviceApprovalServiceTests: XCTestCase {
         XCTAssertEqual(list[0].deadline, FakeAPI.fixedCreatedAt.addingTimeInterval(900))
     }
 
+    /// PHI-2002: the list's deadline is the server's `expires_at` when present (a reset request's
+    /// join row lives until the request's date), else 15 minutes from creation.
+    func testListDeadlineFollowsExpiresAt() async throws {
+        let api = FakeAPI()
+        let provider = FakeDeviceKeyProvider()
+        let svc = DeviceApprovalService(api: api, keyManager: AccountKeyManager(api: api, deviceKeyProvider: provider),
+                                        deviceKeyProvider: provider)
+        let expiry = FakeAPI.fixedCreatedAt.addingTimeInterval(48 * 3600)
+        api.pendingSummaries = [
+            JoinRequestSummaryDTO(requestId: "reset-join", requestingPublicKey: Data(count: 32), name: "New",
+                platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt, expiresAt: expiry),
+            JoinRequestSummaryDTO(requestId: "jr", requestingPublicKey: Data(count: 32), name: "Air",
+                platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt)]
+        let list = try await svc.listPendingApprovals()
+        XCTAssertEqual(list.first { $0.id == "reset-join" }?.deadline, expiry)
+        XCTAssertEqual(list.first { $0.id == "jr" }?.deadline, FakeAPI.fixedCreatedAt.addingTimeInterval(900))
+    }
+
+    static func resetRequest(publicKey: Data, joinRequestId: String = "reset-join",
+                             deviceKeyId: String = "requesting-mac") -> PendingResetRequestDTO {
+        PendingResetRequestDTO(operationId: "8c5e2a52-7d0b-4f3e-9a51-0b8f6c2d9e11", deviceKeyId: deviceKeyId,
+            requestingPublicKey: publicKey, requestingName: "New Mac", requestingPlatform: "macos",
+            createdAt: FakeAPI.fixedCreatedAt, executeAfter: FakeAPI.fixedCreatedAt.addingTimeInterval(48 * 3600),
+            joinRequestId: joinRequestId)
+    }
+
+    /// **Yes** approves the request's join row exactly as an ordinary approval: the ARK sealed to the
+    /// requester's public key, this device as the resolver. No code is involved.
+    func testApproveResetRequestSealsArkOnItsJoinRow() async throws {
+        let api = FakeAPI()
+        let provider = FakeDeviceKeyProvider()
+        let mgr = AccountKeyManager(api: api, deviceKeyProvider: provider)
+        _ = try await mgr.bootstrap()
+        let arkBytes = mgr.currentARK!.withUnsafeBytes { Data($0) }
+        let svc = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider)
+        let requester = Curve25519.KeyAgreement.PrivateKey()
+        try await svc.approveResetRequest(Self.resetRequest(publicKey: requester.publicKey.rawRepresentation))
+        XCTAssertEqual(api.approveCalls.count, 1)
+        XCTAssertEqual(api.approveCalls[0].id, "reset-join")
+        XCTAssertEqual(api.approveCalls[0].resolvedBy, try provider.deviceKeyId())
+        XCTAssertEqual(try PhiKeyCrypto.openWithPrivateKey(api.approveCalls[0].envelope, privateKey: requester), arkBytes)
+        XCTAssertTrue(api.resetRequestDenies.isEmpty)
+    }
+
+    func testApproveResetRequestWhenLockedSendsNothing() async throws {
+        let api = FakeAPI()
+        let provider = FakeDeviceKeyProvider()
+        let svc = DeviceApprovalService(api: api, keyManager: AccountKeyManager(api: api, deviceKeyProvider: provider),
+                                        deviceKeyProvider: provider)
+        do {
+            try await svc.approveResetRequest(Self.resetRequest(publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation))
+            XCTFail("expected notUnlocked")
+        } catch DeviceApprovalError.notUnlocked {}
+        XCTAssertTrue(api.approveCalls.isEmpty)
+    }
+
+    /// **No** denies the reset request itself, with this device's key id.
+    func testDeclineResetRequestSendsOwnDeviceKeyId() async throws {
+        let api = FakeAPI()
+        let provider = FakeDeviceKeyProvider()
+        let svc = DeviceApprovalService(api: api, keyManager: AccountKeyManager(api: api, deviceKeyProvider: provider),
+                                        deviceKeyProvider: provider)
+        let request = Self.resetRequest(publicKey: Data(count: 32))
+        try await svc.declineResetRequest(request)
+        XCTAssertEqual(api.resetRequestDenies.map { $0.operationId.uuidString.lowercased() }, [request.operationId])
+        XCTAssertEqual(api.resetRequestDenies.map(\.deviceKeyId), [try provider.deviceKeyId()])
+        XCTAssertTrue(api.approveCalls.isEmpty && api.denyCalls.isEmpty, "No does not touch the join routes")
+    }
+
     func testDenyCallsEndpoint() async throws {
         let api = FakeAPI()
         let provider = FakeDeviceKeyProvider()

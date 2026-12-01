@@ -1,0 +1,104 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import AppKit
+
+/// The production `SyncResetApprovalPresenting`: app-modal `NSAlert`s (docs/sync.md, "Answering a
+/// request to start over on a Mac that is set up for sync").
+///
+/// Each alert's modal session is ENTERED from a run-loop-native callout
+/// (`RunLoop.main.perform(inModes:)`), never from inside a main-actor task: the invariant
+/// `AppModalPairingHost` documents. A nested modal loop started from a main-queue block starves
+/// every main-actor continuation until it returns, and the approval itself is one of those.
+///
+/// Unlike the setup window, these alerts are scheduled in `.default` mode only, so one never
+/// stacks on top of another modal session (the setup window, another alert): it waits until that
+/// session has ended, and the Settings banner carries the request meanwhile.
+@MainActor
+final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
+    static let presentationModes: [RunLoop.Mode] = [.default]
+
+    private let scheduler: @MainActor (@escaping () -> Void) -> Void
+    private let openAccountPage: @MainActor () -> Void
+
+    init(scheduler: @escaping @MainActor (@escaping () -> Void) -> Void = { block in
+             RunLoop.main.perform(inModes: SyncResetApprovalAlertPresenter.presentationModes) { block() }
+         },
+         openAccountPage: @escaping @MainActor () -> Void = { SyncHelpLinks.openAccountPage() }) {
+        self.scheduler = scheduler
+        self.openAccountPage = openAccountPage
+    }
+
+    func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+                       answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
+        scheduler {
+            MainActor.assumeIsolated {
+                // Answered elsewhere, withdrawn, or the account went away while this waited.
+                guard isCurrent() else { return }
+                let alert = Self.promptAlert(for: request)
+                NSApp.requestUserAttention(.informationalRequest)
+                answer(Self.choice(for: alert.runModal()))
+            }
+        }
+    }
+
+    func presentOutcome(_ outcome: SyncResetAnswerOutcome) {
+        let openAccountPage = self.openAccountPage
+        scheduler {
+            MainActor.assumeIsolated {
+                let alert = Self.outcomeAlert(for: outcome)
+                let response = alert.runModal()
+                if outcome == .declined, response == .alertFirstButtonReturn { openAccountPage() }
+            }
+        }
+    }
+
+    /// "Was that you?" with the requesting Mac's name and platform, the request date and the
+    /// planned deletion date. **Yes** hands that Mac the account key, so Return does not press it;
+    /// Escape is **Not Now**, which decides nothing.
+    static func promptAlert(for request: PendingResetRequestDTO) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = ResetApprovalStrings.promptTitle
+        alert.informativeText = ResetApprovalStrings.promptMessage(
+            name: request.requestingName, platform: DevicesSettingView.platformName(request.requestingPlatform),
+            requestedAt: request.createdAt, deletesAt: request.executeAfter)
+        let approve = alert.addButton(withTitle: ResetApprovalStrings.promptApprove)
+        approve.keyEquivalent = ""
+        alert.addButton(withTitle: ResetApprovalStrings.promptDecline)
+        let later = alert.addButton(withTitle: ResetApprovalStrings.promptNotNow)
+        later.keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    static func choice(for response: NSApplication.ModalResponse) -> SyncResetPromptChoice {
+        switch response {
+        case .alertFirstButtonReturn: return .approve
+        case .alertSecondButtonReturn: return .decline
+        default: return .dismiss
+        }
+    }
+
+    static func outcomeAlert(for outcome: SyncResetAnswerOutcome) -> NSAlert {
+        let alert = NSAlert()
+        switch outcome {
+        case .approved:
+            alert.alertStyle = .informational
+            alert.messageText = ResetApprovalStrings.approvedMessage
+            alert.addButton(withTitle: ResetApprovalStrings.ok)
+        case .declined:
+            alert.alertStyle = .warning
+            alert.messageText = ResetApprovalStrings.compromiseTitle
+            alert.informativeText = ResetApprovalStrings.compromiseMessage
+            alert.addButton(withTitle: ResetApprovalStrings.openAccountPage)
+            alert.addButton(withTitle: ResetApprovalStrings.close).keyEquivalent = "\u{1b}"
+        case .failed(let message):
+            alert.alertStyle = .warning
+            alert.messageText = message
+            alert.addButton(withTitle: ResetApprovalStrings.ok)
+        }
+        return alert
+    }
+}

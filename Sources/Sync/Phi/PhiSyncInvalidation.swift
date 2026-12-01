@@ -42,10 +42,26 @@ enum PhiSyncInvalidationError: Error {
     case http(Int)
 }
 
+/// The `kind` of an SSE `account` event (PHI-2002): account-level notices with no other payload.
+/// Kinds this client does not know are ignored, like unknown event names.
+enum PhiSyncAccountEventKind: String, Equatable, Sendable {
+    case resetRequested = "reset_requested"
+    case resetResolved = "reset_resolved"
+}
+
 enum PhiSyncInvalidationEvent: Equatable, Sendable {
     case ready
     case invalidate(PhiSyncInvalidation)
+    case account(PhiSyncAccountEventKind)
     case heartbeat
+}
+
+/// Account-level work the coordinator hands to its owner, apart from data pulls: an SSE `account`
+/// event, or a fallback poll tick while the stream is unhealthy (the pending reset-request check
+/// runs on both; docs/sync.md, "Answering a request to start over on a Mac that is set up for sync").
+enum PhiSyncAccountNotice: Equatable, Sendable {
+    case event(PhiSyncAccountEventKind)
+    case fallbackPoll
 }
 
 /// Incremental, bounded SSE parser. Incomplete final events are discarded on reconnect.
@@ -100,6 +116,12 @@ struct PhiSyncInvalidationParser {
                     throw PhiSyncInvalidationError.malformedEvent
                 }
                 return .invalidate(hint)
+            case "account":
+                guard let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                      let kind = object["kind"] as? String else {
+                    throw PhiSyncInvalidationError.malformedEvent
+                }
+                return PhiSyncAccountEventKind(rawValue: kind).map { .account($0) }
             default: return nil
             }
         }
@@ -131,6 +153,7 @@ enum PhiSyncInvalidationDemand: Equatable, Sendable {
 final class PhiSyncInvalidationCoordinator {
     typealias Stream = @Sendable (@escaping @Sendable (Data) async throws -> Void) async throws -> Void
     typealias Pull = @MainActor @Sendable (PhiSyncInvalidationDemand) async -> Void
+    typealias AccountNotice = @MainActor @Sendable (PhiSyncAccountNotice) -> Void
 
     struct Configuration {
         var fallbackInterval: TimeInterval = 60
@@ -145,6 +168,7 @@ final class PhiSyncInvalidationCoordinator {
 
     private let stream: Stream
     private let pull: Pull
+    private let accountNotice: AccountNotice
     private let now: () -> TimeInterval
     private let configuration: Configuration
     private var streamTask: Task<Void, Never>?
@@ -166,11 +190,13 @@ final class PhiSyncInvalidationCoordinator {
     init(configuration: Configuration = Configuration(),
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          stream: @escaping Stream,
-         pull: @escaping Pull) {
+         pull: @escaping Pull,
+         accountNotice: @escaping AccountNotice = { _ in }) {
         self.configuration = configuration
         self.now = now
         self.stream = stream
         self.pull = pull
+        self.accountNotice = accountNotice
     }
 
     func start() {
@@ -248,8 +274,11 @@ final class PhiSyncInvalidationCoordinator {
     func tick() {
         guard isRunning else { return }
         if now() >= nextPoll {
-            nextPoll = now() + (isHealthy ? configuration.healthyInterval : configuration.fallbackInterval)
+            let healthy = isHealthy
+            nextPoll = now() + (healthy ? configuration.healthyInterval : configuration.fallbackInterval)
             requestCatchUp()
+            // Without a healthy stream no `account` event can arrive; the fallback cadence asks instead.
+            if !healthy { accountNotice(.fallbackPoll) }
         }
         if attempt != nil,
            now() - (isHealthy ? lastActivity : attemptStarted) >= configuration.watchdogInterval {
@@ -276,6 +305,9 @@ final class PhiSyncInvalidationCoordinator {
                 setHealthy(true)
                 requestCatchUp()
             case .heartbeat: break
+            case .account(let kind):
+                // Not a data hint: no pull, no coalescing; the owner asks the key service.
+                accountNotice(.event(kind))
             case .invalidate(let hint):
                 guard isHealthy else { throw PhiSyncInvalidationError.malformedEvent }
                 guard !pendingCatchUp else { continue }

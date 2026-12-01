@@ -136,6 +136,12 @@ final class SyncKeyController {
     /// is not set up for sync"), read by the setup window and Settings → Sync. Nil means
     /// unwired/test construction.
     let resetRequestJournal: SyncResetRequestJournalStore?
+    /// Another Mac's request to start sync over, as this Mac answers it (docs/sync.md, "Answering
+    /// a request to start over on a Mac that is set up for sync"). Asks only while this Mac holds
+    /// the account key; its presenter is wired by the coordinator, so tests and unwired
+    /// construction show no alert.
+    private(set) lazy var resetApprovals = SyncResetApprovalCenter(
+        approvals: approvals, isEnrolled: { [weak self] in self?.manager.currentARK != nil })
     /// Local data access for the pairing reset, wired by the coordinator. Nil means unwired/test
     /// construction, and `localDataReset()` then answers nil.
     private let localResetAccess: PhiLocalDataReset.LocalAccess?
@@ -765,7 +771,12 @@ final class SyncKeyController {
         cancelUnlockRetry()
         switch result {
         case .unlocked:
-            break
+            // The moment a drawer Mac wakes up: ask whether another Mac wants to start sync over.
+            // Off the unlock's path, so the mapping pass below does not wait for it.
+            Task { @MainActor [weak self] in
+                guard let self, !self.isRetired else { return }
+                await self.resetApprovals.check(.unlock)
+            }
         case .needsJoin:
             // The only branch that withdraws keys while the account key is held, so it
             // leaves a trace: nothing in `clearResolved()` logs (acceptance 2026-10-10).
@@ -870,6 +881,7 @@ final class SyncKeyController {
         autoCreateTask?.cancel()
         defaultFlagBackfillTask?.cancel()
         launchTelemetryTask?.cancel()
+        resetApprovals.retire()
         clearResolved()
     }
 

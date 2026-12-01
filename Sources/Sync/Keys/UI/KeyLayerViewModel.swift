@@ -1200,6 +1200,8 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     }
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? { nil }
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
 }
 
 /// No-op `DeviceKeyProviding` fake used only to drive SwiftUI previews for the

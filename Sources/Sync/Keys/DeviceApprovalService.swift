@@ -32,7 +32,7 @@ final class DeviceApprovalService {
         try await api.listPendingJoinRequests().map { s in
             PendingApproval(id: s.requestId, name: s.name, platform: s.platform,
                 verificationCode: PhiKeyCrypto.verificationCode(forPublicKey: s.requestingPublicKey),
-                deadline: s.createdAt.addingTimeInterval(15 * 60),
+                deadline: s.deadline,
                 requestingPublicKey: s.requestingPublicKey)
         }
     }
@@ -49,4 +49,32 @@ final class DeviceApprovalService {
     func deny(_ approval: PendingApproval) async throws {
         try await api.denyJoinRequest(id: approval.id)
     }
+
+    // MARK: - Requests to start sync over (docs/sync.md, "Answering a request to start over on a
+    // Mac that is set up for sync")
+
+    /// `GET /keys/v1/reset-requests/pending`: the account's pending request, or nil.
+    func pendingResetRequest() async throws -> PendingResetRequestDTO? {
+        try await api.getPendingResetRequest()
+    }
+
+    /// **Yes, let that Mac join**: approves the request's join row exactly as an ordinary join
+    /// approval does, sealing the in-memory ARK to the requester's public key. No verification
+    /// code is compared (ruled; the name, platform and dates are what the user judges by). The
+    /// server marks the reset request approved in the same transaction.
+    func approveResetRequest(_ request: PendingResetRequestDTO) async throws {
+        try await approve(PendingApproval(id: request.joinRequestId, name: request.requestingName,
+            platform: request.requestingPlatform, verificationCode: "", deadline: request.executeAfter,
+            requestingPublicKey: request.requestingPublicKey))
+    }
+
+    /// **No, it wasn't me**: `POST /keys/v1/reset-requests/{operation}/deny` with this device's
+    /// key id. Local sync state is untouched.
+    func declineResetRequest(_ request: PendingResetRequestDTO) async throws {
+        guard let operationId = UUID(uuidString: request.operationId) else { throw ResetRequestError.invalidRequest }
+        try await api.denyResetRequest(operationId: operationId, deviceKeyId: try deviceKeyProvider.deviceKeyId())
+    }
+
+    /// This device's key id, or nil when the device key cannot be read.
+    func currentDeviceKeyId() -> String? { try? deviceKeyProvider.deviceKeyId() }
 }

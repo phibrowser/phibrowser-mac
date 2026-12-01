@@ -4,8 +4,9 @@ import Foundation
 // Real crypto, account manager and verification state machine; no Keychain, app host or network.
 final class DeviceKeyStore {
     var key = Curve25519.KeyAgreement.PrivateKey()
+    var id = "test-device"
     func loadOrCreatePrivateKey() throws -> Curve25519.KeyAgreement.PrivateKey { key }
-    func deviceKeyId() throws -> String { "test-device" }
+    func deviceKeyId() throws -> String { id }
     func rotateForCurrentAccount() throws { key = .init() }
 }
 final class MemoryRegistration: PendingDeviceRegistrationStoring {
@@ -103,8 +104,17 @@ actor JoinAPI: KeyEnvelopeAPI {
         if holdGet { await withCheckedContinuation { getContinuation = $0 } }
         return dto
     }
+    var failApprove = false
+    var approvals: [(id: String, resolvedBy: String)] = []
+    func failApprovals(_ fail: Bool) { failApprove = fail }
     func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
+        if failApprove { throw URLError(.notConnectedToInternet) }
+        guard let dto = requests[id] else { throw JoinRequestError.notFound }
+        guard dto.status == "pending" else { throw JoinRequestError.notPending }
         try setStatus(id, "approved", envelope: grantedArkEnvelope)
+        approvals.append((id, resolvedByDeviceKeyId))
+        // The server's side effect: approving a reset request's join row approves the request.
+        for (op, row) in resets where row.joinRequestId == id && row.status == "pending" { resetStatus(op, "approved") }
     }
     func denyJoinRequest(id: String) async throws {
         if failDeny { throw URLError(.notConnectedToInternet) }
@@ -123,6 +133,24 @@ actor JoinAPI: KeyEnvelopeAPI {
 
     // Reset requests: one row per operation; `resetStatus` moves it like the server would.
     var resets: [UUID: ResetRequestDTO] = [:]
+    var resetRequesters: [UUID: (deviceKeyId: String, publicKey: Data, name: String, platform: String)] = [:]
+    var pendingResetGets = 0
+    var resetDenials: [(operationId: UUID, deviceKeyId: String)] = []
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+        pendingResetGets += 1
+        guard let (op, row) = resets.first(where: { $0.value.status == "pending" }),
+              let who = resetRequesters[op] else { return nil }
+        return PendingResetRequestDTO(operationId: row.operationId, deviceKeyId: who.deviceKeyId,
+            requestingPublicKey: who.publicKey, requestingName: who.name, requestingPlatform: who.platform,
+            createdAt: row.createdAt, executeAfter: row.executeAfter, joinRequestId: row.joinRequestId)
+    }
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+        guard let row = resets[operationId] else { throw ResetRequestError.notFound }
+        guard row.status == "pending" else { throw ResetRequestError.notPending(status: row.status) }
+        resetDenials.append((operationId, deviceKeyId))
+        resetStatus(operationId, "denied")
+        try setStatus(row.joinRequestId, "denied")
+    }
     var resetPutError: Error?
     var resetExecuteError: Error?
     var journalAtPut: Data??
@@ -147,6 +175,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         let row = ResetRequestDTO(operationId: operationId.uuidString.lowercased(), status: "pending", createdAt: Date(),
                                   executeAfter: Date().addingTimeInterval(48 * 3600), joinRequestId: joinId)
         resets[operationId] = row
+        resetRequesters[operationId] = (deviceKeyId, publicKey, name, platform)
         return row
     }
     func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO {
@@ -338,6 +367,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         try require(alreadyInitialized.phase == .error(KeyLayerStrings.saveFailed),
                     "Failed flag cleanup after an existing account must report storage failure")
         try await resetRequestCases()
+        try await resetApprovalCases()
         print("PASS bootstrap failures: lost response uses ordinary recovery; local write errors keep their own message and gate")
         print("PASS recovery confirmation: one-time display, Back to the shown code, wrong/checksummed codes, normalized input, reopen, gating")
         print("PASS join lifecycle: cancel/recovery/close, stale tickets, exact-key isolation, failed withdrawal, late POST, cancelled approval, too-many-pending, retry routing")
@@ -433,5 +463,158 @@ actor JoinAPI: KeyEnvelopeAPI {
         try require(puts == 0, "Nothing is requested without the fresh sign-in")
         _ = provider
         print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, transport retry keeps the operation, cancel, cancelled sign-in")
+    }
+
+    /// Answering a request to start over on a Mac that is set up for sync (docs/sync.md): the
+    /// requesting Mac B and the enrolled Mac A share one fake server. Yes approves the request's
+    /// join row with A's account key and B joins; No denies it and B shows the declined page;
+    /// closing the alert decides nothing and never prompts again this launch.
+    @MainActor static func resetApprovalCases() async throws {
+        final class Presenter: SyncResetApprovalPresenting {
+            var choice: SyncResetPromptChoice? = .dismiss
+            var prompts: [PendingResetRequestDTO] = []
+            var outcomes: [SyncResetAnswerOutcome] = []
+            var held: (isCurrent: () -> Bool, answer: (SyncResetPromptChoice) -> Void)?
+            func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+                               answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
+                prompts.append(request)
+                guard let choice else { held = (isCurrent, answer); return }
+                guard isCurrent() else { return }
+                answer(choice)
+            }
+            func presentOutcome(_ outcome: SyncResetAnswerOutcome) { outcomes.append(outcome) }
+        }
+        func waitFor(_ what: String, _ condition: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await condition() { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            throw NSError(domain: "Timed out waiting for: \(what)", code: 1)
+        }
+        struct Macs {
+            let api: JoinAPI
+            let managerA: AccountKeyManager
+            let keyA: DeviceKeyStore
+            let keyB: DeviceKeyStore
+            let managerB: AccountKeyManager
+            let vmB: KeyLayerViewModel
+            let journal: MemoryJournal
+            let center: SyncResetApprovalCenter
+            let presenter: Presenter
+        }
+        func twoMacs() async throws -> Macs {
+            let api = JoinAPI()
+            let keyA = DeviceKeyStore(); keyA.id = "enrolled-mac"
+            let managerA = AccountKeyManager(api: api, deviceKeyProvider: keyA, pendingRegistrations: MemoryRegistration())
+            _ = try await managerA.bootstrap()
+            let keyB = DeviceKeyStore(); keyB.id = "requesting-mac"
+            let journal = MemoryJournal()
+            let managerB = AccountKeyManager(api: api, deviceKeyProvider: keyB, pendingRegistrations: MemoryRegistration())
+            let vmB = KeyLayerViewModel(manager: managerB, beginEnrollment: {}, resetJournal: journal.store,
+                                        reauthenticate: { .signedIn }, cancelReauthentication: {})
+            await vmB.beginSetup()
+            vmB.showStartOver()
+            await vmB.continueStartOver()
+            guard case .waitingForReset = vmB.phase else { throw NSError(domain: "B must be waiting", code: 1) }
+            let approvalsA = DeviceApprovalService(api: api, keyManager: managerA, deviceKeyProvider: keyA)
+            let center = SyncResetApprovalCenter(approvals: approvalsA, isEnrolled: { managerA.currentARK != nil },
+                                                 ledger: SyncResetPromptLedger())
+            let presenter = Presenter()
+            center.presenter = presenter
+            return Macs(api: api, managerA: managerA, keyA: keyA, keyB: keyB, managerB: managerB, vmB: vmB,
+                        journal: journal, center: center, presenter: presenter)
+        }
+
+        // Yes: A seals its account key to B's public key on the request's join row; B joins.
+        var macs = try await twoMacs()
+        macs.presenter.choice = .approve
+        let found = await macs.center.check(.unlock)
+        try require(found != nil && macs.presenter.prompts.count == 1, "A pending request prompts once after unlock")
+        let prompted = macs.presenter.prompts[0]
+        try require(prompted.requestingPublicKey == macs.keyB.key.publicKey.rawRepresentation
+                    && prompted.deviceKeyId == "requesting-mac" && prompted.requestingPlatform == "macos"
+                    && prompted.executeAfter > prompted.createdAt,
+                    "The prompt carries the requester's identity and both dates")
+        let presenterYes = macs.presenter
+        try await waitFor("the approval outcome") { !presenterYes.outcomes.isEmpty }
+        try require(macs.presenter.outcomes == [.approved], "Yes reports that nothing was deleted")
+        let approvals = await macs.api.approvals
+        try require(approvals.count == 1 && approvals[0].id == prompted.joinRequestId
+                    && approvals[0].resolvedBy == "enrolled-mac", "Yes approves the request's join row as this Mac")
+        let joinRow = try await macs.api.getJoinRequest(id: prompted.joinRequestId)
+        let opened = try PhiKeyCrypto.openWithPrivateKey(joinRow.grantedArkEnvelope, privateKey: macs.keyB.key)
+        try require(opened == macs.managerA.currentARK!.withUnsafeBytes { Data($0) },
+                    "The envelope opens to A's account key with B's private key")
+        let resetStatus = await macs.api.resets.values.first?.status
+        try require(resetStatus == "approved", "The server marks the reset approved with the join")
+        await macs.vmB.pollResetOnce()
+        try require(macs.vmB.phase == .readyToPair && macs.managerB.currentARK != nil && macs.journal.data == nil,
+                    "B continues through the approved join; nothing was deleted")
+        macs.vmB.stopPolling()
+        try require(await macs.center.check(.settings) == nil && macs.presenter.prompts.count == 1,
+                    "A resolved request is no longer pending and prompts nothing")
+
+        // No: A declines with its own key id; B shows the declined page; A keeps its key.
+        macs = try await twoMacs()
+        macs.presenter.choice = .decline
+        await macs.center.check(.accountEvent)
+        let presenterNo = macs.presenter
+        try await waitFor("the decline outcome") { !presenterNo.outcomes.isEmpty }
+        try require(macs.presenter.outcomes == [.declined], "No shows the compromise warning")
+        let denials = await macs.api.resetDenials
+        try require(denials.count == 1 && denials[0].deviceKeyId == "enrolled-mac", "No denies as this Mac")
+        let noApprovals = await macs.api.approvals
+        try require(noApprovals.isEmpty && macs.managerA.currentARK != nil, "No approves nothing and keeps A's key")
+        await macs.vmB.pollResetOnce()
+        try require(macs.vmB.phase == .resetRefused(.denied) && macs.journal.data == nil,
+                    "B shows that another Mac declined")
+        macs.vmB.stopPolling()
+
+        // Closing decides nothing, never prompts again this launch, and the banner still answers.
+        macs = try await twoMacs()
+        macs.presenter.choice = .dismiss
+        await macs.center.check(.unlock)
+        await macs.center.check(.accountEvent)
+        await macs.center.check(.fallbackPoll)
+        try require(macs.presenter.prompts.count == 1 && macs.presenter.outcomes.isEmpty,
+                    "A closed alert is not shown again and reports nothing")
+        let stillPending = await macs.api.resets.values.first?.status
+        try require(stillPending == "pending" && macs.center.pending != nil, "Closing leaves the request pending")
+        // A failed answer keeps it pending.
+        await macs.api.failApprovals(true)
+        let failed = await macs.center.answer(.approve, to: macs.center.pending!)
+        try require(failed == .failed(ResetApprovalStrings.requestFailedError) && macs.center.pending != nil,
+                    "A failed approval shows the error copy and keeps the request")
+        await macs.api.failApprovals(false)
+        let banner = await macs.center.answer(.approve, to: macs.center.pending!)
+        try require(banner == .approved && macs.center.pending == nil, "The banner's Approve resolves it")
+
+        // A request answered elsewhere before the alert comes up is not shown.
+        macs = try await twoMacs()
+        macs.presenter.choice = nil
+        await macs.center.check(.accountEvent)
+        try require(macs.presenter.held != nil, "The prompt was scheduled")
+        await macs.vmB.cancelResetRequest()
+        try require(await macs.center.check(.accountEvent) == nil, "The withdrawn request is no longer pending")
+        try require(macs.presenter.held?.isCurrent() == false, "The scheduled alert sees the request is gone")
+        macs.vmB.stopPolling()
+
+        // A Mac without the account key never asks; a request carrying this Mac's own key id is ignored.
+        macs = try await twoMacs()
+        let gets = await macs.api.pendingResetGets
+        let locked = SyncResetApprovalCenter(
+            approvals: DeviceApprovalService(api: macs.api, keyManager: macs.managerB, deviceKeyProvider: macs.keyB),
+            isEnrolled: { macs.managerB.currentARK != nil }, ledger: SyncResetPromptLedger())
+        locked.presenter = macs.presenter
+        try require(await locked.check(.unlock) == nil, "No account key, no request")
+        try require(await macs.api.pendingResetGets == gets, "A Mac without the account key sends no GET")
+        let sameId = DeviceKeyStore(); sameId.id = "requesting-mac"
+        let own = SyncResetApprovalCenter(
+            approvals: DeviceApprovalService(api: macs.api, keyManager: macs.managerA, deviceKeyProvider: sameId),
+            isEnrolled: { true }, ledger: SyncResetPromptLedger())
+        own.presenter = macs.presenter
+        try require(await own.check(.unlock) == nil && macs.presenter.prompts.isEmpty, "Its own request is never answered")
+        macs.vmB.stopPolling()
+        print("PASS reset approval: Yes seals the account key to the requester on its join row and B joins; No denies as this Mac and B shows the decline; close prompts once per launch; failures keep the request; withdrawn requests are not shown; no key, no GET")
     }
 }

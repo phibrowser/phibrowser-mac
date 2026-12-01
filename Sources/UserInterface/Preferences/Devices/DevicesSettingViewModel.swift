@@ -32,6 +32,16 @@ final class DevicesSettingViewModel: ObservableObject {
     struct StartOverPending: Equatable { let executeAfter: Date? }
     @Published private(set) var isCancellingStartOver = false
     @Published private(set) var startOverError: String?
+    /// Another Mac's pending request to start sync over (docs/sync.md, "Answering a request to
+    /// start over on a Mac that is set up for sync"), shown as the banner above the device list
+    /// until it resolves. Read with the device list on every load and poll.
+    @Published private(set) var resetApprovalRequest: PendingResetRequestDTO?
+    @Published private(set) var isAnsweringResetRequest = false
+    /// `SyncResetApprovalCenter.check(.settings)` on the shared controller; nil when none.
+    var checkResetRequest: () async -> PendingResetRequestDTO? = { nil }
+    /// `SyncResetApprovalCenter.answer(_:to:)`, which also shows the outcome.
+    var answerResetRequest: (SyncResetPromptChoice, PendingResetRequestDTO) async -> Void = { _, _ in }
+    private var resetApprovalGeneration: UInt64 = 0
     private var loadGeneration: UInt64 = 0
     private var deviceGeneration: UInt64 = 0
     private var pendingGeneration: UInt64 = 0
@@ -245,9 +255,34 @@ final class DevicesSettingViewModel: ObservableObject {
         defer { refreshInFlight = false }
         async let pendingLoad: Void = refreshPending()
         async let deviceLoad: Void = refreshDevices()
+        async let resetApprovalLoad: Void = refreshResetApproval()
         await refreshStatus(requestSync: requestSync)
         await pendingLoad
         await deviceLoad
+        await resetApprovalLoad
+    }
+
+    /// The banner's request: whatever the shared controller's check answers (a failed read keeps
+    /// the last known request there).
+    func refreshResetApproval() async {
+        resetApprovalGeneration &+= 1
+        let generation = resetApprovalGeneration
+        let request = await checkResetRequest()
+        guard generation == resetApprovalGeneration, isCurrentAccount() else { return }
+        resetApprovalRequest = request
+    }
+
+    /// The banner's **Approve** (`.approve`) and **Decline** (`.decline`). The outcome is shown by
+    /// the center's presenter, as after the alert; the pane then reloads what the answer changed.
+    func answerResetApproval(_ choice: SyncResetPromptChoice) async {
+        guard let request = resetApprovalRequest, !isAnsweringResetRequest, isCurrentAccount() else { return }
+        isAnsweringResetRequest = true
+        defer { isAnsweringResetRequest = false }
+        await answerResetRequest(choice, request)
+        guard isCurrentAccount() else { return }
+        await refreshResetApproval()
+        await refreshPending()
+        await refreshDevices()
     }
 
     private let manager: AccountKeyManager
@@ -435,6 +470,7 @@ final class DevicesSettingViewModel: ObservableObject {
         loadGeneration &+= 1
         deviceGeneration &+= 1
         pendingGeneration &+= 1
+        resetApprovalGeneration &+= 1
         awaitingSyncNow = false
         stopObservingConnectivity()
         doStopPolling()

@@ -99,6 +99,25 @@ struct DeviceEnvelopeDTO: Codable {
 
 enum JoinRequestError: Error, Equatable { case tooManyPending, notPending, notFound, invalidRequest }
 
+/// The fixed lifetime of an ordinary join request, from its `created_at`. The server's join DTOs
+/// carry the effective expiry as `expires_at` (PHI-2002: a reset request's join row lives until the
+/// request's `execute_after`); this rule applies only to a server that predates that member.
+enum JoinRequestLifetime {
+    static let legacyTTL: TimeInterval = 15 * 60
+
+    /// `expires_at` when the server sent it, else `created_at` plus the legacy TTL.
+    static func deadline(createdAt: Date, expiresAt: Date?) -> Date {
+        expiresAt ?? createdAt.addingTimeInterval(legacyTTL)
+    }
+
+    /// Decodes the optional `expires_at`: absent or null is nil, a malformed value is a decode error.
+    static func decodeExpiresAt<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> Date? {
+        guard let raw = try c.decodeIfPresent(String.self, forKey: key) else { return nil }
+        guard let date = KeyEnvelopeAPIClient.parseRFC3339(raw) else { throw KeyAPIError.decode }
+        return date
+    }
+}
+
 /// Response item for `GET /keys/v1/join-requests?status=pending` (no envelope).
 struct JoinRequestSummaryDTO: Decodable {
     let requestId: String
@@ -107,14 +126,18 @@ struct JoinRequestSummaryDTO: Decodable {
     let platform: String
     let status: String
     let createdAt: Date
+    /// The effective expiry (`expires_at`); nil from a server that predates it.
+    let expiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case requestId = "request_id", requestingPublicKey = "requesting_public_key"
-        case name, platform, status, createdAt = "created_at"
+        case name, platform, status, createdAt = "created_at", expiresAt = "expires_at"
     }
-    init(requestId: String, requestingPublicKey: Data, name: String, platform: String, status: String, createdAt: Date) {
+    init(requestId: String, requestingPublicKey: Data, name: String, platform: String, status: String, createdAt: Date,
+         expiresAt: Date? = nil) {
         self.requestId = requestId; self.requestingPublicKey = requestingPublicKey
         self.name = name; self.platform = platform; self.status = status; self.createdAt = createdAt
+        self.expiresAt = expiresAt
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -126,7 +149,10 @@ struct JoinRequestSummaryDTO: Decodable {
         status = try c.decode(String.self, forKey: .status)
         guard let created = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .createdAt)) else { throw KeyAPIError.decode }
         createdAt = created
+        expiresAt = try JoinRequestLifetime.decodeExpiresAt(c, .expiresAt)
     }
+
+    var deadline: Date { JoinRequestLifetime.deadline(createdAt: createdAt, expiresAt: expiresAt) }
 }
 
 /// Response for `GET /keys/v1/join-requests/{id}` (envelope field always present, "" until approved).
@@ -139,19 +165,24 @@ struct JoinRequestDTO: Decodable {
     let grantedArkEnvelope: Data
     let createdAt: Date
     let resolvedByDeviceKeyId: String?
+    /// The effective expiry (`expires_at`); nil from a server that predates it.
+    let expiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case requestId = "request_id", requestingPublicKey = "requesting_public_key"
         case name, platform, status
         case grantedArkEnvelope = "granted_ark_envelope"
         case createdAt = "created_at", resolvedByDeviceKeyId = "resolved_by_device_key_id"
+        case expiresAt = "expires_at"
     }
     init(requestId: String, requestingPublicKey: Data, name: String, platform: String,
-         status: String, grantedArkEnvelope: Data, createdAt: Date, resolvedByDeviceKeyId: String?) {
+         status: String, grantedArkEnvelope: Data, createdAt: Date, resolvedByDeviceKeyId: String?,
+         expiresAt: Date? = nil) {
         self.requestId = requestId; self.requestingPublicKey = requestingPublicKey
         self.name = name; self.platform = platform; self.status = status
         self.grantedArkEnvelope = grantedArkEnvelope; self.createdAt = createdAt
         self.resolvedByDeviceKeyId = resolvedByDeviceKeyId
+        self.expiresAt = expiresAt
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -170,7 +201,10 @@ struct JoinRequestDTO: Decodable {
         guard let created = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .createdAt)) else { throw KeyAPIError.decode }
         createdAt = created
         resolvedByDeviceKeyId = try c.decodeIfPresent(String.self, forKey: .resolvedByDeviceKeyId)
+        expiresAt = try JoinRequestLifetime.decodeExpiresAt(c, .expiresAt)
     }
+
+    var deadline: Date { JoinRequestLifetime.deadline(createdAt: createdAt, expiresAt: expiresAt) }
 }
 
 /// Refusals of the reset-request routes (docs/sync.md, "Starting over from a Mac that is not
@@ -188,6 +222,9 @@ enum ResetRequestError: Error, Equatable {
     case tooEarly(executeAfter: Date?)
     case notPending(status: String?)
     case notRequester
+    /// 403 `not_enrolled`: the deny (or the join approval) came from a device without the
+    /// account key; only an enrolled Mac answers a request.
+    case notEnrolled
     case invalidRequest
 }
 
@@ -214,6 +251,54 @@ struct ResetRequestDTO: Decodable, Equatable {
         status = try c.decode(String.self, forKey: .status)
         joinRequestId = try c.decode(String.self, forKey: .joinRequestId)
         guard let created = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .createdAt)),
+              let after = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .executeAfter)) else {
+            throw KeyAPIError.decode
+        }
+        createdAt = created
+        executeAfter = after
+    }
+}
+
+/// `GET /keys/v1/reset-requests/pending` as an enrolled Mac reads it (docs/sync.md, "Answering a
+/// request to start over on a Mac that is set up for sync"): the requester's self-asserted identity,
+/// the dates, and the join row that **Yes** approves. `requestingName` is typed by a user on the
+/// other Mac: it is shown, never logged.
+struct PendingResetRequestDTO: Decodable, Equatable {
+    let operationId: String
+    let deviceKeyId: String
+    let requestingPublicKey: Data
+    let requestingName: String
+    let requestingPlatform: String
+    let createdAt: Date
+    let executeAfter: Date
+    let joinRequestId: String
+
+    enum CodingKeys: String, CodingKey {
+        case operationId = "operation_id", deviceKeyId = "device_key_id"
+        case requestingPublicKey = "requesting_public_key", requestingName = "requesting_name"
+        case requestingPlatform = "requesting_platform", createdAt = "created_at"
+        case executeAfter = "execute_after", joinRequestId = "join_request_id"
+    }
+    init(operationId: String, deviceKeyId: String, requestingPublicKey: Data, requestingName: String,
+         requestingPlatform: String, createdAt: Date, executeAfter: Date, joinRequestId: String) {
+        self.operationId = operationId; self.deviceKeyId = deviceKeyId
+        self.requestingPublicKey = requestingPublicKey; self.requestingName = requestingName
+        self.requestingPlatform = requestingPlatform; self.createdAt = createdAt
+        self.executeAfter = executeAfter; self.joinRequestId = joinRequestId
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        operationId = try c.decode(String.self, forKey: .operationId)
+        deviceKeyId = try c.decode(String.self, forKey: .deviceKeyId)
+        guard let pk = Data(base64Encoded: try c.decode(String.self, forKey: .requestingPublicKey)) else {
+            throw KeyAPIError.decode
+        }
+        requestingPublicKey = pk
+        requestingName = try c.decode(String.self, forKey: .requestingName)
+        requestingPlatform = try c.decode(String.self, forKey: .requestingPlatform)
+        joinRequestId = try c.decode(String.self, forKey: .joinRequestId)
+        guard UUID(uuidString: operationId) != nil, !joinRequestId.isEmpty,
+              let created = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .createdAt)),
               let after = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .executeAfter)) else {
             throw KeyAPIError.decode
         }
@@ -597,6 +682,7 @@ extension KeyEnvelopeAPIClient {
         case (409, "not_pending"): return ResetRequestError.notPending(status: details["status"] as? String)
         case (403, "stale_authentication"): return ResetRequestError.staleAuthentication
         case (403, "not_requester"): return ResetRequestError.notRequester
+        case (403, "not_enrolled"): return ResetRequestError.notEnrolled
         default: return KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
     }
@@ -623,6 +709,25 @@ extension KeyEnvelopeAPIClient {
     /// `POST /keys/v1/reset-requests/{operation}/cancel`, by the requester.
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {
         let (status, data) = try await request("POST", Self.resetPath(operationId) + "/cancel",
+                                               body: ["device_key_id": deviceKeyId])
+        guard status == 200 else { throw Self.mapResetRequestError(status, data) }
+    }
+
+    /// `GET /keys/v1/reset-requests/pending`, by any signed-in device: the account's unexpired
+    /// pending request, or nil (204) when there is none.
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+        let (status, data) = try await request("GET", "/keys/v1/reset-requests/pending")
+        switch status {
+        case 200: return try JSONDecoder().decode(PendingResetRequestDTO.self, from: data)
+        case 204: return nil
+        default: throw Self.mapResetRequestError(status, data)
+        }
+    }
+
+    /// `POST /keys/v1/reset-requests/{operation}/deny`, by an enrolled device, with its own
+    /// `device_key_id`. 403 `not_enrolled`; 409 `not_pending` when it was already answered.
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+        let (status, data) = try await request("POST", Self.resetPath(operationId) + "/deny",
                                                body: ["device_key_id": deviceKeyId])
         guard status == 200 else { throw Self.mapResetRequestError(status, data) }
     }

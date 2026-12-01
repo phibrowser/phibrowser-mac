@@ -62,6 +62,10 @@ struct DevicesSettingView: View {
                     if !needsPairing { statusCard }
                 }
 
+                if viewModel.isUnlocked, let request = viewModel.resetApprovalRequest {
+                    resetApprovalBanner(request)
+                }
+
                 if viewModel.isUnlocked, hasDevicesContent {
                     devicesSection
                 }
@@ -225,6 +229,29 @@ struct DevicesSettingView: View {
                     Task { await viewModel.cancelStartOver() }
                 }
                 .disabled(viewModel.isCancellingStartOver)
+            }
+        }
+    }
+
+    /// Another Mac's pending request to start sync over, above the device list, with the alert's
+    /// two decisions (docs/sync.md, "Answering a request to start over on a Mac that is set up
+    /// for sync"). Shown until the request resolves.
+    private func resetApprovalBanner(_ request: PendingResetRequestDTO) -> some View {
+        SettingsDetailCard {
+            row(ResetApprovalStrings.bannerTitle) {
+                hintText(ResetApprovalStrings.bannerDetail(name: request.requestingName,
+                    platform: Self.platformName(request.requestingPlatform),
+                    requestedAt: request.createdAt, deletesAt: request.executeAfter))
+            } control: {
+                if viewModel.isAnsweringResetRequest { ProgressView().controlSize(.small) }
+                actionButton(ResetApprovalStrings.bannerApprove) {
+                    Task { await viewModel.answerResetApproval(.approve) }
+                }
+                .disabled(viewModel.isAnsweringResetRequest)
+                actionButton(ResetApprovalStrings.bannerDecline) {
+                    Task { await viewModel.answerResetApproval(.decline) }
+                }
+                .disabled(viewModel.isAnsweringResetRequest)
             }
         }
     }
@@ -689,21 +716,31 @@ struct DevicesSettingView: View {
                     // 3-second poll that refreshes `viewModel.pending` can
                     // remove this row while AppKit's mouse-tracking loop is
                     // live, orphaning the loop and hanging the main thread.
-                    hintText(String(format: NSLocalizedString("sync.devices.expiresAt", value: "Expires: %@", comment: "Devices settings - when a pending join request expires; %@ is the time"), item.deadline.formatted(date: .omitted, time: .shortened)))
-                    Text(String(format: NSLocalizedString("sync.devices.verifyCode", value: "Verify this code matches the other device: %@", comment: "Devices settings - asks to compare a join request's code with the other device; %@ is the code"), item.verificationCode))
-                        .font(.system(size: 12, design: .monospaced))
-                        .themedForeground(.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if item.id == viewModel.resetApprovalRequest?.joinRequestId {
+                        // The join row of a request to start sync over: it lives until the
+                        // request's date, the requesting Mac shows no code, and the banner above
+                        // answers it (docs/sync.md).
+                        hintText(String(format: NSLocalizedString("sync.devices.expiresAt", value: "Expires: %@", comment: "Devices settings - when a pending join request expires; %@ is the time"), ResetRequestStrings.formatted(item.deadline)))
+                        hintText(ResetApprovalStrings.listRowHint)
+                    } else {
+                        hintText(String(format: NSLocalizedString("sync.devices.expiresAt", value: "Expires: %@", comment: "Devices settings - when a pending join request expires; %@ is the time"), item.deadline.formatted(date: .omitted, time: .shortened)))
+                        Text(String(format: NSLocalizedString("sync.devices.verifyCode", value: "Verify this code matches the other device: %@", comment: "Devices settings - asks to compare a join request's code with the other device; %@ is the code"), item.verificationCode))
+                            .font(.system(size: 12, design: .monospaced))
+                            .themedForeground(.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } control: {
-                    if viewModel.busyRequestIDs.contains(item.id) { ProgressView().controlSize(.small) }
-                    actionButton(NSLocalizedString("sync.devices.approve", value: "Approve", comment: "Devices settings - button that approves a device waiting to join")) {
-                        Task { await viewModel.approve(item) }
+                    if item.id != viewModel.resetApprovalRequest?.joinRequestId {
+                        if viewModel.busyRequestIDs.contains(item.id) { ProgressView().controlSize(.small) }
+                        actionButton(NSLocalizedString("sync.devices.approve", value: "Approve", comment: "Devices settings - button that approves a device waiting to join")) {
+                            Task { await viewModel.approve(item) }
+                        }
+                        .disabled(viewModel.busyRequestIDs.contains(item.id))
+                        actionButton(NSLocalizedString("sync.devices.deny", value: "Deny", comment: "Devices settings - button that denies a device waiting to join")) {
+                            Task { await viewModel.deny(item) }
+                        }
+                        .disabled(viewModel.busyRequestIDs.contains(item.id))
                     }
-                    .disabled(viewModel.busyRequestIDs.contains(item.id))
-                    actionButton(NSLocalizedString("sync.devices.deny", value: "Deny", comment: "Devices settings - button that denies a device waiting to join")) {
-                        Task { await viewModel.deny(item) }
-                    }
-                    .disabled(viewModel.busyRequestIDs.contains(item.id))
                 }
             }
         }

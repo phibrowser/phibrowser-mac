@@ -1,0 +1,216 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+
+/// The user's answer to the "Was that you?" alert. Closing the alert (Escape, **Not Now**) is
+/// `.dismiss` and decides nothing.
+enum SyncResetPromptChoice: Equatable, Sendable { case approve, decline, dismiss }
+
+/// What the user is told after an answer reached the server, or failed to.
+enum SyncResetAnswerOutcome: Equatable {
+    /// "That Mac can now set up sync. Nothing was deleted."
+    case approved
+    /// The compromise warning with the button to the account page.
+    case declined
+    /// The answer did not go through; the request stays pending. Carries the error copy.
+    case failed(String)
+}
+
+/// Shows the alert and the outcome messages. The production presenter is
+/// `SyncResetApprovalAlertPresenter` (AppKit); tests substitute a recording fake.
+@MainActor
+protocol SyncResetApprovalPresenting: AnyObject {
+    /// Schedules the "Was that you?" alert for `request`. When it comes up, `isCurrent` says
+    /// whether the request is still the pending one (it may have been answered meanwhile, and
+    /// then nothing is shown). `answer` is called at most once with the user's choice.
+    func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+                       answer: @escaping @MainActor (SyncResetPromptChoice) -> Void)
+    /// Schedules the message for an answer's outcome.
+    func presentOutcome(_ outcome: SyncResetAnswerOutcome)
+}
+
+/// The operations this process has already prompted for. Process-wide: the alert is shown at most
+/// once per request per launch, even when the key controller is rebuilt (sign-out and back in).
+@MainActor
+final class SyncResetPromptLedger {
+    static let shared = SyncResetPromptLedger()
+    private var prompted: Set<String> = []
+    func hasPrompted(_ operationId: String) -> Bool { prompted.contains(operationId) }
+    func markPrompted(_ operationId: String) { prompted.insert(operationId) }
+}
+
+/// Enrolled-Mac side of starting sync over (docs/sync.md, "Answering a request to start over on a
+/// Mac that is set up for sync"). Asks the server for the account's pending reset request at the
+/// four trigger points, prompts once per request per launch, and carries the user's answer to
+/// `DeviceApprovalService`. Owned by `SyncKeyController`, so it shares the account and key lifetime.
+///
+/// Only a Mac holding the account key (`isEnrolled`) asks: a Mac without it cannot approve, and the
+/// requesting Mac itself never holds it. Logs carry the operation id, the trigger and error codes,
+/// never the requesting Mac's name.
+@MainActor
+final class SyncResetApprovalCenter {
+    enum Trigger: String, Sendable {
+        /// The SSE `account` event (`reset_requested` or `reset_resolved`).
+        case accountEvent = "account_event"
+        /// A silent unlock that landed in `.unlocked`.
+        case unlock
+        /// Settings → Sync opened or reloaded its device list.
+        case settings
+        /// A native poll tick while the SSE stream is unhealthy.
+        case fallbackPoll = "fallback_poll"
+        /// The re-read after an answer.
+        case answer
+    }
+
+    private let approvals: DeviceApprovalService
+    private let isEnrolled: @MainActor () -> Bool
+    private let ledger: SyncResetPromptLedger
+    /// The alert host; nil (tests, unwired construction) shows nothing and prompts no request.
+    var presenter: SyncResetApprovalPresenting?
+
+    /// The pending request as last read; nil when there is none, it is this Mac's own, or this
+    /// Mac does not hold the account key.
+    private(set) var pending: PendingResetRequestDTO?
+    private var checkTask: Task<PendingResetRequestDTO?, Never>?
+    private var answering: Set<String> = []
+    private(set) var isRetired = false
+
+    init(approvals: DeviceApprovalService, isEnrolled: @escaping @MainActor () -> Bool,
+         ledger: SyncResetPromptLedger? = nil) {
+        self.approvals = approvals
+        self.isEnrolled = isEnrolled
+        self.ledger = ledger ?? .shared
+    }
+
+    /// The account is gone (sign-out, account switch, self-removal): nothing more is asked or shown.
+    func retire() {
+        isRetired = true
+        checkTask?.cancel()
+        checkTask = nil
+        pending = nil
+    }
+
+    /// `GET /keys/v1/reset-requests/pending`, single-flight: a trigger that arrives while a check
+    /// is in flight shares its answer, unless it needs a read sent after it (`fresh`, the re-read
+    /// after an answer), which then waits for the running one and reads again. Prompts when the
+    /// answer is a request this process has not prompted for. A failed read keeps the last known
+    /// request and prompts nothing.
+    @discardableResult
+    func check(_ trigger: Trigger, fresh: Bool = false) async -> PendingResetRequestDTO? {
+        guard !isRetired else { return nil }
+        guard isEnrolled() else { pending = nil; return nil }
+        if let running = checkTask {
+            let shared = await running.value
+            guard fresh else { return shared }
+            return await check(trigger, fresh: true)
+        }
+        let task = Task { @MainActor [weak self] () -> PendingResetRequestDTO? in
+            guard let self else { return nil }
+            let result = await self.runCheck(trigger)
+            // No suspension between the read's end and this write, so a later trigger never
+            // joins a finished task.
+            self.checkTask = nil
+            return result
+        }
+        checkTask = task
+        return await task.value
+    }
+
+    private func runCheck(_ trigger: Trigger) async -> PendingResetRequestDTO? {
+        let found: PendingResetRequestDTO?
+        do {
+            found = try await approvals.pendingResetRequest()
+        } catch {
+            AppLogWarn("[phi-sync] reset request check failed trigger=\(trigger.rawValue): \(PhiSyncLog.describe(error))")
+            return isRetired ? nil : pending
+        }
+        guard !isRetired, isEnrolled() else { pending = nil; return nil }
+        // A request this device made is never answered by it (it cannot hold the key while it
+        // asks, but the server is not trusted with that).
+        let request = found.flatMap { $0.deviceKeyId == approvals.currentDeviceKeyId() ? nil : $0 }
+        if request?.operationId != pending?.operationId {
+            if let request {
+                AppLogInfo("[phi-sync] reset request pending op=\(request.operationId) trigger=\(trigger.rawValue)")
+            } else if let old = pending {
+                AppLogInfo("[phi-sync] reset request op=\(old.operationId) no longer pending trigger=\(trigger.rawValue)")
+            }
+        }
+        pending = request
+        if let request { promptIfNeeded(request) }
+        return request
+    }
+
+    private func promptIfNeeded(_ request: PendingResetRequestDTO) {
+        let operationId = request.operationId
+        guard let presenter, !ledger.hasPrompted(operationId), !answering.contains(operationId) else { return }
+        ledger.markPrompted(operationId)
+        AppLogInfo("[phi-sync] reset request prompt scheduled op=\(operationId)")
+        presenter.presentPrompt(request, isCurrent: { [weak self] in
+            guard let self, !self.isRetired, self.isEnrolled() else { return false }
+            return self.pending?.operationId == operationId && !self.answering.contains(operationId)
+        }, answer: { [weak self] choice in
+            Task { @MainActor [weak self] in await self?.answer(choice, to: request) }
+        })
+    }
+
+    /// Carries an answer from the alert or the Settings banner to the server, shows its outcome,
+    /// and reads the pending request again. A second answer to the same request while one is in
+    /// flight is dropped. Returns the outcome, nil for `.dismiss` or a dropped answer.
+    @discardableResult
+    func answer(_ choice: SyncResetPromptChoice, to request: PendingResetRequestDTO) async -> SyncResetAnswerOutcome? {
+        let operationId = request.operationId
+        guard choice != .dismiss else {
+            AppLogInfo("[phi-sync] reset request prompt closed without an answer op=\(operationId)")
+            return nil
+        }
+        guard !isRetired, !answering.contains(operationId) else { return nil }
+        answering.insert(operationId)
+        let outcome: SyncResetAnswerOutcome
+        switch choice {
+        case .approve:
+            do {
+                try await approvals.approveResetRequest(request)
+                AppLogInfo("[phi-sync] reset request approved op=\(operationId)")
+                outcome = .approved
+            } catch {
+                AppLogWarn("[phi-sync] reset request approval failed op=\(operationId): \(PhiSyncLog.describe(error))")
+                outcome = .failed(Self.failureCopy(error))
+            }
+        case .decline:
+            do {
+                try await approvals.declineResetRequest(request)
+                AppLogInfo("[phi-sync] reset request declined op=\(operationId)")
+                outcome = .declined
+            } catch {
+                AppLogWarn("[phi-sync] reset request decline failed op=\(operationId): \(PhiSyncLog.describe(error))")
+                outcome = .failed(Self.failureCopy(error))
+            }
+        case .dismiss:
+            answering.remove(operationId)
+            return nil
+        }
+        answering.remove(operationId)
+        guard !isRetired else { return outcome }
+        // An answer that went through resolved the request; a failed one leaves it pending.
+        if outcome == .approved || outcome == .declined, pending?.operationId == operationId { pending = nil }
+        presenter?.presentOutcome(outcome)
+        await check(.answer, fresh: true)
+        return outcome
+    }
+
+    /// The Settings pane's approval error copy, by the same rules: no account key, a request that
+    /// is no longer pending (answered elsewhere, withdrawn or expired), anything else.
+    static func failureCopy(_ error: Error) -> String {
+        switch error {
+        case DeviceApprovalError.notUnlocked: return ResetApprovalStrings.lockedError
+        case let error as JoinRequestError where error == .notPending || error == .notFound:
+            return ResetApprovalStrings.requestExpiredError
+        case ResetRequestError.notPending, ResetRequestError.notFound:
+            return ResetApprovalStrings.requestExpiredError
+        default: return ResetApprovalStrings.requestFailedError
+        }
+    }
+}

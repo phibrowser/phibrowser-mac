@@ -1,0 +1,216 @@
+import AppKit
+import CryptoKit
+import XCTest
+@testable import Phi
+
+/// The enrolled Mac's side of starting sync over (docs/sync.md, "Answering a request to start over
+/// on a Mac that is set up for sync"). The two-Mac flow against one fake server lives in the
+/// hostless `build-scripts/test-sync-join.sh`; these cover the center's rules and the alert host.
+@MainActor
+final class SyncResetApprovalCenterTests: XCTestCase {
+    typealias FakeAPI = AccountKeyManagerTests.FakeAPI
+    typealias FakeDeviceKeyProvider = AccountKeyManagerTests.FakeDeviceKeyProvider
+
+    final class RecordingPresenter: SyncResetApprovalPresenting {
+        var choice: SyncResetPromptChoice = .dismiss
+        var prompts: [PendingResetRequestDTO] = []
+        var outcomes: [SyncResetAnswerOutcome] = []
+        func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+                           answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
+            prompts.append(request)
+            if isCurrent() { answer(choice) }
+        }
+        func presentOutcome(_ outcome: SyncResetAnswerOutcome) { outcomes.append(outcome) }
+    }
+
+    private var api: FakeAPI!
+    private var provider: FakeDeviceKeyProvider!
+    private var manager: AccountKeyManager!
+    private var presenter: RecordingPresenter!
+
+    override func setUp() async throws {
+        api = FakeAPI()
+        provider = FakeDeviceKeyProvider()
+        manager = AccountKeyManager(api: api, deviceKeyProvider: provider)
+        presenter = RecordingPresenter()
+    }
+
+    private func makeCenter(enrolled: Bool = true, ledger: SyncResetPromptLedger? = nil) async throws
+        -> SyncResetApprovalCenter {
+        let ledger = ledger ?? SyncResetPromptLedger()
+        if enrolled { _ = try await manager.bootstrap() }
+        let manager = self.manager!
+        let center = SyncResetApprovalCenter(
+            approvals: DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider),
+            isEnrolled: { manager.currentARK != nil }, ledger: ledger)
+        center.presenter = presenter
+        return center
+    }
+
+    private func request(deviceKeyId: String = "requesting-mac") -> PendingResetRequestDTO {
+        DeviceApprovalServiceTests.resetRequest(publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation,
+                                                deviceKeyId: deviceKeyId)
+    }
+
+    func testAMacWithoutTheAccountKeyNeverAsks() async throws {
+        let center = try await makeCenter(enrolled: false)
+        api.pendingResetResults = [.success(request())]
+        let found = await center.check(.unlock)
+        XCTAssertNil(found)
+        XCTAssertEqual(api.pendingResetGets, 0)
+        XCTAssertTrue(presenter.prompts.isEmpty)
+    }
+
+    func testPromptsOncePerRequestPerLaunchAcrossControllers() async throws {
+        let ledger = SyncResetPromptLedger()
+        let center = try await makeCenter(ledger: ledger)
+        let pending = request()
+        api.pendingResetResults = [.success(pending), .success(pending)]
+        await center.check(.unlock)
+        await center.check(.settings)
+        XCTAssertEqual(presenter.prompts, [pending])
+        XCTAssertEqual(center.pending, pending, "Closing the alert leaves the request for the banner")
+        // A rebuilt controller (sign-out and back in) shares the process-wide ledger.
+        let rebuilt = SyncResetApprovalCenter(
+            approvals: DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider),
+            isEnrolled: { true }, ledger: ledger)
+        rebuilt.presenter = presenter
+        api.pendingResetResults = [.success(pending)]
+        await rebuilt.check(.accountEvent)
+        XCTAssertEqual(presenter.prompts.count, 1)
+    }
+
+    func testAFailedReadKeepsTheLastKnownRequestAndPromptsNothingNew() async throws {
+        let center = try await makeCenter()
+        let pending = request()
+        api.pendingResetResults = [.success(pending), .failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        await center.check(.unlock)
+        let afterFailure = await center.check(.fallbackPoll)
+        XCTAssertEqual(afterFailure, pending)
+        XCTAssertEqual(presenter.prompts.count, 1)
+        api.pendingResetResults = [.success(nil)]
+        let resolved = await center.check(.accountEvent)
+        XCTAssertNil(resolved)
+        XCTAssertNil(center.pending)
+    }
+
+    func testOwnRequestIsNeverAnswered() async throws {
+        let center = try await makeCenter()
+        api.pendingResetResults = [.success(request(deviceKeyId: try provider.deviceKeyId()))]
+        let found = await center.check(.unlock)
+        XCTAssertNil(found)
+        XCTAssertTrue(presenter.prompts.isEmpty)
+    }
+
+    func testYesApprovesTheJoinRowAndRereadsThePendingRequest() async throws {
+        let center = try await makeCenter()
+        let pending = request()
+        presenter.choice = .approve
+        api.pendingResetResults = [.success(pending)] // then 204
+        await center.check(.unlock)
+        try await waitFor { !self.presenter.outcomes.isEmpty }
+        XCTAssertEqual(presenter.outcomes, [.approved])
+        XCTAssertEqual(api.approveCalls.map(\.id), [pending.joinRequestId])
+        XCTAssertNil(center.pending)
+        XCTAssertEqual(api.pendingResetGets, 2, "The answer is followed by a fresh read")
+    }
+
+    func testNoDeniesAndShowsTheCompromiseWarning() async throws {
+        let center = try await makeCenter()
+        presenter.choice = .decline
+        api.pendingResetResults = [.success(request())]
+        await center.check(.accountEvent)
+        try await waitFor { !self.presenter.outcomes.isEmpty }
+        XCTAssertEqual(presenter.outcomes, [.declined])
+        XCTAssertEqual(api.resetRequestDenies.map(\.deviceKeyId), [try provider.deviceKeyId()])
+        XCTAssertTrue(api.approveCalls.isEmpty)
+        XCTAssertNotNil(manager.currentARK, "Local sync state is untouched")
+    }
+
+    func testFailuresUseThePanesErrorCopyAndKeepTheRequest() async throws {
+        let center = try await makeCenter()
+        let pending = request()
+        api.pendingResetResults = [.success(pending)]
+        await center.check(.settings)
+        api.pendingResetResults = [.success(pending)]
+        api.approveJoinError = JoinRequestError.notPending
+        let expired = await center.answer(.approve, to: pending)
+        XCTAssertEqual(expired, .failed(ResetApprovalStrings.requestExpiredError))
+        XCTAssertEqual(center.pending, pending)
+        api.pendingResetResults = [.success(pending)]
+        api.resetRequestDenyError = KeyAPIError.transport(URLError(.timedOut))
+        let offline = await center.answer(.decline, to: pending)
+        XCTAssertEqual(offline, .failed(ResetApprovalStrings.requestFailedError))
+        XCTAssertEqual(presenter.outcomes, [expired!, offline!])
+        XCTAssertEqual(SyncResetApprovalCenter.failureCopy(DeviceApprovalError.notUnlocked), ResetApprovalStrings.lockedError)
+        XCTAssertEqual(SyncResetApprovalCenter.failureCopy(ResetRequestError.notPending(status: "approved")),
+                       ResetApprovalStrings.requestExpiredError)
+        XCTAssertEqual(SyncResetApprovalCenter.failureCopy(ResetRequestError.notEnrolled), ResetApprovalStrings.requestFailedError)
+    }
+
+    func testRetiredCenterAsksAndAnswersNothing() async throws {
+        let center = try await makeCenter()
+        center.retire()
+        api.pendingResetResults = [.success(request())]
+        let found = await center.check(.unlock)
+        let answered = await center.answer(.approve, to: request())
+        XCTAssertNil(found)
+        XCTAssertNil(answered)
+        XCTAssertEqual(api.pendingResetGets, 0)
+        XCTAssertTrue(api.approveCalls.isEmpty)
+    }
+
+    private func waitFor(_ condition: @escaping @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(condition())
+    }
+}
+
+/// The alert host: scheduled on the run loop (never entered on the caller's stack), the three
+/// choices, Return not bound to **Yes**, and the outcome alerts.
+@MainActor
+final class SyncResetApprovalAlertPresenterTests: XCTestCase {
+    private let pending = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+
+    func testPromptIsScheduledAndSkippedOnceTheRequestIsGone() {
+        var scheduled: [() -> Void] = []
+        let presenter = SyncResetApprovalAlertPresenter(scheduler: { scheduled.append($0) }, openAccountPage: {})
+        var answers: [SyncResetPromptChoice] = []
+        presenter.presentPrompt(pending, isCurrent: { false }, answer: { answers.append($0) })
+        XCTAssertEqual(scheduled.count, 1, "The modal session is scheduled, not entered on the caller's stack")
+        scheduled[0]()
+        XCTAssertTrue(answers.isEmpty, "A request answered meanwhile shows nothing and decides nothing")
+    }
+
+    func testPromptAlertCarriesTheRequestAndKeepsReturnOffYes() {
+        let alert = SyncResetApprovalAlertPresenter.promptAlert(for: pending)
+        XCTAssertEqual(alert.messageText, ResetApprovalStrings.promptTitle)
+        XCTAssertEqual(alert.informativeText, ResetApprovalStrings.promptMessage(name: "New Mac", platform: "macOS",
+            requestedAt: pending.createdAt, deletesAt: pending.executeAfter))
+        XCTAssertEqual(alert.buttons.map(\.title),
+                       [ResetApprovalStrings.promptApprove, ResetApprovalStrings.promptDecline, ResetApprovalStrings.promptNotNow])
+        XCTAssertEqual(alert.buttons[0].keyEquivalent, "", "Return must not hand over the account key")
+        XCTAssertEqual(alert.buttons[2].keyEquivalent, "\u{1b}", "Escape closes without deciding")
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertFirstButtonReturn), .approve)
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertSecondButtonReturn), .decline)
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertThirdButtonReturn), .dismiss)
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .abort), .dismiss)
+    }
+
+    func testOutcomeAlerts() {
+        let approved = SyncResetApprovalAlertPresenter.outcomeAlert(for: .approved)
+        XCTAssertEqual(approved.messageText, "That Mac can now set up sync. Nothing was deleted.")
+        let declined = SyncResetApprovalAlertPresenter.outcomeAlert(for: .declined)
+        XCTAssertEqual(declined.messageText, "Someone may have access to your account.")
+        XCTAssertEqual(declined.informativeText, "Change your password and review your signed-in devices.")
+        XCTAssertEqual(declined.buttons.map(\.title), [ResetApprovalStrings.openAccountPage, ResetApprovalStrings.close])
+        let failed = SyncResetApprovalAlertPresenter.outcomeAlert(for: .failed(ResetApprovalStrings.requestFailedError))
+        XCTAssertEqual(failed.messageText, ResetApprovalStrings.requestFailedError)
+    }
+
+    func testAccountPageIsOnTheAccountHost() {
+        let host = SyncHelpLinks.accountPageURL.host
+        XCTAssertTrue(host == "account.phibrowser.com" || host == "account.stag.phibrowser.com", "\(host ?? "nil")")
+        XCTAssertEqual(SyncHelpLinks.accountPageURL.scheme, "https")
+    }
+}

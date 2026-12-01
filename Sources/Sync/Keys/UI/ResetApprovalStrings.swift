@@ -1,0 +1,106 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+
+/// The user-facing copy for answering another Mac's request to start sync over, on a Mac that is
+/// set up for sync (docs/sync.md, "Answering a request to start over on a Mac that is set up for
+/// sync"). The "Was that you?" alert, its follow-ups and the Settings → Sync banner all read it.
+/// Dates go through `ResetRequestStrings.formatted`, the requesting Mac's side's formatter.
+enum ResetApprovalStrings {
+    // MARK: "Was that you?" alert
+
+    static let promptTitle = NSLocalizedString("sync.resetApproval.prompt.title",
+        value: "Was that you?",
+        comment: "Alert title on a Mac set up for sync when another Mac has asked to delete the account's sync data and start sync over")
+
+    /// The alert's text: who asked, when, and when the deletion is planned.
+    static func promptMessage(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.prompt.message",
+            value: "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nIf this was you, let that Mac join instead: it can then set up sync, and nothing is deleted. If you don’t recognize this Mac, choose No.",
+            comment: "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
+            name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
+    }
+
+    static let promptApprove = NSLocalizedString("sync.resetApproval.prompt.approve",
+        value: "Yes, let that Mac join",
+        comment: "Alert button: the request to start sync over was the user's own; approves the requesting Mac so it joins sync and nothing is deleted")
+
+    static let promptDecline = NSLocalizedString("sync.resetApproval.prompt.decline",
+        value: "No, it wasn’t me",
+        comment: "Alert button: the user did not ask to start sync over; declines the request")
+
+    static let promptNotNow = NSLocalizedString("sync.resetApproval.prompt.notNow",
+        value: "Not Now",
+        comment: "Alert button that closes the start over alert without answering; the request stays in Settings → Sync")
+
+    // MARK: Outcomes
+
+    static let approvedMessage = NSLocalizedString("sync.resetApproval.approved",
+        value: "That Mac can now set up sync. Nothing was deleted.",
+        comment: "Shown after the user approved another Mac's request to start sync over")
+
+    static let compromiseTitle = NSLocalizedString("sync.resetApproval.compromise.title",
+        value: "Someone may have access to your account.",
+        comment: "Shown after the user declined a request to start sync over that they did not make")
+
+    static let compromiseMessage = NSLocalizedString("sync.resetApproval.compromise.message",
+        value: "Change your password and review your signed-in devices.",
+        comment: "Text under the warning shown after the user declined a request to start sync over that they did not make")
+
+    static let openAccountPage = NSLocalizedString("sync.resetApproval.compromise.openAccount",
+        value: "Open Account Page",
+        comment: "Button on the warning shown after declining a request to start sync over; opens the Phi account web page")
+
+    static let close = NSLocalizedString("sync.resetApproval.close",
+        value: "Close",
+        comment: "Button that closes an alert about another Mac's request to start sync over")
+
+    static let ok = NSLocalizedString("sync.resetApproval.ok",
+        value: "OK",
+        comment: "Button that closes the message shown after answering another Mac's request to start sync over")
+
+    // The approval error copy the Settings → Sync pane already shows (same keys, values and
+    // comments as `DevicesSettingViewModel`), so an answer that failed reads the same everywhere.
+
+    static let lockedError = NSLocalizedString("sync.devices.error.locked",
+        value: "This device isn’t unlocked yet.",
+        comment: "Devices settings - error shown when approving a device before this device is unlocked")
+
+    static let requestExpiredError = NSLocalizedString("sync.devices.error.requestExpired",
+        value: "That request already expired.",
+        comment: "Devices settings - error shown when approving a request that already expired")
+
+    static let requestFailedError = NSLocalizedString("sync.settings.requestFailed",
+        value: "Couldn’t load sync information. Check your connection and retry.",
+        comment: "Sync settings request failed")
+
+    // MARK: Settings → Sync banner
+
+    static let bannerTitle = NSLocalizedString("sync.resetApproval.banner.title",
+        value: "A Mac asked to start sync over",
+        comment: "Settings → Sync - title of the banner shown while another Mac's request to delete the account's sync data and start over is pending")
+
+    static func bannerDetail(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.banner.detail",
+            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@.",
+            comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
+            name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
+    }
+
+    static let bannerApprove = NSLocalizedString("sync.resetApproval.banner.approve",
+        value: "Approve",
+        comment: "Settings → Sync - banner button that lets the Mac that asked to start sync over join instead; nothing is deleted")
+
+    static let bannerDecline = NSLocalizedString("sync.resetApproval.banner.decline",
+        value: "Decline",
+        comment: "Settings → Sync - banner button that declines another Mac's request to start sync over")
+
+    /// Shown in the waiting-for-approval list on the request's own join row, in place of the
+    /// verification code the requesting Mac does not display.
+    static let listRowHint = NSLocalizedString("sync.resetApproval.listRow.hint",
+        value: "Asked to start sync over. Answer above.",
+        comment: "Settings → Sync - note on the waiting-for-approval row of a Mac that asked to start sync over; the banner above has the Approve and Decline buttons")
+}

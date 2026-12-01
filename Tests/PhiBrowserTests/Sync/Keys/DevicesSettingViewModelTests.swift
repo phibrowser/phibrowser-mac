@@ -60,6 +60,52 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await vm.stopPolling()
     }
 
+    /// PHI-2002, enrolled Mac: the banner shows another Mac's pending request with the device list
+    /// and goes away once an answer resolved it; the answer goes through the injected center.
+    func testResetApprovalBannerFollowsTheCheckAndAnswers() async throws {
+        let (_, mgr, svc, _) = try await unlockedStack()
+        let request = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        var pending: PendingResetRequestDTO? = request
+        var answers: [(SyncResetPromptChoice, String)] = []
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.checkResetRequest = { pending }
+        vm.answerResetRequest = { choice, answered in
+            answers.append((choice, answered.operationId))
+            pending = nil
+        }
+        await vm.loadAll()
+        XCTAssertEqual(vm.unlockState, .unlocked)
+        XCTAssertEqual(vm.resetApprovalRequest, request)
+
+        await vm.answerResetApproval(.decline)
+        XCTAssertEqual(answers.map(\.0), [.decline])
+        XCTAssertEqual(answers.map(\.1), [request.operationId])
+        XCTAssertNil(vm.resetApprovalRequest)
+        XCTAssertFalse(vm.isAnsweringResetRequest)
+
+        // Nothing pending: the banner's buttons answer nothing.
+        await vm.answerResetApproval(.approve)
+        XCTAssertEqual(answers.count, 1)
+        await vm.stopPolling()
+    }
+
+    /// A check that finishes after the pane stopped does not publish.
+    func testResetApprovalCheckDoesNotPublishAfterThePaneStops() async throws {
+        let (_, mgr, svc, _) = try await unlockedStack()
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        var release: CheckedContinuation<Void, Never>?
+        vm.checkResetRequest = {
+            await withCheckedContinuation { release = $0 }
+            return DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        }
+        let load = Task { await vm.refreshResetApproval() }
+        while release == nil { await Task.yield() }
+        await vm.stopPolling()
+        release?.resume()
+        await load.value
+        XCTAssertNil(vm.resetApprovalRequest)
+    }
+
     func testMappingCompletionDoesNotPublishAfterThePaneStops() async throws {
         let (_, mgr, svc, _) = try await unlockedStack()
         let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)

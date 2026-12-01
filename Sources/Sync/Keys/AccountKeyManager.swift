@@ -26,6 +26,8 @@ protocol KeyEnvelopeAPI {
     func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO?
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws
 }
 extension KeyEnvelopeAPIClient: KeyEnvelopeAPI {}
 
@@ -330,7 +332,7 @@ final class AccountKeyManager {
             return .approved
         case "denied":  return .denied
         case "expired": return .expired
-        default:        return .pending(deadline: dto.createdAt.addingTimeInterval(15 * 60))
+        default:        return .pending(deadline: dto.deadline)
         }
     }
 

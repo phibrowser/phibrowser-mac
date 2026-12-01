@@ -174,6 +174,19 @@ final class DevicesSettingHostingViewController: NSViewController {
             }
             try await controller.cancelResetRequest()
         }
+        // Another Mac's request to start sync over: the same center the alert uses, bound to this
+        // pane's account (docs/sync.md, "Answering a request to start over on a Mac that is set
+        // up for sync").
+        viewModel.checkResetRequest = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.resetApprovals.check(.settings)
+        }
+        viewModel.answerResetRequest = { [weak self] choice, request in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.resetApprovals.answer(choice, to: request)
+        }
         viewModel.profileNames = { Dictionary(uniqueKeysWithValues:
             ProfileManager.shared.userAssignableProfiles.map { ($0.profileId, $0.displayName) }) }
         boundManager = syncStack.manager

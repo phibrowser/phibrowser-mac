@@ -495,7 +495,12 @@ store, which only the setup window's model receives from the gate.
    external-browser user agent (`AuthManagerExternalBrowserWebAuthUserAgent`)
    does this for every Auth0 sign-in, the ordinary one included, with the legacy
    `activate(ignoringOtherApps:)`, the only form macOS 14+ honours from an
-   inactive app.
+   inactive app. Safari's "allow this website to open Phi?" sheet takes the
+   foreground back after the hand-off, so the first attempt activates
+   unconditionally and `CallbackForegroundReturn` re-asserts at 0.3 s and 1 s
+   while Phi is not the frontmost application, stopping once it is and never
+   after 2 s; each attempt logs its number and whether Phi was active and
+   frontmost.
 3. The request: withdraw every pending join ticket for this device's exact public
    key (`AccountKeyManager.withdrawOutstandingJoinRequests`, the join rule; a
    withdrawal is not account activity), write the journal, then

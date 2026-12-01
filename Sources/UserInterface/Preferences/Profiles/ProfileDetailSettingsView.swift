@@ -53,23 +53,24 @@ struct ProfileDetailSettingsView: View {
         let _ = companionRevision
         VStack(alignment: .leading, spacing: 16) {
             SettingsDetailCard {
-                SettingsDetailRow(NSLocalizedString("settings.profiles.details.searchEngineLabel", value: "Search Engine", comment: "Profiles settings - search engine row label"),
+                SettingsDetailRow(NSLocalizedString("settings.profiles.details.searchEngineLabel", value: "Search engine", comment: "Profiles settings - search engine row label"),
                                   systemImage: "magnifyingglass") {
                     searchEngineControl
                 }
                 SettingsRowDivider()
-                SettingsDetailRow(NSLocalizedString("settings.profiles.details.downloadLocationLabel", value: "Download Location", comment: "Profiles settings - download location row label"),
+                SettingsDetailRow(NSLocalizedString("settings.profiles.details.downloadLocationLabel", value: "Download location", comment: "Profiles settings - download location row label"),
                                   systemImage: "arrow.down.to.line") {
                     downloadLocationControl
                 }
                 if showsFolioFolder, SaveForLaterService.featureEnabled {
                     SettingsRowDivider()
-                    SettingsDetailRow(NSLocalizedString("settings.profiles.details.folioLabel", value: "Folio Folder", comment: "Profiles settings - per-profile Folio destination override row label"),
+                    SettingsDetailRow(NSLocalizedString("settings.profiles.details.folioLabel", value: "Folio folder", comment: "Profiles settings - per-profile Folio destination override row label"),
                                       systemImage: "bookmark") {
                         saveForLaterControl
                     }
                 }
             }
+            TabArchiveSettingsView(profileId: profileId)
             ContentBlockingSettingsSection(profileId: profileId)
             dataAndSettingsSection
         }
@@ -88,21 +89,6 @@ struct ProfileDetailSettingsView: View {
             companionRevision += 1
         }
     }
-
-    /// Uniform chrome for the detail card's trailing controls (search engine,
-    /// download location): one fixed-width pill so the rows read as a single
-    /// aligned control column. Content lays out leading-to-trailing inside the
-    /// fixed width — put a Spacer before any trailing chevron.
-    private func trailingControlPill<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 6, content: content)
-            .frame(width: Self.trailingPillInnerWidth)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
-    private static let trailingPillInnerWidth: CGFloat = 110
 
     @ViewBuilder
     private var searchEngineControl: some View {
@@ -126,7 +112,7 @@ struct ProfileDetailSettingsView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } label: {
-                trailingControlPill {
+                SettingsTrailingControlPill {
                     Text(selectedEngineName)
                         .font(.system(size: 13))
                         .themedForeground(.textPrimary)
@@ -159,7 +145,7 @@ struct ProfileDetailSettingsView: View {
             Button {
                 chooseDownloadLocation()
             } label: {
-                trailingControlPill {
+                SettingsTrailingControlPill {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 12))
                         .themedForeground(.textSecondary)
@@ -191,7 +177,7 @@ struct ProfileDetailSettingsView: View {
             Button {
                 chooseSaveForLaterFolder()
             } label: {
-                trailingControlPill {
+                SettingsTrailingControlPill {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 12))
                         .themedForeground(.textSecondary)
@@ -253,20 +239,20 @@ struct ProfileDetailSettingsView: View {
     private var dataLinks: [DataLink] {
         [
             DataLink(page: "privacy",
-                     title: NSLocalizedString("settings.profiles.dataLinks.privacyAndSecurity", value: "Privacy and Security", comment: "Profiles settings - data link to privacy settings"),
+                     title: NSLocalizedString("settings.profiles.dataLinks.privacyAndSecurity", value: "Privacy and security", comment: "Profiles settings - data link to privacy settings"),
                      systemImage: "lock.shield"),
             DataLink(page: "notifications",
                      title: NSLocalizedString("settings.profiles.dataLinks.notifications", value: "Notifications", comment: "Profiles settings - data link to notification settings"),
                      systemImage: "bell"),
             DataLink(page: "clearBrowserData",
-                     title: NSLocalizedString("settings.profiles.dataLinks.clearBrowsingData", value: "Clear Browsing Data", comment: "Profiles settings - data link to clear browsing data"),
+                     title: NSLocalizedString("settings.profiles.dataLinks.clearBrowsingData", value: "Clear browsing data", comment: "Profiles settings - data link to clear browsing data"),
                      systemImage: "trash"),
         ]
     }
 
     private var dataAndSettingsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(NSLocalizedString("settings.profiles.dataLinks.sectionTitle", value: "Your Data and Settings", comment: "Profiles settings - data & settings section header"))
+            Text(NSLocalizedString("settings.profiles.dataLinks.sectionTitle", value: "Your data and settings", comment: "Profiles settings - data & settings section header"))
                 .font(.system(size: 12))
                 .themedForeground(.textSecondary)
                 .padding(.leading, 2)

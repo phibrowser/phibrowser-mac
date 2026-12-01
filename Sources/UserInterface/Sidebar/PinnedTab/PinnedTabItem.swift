@@ -143,6 +143,11 @@ private final class PinnedPeekBadgeView: NSView {
     }
 }
 
+final class PinnedTabCardBackgroundView: HoverableView {
+    // A press beside the favicon hits this surface and starts a tab drag.
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
 /// Root view of a pinned cell. The peek badge straddles the cell's top-right
 /// corner and so hangs outside these bounds, where AppKit's hit testing
 /// stops — extend it to the overhanging subviews so the whole plate stays
@@ -171,6 +176,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private var peekBadge: PinnedPeekBadgeView!
     private var discardedOutlineHost: TabDecorativeHostingView!
     private var statusBadgeHost: TabDecorativeHostingView!
+    private var captureBadgeHost: TabRecordingIconHostingView!
     private let statusModel = TabStatusModel()
     private var tab: Tab?
     private weak var browserState: BrowserState?
@@ -213,11 +219,13 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         iconImageView.alphaValue = 1
         tabPreviewRegistration.invalidate()
         peekBadge.isHidden = true
+        backgroundView.isHoverPinned = false
         peekBadge.faviconImage = nil
         statusModel.prepareForReuse()
         updateStatusBadge(isSuppressed: false)
         openIndicatorHost.isHidden = true
         openIndicatorHost.alphaValue = 1
+        captureBadgeHost.isHidden = true
         tab = nil
         browserState = nil
     }
@@ -227,7 +235,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         view.layer?.masksToBounds = false
 
         // Interactive background view.
-        backgroundView = HoverableView()
+        backgroundView = PinnedTabCardBackgroundView()
         backgroundView.wantsLayer = true
         backgroundView.layer?.cornerCurve = .continuous
         backgroundView.layer?.cornerRadius = 8
@@ -311,6 +319,16 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             ))
         }
 
+        captureBadgeHost = .combiningCaptureState { [weak self] in
+            self?.tab.map { [$0] } ?? []
+        }
+        backgroundView.addSubview(captureBadgeHost)
+        captureBadgeHost.snp.makeConstraints { make in
+            make.trailing.equalTo(iconImageView).offset(3)
+            make.top.equalTo(iconImageView).offset(-3)
+            make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
+        }
+
         statusBadgeHost = TabDecorativeHostingView(
             rootView: TabCornerBadgeView(model: statusModel)
         )
@@ -357,6 +375,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         faviconLoadHandle = nil
         statusModel.configure(with: tab, in: browserState)
         updateStatusBadge(isSuppressed: false)
+        captureBadgeHost.bindCaptureState(of: [tab], into: &cancellables)
 
         setupFavicon()
         updateOpenIndicatorOpacity()
@@ -386,6 +405,25 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             else { tab.makeContextMenu(on: menu) }
         }
         
+        // The pin whose icon picker is open stays highlighted while the
+        // `HoverShield` over the window holds every other hover.
+        let center = NotificationCenter.default
+        center.publisher(for: NSPopover.willShowNotification)
+            .merge(with: center.publisher(for: NSPopover.willCloseNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak tab] note in
+                guard let self, let tab, let popover = note.object as? NSPopover,
+                      popover === tab.pinnedIconPopover else { return }
+                let isShowing = note.name == NSPopover.willShowNotification
+                if !isShowing {
+                    // Picks up a pointer resting on the pin first, so the
+                    // highlight does not drop until the pointer next moves.
+                    self.backgroundView.updateTrackingAreas()
+                }
+                self.backgroundView.isHoverPinned = isShowing
+            }
+            .store(in: &cancellables)
+
         tab.$liveFaviconData
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -544,13 +582,20 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             case .emoji(_, let value):
                 let size = NSSize(width: Self.faviconSize, height: Self.faviconSize)
                 iconImageView.image = NSImage(size: size, flipped: false) { rect in
-                    let text = value as NSString
-                    let font = NSFont.systemFont(ofSize: Self.faviconSize - 2)
-                    let attributes: [NSAttributedString.Key: Any] = [.font: font]
-                    let textSize = text.size(withAttributes: attributes)
-                    text.draw(at: NSPoint(x: (rect.width - textSize.width) / 2,
-                                          y: (rect.height - textSize.height) / 2),
-                              withAttributes: attributes)
+                    // Emoji glyphs are larger than their point size, so fit the
+                    // drawn glyph bounds rather than the font size.
+                    let targetSide = Self.faviconSize - 2
+                    let probe = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: targetSide)])
+                    let probeBounds = probe.boundingRect(with: .zero, options: [.usesDeviceMetrics])
+                    let probeSide = max(probeBounds.width, probeBounds.height)
+                    let fontSize = probeSide > 0 ? targetSide * targetSide / probeSide : targetSide
+                    let text = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: fontSize)])
+                    let glyphBounds = text.boundingRect(with: .zero, options: [.usesDeviceMetrics])
+                    text.draw(with: NSRect(x: rect.midX - glyphBounds.midX,
+                                           y: rect.midY - glyphBounds.midY,
+                                           width: 0,
+                                           height: 0),
+                              options: [])
                     return true
                 }
             }

@@ -356,6 +356,16 @@ final class ProfileManager: ObservableObject {
                     catch { AppLogError("[ProfileChatArchive] could not persist deletion result") }
                 }
                 self?.refresh()
+                if success, let account {
+                    Task {
+                        do {
+                            try await account.localStorage.performBackgroundWriteAndWaitThrowing { context in
+                                try LocalStore.deleteTabArchiveData(profileId: profileId, in: context)
+                            }
+                            NotificationCenter.default.post(name: LocalStore.tabArchiveChanged, object: account.localStorage)
+                        } catch { AppLogWarn("[TabArchive] profile deletion cleanup failed") }
+                    }
+                }
                 if success, sync != .none, AccountController.shared.localDataAccount !== account {
                     AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the sync record for the original account to reconcile")
                     // Otherwise the original account would read the deletion as still in flight

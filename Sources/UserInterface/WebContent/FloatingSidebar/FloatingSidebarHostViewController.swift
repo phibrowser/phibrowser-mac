@@ -7,15 +7,21 @@ import Cocoa
 import Combine
 import SnapKit
 
+/// Which way a pin or unpin hands the sidebar between the floating panel
+/// and the docked column.
+enum SidebarHandOffKind {
+    case dock
+    case undock
+}
+
 /// Owns the hover panel, trigger and dismissal lifetime for one window.
 /// Hosted Spaces replace its content; their page trees never own the panel.
 final class FloatingSidebarHostViewController: NSViewController {
     private(set) weak var browserState: BrowserState?
     private var subscriptions = Set<AnyCancellable>()
-    private let floatingSidebarTriggerView = MouseTrackingAreaView()
+    let floatingSidebarTriggerView = MouseTrackingAreaView()
     private(set) var floatingSidebarContainerView: NSView?
     private(set) var floatingSidebarViewController: FloatingSidebarViewController?
-    private var trafficLightStrip: FloatingTrafficLightsView?
     private var sidebarOnRight = false
     private var panelVisualContainer: NSView?
     private var outgoingContent: FloatingSidebarViewController?
@@ -26,8 +32,24 @@ final class FloatingSidebarHostViewController: NSViewController {
     private var floatingSidebarEnableWorkItem: DispatchWorkItem?
     private var floatingSidebarWidthSyncWorkItem: DispatchWorkItem?
     private var floatingSidebarLastShownAt: Date?
-    private var floatingSidebarShownFromRightToLeft = false
+    /// The pointer has been on the panel or its strip since the panel last
+    /// showed. Running on out of the window from there keeps the panel open
+    /// (`pointerReachedFloatingSidebar`). Cleared when the panel hides.
+    private var pointerTouchedFloatingSidebar = false
+    /// The pointer came into the window through the strip and hasn't moved
+    /// on into the panel: it is passing by from outside the window, say from
+    /// another display, rather than coming from the page.
+    private var pointerEnteredWindowThroughStrip = false
+    /// The panel is sliding out. Until it is gone, a pointer that would
+    /// reveal it brings it back.
+    private var isFloatingSidebarHideAnimating = false
+    /// Where the pointer is, in window coordinates, for every hover check.
+    /// Read at each check; tests replace it.
+    lazy var pointerLocationInWindow: () -> NSPoint? = { [weak self] in
+        self?.view.window?.mouseLocationOutsideOfEventStream
+    }
     private var floatingSidebarOcclusionObserver: NSObjectProtocol?
+    private var floatingSidebarGeometryObservers: [NSObjectProtocol] = []
     private var isPointerInsideFloatingSidebar = false
     private var isPointerInsideFloatingSidebarTrigger = false
     /// The strip along the panel's inner edge (the one facing the page)
@@ -45,29 +67,40 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// While any is up the panel stays pinned open, as for the inline
     /// create-Space form; the last one closing re-runs the hide scheduling.
     private let panelPopovers = NSHashTable<NSPopover>.weakObjects()
+    /// Folder and Space previews shown from inside the panel. Each is a
+    /// child panel rather than a popover and pins the panel the same way.
+    private let panelFolderPreviews = NSHashTable<BookmarkFolderPreview>.weakObjects()
     private var popoverObservers: [NSObjectProtocol] = []
     /// The presented Space's content was made the panel's while the panel
     /// was hidden, without activation or layout; `installContent` runs
     /// before the panel next shows or is realized off screen.
     private var needsContentInstall = false
 
-    /// Whether the right-sidebar layout's top band is revealed. See
-    /// `FloatingTrafficLightsView.Placement.topBand`.
-    var isTrafficLightBandVisible: Bool { trafficLightStrip?.isStripVisible == true }
+    var isVisible: Bool { floatingSidebarContainerView?.isHidden == false }
 
-    /// Shows or hides the native lights on the band. The band overlays the
-    /// window's content rather than pushing it down, so revealing it never
-    /// resizes the page.
-    private func trafficLightBandVisibilityChanged(_ visible: Bool) {
-        browserState?.windowController?.refreshTrafficLightVisibility()
+    /// The pointer reached the panel from inside the window, so running on
+    /// past the window's edge keeps the panel open.
+    var pointerReachedFloatingSidebar: Bool {
+        pointerTouchedFloatingSidebar && !pointerEnteredWindowThroughStrip
     }
 
-    var isVisible: Bool { floatingSidebarContainerView?.isHidden == false }
+    /// Up, or on its way up: not hidden, and not sliding out.
+    private var isShownOrShowing: Bool { isVisible && !isFloatingSidebarHideAnimating }
 
     override func loadView() {
         let overlay = FloatingSidebarOverlayView()
         overlay.isOverFullscreenPage = { [weak self] in
             self?.browserState?.focusingTab?.isInContentFullscreen == true
+        }
+        overlay.onPointerEnteredWindow = { [weak self] event in
+            self?.pointerEnteredWindow(at: event.locationInWindow)
+        }
+        overlay.onPointerLeftWindow = { [weak self] event in
+            self?.pointerLeftWindow(at: event.locationInWindow)
+        }
+        overlay.visiblePanel = { [weak self] in
+            guard let self, self.isVisible else { return nil }
+            return self.floatingSidebarContainerView
         }
         view = overlay
     }
@@ -86,9 +119,9 @@ final class FloatingSidebarHostViewController: NSViewController {
         observePanelPopovers()
     }
 
-    /// Tracks popovers anchored in the panel (see `panelPopovers`). The pin
-    /// starts at will-show, so it also holds while a popover is still
-    /// animating open; the anchor is already set by then.
+    /// Tracks popovers and folder previews anchored in the panel (see
+    /// `panelPopovers`). The pin starts at will-show, so it also holds while
+    /// a popover is still animating open; the anchor is already set by then.
     private func observePanelPopovers() {
         let center = NotificationCenter.default
         popoverObservers.append(center.addObserver(forName: NSPopover.willShowNotification, object: nil, queue: .main) { [weak self] note in
@@ -104,11 +137,35 @@ final class FloatingSidebarHostViewController: NSViewController {
                 guard let self, let popover = note.object as? NSPopover,
                       self.panelPopovers.contains(popover) else { return }
                 self.panelPopovers.remove(popover)
-                if self.panelPopovers.count == 0, self.isVisible {
-                    self.scheduleFloatingSidebarHide()
-                }
+                self.panelOverlayDidClose()
             }
         })
+        popoverObservers.append(center.addObserver(forName: .bookmarkFolderPreviewWillShow, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let preview = note.object as? BookmarkFolderPreview,
+                      let anchor = preview.anchor, self.isInsideVisiblePanel(anchor) else { return }
+                self.panelFolderPreviews.add(preview)
+                self.cancelFloatingSidebarHide()
+            }
+        })
+        popoverObservers.append(center.addObserver(forName: .bookmarkFolderPreviewDidClose, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let preview = note.object as? BookmarkFolderPreview,
+                      self.panelFolderPreviews.contains(preview) else { return }
+                self.panelFolderPreviews.remove(preview)
+                self.panelOverlayDidClose()
+            }
+        })
+    }
+
+    private var hasPanelOverlay: Bool {
+        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty
+    }
+
+    private func panelOverlayDidClose() {
+        if !hasPanelOverlay, isVisible {
+            scheduleFloatingSidebarHide()
+        }
     }
 
     /// Whether `popover` is anchored to a view inside the visible panel.
@@ -116,10 +173,14 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// publish; probed so a future AppKit without it falls back to the
     /// unpinned behavior instead of raising.
     private func isAnchoredInPanel(_ popover: NSPopover) -> Bool {
-        guard isVisible, let panel = floatingSidebarContainerView,
-              popover.responds(to: NSSelectorFromString("positioningView")),
+        guard popover.responds(to: NSSelectorFromString("positioningView")),
               let anchor = popover.value(forKey: "positioningView") as? NSView else { return false }
-        return anchor.isDescendant(of: panel)
+        return isInsideVisiblePanel(anchor)
+    }
+
+    private func isInsideVisiblePanel(_ view: NSView) -> Bool {
+        guard isVisible, let panel = floatingSidebarContainerView else { return false }
+        return view.isDescendant(of: panel)
     }
 
     func install(in parent: NSViewController) {
@@ -150,28 +211,6 @@ final class FloatingSidebarHostViewController: NSViewController {
             let previous = floatingSidebarViewController
             previous?.dismissCreateSpaceOverlay()
             browserState = state
-            let bandWasVisible = isTrafficLightBandVisible
-            trafficLightStrip?.removeFromSuperview()
-            let strip = FloatingTrafficLightsView(browserState: state, placement: .topBand)
-            strip.onStripVisibilityChanged = { [weak self] visible in
-                self?.trafficLightBandVisibilityChanged(visible)
-            }
-            // Over the floating panel in both draw and hit-test order, so the
-            // lights it carries never land on the panel's own header row.
-            strip.wantsLayer = true
-            strip.layer?.zPosition = WebContentContainerViewController.LayerZIndex.floatingSidebar + 1
-            view.addSubview(strip)
-            strip.snp.makeConstraints { make in
-                make.left.right.top.equalToSuperview()
-                make.height.equalTo(FloatingTrafficLightMetrics.bandHeight)
-            }
-            trafficLightStrip = strip
-            // The new Space's band starts from the shown state the outgoing
-            // one left the window in, and re-reads the pointer itself.
-            strip.setStripVisible(bandWasVisible && SidebarPosition.isOnRight && !state.isInFullScreenMode)
-            if bandWasVisible && !strip.isStripVisible {
-                trafficLightBandVisibilityChanged(false)
-            }
             // The panel's border resolves its theme through the window, and a
             // binding resolves its provider only when set or when the view
             // changes window, which it never does here. Re-bind it to the
@@ -225,7 +264,6 @@ final class FloatingSidebarHostViewController: NSViewController {
     static let floatingSidebarSpringMass: CGFloat = 1
     static let floatingSidebarSlideInAnimationKey = "floatingSidebarSlideIn"
 
-    /// With Reduce Motion on, the slide-in keeps its plain ease-out.
     var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Lays the panel out at rest, then plays the travel from the window edge
@@ -318,7 +356,441 @@ final class FloatingSidebarHostViewController: NSViewController {
         content.refreshFloatingTrafficLights()
     }
 
+    // MARK: - Dock hand-off
+
+    /// Pinning from a visible panel, or unpinning with the shortcut while
+    /// the pointer is on the column, changes one sidebar in place: the panel
+    /// covers the column while the column opens or closes under it, and
+    /// morphs between its inset glass shape and the column's flush shape.
+    /// The shell split runs the column change and `animateSidebarHandOff()`
+    /// in one animation group: the column at the sidebar toggle's speed and curve
+    /// (`SidebarToggleAnimation`), the panel gliding over the same time on
+    /// the same curve, so the two move as one.
+    static let sidebarHandOffDuration: TimeInterval = SidebarToggleAnimation.duration
+    /// After a dock the panel fades off the open column it covers.
+    static let sidebarHandOffFadeDuration: TimeInterval = SidebarToggleAnimation.duration
+    /// How far past its edge the resting panel's shadow reaches.
+    static let panelShadowReach: CGFloat = 40
+    /// How far the docked glass reaches past the window's edges, with its
+    /// rows inset by as much. The glass draws a rim just inside its edge;
+    /// on the window's edge that rim would show as a second line inside the
+    /// window's own border.
+    static let dockedGlassOverhang: CGFloat = 5
+    /// How far inside the panel's border the column material sheet sits.
+    static let columnMaterialSheetInset: CGFloat = 1
+    /// The share of a dock's glide the shadow clip takes to close.
+    static let dockingClipShare: Double = 0.6
+    /// The rows the docked shape insets, so they go back when it ends.
+    private weak var dockedRows: NSView?
+
+    private var sidebarHandOff: SidebarHandOffKind?
+    private var sidebarHandOffGeneration = 0
+    /// The column's material, under the panel's content. The panel's glass
+    /// over the open column reads brighter than the column alone (it adapts
+    /// to what is under it and adds its own light), so a hand-off would end
+    /// on a flash as the panel goes. A dock fades the sheet in while the
+    /// panel moves; an undock starts with it and fades it out. Whenever the
+    /// panel covers the column, it then looks like the column.
+    private var columnMaterialSheet: NSVisualEffectView?
+
+    /// The window's own lights, in its titlebar.
+    private var titlebarButtons: [NSButton] {
+        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
+            view.window?.titlebarButton($0)
+        }
+    }
+
+    var isSidebarHandOffRunning: Bool { sidebarHandOff != nil }
+
+    /// The docked column's sidebar for the presented session.
+    private var columnSidebar: MainSplitViewController? {
+        browserState?.windowController?.mainSplitViewController
+    }
+
+    /// Puts the panel in place as the cover. Returns false, changing nothing,
+    /// when this toggle is not a hand-off: no floating panel in this layout,
+    /// or a dock with the panel hidden.
+    func beginSidebarHandOff(_ kind: SidebarHandOffKind) -> Bool {
+        guard sidebarHandOff == nil, browserState != nil,
+              PhiPreferences.GeneralSettings.loadLayoutMode() != .comfortable else { return false }
+        switch kind {
+        case .dock:
+            guard isVisible else { return false }
+            cancelFloatingSidebarHide()
+            // A slide-out in flight stops, and the group's layout brings the
+            // panel back to the edge.
+            visibilityGeneration += 1
+            floatingSidebarLeadingConstraint?.update(offset: 0)
+            floatingSidebarViewController?.setKeepsTrafficLightsForHandOff(true)
+            // The column the panel fades off shows the rows the panel showed.
+            if let panelOffset = floatingSidebarViewController?.tabListScrollOffset {
+                columnSidebar?.sidebarTabListScrollOffset = panelOffset
+            }
+        case .undock:
+            ensureFloatingSidebarIfNeeded()
+            guard let panel = floatingSidebarContainerView else { return false }
+            ensureFloatingSidebarOcclusionObserver()
+            cancelFloatingSidebarHide()
+            floatingSidebarViewController?.setContentActive(true)
+            realizeHiddenContent()
+            visibilityGeneration += 1
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            floatingSidebarLeadingConstraint?.update(offset: 0)
+            // The panel's lights exist, on the window's, before the glide
+            // reads where everything starts: made only once the collapsed
+            // state arrives, they'd start off their spot.
+            floatingSidebarViewController?.setKeepsTrafficLightsForHandOff(true)
+            applyPanelShape(docked: true)
+            view.layoutSubtreeIfNeeded()
+            // The panel shows the rows the column showed, not its own last
+            // position.
+            if let columnOffset = columnSidebar?.sidebarTabListScrollOffset {
+                floatingSidebarViewController?.tabListScrollOffset = columnOffset
+            }
+            // It appears looking like the column, and the window's lights go
+            // as the panel's appear on them; until the collapsed state reaches
+            // the titlebar a pass later, both would show a pixel apart. Layer
+            // opacity only: showing or hiding them re-tiles the titlebar.
+            columnMaterialSheet?.alphaValue = 1
+            titlebarButtons.forEach { $0.layer?.opacity = 0 }
+            panel.isHidden = false
+            CATransaction.commit()
+            floatingSidebarViewController?.setMediaPresented(true)
+            floatingSidebarViewController?.refreshFloatingTrafficLights()
+            isPointerInsideFloatingSidebar = true
+        }
+        // The cover holds still over the column: no slide-in or fade runs on.
+        floatingSidebarContainerView?.layer?.removeAllAnimations()
+        sidebarHandOff = kind
+        sidebarHandOffGeneration += 1
+        return true
+    }
+
+    /// Call inside the animation group that changes the column. The panel
+    /// glides to the column's shape while the column opens under it (dock),
+    /// or to its inset glass shape while the column closes (undock).
+    func animateSidebarHandOff() {
+        guard let kind = sidebarHandOff else { return }
+        applyPanelShape(docked: kind == .dock, glideDuration: Self.sidebarHandOffDuration)
+        fadeColumnMaterialSheet(in: kind == .dock)
+    }
+
+    /// Explicit: on an undock the sheet was shown in this same pass and never
+    /// drawn, so an implicit fade would start from its old, clear value.
+    private func fadeColumnMaterialSheet(in fadesIn: Bool) {
+        guard let sheet = columnMaterialSheet, let layer = sheet.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = fadesIn ? 0 : 1
+        fade.toValue = fadesIn ? 1 : 0
+        fade.duration = Self.sidebarHandOffDuration
+        fade.timingFunction = SidebarToggleAnimation.timingFunction
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sheet.alphaValue = fadesIn ? 1 : 0
+        CATransaction.commit()
+        layer.add(fade, forKey: "columnMaterialSheet")
+    }
+
+    /// Ends the hand-off once the column has changed. A dock fades the panel
+    /// off the open column it now matches. Safe to call when nothing runs.
+    func finishSidebarHandOff() {
+        guard !prefersReducedMotion(), sidebarHandOff == .dock,
+              let panel = floatingSidebarContainerView, isVisible else {
+            completeSidebarHandOff()
+            return
+        }
+        let generation = sidebarHandOffGeneration
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.sidebarHandOffFadeDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, sidebarHandOffGeneration == generation else { return }
+            completeSidebarHandOff()
+        })
+    }
+
+    /// Jumps a running hand-off to its end state, with no fade.
+    func finishSidebarHandOffImmediately() {
+        completeSidebarHandOff()
+    }
+
+    private func completeSidebarHandOff() {
+        guard let kind = sidebarHandOff else { return }
+        sidebarHandOff = nil
+        sidebarHandOffGeneration += 1
+        columnMaterialSheet?.alphaValue = 0
+        floatingSidebarViewController?.setKeepsTrafficLightsForHandOff(false)
+        titlebarButtons.forEach { $0.layer?.opacity = 1 }
+        switch kind {
+        case .dock:
+            hideFloatingSidebar(animated: false)
+            floatingSidebarContainerView?.alphaValue = 1
+            applyPanelShape(docked: false)
+        case .undock:
+            applyPanelShape(docked: false)
+            // The border, left out of the glide, fades in at rest.
+            if !prefersReducedMotion(), let layer = panelContentView?.layer {
+                let fade = CABasicAnimation(keyPath: "borderWidth")
+                fade.fromValue = 0
+                fade.toValue = layer.borderWidth
+                fade.duration = Self.sidebarHandOffFadeDuration
+                layer.add(fade, forKey: "borderIn")
+            }
+            // From here the panel follows the hover rules, and its minimum
+            // visible time counts from now.
+            floatingSidebarLastShownAt = Date()
+            refreshFloatingSidebarPointerState()
+            if !isPointerInsideFloatingSidebar { scheduleFloatingSidebarHide() }
+        }
+        updateFloatingSidebarAvailability()
+    }
+
+    /// Resting: the inset glass panel with the floating header's spacing.
+    /// Docked: the column's frame (flush with the window's outer edge, top
+    /// and bottom, square, no border) and the column's header layout.
+    ///
+    /// With `glideDuration`, every view in the panel glides from where it is
+    /// on screen to its new frame. AppKit's implicit animation would grow
+    /// the views' sizes but jump their positions, so the content would snap
+    /// while the glass grew around it; the glide animates the layers
+    /// explicitly instead.
+    private func applyPanelShape(docked: Bool, glideDuration: TimeInterval? = nil) {
+        guard let visual = panelVisualContainer else { return }
+        let start = glideDuration == nil ? nil : floatingSidebarContainerView.map(Self.layerGeometry(in:))
+        let startRadius = panelContentView?.layer.map { Self.shown($0).cornerRadius }
+        let startClip = glideDuration == nil ? nil : shadowClipFrame(docked: false)
+        let inset = Self.floatingSidebarInset
+        let right = sidebarOnRight
+        let radius = docked ? 0 : LiquidGlassCompatible.webContentContainerCornerRadius
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            let overhang = Self.dockedGlassOverhang
+            visual.snp.remakeConstraints { make in
+                if docked {
+                    make.top.equalToSuperview().offset(-inset - overhang)
+                    make.bottom.equalToSuperview().offset(inset + overhang)
+                    make.left.equalToSuperview().offset(right ? inset : -overhang)
+                    make.right.equalToSuperview().offset(right ? overhang : -inset)
+                } else {
+                    make.top.bottom.equalToSuperview()
+                    make.left.equalToSuperview().offset(right ? 0 : inset)
+                    make.right.equalToSuperview().offset(right ? -inset : 0)
+                }
+            }
+            floatingSidebarViewController?.setUsesDockedHeaderMetrics(docked)
+            insetRows(docked: docked)
+            panelContentView?.layer?.cornerRadius = radius
+            // No border while a hand-off glides: it would show as a line on
+            // the panel's top edge.
+            panelContentView?.layer?.borderWidth = docked || glideDuration != nil ? 0 : 1
+            columnMaterialSheet?.layer?.cornerRadius = max(radius - Self.columnMaterialSheetInset, 0)
+            view.layoutSubtreeIfNeeded()
+        }
+        let glassRadius: CGFloat = docked ? 0 : 14
+        let clip = shadowClip(docked: docked, gliding: glideDuration != nil)
+        guard let glideDuration, let start else {
+            glassRadiusTimer?.invalidate()
+            glassRadiusTimer = nil
+            if #available(macOS 26.0, *), let glass = visual as? NSGlassEffectView {
+                glass.cornerRadius = glassRadius
+            }
+            return
+        }
+        // The column's curve, so the panel and the column move as one.
+        func glide(_ layer: CALayer, _ keyPath: String, from: Any, to: Any, duration: TimeInterval = glideDuration,
+                   timing: CAMediaTimingFunction = SidebarToggleAnimation.timingFunction) {
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = from
+            animation.toValue = to
+            animation.duration = duration
+            animation.timingFunction = timing
+            // A view's own layer takes the curve of the animation group it
+            // is added in, which the split opens with its own curve.
+            NSAnimationContext.beginGrouping()
+            NSAnimationContext.current.timingFunction = animation.timingFunction
+            layer.add(animation, forKey: "sidebarHandOff.\(keyPath)")
+            NSAnimationContext.endGrouping()
+        }
+        for (layer, position, bounds) in start {
+            if layer.position != position {
+                glide(layer, "position", from: NSValue(point: position), to: NSValue(point: layer.position))
+            }
+            if layer.bounds != bounds {
+                glide(layer, "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds))
+            }
+        }
+        if let layer = panelContentView?.layer, let startRadius, startRadius != radius {
+            glide(layer, "cornerRadius", from: startRadius, to: radius)
+            if let sheet = columnMaterialSheet?.layer {
+                let inset = Self.columnMaterialSheetInset
+                glide(sheet, "cornerRadius", from: max(startRadius - inset, 0), to: max(radius - inset, 0))
+            }
+        }
+        if let clip, let startClip, startClip != clip.frame {
+            // Docking, the clip covers the rim before the panel slows into
+            // the column's place, where a rim would read as a line on the
+            // column's edge.
+            // Undocking, it opens slowly at first, so the shadow comes out
+            // as the panel leaves the column, not on the click.
+            let clipDuration = docked ? glideDuration * Self.dockingClipShare : glideDuration
+            let clipTiming = CAMediaTimingFunction(name: docked ? .easeOut : .easeIn)
+            glide(clip, "position", from: NSValue(point: NSPoint(x: startClip.midX, y: startClip.midY)),
+                  to: NSValue(point: clip.position), duration: clipDuration, timing: clipTiming)
+            glide(clip, "bounds", from: NSValue(rect: NSRect(origin: .zero, size: startClip.size)),
+                  to: NSValue(rect: clip.bounds), duration: clipDuration, timing: clipTiming)
+        }
+        if #available(macOS 26.0, *), let glass = visual as? NSGlassEffectView {
+            stepCornerRadius(of: glass, to: glassRadius, duration: glideDuration)
+        }
+    }
+
+    private var glassRadiusTimer: Timer?
+
+    /// Docked, the presented rows sit inset by the glass's overhang on the
+    /// window's sides, so they cover the column exactly. At rest they fill
+    /// the glass again.
+    private func insetRows(docked: Bool) {
+        let rows = docked ? floatingSidebarViewController?.view : dockedRows
+        guard let rows, rows.superview === panelContentView else { return }
+        let overhang = docked ? Self.dockedGlassOverhang : 0
+        let right = sidebarOnRight
+        rows.snp.remakeConstraints { make in
+            make.top.bottom.equalToSuperview().inset(overhang)
+            make.left.equalToSuperview().inset(right ? 0 : overhang)
+            make.right.equalToSuperview().inset(right ? overhang : 0)
+        }
+        dockedRows = docked ? rows : nil
+    }
+
+    /// Where the shadow clip stands now, on screen. With no clip, the
+    /// resting clip for the panel's current frame, which clips nothing.
+    private func shadowClipFrame(docked: Bool) -> NSRect? {
+        if let clip = floatingSidebarContainerView?.layer?.mask {
+            return Self.shown(clip).frame
+        }
+        return shadowClipTarget(docked: docked)
+    }
+
+    /// The clip for each shape. Docked, it ends at the panel's outer edge,
+    /// so no shadow shows on the column's edge; the column material sheet
+    /// covers the glass there. At rest it leaves the whole shadow out. Top,
+    /// bottom and the window side are never clipped.
+    private func shadowClipTarget(docked: Bool) -> NSRect? {
+        guard let panel = floatingSidebarContainerView, let visual = panelVisualContainer else { return nil }
+        let far: CGFloat = 10_000
+        let reach = docked ? 0 : Self.panelShadowReach
+        let y = -far
+        let height = panel.bounds.height + 2 * far
+        if sidebarOnRight {
+            let minX = visual.frame.minX - reach
+            return NSRect(x: minX, y: y, width: far - minX, height: height)
+        }
+        return NSRect(x: -far, y: y, width: visual.frame.maxX + reach + far, height: height)
+    }
+
+    /// Sets the panel's shadow clip for `docked`, and returns it. A resting
+    /// panel that does not glide needs no clip, and has it removed.
+    private func shadowClip(docked: Bool, gliding: Bool) -> CALayer? {
+        guard let layer = floatingSidebarContainerView?.layer else { return nil }
+        guard docked || gliding, let target = shadowClipTarget(docked: docked) else {
+            layer.mask = nil
+            return nil
+        }
+        let clip = layer.mask ?? {
+            let clip = CALayer()
+            clip.backgroundColor = NSColor.black.cgColor
+            return clip
+        }()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clip.removeAllAnimations()
+        clip.frame = target
+        layer.mask = clip
+        CATransaction.commit()
+        return clip
+    }
+
+    /// The glass redraws its rounded edge from `cornerRadius` but does not
+    /// animate it, so the glide sets it once a frame, eased out like the
+    /// layers.
+    @available(macOS 26.0, *)
+    private func stepCornerRadius(of glass: NSGlassEffectView, to target: CGFloat, duration: TimeInterval) {
+        glassRadiusTimer?.invalidate()
+        glassRadiusTimer = nil
+        let start = glass.cornerRadius
+        guard start != target else { return }
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self, weak glass] timer in
+            MainActor.assumeIsolated {
+                guard let glass else {
+                    timer.invalidate()
+                    return
+                }
+                let progress = min(1, (CACurrentMediaTime() - began) / duration)
+                let eased = 1 - (1 - progress) * (1 - progress)
+                glass.cornerRadius = start + (target - start) * eased
+                guard progress >= 1 else { return }
+                timer.invalidate()
+                self?.glassRadiusTimer = nil
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        glassRadiusTimer = timer
+    }
+
+    /// `layer` as it is now. A layer in motion is where its animation shows
+    /// it. Any other layer is as its latest change left it: an undock sets
+    /// the panel up over the column and glides it in the same turn, before a
+    /// frame draws, and the presentation layer still shows the last frame
+    /// drawn, from the panel's previous showing (off screen, rounded,
+    /// bordered).
+    private static func shown(_ layer: CALayer) -> CALayer {
+        guard layer.animationKeys()?.isEmpty == false else { return layer }
+        return layer.presentation() ?? layer
+    }
+
+    /// Where each layer in `root`'s tree is now, by `shown(_:)`.
+    ///
+    /// Views without a layer get one first. An undock shows the panel in the
+    /// same pass, before AppKit has given its list's scroll view, clip view
+    /// and rows layers; left out, they'd sit at their end frames inside a
+    /// gliding parent, and the rows would dip at the lift. Layers a view draws
+    /// with that are not views, such as the glass effect's own, glide too;
+    /// left out, the glass would show past the panel's content while a dock
+    /// widens it.
+    private static func layerGeometry(in root: NSView) -> [(CALayer, CGPoint, CGRect)] {
+        var geometry: [(CALayer, CGPoint, CGRect)] = []
+        var viewLayers = Set<ObjectIdentifier>()
+        func prepare(_ view: NSView) {
+            if view.layer == nil { view.wantsLayer = true }
+            if let layer = view.layer { viewLayers.insert(ObjectIdentifier(layer)) }
+            view.subviews.forEach(prepare)
+        }
+        func collectInner(_ layer: CALayer) {
+            for sublayer in layer.sublayers ?? [] where !viewLayers.contains(ObjectIdentifier(sublayer)) {
+                let shown = Self.shown(sublayer)
+                geometry.append((sublayer, shown.position, shown.bounds))
+                collectInner(sublayer)
+            }
+        }
+        func collect(_ view: NSView) {
+            if let layer = view.layer {
+                let shown = Self.shown(layer)
+                geometry.append((layer, shown.position, shown.bounds))
+                collectInner(layer)
+            }
+            view.subviews.forEach(collect)
+        }
+        prepare(root)
+        collect(root)
+        return geometry
+    }
+
     func beginSpaceSwitch() {
+        finishSidebarHandOffImmediately()
         isSwitchingSpace = true
         cancelFloatingSidebarHide()
         // Cancel an already-running hide completion as well as its timer.
@@ -347,6 +819,7 @@ final class FloatingSidebarHostViewController: NSViewController {
         if let observer = floatingSidebarOcclusionObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        floatingSidebarGeometryObservers.forEach { NotificationCenter.default.removeObserver($0) }
         popoverObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
@@ -355,7 +828,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     static let floatingSidebarHideDelay: TimeInterval = 0.12
     static let floatingSidebarMinimumVisibleDuration: TimeInterval = 0.5
     static let floatingSidebarInset: CGFloat = 5
-    static let floatingSidebarShowDuration: TimeInterval = 0.15
+    private static let floatingSidebarShowDuration: TimeInterval = 0.15
     static let floatingSidebarHideDuration: TimeInterval = 0.15
     /// Quiet period after the docked column's last width change before the
     /// hidden panel follows it; shorter than the trigger's enable delay after
@@ -395,16 +868,45 @@ final class FloatingSidebarHostViewController: NSViewController {
         floatingSidebarTriggerView.onMouseEntered = { [weak self] event in
             guard let self else { return }
             isPointerInsideFloatingSidebarTrigger = true
-            let enterPoint = floatingSidebarTriggerView.convert(event.locationInWindow, from: nil)
-            floatingSidebarShownFromRightToLeft = sidebarOnRight ? enterPoint.x <= (Self.floatingSidebarTriggerWidth * 0.5) : enterPoint.x >= (Self.floatingSidebarTriggerWidth * 0.5)
+            pointerTouchedFloatingSidebar = true
             showFloatingSidebar()
         }
 
-        floatingSidebarTriggerView.onMouseExited = { [weak self] _ in
+        floatingSidebarTriggerView.onMouseExited = { [weak self] event in
             guard let self else { return }
             isPointerInsideFloatingSidebarTrigger = false
+            if isInsideFloatingSidebarVisibleRegion(event.locationInWindow) {
+                pointerEnteredWindowThroughStrip = false
+            }
             scheduleFloatingSidebarHide()
         }
+    }
+
+    /// The pointer crossed the window's edge into it (`FloatingSidebarOverlayView`).
+    func pointerEnteredWindow(at location: NSPoint) {
+        let strip = floatingSidebarTriggerView.convert(floatingSidebarTriggerView.bounds, to: nil)
+        pointerEnteredWindowThroughStrip = strip.contains(location)
+    }
+
+    /// A fast pointer can cross the strip between two mouse events and leave
+    /// the window without the strip seeing it. Leaving past the sidebar's
+    /// edge, level with the strip, still reveals the panel, as a slower
+    /// pointer crossing the strip on its way out does.
+    func pointerLeftWindow(at location: NSPoint) {
+        guard !isShownOrShowing, !floatingSidebarTriggerView.isHidden else { return }
+        let strip = floatingSidebarTriggerView.convert(floatingSidebarTriggerView.bounds, to: nil)
+        guard Self.isPastFloatingSidebarEdge(location, strip: strip, sidebarOnRight: sidebarOnRight) else { return }
+        pointerTouchedFloatingSidebar = true
+        pointerEnteredWindowThroughStrip = false
+        showFloatingSidebar()
+        scheduleFloatingSidebarHide()
+    }
+
+    /// Whether `location` lies past the window's edge on the sidebar's side,
+    /// level with the strip at `strip`.
+    static func isPastFloatingSidebarEdge(_ location: NSPoint, strip: NSRect, sidebarOnRight: Bool) -> Bool {
+        let level = location.y >= strip.minY && location.y <= strip.maxY
+        return level && (sidebarOnRight ? location.x >= strip.maxX : location.x < strip.minX)
     }
 
     func shouldEnableFloatingSidebar() -> Bool {
@@ -427,11 +929,12 @@ final class FloatingSidebarHostViewController: NSViewController {
         guard floatingSidebarContainerView == nil else { return }
         updateSidebarPosition()
         let interactionContainerView = MouseTrackingAreaView()
-        interactionContainerView.onMouseEntered = { [weak self] _ in
+        interactionContainerView.onMouseEntered = { [weak self] event in
             guard let self else { return }
             refreshFloatingSidebarPointerState()
-            if !isPointerInsideFloatingSidebarTrigger && floatingSidebarShownFromRightToLeft {
-                floatingSidebarShownFromRightToLeft = false
+            if isInsideFloatingSidebarVisibleRegion(event.locationInWindow) {
+                pointerTouchedFloatingSidebar = true
+                pointerEnteredWindowThroughStrip = false
             }
             if isPointerInsideFloatingSidebar {
                 cancelFloatingSidebarHide()
@@ -451,11 +954,31 @@ final class FloatingSidebarHostViewController: NSViewController {
         panelContentView.phiLayer?.setBorderColor(.border)
         panelContentView.layer?.borderWidth = 1
 
+        // Below the sidebar content, which mounts later
+        // (`columnMaterialSheet`).
+        let sheet = ColumnMaterialSheetView()
+        sheet.material = .fullScreenUI
+        sheet.blendingMode = .behindWindow
+        sheet.wantsLayer = true
+        sheet.alphaValue = 0
+        sheet.layer?.masksToBounds = true
+        sheet.layer?.cornerCurve = panelContentView.layer?.cornerCurve ?? .circular
+        sheet.layer?.cornerRadius = LiquidGlassCompatible.webContentContainerCornerRadius - Self.columnMaterialSheetInset
+        panelContentView.addSubview(sheet)
+        sheet.snp.makeConstraints { make in
+            make.edges.equalToSuperview().inset(Self.columnMaterialSheetInset)
+        }
+        columnMaterialSheet = sheet
+
         self.panelContentView = panelContentView
 
         let panelVisualContainer: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
+            // Its own layer from the start: a dock or undock glides the
+            // layer, and a layer AppKit makes at the next commit would miss
+            // the first undock's glide.
+            glass.wantsLayer = true
             glass.contentView = panelContentView
             glass.cornerRadius = 14
             glass.style = .regular
@@ -478,11 +1001,7 @@ final class FloatingSidebarHostViewController: NSViewController {
         interactionContainerView.wantsLayer = true
         interactionContainerView.layer?.zPosition = WebContentContainerViewController.LayerZIndex.floatingSidebar
 
-        if let trafficLightStrip {
-            view.addSubview(interactionContainerView, positioned: .below, relativeTo: trafficLightStrip)
-        } else {
-            view.addSubview(interactionContainerView, positioned: .above, relativeTo: nil)
-        }
+        view.addSubview(interactionContainerView, positioned: .above, relativeTo: nil)
         interactionContainerView.snp.makeConstraints { make in
             if sidebarOnRight {
                 floatingSidebarLeadingConstraint = make.right.equalToSuperview().offset(floatingSidebarHiddenLeading).constraint
@@ -507,7 +1026,7 @@ final class FloatingSidebarHostViewController: NSViewController {
             resizeFloatingSidebar(toWidth: Self.floatingSidebarWidth(
                 from: floatingSidebarResizeStartWidth, dragOffset: offset, sidebarOnRight: sidebarOnRight))
         }
-        resizeHandle.onEnd = { [weak self] in self?.endFloatingSidebarResize() }
+        resizeHandle.onEnd = { [weak self] _ in self?.endFloatingSidebarResize() }
         resizeHandle.directions = { [weak self] in
             guard let self else { return .both }
             return Self.floatingSidebarResizeDirections(forWidth: currentFloatingWidth, sidebarOnRight: sidebarOnRight)
@@ -539,6 +1058,36 @@ final class FloatingSidebarHostViewController: NSViewController {
         }
     }
 
+    /// A window resize (zoom, entering or leaving full screen) can move the
+    /// panel out from under a stationary pointer. macOS 27 rebuilds the
+    /// tracking areas for the new geometry without sending the exit the
+    /// pointer's departure implies, so the panel would stay up until the
+    /// pointer crossed it again; it re-reads the pointer itself instead.
+    private func ensureFloatingSidebarGeometryObservers() {
+        guard floatingSidebarGeometryObservers.isEmpty, let window = view.window else { return }
+        let names: [Notification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+        ]
+        floatingSidebarGeometryObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                self?.floatingSidebarWindowGeometryDidChange()
+            }
+        }
+    }
+
+    private func floatingSidebarWindowGeometryDidChange() {
+        guard let panel = floatingSidebarContainerView, panel.isHidden == false else { return }
+        applyFloatingSidebarWidth()
+        refreshFloatingSidebarPointerState()
+        guard !isPointerInsideFloatingSidebar, !isPointerInsideFloatingSidebarTrigger else { return }
+        // The delayed hide checks the pointer again when it fires; a later
+        // resize in the same transition replaces it, so the settled geometry
+        // decides.
+        scheduleFloatingSidebarHide()
+    }
+
     /// Syncs the hidden panel to the docked column's width.
     ///
     /// While the column is expanded the panel cannot show, and a divider drag
@@ -564,10 +1113,11 @@ final class FloatingSidebarHostViewController: NSViewController {
         applyFloatingSidebarWidth()
     }
 
-    /// Applies a width sync `updateFloatingSidebarWidth` deferred, if any.
+    /// Brings the panel to its width now, ahead of any sync
+    /// `updateFloatingSidebarWidth` deferred. The width also follows the
+    /// window's, which changes while the panel is hidden without a sync.
     private func flushPendingFloatingSidebarWidthSync() {
-        guard let workItem = floatingSidebarWidthSyncWorkItem else { return }
-        workItem.cancel()
+        floatingSidebarWidthSyncWorkItem?.cancel()
         floatingSidebarWidthSyncWorkItem = nil
         applyFloatingSidebarWidth()
     }
@@ -654,6 +1204,8 @@ final class FloatingSidebarHostViewController: NSViewController {
     func updateFloatingSidebarAvailability() {
         updateSidebarPosition()
         let shouldEnable = shouldEnableFloatingSidebar()
+        // The hand-off owns the panel until it finishes, then runs this again.
+        guard sidebarHandOff == nil else { return }
 
         floatingSidebarEnableWorkItem?.cancel()
         floatingSidebarEnableWorkItem = nil
@@ -662,7 +1214,6 @@ final class FloatingSidebarHostViewController: NSViewController {
             floatingSidebarTriggerView.isHidden = true
             isPointerInsideFloatingSidebar = false
             isPointerInsideFloatingSidebarTrigger = false
-            floatingSidebarShownFromRightToLeft = false
             floatingSidebarViewController?.setContentActive(false)
             hideFloatingSidebar(animated: false)
         } else if floatingSidebarTriggerView.isHidden {
@@ -704,19 +1255,36 @@ final class FloatingSidebarHostViewController: NSViewController {
         flushPendingFloatingSidebarWidthSync()
         ensureFloatingSidebarIfNeeded()
         ensureFloatingSidebarOcclusionObserver()
+        ensureFloatingSidebarGeometryObservers()
         cancelFloatingSidebarHide()
 
         guard let panel = floatingSidebarContainerView else { return }
         visibilityGeneration += 1
+        let reduceMotion = prefersReducedMotion()
+        let wasHiding = isFloatingSidebarHideAnimating
+        isFloatingSidebarHideAnimating = false
         guard panel.isHidden else {
             floatingSidebarViewController?.setMediaPresented(true)
             floatingSidebarLeadingConstraint?.update(offset: 0)
-            view.layoutSubtreeIfNeeded()
+            if wasHiding, !reduceMotion {
+                // Slide back from where the hide got to, rather than jump.
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = Self.floatingSidebarShowDuration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    context.allowsImplicitAnimation = true
+                    self.view.layoutSubtreeIfNeeded()
+                }
+            } else {
+                view.layoutSubtreeIfNeeded()
+                if wasHiding {
+                    panel.layer?.removeAllAnimations()
+                    floatingSidebarResizeHandle?.layer?.removeAllAnimations()
+                }
+            }
             return
         }
 
-        // Ensure panel starts offscreen before sliding in.
-        floatingSidebarLeadingConstraint?.update(offset: floatingSidebarHiddenLeading)
+        floatingSidebarLeadingConstraint?.update(offset: reduceMotion ? 0 : floatingSidebarHiddenLeading)
         view.layoutSubtreeIfNeeded()
         panel.isHidden = false
         floatingSidebarViewController?.setMediaPresented(true)
@@ -729,20 +1297,16 @@ final class FloatingSidebarHostViewController: NSViewController {
             cancelFloatingSidebarHide()
         }
 
-        floatingSidebarLeadingConstraint?.update(offset: 0)
-        guard prefersReducedMotion() else {
+        if !reduceMotion {
+            floatingSidebarLeadingConstraint?.update(offset: 0)
             springFloatingSidebarIntoPlace(panel)
-            return
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.floatingSidebarShowDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            context.allowsImplicitAnimation = true
-            self.view.layoutSubtreeIfNeeded()
         }
     }
 
     func hideFloatingSidebar(animated: Bool) {
+        // A dock or undock hand-off drops the pointer's slide-out; the
+        // hand-off's finish applies the hover rules again.
+        if animated, sidebarHandOff != nil { return }
         cancelFloatingSidebarHide()
         guard let panel = floatingSidebarContainerView else { return }
         guard panel.isHidden == false else { return }
@@ -760,11 +1324,18 @@ final class FloatingSidebarHostViewController: NSViewController {
         let popovers = panelPopovers.allObjects
         panelPopovers.removeAllObjects()
         popovers.forEach { $0.close() }
+        let previews = panelFolderPreviews.allObjects
+        panelFolderPreviews.removeAllObjects()
+        previews.forEach { $0.invalidate() }
         visibilityGeneration += 1
         let generation = visibilityGeneration
         floatingSidebarLeadingConstraint?.update(offset: floatingSidebarHiddenLeading)
+        let shouldAnimate = animated && !prefersReducedMotion()
+        isFloatingSidebarHideAnimating = shouldAnimate
+        pointerTouchedFloatingSidebar = false
+        pointerEnteredWindowThroughStrip = false
 
-        if animated {
+        if shouldAnimate {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = Self.floatingSidebarHideDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -772,15 +1343,14 @@ final class FloatingSidebarHostViewController: NSViewController {
                 self.view.layoutSubtreeIfNeeded()
             } completionHandler: {
                 guard self.visibilityGeneration == generation else { return }
+                self.isFloatingSidebarHideAnimating = false
                 panel.isHidden = true
                 self.floatingSidebarLastShownAt = nil
-                self.floatingSidebarShownFromRightToLeft = false
             }
         } else {
             view.layoutSubtreeIfNeeded()
             panel.isHidden = true
             floatingSidebarLastShownAt = nil
-            floatingSidebarShownFromRightToLeft = false
         }
     }
 
@@ -818,22 +1388,26 @@ final class FloatingSidebarHostViewController: NSViewController {
             // The inline create-Space form pins the panel open: a pointer
             // excursion outside the panel must not tear the form down
             // mid-input. The pin lifts when the form closes (its dismiss
-            // re-runs this scheduling). A popover from the panel pins it the
-            // same way (`panelPopovers`).
+            // re-runs this scheduling). A popover or folder preview from the
+            // panel pins it the same way (`panelPopovers`).
             guard !isSwitchingSpace,
                   floatingSidebarViewController?.hasCreateSpaceOverlay != true,
-                  panelPopovers.count == 0 else { return }
+                  !hasPanelOverlay else { return }
             refreshFloatingSidebarPointerState()
             guard isPointerInsideFloatingSidebar == false else { return }
             guard isPointerInsideFloatingSidebarTrigger == false else { return }
-            if floatingSidebarShownFromRightToLeft, isMouseAtFloatingSidebarLeftSide() {
+            // A pointer that ran on out of the window from the panel keeps it
+            // open wherever it goes outside. The panel looks again until the
+            // pointer is back, and then hides over the page.
+            if pointerReachedFloatingSidebar, let window = view.window, let location = pointerLocationInWindow(),
+               !NSRect(origin: .zero, size: window.frame.size).contains(location) {
+                scheduleFloatingSidebarHide()
                 return
             }
             // Slipping just past the inner edge is forgiven: the panel waits
             // while the pointer is in the buffer, checking again as long as
             // it stays there, and closes only once it has moved on.
-            if let window = view.window,
-               floatingSidebarEdgeBufferContains(window.mouseLocationOutsideOfEventStream) {
+            if let location = pointerLocationInWindow(), floatingSidebarEdgeBufferContains(location) {
                 scheduleFloatingSidebarHide()
                 return
             }
@@ -870,27 +1444,18 @@ final class FloatingSidebarHostViewController: NSViewController {
     }
 
     func isMouseInside(view targetView: NSView) -> Bool {
-        guard let window = targetView.window else { return false }
-        let mouseLocationInWindow = window.mouseLocationOutsideOfEventStream
+        guard targetView.window != nil, let mouseLocationInWindow = pointerLocationInWindow() else { return false }
         let locationInView = targetView.convert(mouseLocationInWindow, from: nil)
         return targetView.bounds.contains(locationInView)
     }
 
-    func isMouseAtFloatingSidebarLeftSide() -> Bool {
-        guard let panel = floatingSidebarContainerView, panel.isHidden == false else { return false }
-        guard let window = panel.window else { return false }
-        let mouseLocationInWindow = window.mouseLocationOutsideOfEventStream
-        let panelFrameInWindow = panel.convert(panel.bounds, to: nil)
-
-        let withinY = (mouseLocationInWindow.y >= panelFrameInWindow.minY) && (mouseLocationInWindow.y <= panelFrameInWindow.maxY)
-        let visiblePanelMinX = panelFrameInWindow.minX + Self.floatingSidebarInset
-        return withinY && (sidebarOnRight ? mouseLocationInWindow.x > panelFrameInWindow.maxX - Self.floatingSidebarInset : mouseLocationInWindow.x < visiblePanelMinX)
+    func isMouseInsideFloatingSidebarVisibleRegion() -> Bool {
+        guard let location = pointerLocationInWindow() else { return false }
+        return isInsideFloatingSidebarVisibleRegion(location)
     }
 
-    func isMouseInsideFloatingSidebarVisibleRegion() -> Bool {
+    func isInsideFloatingSidebarVisibleRegion(_ mouseLocationInWindow: NSPoint) -> Bool {
         guard let panel = floatingSidebarContainerView, panel.isHidden == false else { return false }
-        guard let window = panel.window else { return false }
-        let mouseLocationInWindow = window.mouseLocationOutsideOfEventStream
         let panelFrameInWindow = panel.convert(panel.bounds, to: nil)
 
         let visiblePanelMinX = panelFrameInWindow.minX + Self.floatingSidebarInset
@@ -977,12 +1542,13 @@ final class MouseTrackingAreaView: NSView {
 }
 
 /// The strip along the floating panel's inner edge. Dragging it resizes the
-/// panel, as dragging the divider resizes the docked column.
-final class FloatingSidebarResizeHandleView: NSView {
+/// panel, as dragging the divider resizes the docked column
+/// (`ShellSplitDividerView`).
+class FloatingSidebarResizeHandleView: NSView {
     var onBegin: (() -> Void)?
     /// The pointer's horizontal distance from where the drag started.
     var onDrag: ((CGFloat) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((CGFloat) -> Void)?
     /// The ways the edge can move right now, read for the cursor.
     var directions: (() -> Directions)?
 
@@ -1051,10 +1617,16 @@ final class FloatingSidebarResizeHandleView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard dragStartX != nil else { return }
+        guard let startX = dragStartX else { return }
         dragStartX = nil
-        onEnd?()
+        onEnd?(event.locationInWindow.x - startX)
     }
+}
+
+/// AppKit routes a scroll event to a lower hit-testable sibling before
+/// `nextResponder`, so this sheet would take swipes from the sidebar content.
+private final class ColumnMaterialSheetView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The full-page overlay accepts hits only on the trigger and visible panel.
@@ -1062,13 +1634,67 @@ final class FloatingSidebarResizeHandleView: NSView {
 /// a fullscreen page the trigger strip and the panel's container only track
 /// the pointer, through their tracking areas, and their clicks (the strip,
 /// the inset left of the glass) reach the page too.
-private final class FloatingSidebarOverlayView: NSView {
+final class FloatingSidebarOverlayView: NSView {
     var isOverFullscreenPage: () -> Bool = { false }
+    /// The pointer crossing the window's edge, which the strip and the panel
+    /// miss when a fast pointer goes around or past them.
+    var onPointerEnteredWindow: ((NSEvent) -> Void)?
+    var onPointerLeftWindow: ((NSEvent) -> Void)?
+    private var windowEdgeTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let windowEdgeTrackingArea { removeTrackingArea(windowEdgeTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        windowEdgeTrackingArea = area
+    }
+
+    // The strip's and the panel's own entries and exits pass up the
+    // responder chain to here; only the window's edge counts.
+    override func mouseEntered(with event: NSEvent) {
+        guard let area = windowEdgeTrackingArea, event.trackingArea === area else { return super.mouseEntered(with: event) }
+        onPointerEnteredWindow?(event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard let area = windowEdgeTrackingArea, event.trackingArea === area else { return super.mouseExited(with: event) }
+        onPointerLeftWindow?(event)
+    }
+
+    /// The panel while it shows; see `mouseDown(with:)`.
+    var visiblePanel: () -> NSView? = { nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         if hit === self { return nil }
         if hit is MouseTrackingAreaView, isOverFullscreenPage() { return nil }
         return hit
+    }
+
+    /// A click on the panel that nothing in it handles, such as one on the
+    /// header beside the sidebar button, comes up the panel's responder chain
+    /// to here. Passed on, AppKit handed it to the page header under the
+    /// panel, and the address bar opened. It ends on the panel instead; a
+    /// click elsewhere passes on as before.
+    override func mouseDown(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseUp(with: event)
+    }
+
+    private func isOnVisiblePanel(_ event: NSEvent) -> Bool {
+        guard let panel = visiblePanel(), panel.window === event.window else { return false }
+        return panel.bounds.contains(panel.convert(event.locationInWindow, from: nil))
     }
 }

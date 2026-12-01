@@ -136,6 +136,11 @@ class WebContentHeader: NSView {
     private weak var sidebarButtonAnchorView: NSView?
     private weak var chatButtonAnchorView: NSView?
     private var hostingView: ZeroSafeAreaHostingView<AnyView>?
+    /// The hosting view follows the header's width only in the layouts that
+    /// show the header. Hidden (Performance), it holds its width, so a page
+    /// area resized by the sidebar does not lay its SwiftUI content out.
+    private var hostingTrailingConstraint: NSLayoutConstraint?
+    private var hostingHeldWidthConstraint: NSLayoutConstraint?
     private let state = WebContentHeaderState()
     private let downloadViewModel = DownloadButtonViewModel()
     private var cancellables = Set<AnyCancellable>()
@@ -205,18 +210,21 @@ class WebContentHeader: NSView {
         themeObserver = ThemeObserver(themeSource: headerThemeProvider)
         let swiftUIView = makeSwiftUIView()
 
-        let hosting = ZeroSafeAreaHostingView(rootView: swiftUIView)
+        let hosting = WebContentHeaderHostingView(rootView: swiftUIView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
 
+        let trailing = hosting.trailingAnchor.constraint(equalTo: trailingAnchor)
         NSLayoutConstraint.activate([
             hosting.topAnchor.constraint(equalTo: topAnchor),
             hosting.leadingAnchor.constraint(equalTo: leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: trailingAnchor),
+            trailing,
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
         self.hostingView = hosting
+        hostingTrailingConstraint = trailing
+        hostingHeldWidthConstraint = hosting.widthAnchor.constraint(equalToConstant: 0)
 
         addSubview(bottomSeparator)
         bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
@@ -343,7 +351,8 @@ class WebContentHeader: NSView {
             .map { _ in
                 [PhiPreferences.GeneralSettings.topBarShowsDownloads,
                  .topBarShowsMemory,
-                 .topBarShowsFeedback].map { $0.loadValue() }
+                 .topBarShowsFeedback,
+                 .topBarShowsChat].map { $0.loadValue() }
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -465,9 +474,25 @@ class WebContentHeader: NSView {
         }
     }
 
+    private func updateHostingWidthTracking(layoutMode: LayoutMode) {
+        guard let hostingView, let trailing = hostingTrailingConstraint,
+              let heldWidth = hostingHeldWidthConstraint else { return }
+        let followsWidth = layoutMode.showsNavigationAtTop
+        guard trailing.isActive != followsWidth else { return }
+        if followsWidth {
+            heldWidth.isActive = false
+            trailing.isActive = true
+        } else {
+            heldWidth.constant = hostingView.frame.width
+            trailing.isActive = false
+            heldWidth.isActive = true
+        }
+    }
+
     private func updateLayoutVisibility() {
         updatePageColor()
         let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        updateHostingWidthTracking(layoutMode: layoutMode)
         let navigationAtTop = layoutMode.showsNavigationAtTop
         let traditionalLayout = layoutMode.isTraditional
         let isCollapsed = owningBrowserState?.sidebarCollapsed ?? false
@@ -490,12 +515,15 @@ class WebContentHeader: NSView {
             || PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
         let showsTopBarFeedback = !traditionalLayout
             || PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
+        let showsTopBarChat = !traditionalLayout
+            || PhiPreferences.GeneralSettings.topBarShowsChat.loadValue()
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.state.showAddressBar = navigationAtTop
             self.state.showNavigationButtons = navigationAtTop && !isInPlaceholder
             self.state.showChatButton = navigationAtTop && !overviewActive && !isIncognito && aiChatEnabled && phiAIEnabled && !isInPlaceholder
+                && showsTopBarChat
             self.state.showFeedbackButton =
                 (traditionalLayout || (navigationAtTop && isCollapsed))
                 && !isInPlaceholder
@@ -526,7 +554,7 @@ class WebContentHeader: NSView {
         let tab = isSplitPreview ? nil : currentTab
         let canApplyPageStyle = tab?.hasWebContent == true
             && tab?.crashState == nil
-            && !BookmarkManagerRoute.matches(tab?.url)
+            && NativeTabPage(url: tab?.url) == nil
             && owningBrowserState?.isInPlaceholderMode != true
             && owningBrowserState?.groupOverviewState == nil
             && tab.map { owningBrowserState?.splitGroup(forTabId: $0.guid) == nil } == true
@@ -668,5 +696,59 @@ class WebContentHeader: NSView {
             let pointInAnchor = anchor.convert(point, from: sourceView)
             return anchor.bounds.contains(pointInAnchor)
         }
+    }
+}
+
+/// Hosts the header's SwiftUI content. SwiftUI hover follows the hosting
+/// view's tracking areas, which ignore views on top of it, so with the
+/// floating sidebar over the header the address bar under the panel stayed
+/// highlighted. A pointer on a view the window puts above the header counts
+/// as outside it; see `isPointerCovered(by:)`.
+final class WebContentHeaderHostingView: ZeroSafeAreaHostingView<AnyView> {
+    /// Whether the last pointer event fell on a view above the header.
+    private var isPointerCovered = false
+
+    override func mouseEntered(with event: NSEvent) {
+        isPointerCovered = isPointerCovered(by: event)
+        guard !isPointerCovered else { return }
+        super.mouseEntered(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let wasCovered = isPointerCovered
+        isPointerCovered = isPointerCovered(by: event)
+        switch (wasCovered, isPointerCovered) {
+        case (false, true):
+            super.mouseExited(with: event)
+        case (true, true):
+            break
+        case (true, false):
+            super.mouseEntered(with: event)
+            super.mouseMoved(with: event)
+        case (false, false):
+            super.mouseMoved(with: event)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        let wasCovered = isPointerCovered
+        isPointerCovered = false
+        guard !wasCovered else { return }
+        super.mouseExited(with: event)
+    }
+
+    /// Whether the pointer's spot belongs to a view outside the header, such
+    /// as the floating sidebar's panel. In the titlebar band the window's hit
+    /// test gives the panel header's empty space to the window, so the check
+    /// asks for the view under that rule.
+    func isPointerCovered(by event: NSEvent) -> Bool {
+        guard let window, event.window === window,
+              let root = window.contentView else { return false }
+        let point = root.superview?.convert(event.locationInWindow, from: nil)
+            ?? event.locationInWindow
+        let hit = (root as? TitlebarTransparentView)?.viewUnderTitlebarRule(at: point)
+            ?? root.hitTest(point)
+        guard let hit else { return false }
+        return !hit.isDescendant(of: self)
     }
 }

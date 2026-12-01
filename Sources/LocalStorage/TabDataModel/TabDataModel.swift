@@ -6,11 +6,11 @@
 import SwiftData
 import Foundation
 
-typealias TabDataModel = TabDataModelSchemaV14.TabDataModel
-typealias ProfileModel = TabDataModelSchemaV14.ProfileModel
-typealias SpaceModel = TabDataModelSchemaV14.SpaceModel
-typealias SpaceURLRule = TabDataModelSchemaV14.SpaceURLRule
-typealias BrowserDataSettingsModel = TabDataModelSchemaV14.BrowserDataSettingsModel
+typealias TabDataModel = TabDataModelSchemaV15.TabDataModel
+typealias ProfileModel = TabDataModelSchemaV15.ProfileModel
+typealias SpaceModel = TabDataModelSchemaV15.SpaceModel
+typealias SpaceURLRule = TabDataModelSchemaV15.SpaceURLRule
+typealias BrowserDataSettingsModel = TabDataModelSchemaV15.BrowserDataSettingsModel
 
 /// A split bookmark's pane after `url` and `secondaryUrl`.
 struct SplitBookmarkExtraPane: Codable, Equatable, Hashable, Sendable {
@@ -47,6 +47,10 @@ extension TabDataModel {
     }
 }
 
+typealias TabArchiveModel = TabDataModelSchemaV15.TabArchiveModel
+typealias TabArchivePreferenceModel = TabDataModelSchemaV15.TabArchivePreferenceModel
+typealias TabArchiveActivityModel = TabDataModelSchemaV15.TabArchiveActivityModel
+
 extension TabDataModel: CustomStringConvertible {
     var description: String {
         return "Tab title: \(title), guid: \(guid)"
@@ -70,11 +74,12 @@ enum TabDataModelMigrationPlan: SchemaMigrationPlan {
             TabDataModelSchemaV12.self,
             TabDataModelSchemaV13.self,
             TabDataModelSchemaV14.self,
+            TabDataModelSchemaV15.self,
         ]
     }
 
     static var stages: [MigrationStage] {
-        [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10, migrateV10toV11, migrateV11toV12, migrateV12toV13, migrateV13toV14]
+        [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10, migrateV10toV11, migrateV11toV12, migrateV12toV13, migrateV13toV14, migrateV14toV15]
     }
 
     nonisolated(unsafe) static var v1TypeMapping: [String: Int] = [:]
@@ -249,6 +254,12 @@ enum TabDataModelMigrationPlan: SchemaMigrationPlan {
     static let migrateV13toV14 = MigrationStage.lightweight(
         fromVersion: TabDataModelSchemaV13.self,
         toVersion: TabDataModelSchemaV14.self
+    )
+
+    /// Add three local-only tables without changing the V14 split columns.
+    static let migrateV14toV15 = MigrationStage.lightweight(
+        fromVersion: TabDataModelSchemaV14.self,
+        toVersion: TabDataModelSchemaV15.self
     )
 
     static let migrateV2toV3 = MigrationStage.custom(

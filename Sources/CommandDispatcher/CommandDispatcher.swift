@@ -21,6 +21,7 @@ struct CommandDispatcher {
 
     /// PHI-only commands intercepted in `handleKeyEquivalent` before Chromium sees them.
     private static let phiInterceptedCommands: [CommandWrapper] = [
+        .IDC_SHOW_HISTORY,
         .PHI_TAB_SWITCHER_FORWARD,
         .PHI_TAB_SWITCHER_BACKWARD,
         .PHI_SELECT_NEXT_SPACE,
@@ -165,6 +166,11 @@ struct CommandDispatcher {
                 state.closeTabs(state.directionalTabCloseCandidates(anchoredAt: [tab.guid], direction: .after))
             }
             return true
+        case .IDC_SHOW_HISTORY:
+            windowController.browserState.openTab(
+                URLProcessor.processUserInput("phi://history")
+            )
+            return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.
             if PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
@@ -290,7 +296,7 @@ struct CommandDispatcher {
             return true
         case .PHI_SAVE_FOR_LATER:
             let state = windowController.browserState
-            guard let tab = state.pageCommandTarget, SaveForLaterService.canSave(tab) else {
+            guard let tab = state.pageCommandTarget, SaveForLaterService.canSave(tab, in: state) else {
                 return false
             }
             SaveForLaterService.save(tab: tab, in: state)
@@ -463,7 +469,9 @@ struct CommandDispatcher {
             return spacesShortcutsEnabled
                 && controller.slot?.presentedSpaces.indices.contains(index) == true
         }
-        if command == .PHI_SAVE_FOR_LATER { return SaveForLaterService.featureEnabled }
+        if command == .PHI_SAVE_FOR_LATER {
+            return SaveForLaterService.isAvailable(in: controller.browserState)
+        }
         return true
     }
 

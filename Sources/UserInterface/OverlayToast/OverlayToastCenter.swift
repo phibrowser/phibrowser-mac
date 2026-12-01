@@ -287,6 +287,47 @@ final class OverlayToastCenter: ObservableObject {
 }
 
 extension OverlayToastCenter {
+    @MainActor
+    @discardableResult
+    func showBackgroundTabCreation(_ tab: Tab, in browserState: BrowserState) -> UUID? {
+        guard !browserState.isKioskWindow,
+              !browserState.layoutMode.isTraditional,
+              browserState.sidebarCollapsed,
+              browserState.windowController?.isPresentedOrLegacy != false,
+              browserState.normalTabs.contains(where: { $0 === tab }) else { return nil }
+
+        let title = NSLocalizedString(
+            "tabs.backgroundCreation.confirmation",
+            value: "New Tab Created",
+            comment: "Clickable toast shown when a link opens in a background tab while the sidebar is collapsed; clicking switches to the new tab")
+        return show(
+            title: title,
+            placement: .topTrailing,
+            in: .windowId(browserState.windowId),
+            action: OverlayToastAction(title: title, usesWholeToast: true) { [weak browserState, weak tab] in
+                guard let browserState, let tab,
+                      browserState.tabs.contains(where: { $0 === tab }) else { return }
+                tab.makeSelfActive()
+            })
+    }
+
+    @MainActor
+    @discardableResult
+    func showAutoArchivedTabs(_ count: Int, in browserState: BrowserState) -> UUID? {
+        guard count > 0 else { return nil }
+        let format = NSLocalizedString("tabArchive.toast.confirmation", value: "%d tabs auto archived.",
+            comment: "Auto Archive toast - %d is the number of tabs successfully archived in this scan")
+        let viewArchive = NSLocalizedString("tabArchive.toast.viewArchive", value: "View Archive",
+            comment: "Auto Archive toast - Button opening the Archived section of History")
+        let profileId = browserState.profileId
+        return show(title: String.localizedStringWithFormat(format, count),
+                    placement: .topTrailing, in: .windowId(browserState.windowId),
+                    action: OverlayToastAction(title: viewArchive, isBordered: true) { [weak browserState] in
+                        guard let browserState, browserState.profileId == profileId else { return }
+                        browserState.createTab(HistoryRoute.archivedURL)
+                    })
+    }
+
     @discardableResult
     func showClearedTabsConfirmation(in browserState: BrowserState) -> UUID? {
         let shortcut = "⌘Z"
@@ -307,6 +348,25 @@ extension OverlayToastCenter {
             value: "Link copied to highlight",
             comment: "Toast shown after copying a link to highlighted text, including when a short link is unavailable")
         return show(title: title, placement: .topTrailing, shareURLs: [url], in: browserState)
+    }
+
+    /// Shown after Cmd+D instead of an editor, so saving never blocks the page.
+    @discardableResult
+    func showBookmarkSavedConfirmation(alreadyBookmarked: Bool,
+                                       in browserState: BrowserState,
+                                       onEdit: @escaping @MainActor () -> Void) -> UUID? {
+        let title = alreadyBookmarked
+            ? NSLocalizedString("browser.bookmarkShortcut.alreadySavedToast", value: "Already Bookmarked", comment: "Toast shown when the bookmark shortcut is used on a page or split that is already bookmarked")
+            : NSLocalizedString("browser.bookmarkShortcut.savedToast", value: "Added to Bookmarks", comment: "Toast shown after the bookmark shortcut saves the current page or split as a bookmark")
+        let editTitle = NSLocalizedString(
+            "browser.bookmarkShortcut.editAction",
+            value: "Edit",
+            comment: "Button on the bookmark-saved toast that opens the editor for the bookmark's name, URL and folder")
+        return show(
+            title: title,
+            placement: .topTrailing,
+            in: .windowId(browserState.windowId),
+            action: OverlayToastAction(title: editTitle, handler: onEdit))
     }
 
     @discardableResult

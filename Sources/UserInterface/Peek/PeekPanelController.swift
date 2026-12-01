@@ -1399,6 +1399,11 @@ final class PeekPanelController {
                 if let headerRect = self.headerRowScreenRect(), headerRect.contains(location) {
                     return event
                 }
+                // The revealed drag notch is centered on the page area, not
+                // the peek, and can sit over the pane around it.
+                if self.backgroundContentController?.isWindowDragHandle(at: event.locationInWindow) == true {
+                    return event
+                }
                 if self.rootView.screenFrame.contains(location) {
                     // The overlay is wider than the card: a click in the
                     // control gutter that misses a button is a click on the

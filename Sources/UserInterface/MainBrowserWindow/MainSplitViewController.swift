@@ -24,6 +24,17 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     private var shellSplit: ShellSplitViewController? { state.windowController?.shellSplit }
     private let sidebarGeometryChanges = PassthroughSubject<Void, Never>()
 
+    /// An animated expansion of the window's sidebar has started and not
+    /// finished; the collapsed state changes as soon as it starts.
+    var isSidebarExpanding: Bool {
+        shellSplit?.isSidebarExpanding ?? splitViewController.isSidebarExpanding
+    }
+
+    var sidebarExpansionDidFinish: AnyPublisher<Void, Never> {
+        (shellSplit?.sidebarExpansionDidFinish ?? splitViewController.sidebarExpansionDidFinish)
+            .eraseToAnyPublisher()
+    }
+
     var isSidebarCollapsed: Bool {
         if isHosted { return shellSplit?.isSidebarCollapsed ?? false }
         return sideBarSplitViewItem?.isCollapsed
@@ -52,6 +63,19 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             .prepend(sidebarWidth)
             .removeDuplicates()
             .eraseToAnyPublisher()
+    }
+
+    /// Whether the sidebar takes its width from the page area; see
+    /// `ShellSplitViewController.sidebarTakesPageSpacePublisher`. A
+    /// standalone window's does whenever it is not collapsed.
+    var sidebarTakesPageSpace: Bool {
+        if isHosted { return shellSplit?.sidebarTakesPageSpace ?? true }
+        return !isSidebarCollapsed
+    }
+
+    var sidebarTakesPageSpacePublisher: AnyPublisher<Bool, Never> {
+        if isHosted, let shellSplit { return shellSplit.sidebarTakesPageSpacePublisher }
+        return sidebarCollapsedPublisher.map { !$0 }.eraseToAnyPublisher()
     }
 
     var providedBrowserThemeContext: BrowserThemeContext? { state.themeContext }
@@ -326,8 +350,6 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     private func setupChildSplitViewController() {
         let splitView = PhiSplitView()
         splitView.isVertical = true
-        splitView.dividerStyle = .thick
-        splitView.delegate = self
 
         splitViewController.splitView = splitView
 
@@ -350,9 +372,12 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     }
 
     private func setupLeftSplitViewItem() {
-        // A plain item on every OS and side; see
-        // `ShellSplitViewController.viewDidLoad` for why this is never a
-        // sidebar-behavior item.
+        // A plain item on every OS and side, never `sidebarWithViewController:`.
+        // Before macOS 26 AppKit reveals a collapsed sidebar-behavior item by
+        // itself when the pointer reaches the screen edge in full screen. That
+        // edge is also the floating sidebar's trigger, and the reveal reports
+        // the column as expanded, which hides the floating panel and moves the
+        // top bar's borrowed buttons away while the pointer is still there.
         sideBarSplitViewItem = NSSplitViewItem(viewController: verticalTabListViewController)
         sideBarSplitViewItem.minimumThickness = Self.leftItemMinWidth
         sideBarSplitViewItem.maximumThickness = Self.leftItemMaxWidth
@@ -396,17 +421,10 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         loadViewIfNeeded()
         let target = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional || collapsed
         guard sideBarSplitViewItem.isCollapsed != target else { return }
-        if !target, let width = pendingDockWidth {
-            pendingDockWidth = nil
-            sideBarSplitViewItem.expand(atWidth: width, animated: animated, in: splitViewController.splitView)
-            updateSidebarWidth()
-            return
-        }
-        if animated {
-            sideBarSplitViewItem.animator().isCollapsed = target
-        } else {
-            sideBarSplitViewItem.isCollapsed = target
-        }
+        let dockWidth = pendingDockWidth
+        if !target { pendingDockWidth = nil }
+        splitViewController.setSidebarCollapsed(target, item: sideBarSplitViewItem, animated: animated,
+                                                dockWidth: dockWidth)
         updateSidebarWidth()
     }
 
@@ -473,19 +491,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     }
 }
 
-extension MainSplitViewController: NSSplitViewDelegate {
-    func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        return proposedPosition
-    }
-
-    func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
-        return true
-    }
-
-    func splitViewDidResizeSubviews(_ notification: Notification) {
-        updateSidebarWidth()
-    }
-
+extension MainSplitViewController {
     private func updateSidebarWidth() {
         guard !isReorderingSidebar else { return }
         guard sideBarSplitViewItem != nil else { return }
@@ -510,6 +516,14 @@ protocol TitlebarAwareHitTestable: NSView {
 /// action. Ordinary descendant hits—including Chromium WebContents—must remain
 /// unchanged so their mouse events reach the original view.
 class TitlebarTransparentView: NSView {
+    /// The view under `point` before the titlebar band gives empty space to
+    /// the window, such as the floating sidebar's header over the page
+    /// header; see `WebContentHeaderHostingView.isPointerCovered(by:)`.
+    func viewUnderTitlebarRule(at point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         // AppKit supplies `point` in the superview's coordinate space. Convert
         // it before local bounds/titlebar checks; treating it as local can make
@@ -548,5 +562,14 @@ class TitlebarTransparentView: NSView {
         let titlebarHeight = max(0, window.frame.height - window.contentLayoutRect.height)
         let heightFromTop = bounds.height - point.y
         return heightFromTop <= titlebarHeight
+    }
+}
+
+extension MainSplitViewController {
+    /// The docked sidebar's tab list position; see
+    /// `SidebarTabListViewController.scrollOffset`.
+    var sidebarTabListScrollOffset: NSPoint {
+        get { verticalTabListViewController.tabListScrollOffset }
+        set { verticalTabListViewController.tabListScrollOffset = newValue }
     }
 }

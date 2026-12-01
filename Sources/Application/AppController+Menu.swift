@@ -659,6 +659,21 @@ extension AppController {
             if menuRole == .file, let subMenu = menuItem.submenu {
                 Self.installOrUpdateFileMenuItems(in: subMenu, target: self)
             } else
+
+            if menuRole == .history, let menu = menuItem.submenu,
+               !menu.items.contains(where: { $0.action == #selector(viewArchive(_:)) }),
+               let index = menu.items.firstIndex(where: { $0.tag == CommandWrapper.IDC_SHOW_HISTORY.rawValue }) {
+                let archive = NSMenuItem(
+                    title: NSLocalizedString("app.historyMenu.viewArchive", value: "View Archive",
+                        comment: "History menu - Opens archived tabs in the History page"),
+                    action: #selector(viewArchive(_:)), keyEquivalent: "")
+                // HistoryMenuBridge accepts only known tags when switching profiles.
+                // Its kShowFullSeparator tag follows the visibility of Show Full History.
+                archive.tag = 480
+                archive.isHidden = menu.items[index].isHidden
+                archive.target = self
+                menu.insertItem(archive, at: index + 1)
+            } else
             
             if menuRole == .profiles {
                 menuItem.isHidden = true
@@ -1422,6 +1437,11 @@ extension AppController {
     }
     
     @objc func toggleSidebar(_ sender: Any?) {
+        // Holding the shortcut toggles once, not on every key repeat.
+        // `isARepeat` asserts on anything but a key event.
+        if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat {
+            return
+        }
         guard let state = SpaceSessionControllersManager.shared
             .activeWindowController?.browserState,
               !state.isKioskWindow else {
@@ -1454,6 +1474,12 @@ extension AppController {
               !owner.browserState.isKioskWindow,
               let source = owner.window?.contentView else { return }
         owner.showLibrary(from: source)
+    }
+
+    @MainActor
+    @objc func viewArchive(_ sender: Any?) {
+        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState(), !state.isIncognito else { return }
+        state.createTab(HistoryRoute.archivedURL)
     }
 
     @MainActor
@@ -2244,7 +2270,8 @@ extension AppController {
     func appendActiveSpaceMenuItems(
         to menu: NSMenu,
         browserState: BrowserState? = nil,
-        triggerScreenPoint: NSPoint? = nil
+        triggerScreenPoint: NSPoint? = nil,
+        includesEditTheme: Bool = true
     ) {
         let targetSlot = browserState?.windowController?.slot ?? currentSpacesSlot()
         let activeSpaceId = targetSlot?.activeSpaceId ?? SpaceManager.shared.activeSpaceId
@@ -2270,7 +2297,7 @@ extension AppController {
         let changeIconItem: NSMenuItem?
         if showsChangeIconItem {
             let item = NSMenuItem(
-                title: NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon"),
+                title: NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Space Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon"),
                 action: #selector(requestActiveSpaceIconPicker(_:)),
                 keyEquivalent: ""
             )
@@ -2281,18 +2308,24 @@ extension AppController {
             changeIconItem = nil
         }
 
-        let editThemeItem = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme", comment: "Active Space context menu - opens the theme editor for the active Space"),
-            action: #selector(requestActiveSpaceThemeEditor(_:)),
-            keyEquivalent: ""
-        )
-        editThemeItem.target = self
-        editThemeItem.representedObject = SpaceThemeEditorMenuContext(
-            browserState: browserState,
-            placement: triggerScreenPoint.map(SpaceThemeEditorPanelPlacement.nearTrigger)
-                ?? .windowTop
-        )
-        menu.addItem(editThemeItem)
+        let editThemeItem: NSMenuItem?
+        if includesEditTheme {
+            let item = NSMenuItem(
+                title: NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme\u{2026}", comment: "Active Space context menu - opens the theme editor for the active Space"),
+                action: #selector(requestActiveSpaceThemeEditor(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = SpaceThemeEditorMenuContext(
+                browserState: browserState,
+                placement: triggerScreenPoint.map(SpaceThemeEditorPanelPlacement.nearTrigger)
+                    ?? .windowTop
+            )
+            menu.addItem(item)
+            editThemeItem = item
+        } else {
+            editThemeItem = nil
+        }
 
         let changeProfileParent = NSMenuItem(
             title: NSLocalizedString("app.activeSpaceContextMenu.profileSubmenuTitle", value: "Change Profile", comment: "Active Space context menu - Submenu to re-bind the active Space to another profile"),
@@ -2528,7 +2561,7 @@ extension AppController {
         }
 
         let editThemeItem = NSMenuItem(
-            title: NSLocalizedString("app.spacesMenu.changeTheme", value: "Edit Theme", comment: "Spaces menu - opens the theme editor for the active Space"),
+            title: NSLocalizedString("app.spacesMenu.changeTheme", value: "Edit Theme…", comment: "Spaces menu - opens the theme editor for the active Space"),
             action: #selector(requestActiveSpaceThemeEditor(_:)),
             keyEquivalent: ""
         )
@@ -2940,8 +2973,23 @@ extension AppController {
     /// panel, and Phi activates only once a URL is picked.
     func newKioskWindowFromGlobalShortcut() {
         MainActor.assumeIsolated {
-            presentNewKioskOmniBox()
+            presentNewKioskOmniBox(returnApplication: Self.kioskGlobalShortcutReturnApplication())
         }
+    }
+
+    /// The app the user was in when the global shortcut fired. The Kiosk
+    /// returns there on close, as an external-link Kiosk returns to its
+    /// sender, instead of leaving Phi's next window key and in front. Read
+    /// at the press: Phi activates only once a URL is picked. There is none
+    /// while Phi is already active.
+    @MainActor
+    private static func kioskGlobalShortcutReturnApplication() -> NSRunningApplication? {
+        guard !NSApp.isActive,
+              let application = NSWorkspace.shared.frontmostApplication,
+              application != NSRunningApplication.current,
+              application.activationPolicy == .regular,
+              !application.isTerminated else { return nil }
+        return application
     }
 
     /// The empty New Kiosk commands: shows the omnibox before any Kiosk
@@ -2950,8 +2998,9 @@ extension AppController {
     /// the window the user is working in, so no browser window is revealed
     /// just to ask. Dismissing the omnibox opens nothing. Issuing the
     /// command again while its omnibox is up dismisses it, like Cmd+T.
+    /// `returnApplication` is where the Kiosk returns on close.
     @MainActor
-    func presentNewKioskOmniBox() {
+    func presentNewKioskOmniBox(returnApplication: NSRunningApplication? = nil) {
         if let panel = kioskLaunchOmniBoxPanel, !panel.isFinished {
             panel.dismiss()
             return
@@ -2979,7 +3028,8 @@ extension AppController {
                 return
             }
             self.presentStandaloneKioskLaunchOmniBox(
-                screen: screen, bridge: bridge, manager: manager)
+                screen: screen, bridge: bridge, manager: manager,
+                returnApplication: returnApplication)
         }
     }
 
@@ -2992,14 +3042,19 @@ extension AppController {
         url: String,
         profileId: String?,
         topRight: NSPoint?,
+        returnApplication: NSRunningApplication?,
         completion: @escaping () -> Void
     ) {
         KioskLaunchActivation().perform { [weak self] in
-            AppLogDebug("[KioskLaunch] opening the picked URL active=\(NSApp.isActive)")
+            AppLogDebug(
+                "[KioskLaunch] opening the picked URL active=\(NSApp.isActive) "
+                    + "returnTo=\(returnApplication?.bundleIdentifier ?? "none")"
+            )
             self?.openNewKioskWindow(
                 url: url,
                 bringToFront: true,
                 profileId: profileId,
+                returnApplication: returnApplication,
                 alignedTopRight: topRight
             )
             completion()
@@ -3016,7 +3071,8 @@ extension AppController {
     private func presentStandaloneKioskLaunchOmniBox(
         screen: NSScreen?,
         bridge: PhiChromiumBridgeProtocol,
-        manager: SpaceSessionControllersManager
+        manager: SpaceSessionControllersManager,
+        returnApplication: NSRunningApplication?
     ) {
         let host: SpaceSessionController
         let ownsHost: Bool
@@ -3053,6 +3109,7 @@ extension AppController {
                 // Browser first would leave nothing to open from.
                 self.openKioskFromLaunchOmniBox(
                     url: url, profileId: profileId, topRight: topRight,
+                    returnApplication: returnApplication,
                     completion: closeOwnedHost)
             } else {
                 AppLogDebug("[KioskLaunch] dismissed without a URL")
@@ -3686,6 +3743,11 @@ extension AppController {
             }
         }
 
+        if item.action == #selector(viewArchive(_:)) {
+            return ApplicationState.shared.canUseBrowser
+                && SpaceSessionControllersManager.shared.getActiveWindowState()?.isIncognito == false
+        }
+
         if item.action == #selector(openLibrary(_:)) {
             let canOpen = MainActor.assumeIsolated {
                 guard let owner = SpaceSessionControllersManager.shared.activeWindowController else {
@@ -3696,18 +3758,25 @@ extension AppController {
             return canOpen && ApplicationState.shared.canUseBrowser
         }
 
+        // Folio rows: hidden in off-the-record windows, like page actions
+        // registered without `incognito`; the main menu is shared, so they
+        // return when a regular window is in front.
         if item.action == #selector(saveTabForLater(_:)) {
-            let canSave = MainActor.assumeIsolated {
-                SaveForLaterService.canSave(
-                    SpaceSessionControllersManager.shared
-                        .activeWindowController?.browserState.pageCommandTarget)
+            let canSave = MainActor.assumeIsolated { () -> Bool in
+                let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState
+                (item as? NSMenuItem)?.isHidden = state?.isIncognito == true
+                return SaveForLaterService.canSave(state?.pageCommandTarget, in: state)
             }
             return canSave && ApplicationState.shared.canUseBrowser
         }
 
         if item.action == #selector(openSaveForLaterLibrary(_:)) {
-            return SaveForLaterService.featureEnabled
-                && ApplicationState.shared.canUseBrowser
+            let available = MainActor.assumeIsolated { () -> Bool in
+                let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState
+                (item as? NSMenuItem)?.isHidden = state?.isIncognito == true
+                return SaveForLaterService.isAvailable(in: state)
+            }
+            return available && ApplicationState.shared.canUseBrowser
         }
 
         // Page actions: hidden in off-the-record windows unless registered

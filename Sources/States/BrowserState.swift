@@ -310,6 +310,10 @@ class BrowserState {
             // temporary multi-selection. Building a selection via Cmd+click
             // never reassigns this, so it won't interfere.
             if oldValue?.guid != focusingTab?.guid {
+                MainActor.assumeIsolated {
+                    AppController.shared?.tabArchiveCoordinator.noteUse(oldValue, in: self)
+                    AppController.shared?.tabArchiveCoordinator.noteUse(focusingTab, in: self)
+                }
                 clearMultiSelection()
             }
         }
@@ -392,6 +396,9 @@ class BrowserState {
     @Published var isRestoringClearedTabs = false
 
     let travelBackTabCreated = PassthroughSubject<(marker: String, tab: Tab), Never>()
+    /// Sends each tab a link opened in the background, once it has its place
+    /// in `normalTabs`, so the sidebar list can scroll it into view.
+    let backgroundTabOpened = PassthroughSubject<Tab, Never>()
     
     /// Read-only views of the owning window's split, never per-Space state.
     var sidebarCollapsed: Bool {
@@ -416,6 +423,34 @@ class BrowserState {
                         return Just(self.sidebarCollapsed).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarCollapsedPublisher
+                }
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    /// Whether the window's sidebar takes its width from the page area:
+    /// false while it is collapsed and for the whole of a toggle in flight.
+    /// The page's sidebar-side inset follows this rather than
+    /// `sidebarCollapsed`, so it changes in the same turn as the page area's
+    /// frame.
+    var sidebarTakesPageSpace: Bool {
+        MainActor.assumeIsolated {
+            !isKioskWindow && (windowController?.mainSplitViewController.sidebarTakesPageSpace
+                ?? !layoutMode.isTraditional)
+        }
+    }
+
+    var sidebarTakesPageSpacePublisher: AnyPublisher<Bool, Never> {
+        windowControllerChanges.prepend(())
+            .map { [weak self] _ -> AnyPublisher<Bool, Never> in
+                MainActor.assumeIsolated {
+                    guard let self else { return Just(true).eraseToAnyPublisher() }
+                    guard !self.isKioskWindow, let controller = self.windowController else {
+                        return Just(self.sidebarTakesPageSpace).eraseToAnyPublisher()
+                    }
+                    return controller.mainSplitViewController.sidebarTakesPageSpacePublisher
                 }
             }
             .switchToLatest()
@@ -548,6 +583,8 @@ class BrowserState {
     /// Reader View overlay state (full-pane reading surface over the origin
     /// tab); see the "Reader View overlay" section below.
     let readerOverlayState = BrowserReaderOverlayState()
+    /// Screen-share quick switch offered on hovered tab rows.
+    private(set) lazy var tabSharingState = BrowserTabSharingState(windowId: windowId)
     let themeContext: BrowserThemeContext
 
     /// Tracks in-flight tab dragging within this BrowserState (not a singleton).
@@ -811,6 +848,9 @@ class BrowserState {
     private(set) lazy var  bookmarkManager: BookmarkManager = { .init(with: self) }()
     private(set) lazy var  extensionManager: ExtensionManager = { .init(browserState: self) }()
     private(set) lazy var  downloadsManager: DownloadsManager = { .init(browserState: self) }()
+    /// This Space's download toasts, kept while another Space is presented
+    /// in the shell's shared overlay.
+    private(set) lazy var livingDownloadsManager = LivingDownloadsManager(downloadsManager: downloadsManager)
     
     // Rebind read-only window publishers when a controller is attached. The
     // subject carries no sidebar value and does not retain the controller.
@@ -879,6 +919,7 @@ class BrowserState {
                 }
                 .store(in: &cancellables)
             _ = extensionManager
+            tabSharingState.start()
 
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                 .receive(on: DispatchQueue.main)
@@ -2011,7 +2052,9 @@ class BrowserState {
         bookmarkGuidBacking(tab) != nil
     }
 
-    private func bookmarkGuidBacking(_ tab: Tab) -> String? {
+    /// The bookmark `tab` is opened from: its own bookmark, or the split-view
+    /// bookmark bound to its split.
+    func bookmarkGuidBacking(_ tab: Tab) -> String? {
         guard !tab.isPinned else { return nil }
         if let guid = tab.guidInLocalDB, !guid.isEmpty,
            bookmarkManager.bookmark(withGuid: guid) != nil {
@@ -3568,6 +3611,17 @@ class BrowserState {
             return  // Don't add to regular tabs
         }
 
+        let archiveMarker = MainActor.assumeIsolated { () -> String? in
+            guard let marker = tab.guidInLocalDB, marker.hasPrefix(TabArchiveCoordinator.creationPrefix) else { return nil }
+            tab.guidInLocalDB = nil
+            DispatchQueue.main.async { tab.webContentWrapper?.updateTabCustomValue("") }
+            return marker
+        }
+        defer {
+            if let archiveMarker {
+                MainActor.assumeIsolated { AppController.shared?.tabArchiveCoordinator.didCreate(tab, marker: archiveMarker) }
+            }
+        }
         let travelBackMarker = MainActor.assumeIsolated { consumeTravelBackTabMarker(tab) }
         defer {
             if let travelBackMarker {
@@ -3627,8 +3681,8 @@ class BrowserState {
             return
         }
 
-        if BookmarkManagerRoute.matches(tab.url) {
-            tab.title = BookmarkManagerRoute.tabTitle
+        if let page = NativeTabPage(url: tab.url) {
+            tab.title = page.tabTitle
         }
 
         defer {
@@ -3722,6 +3776,8 @@ class BrowserState {
         if let context, context.creationKind == .linkBackground, !context.isActiveAtCreation {
             MainActor.assumeIsolated {
                 tabSwitchManager.recordBackgroundTab(tab)
+                OverlayToastCenter.shared.showBackgroundTabCreation(tab, in: self)
+                backgroundTabOpened.send(tab)
             }
         }
         restoreAIChatPanel(of: tab, isActiveAtCreation: context?.isActiveAtCreation == true)
@@ -5198,7 +5254,7 @@ class BrowserState {
     /// publishes it once it arrives. Nothing happens while one is up or on
     /// its way.
     func requestLibraryPaneTab() {
-        guard SaveForLaterService.featureEnabled, libraryPaneTab == nil,
+        guard SaveForLaterService.isAvailable(in: self), libraryPaneTab == nil,
               !hasPendingLibraryPaneRequest else { return }
         let token = UUID().uuidString
         pendingLibraryPaneRequest = (token, Date())
@@ -6482,16 +6538,49 @@ class BrowserState {
     /// Restores pages as unloaded background tabs in one Chromium batch.
     /// See `restoreTabs(withWindowId:order:groups:splits:)` for the entry keys.
     /// Returns the new tab id for each restored key.
+    /// With `loadInBackground`, Chromium then loads the restored tabs in order, a few at a time.
     func restoreTabs(order: [[AnyHashable: Any]],
                      groups: [[AnyHashable: Any]],
-                     splits: [[AnyHashable: Any]]) -> [String: Int] {
+                     splits: [[AnyHashable: Any]],
+                     loadInBackground: Bool = false) -> [String: Int] {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return [:] }
+        if loadInBackground {
+            guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:loadInBackground:))) else {
+                AppLogWarn("[TabBatch] Background loading requires a framework with batch tab loading")
+                return [:]
+            }
+            return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups,
+                                      splits: splits, loadInBackground: true)
+                .mapValues(\.intValue)
+        }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:))) else {
             AppLogWarn("[TabBatch] Restore requires a framework with batch tab restore")
             return [:]
         }
         return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups, splits: splits)
             .mapValues(\.intValue)
+    }
+
+    /// Opens `pages` as one Chromium batch where the new-tab preference places
+    /// new tabs, and loads them a few at a time. Returns the indices of the
+    /// pages that opened.
+    @discardableResult
+    func openTabs(_ pages: [(url: String, title: String)], activateFirst: Bool) -> Set<Int> {
+        var order: [[AnyHashable: Any]] = pages.enumerated().map { index, page in
+            ["key": String(index), "url": page.url, "title": page.title]
+        }
+        if opensNewTabsAtTop, let firstTab = normalTabs.first {
+            order.append(["tabId": firstTab.guid])
+        }
+        let restored = restoreTabs(order: order, groups: [], splits: [], loadInBackground: true)
+        let opened = Set(restored.keys.compactMap { Int($0) })
+        if activateFirst, let first = opened.min(), let tabId = restored[String(first)] {
+            // The inserted-tabs snapshot is already queued; the tab exists once it lands.
+            EventBus.shared.enqueue { [weak self] in
+                self?.tabs.first { $0.guid == tabId }?.makeSelfActive()
+            }
+        }
+        return opened
     }
 
     // =========================================================================
@@ -6501,6 +6590,7 @@ class BrowserState {
     /// Called when a tab has completed its first visually non-empty paint.
     func handleTabReadyToDisplay(tabId: Int) {
         windowController?.handleTabReadyToDisplay(tabId: tabId)
+        NotificationCenter.default.post(name: .browserTabReadyToDisplay, object: self, userInfo: ["tabId": tabId])
     }
 
     /// Called when a tab enters/exits HTML5 content fullscreen. Writes the
@@ -6713,9 +6803,7 @@ class BrowserState {
             }
             return
         }
-        let displayTitle = BookmarkManagerRoute.matches(tab.url)
-            ? BookmarkManagerRoute.tabTitle
-            : newTitle
+        let displayTitle = NativeTabPage(url: tab.url)?.tabTitle ?? newTitle
         if tab.title != displayTitle {
             // `tab.title` is @Published on the Tab itself and every title
             // renderer (sidebar cells, pinned items, TabViewModel, group
@@ -7920,6 +8008,17 @@ class BrowserState {
         return indices.enumerated().allSatisfy { $0.element == indices[0] + $0.offset }
     }
     
+    /// Reserve the visible slot for a live Space transfer and return the matching
+    /// Chromium strip index. Pinned and bookmark tabs can precede the first normal tab.
+    func scheduleSpaceTabMove(tabGuid: Int, fromKiosk: Bool) -> Int {
+        if fromKiosk, opensNewTabsAtTop, let first = normalTabs.first {
+            scheduleNormalTabInsertion(tabGuid: tabGuid, at: 0)
+            return first.index
+        }
+        scheduleNormalTabInsertion(tabGuid: tabGuid, at: normalTabs.count)
+        return tabs.count
+    }
+
     func scheduleNormalTabInsertion(tabGuid: Int, at index: Int) {
         pendingNormalTabInsertion = PendingNormalTabInsertion(url: nil,
                                                               guid: tabGuid,
@@ -9625,6 +9724,8 @@ extension BrowserState {
 
 extension Notification.Name {
     static let browserTabDidClose = Notification.Name("BrowserStateTabDidClose")
+    /// A tab's current page made its first visually non-empty paint. userInfo: `tabId` (Int).
+    static let browserTabReadyToDisplay = Notification.Name("BrowserStateTabReadyToDisplay")
 }
 
 enum BrowserTabCloseInfoKey {

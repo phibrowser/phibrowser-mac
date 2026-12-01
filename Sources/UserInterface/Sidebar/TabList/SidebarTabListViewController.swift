@@ -124,7 +124,6 @@ enum SidebarBookmarkFolderDropResolver {
 class SidebarTabListViewController: NSViewController {
     private static let bottomContentInset: CGFloat = 130
     private static let bookmarkRenameClickInterval: TimeInterval = 0.5
-    private static let outlineAnimationSettlePadding: TimeInterval = 0.05
 
     private enum SidebarMultiSelectionUnit: Hashable {
         case tab(Int)
@@ -224,9 +223,27 @@ class SidebarTabListViewController: NSViewController {
     private var outlineView: SideBarOutlineView!
     private var scrollView: NSScrollView!
     private var floatingNewTabView: FloatingNewTabView?
+    /// Arrow at the list's top or bottom edge while the active tab is
+    /// scrolled out of view; created the first time it is needed.
+    private var activeTabArrowView: SidebarActiveTabArrowView?
+    /// Coalesces `scheduleActiveTabArrowUpdate()` calls within one turn.
+    private var isActiveTabArrowUpdateScheduled = false
+    /// True while `animateScrollRectToVisible` moves the list. The bounds
+    /// change frame by frame, so the arrow may hide during the scroll but not
+    /// appear; its completion re-checks. Otherwise switching to an off-screen
+    /// tab would flash the arrow in for a row already on its way.
+    private var isFocusScrollAnimating = false
+    /// Reads macOS Reduce Motion; tests replace it. Under it, focus and
+    /// reveal scrolls jump and the arrow fades instead of sliding.
+    var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Tab and split rows scrolled under the hovered floating New Tab row still
     /// get tracking-area hovers; new and reused cells pick this up on configure.
     private var isTabHoverSuppressed = false
+    /// Rebuilding a group's inner table is the costliest part of scrolling
+    /// a group row into view, so each group keeps its own cell instead of
+    /// taking whichever one the outline's reuse queue hands out. The cells
+    /// carry no identifier, so the outline never queues them for reuse.
+    private var groupCellsByToken: [String: TabGroupCellView] = [:]
     private let floatingNewTabContentMask: CALayer = {
         let layer = CALayer()
         layer.backgroundColor = NSColor.black.cgColor
@@ -264,14 +281,7 @@ class SidebarTabListViewController: NSViewController {
     /// Snapshot committed by the latest accepted `reloadWith` request.
     /// Unlike `allItems`, its captured child IDs cannot be changed by model reuse.
     private var lastAcceptedOutlineSnapshot: DiffableOutlineSnapshot<AnyHashable>?
-    /// Advances only for accepted structural mutations. PHI-1099 repair
-    /// completions use it to avoid touching rows owned by a newer transaction.
-    private var outlineLayoutGeneration: UInt = 0
     private var multiSelectionRangeAnchor: SidebarMultiSelectionUnit?
-    /// Diffable completion runs before AppKit necessarily finishes moving rows.
-    /// Keep group-local animations off until the latest structural transition settles.
-    private var groupAnimationSuppressionGeneration: UInt = 0
-    private var suppressesGroupUpdateAnimations = false
     
     /// UI-only state: when non-nil, we temporarily "reparent" the focusing bookmark to keep it visible.
     /// This never mutates the real `Bookmark.parent`.
@@ -367,7 +377,15 @@ class SidebarTabListViewController: NSViewController {
     /// Tracks the identity of the focusing tab we last scrolled to.
     /// Scroll is skipped when the focusing tab hasn't changed (e.g. bookmark expand/collapse).
     /// Update only when scheduling a scroll; clear when focus has no representable sidebar row.
-    private var lastScrolledFocusingTabId: AnyHashable?
+    private var lastScrolledFocusingItemId: AnyHashable?
+    /// A tab a link just opened in the background, waiting for its row.
+    /// `BrowserState.backgroundTabOpened` arrives before this list has the
+    /// row, so the reveal runs after the next `tabSectionDidUpdate`. Focus
+    /// stays where it was, so `lastScrolledFocusingItemId` is left alone.
+    private weak var pendingBackgroundRevealTab: Tab?
+    /// Slower than a focus scroll: the user didn't ask for this one, so the
+    /// list eases over to the new tab instead of jumping to it.
+    private static let backgroundRevealScrollDuration: TimeInterval = 0.4
 
     /// Flag to control whether bookmarks are shown in the sidebar
     private var showBookmarks: Bool = true
@@ -496,6 +514,7 @@ class SidebarTabListViewController: NSViewController {
         }
         scrollView.isHidden = suppressed
         floatingNewTabView?.isHidden = suppressed
+        updateActiveTabArrow()
     }
     
     private func setupAppearance() {
@@ -536,6 +555,7 @@ class SidebarTabListViewController: NSViewController {
         .sink { [weak self] _ in
             self?.updateFloatingNewTabVisibility()
             self?.cancelVisibleTabPreviews()
+            self?.updateActiveTabArrow()
         }
         .store(in: &cancellables)
 
@@ -547,7 +567,33 @@ class SidebarTabListViewController: NSViewController {
         .sink { [weak self] _ in
             self?.updateFloatingNewTabVisibility()
             self?.cancelVisibleTabPreviews()
+            self?.updateActiveTabArrow()
         }
+        .store(in: &cancellables)
+
+        browserState.backgroundTabOpened
+            .sink { [weak self] tab in
+                self?.pendingBackgroundRevealTab = tab
+            }
+            .store(in: &cancellables)
+
+        // A drag owns the list: the arrow leaves when one starts and comes
+        // back when it ends, even if nothing scrolled in between.
+        browserState.$isDraggingTab
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateActiveTabArrow() }
+            .store(in: &cancellables)
+
+        // Rows can move without a scroll: a folder or tab group above the
+        // active tab collapsing or expanding changes the document height.
+        NotificationCenter.default.publisher(
+            for: NSView.frameDidChangeNotification,
+            object: outlineView
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.scheduleActiveTabArrowUpdate() }
         .store(in: &cancellables)
 
         browserState.$isBookmarkRootExpanded
@@ -607,6 +653,8 @@ class SidebarTabListViewController: NSViewController {
         // already-applied store delivery, which opens the restore gate and
         // paints — and that paint has to find both sections filled.
         tabSectionController.browserState = browserState
+        // Groups removed while inactive never reached `tabSectionDidUpdate`.
+        pruneGroupCells()
         bookmarkSectionController.setActive(true)
         refreshAllItems()
     }
@@ -660,11 +708,12 @@ class SidebarTabListViewController: NSViewController {
         temporarilyHiddenRealBookmarkGuid = nil
         dropFeedbackTarget = .none
         allowExpandDuringDrag = false
-        groupAnimationSuppressionGeneration &+= 1
-        suppressesGroupUpdateAnimations = false
         scrollAnimationGeneration += 1
         scrollScheduleGeneration += 1
-        lastScrolledFocusingTabId = nil
+        lastScrolledFocusingItemId = nil
+        pendingBackgroundRevealTab = nil
+        activeTabArrowView?.setEdge(nil, animated: false)
+        isFocusScrollAnimating = false
         lastSelectedItem = nil
         userInitiatedToggleFolderGuid = nil
         removeFloatingNewTabCell()
@@ -692,7 +741,6 @@ class SidebarTabListViewController: NSViewController {
     private func refreshAllItems(
         presentationState: FloatingBookmarkPresentationState? = nil,
         animated: Bool = true,
-        allowsInsertedRootTabLayoutRepair: Bool = false,
         animateSpaceRootExpansion: Bool = false,
         afterReload: ((_ outlineStructureChanged: Bool) -> Void)? = nil
     ) -> Bool {
@@ -731,52 +779,13 @@ class SidebarTabListViewController: NSViewController {
             from: previousSnapshot,
             to: snapshot
         )
-        let insertedRootTabForLayoutRepair: Tab? = {
-            guard allowsInsertedRootTabLayoutRepair else { return nil }
-            guard let insertionIndex = Self.singleRootInsertionIndex(
-                from: previousSnapshot.rootIDs,
-                to: snapshot.rootIDs
-            ) else { return nil }
-
-            let plan = DiffableOutlineDiffPlanner.plan(
-                from: previousSnapshot,
-                to: snapshot
-            )
-            guard
-                plan.isSafe,
-                plan.operations.count == 1,
-                case let .insert(insertedID, parentID, planIndex) = plan.operations[0],
-                insertedID == snapshot.rootIDs[insertionIndex],
-                parentID == nil,
-                planIndex == insertionIndex,
-                let tab = snapshot.item(for: snapshot.rootIDs[insertionIndex]) as? Tab,
-                tab.groupToken == nil,
-                snapshot.rootIDs.dropFirst(insertionIndex + 1).contains(where: {
-                    guard let groupItem = snapshot.item(for: $0) as? TabGroupSidebarItem else {
-                        return false
-                    }
-                    return !groupItem.group.isCollapsed
-                })
-            else { return nil }
-            return tab
-        }()
-        let shouldAnimateOutlineMutation = animated && insertedRootTabForLayoutRepair == nil
-
         var didUpdateDataSource = false
-        var acceptedOutlineLayoutGeneration: UInt?
         outlineView.reloadWith(
             snapshot,
-            animated: shouldAnimateOutlineMutation,
+            animated: animated,
             updateDataSource: { [weak self] in
                 guard let self else { return }
-                if outlineStructureChanged {
-                    self.outlineLayoutGeneration &+= 1
-                }
-                acceptedOutlineLayoutGeneration = self.outlineLayoutGeneration
                 self.lastAcceptedOutlineSnapshot = snapshot
-                if shouldAnimateOutlineMutation && outlineStructureChanged {
-                    self.suppressGroupAnimationsUntilOutlineSettles()
-                }
                 self.allItems = items
                 self.focusedBookmarkPresentation = resolvedPresentationState.focusedPresentation
                 self.floatingBookmarkGuid = resolvedPresentationState.floatingBookmarkGuid
@@ -790,19 +799,6 @@ class SidebarTabListViewController: NSViewController {
             completion: { [weak self] in
                 guard let self else { return }
                 guard didUpdateDataSource else { return }
-                if let insertedRootTabForLayoutRepair,
-                   let acceptedOutlineLayoutGeneration,
-                   acceptedOutlineLayoutGeneration == self.outlineLayoutGeneration,
-                   self.lastAcceptedOutlineSnapshot?.rootIDs == snapshot.rootIDs,
-                   let repair = self.outlineView.repairRealizedRowLayoutIfNeeded(
-                       afterInserting: insertedRootTabForLayoutRepair
-                   ) {
-                    AppLogDebug(
-                        "[TAB_GROUP_GAP] repaired realized suffix rows " +
-                            "mismatchedRow=\(repair.row) " +
-                            "originDelta=\(String(format: "%.1f", repair.originDelta))"
-                    )
-                }
                 self.restoreSpaceRootExpansion(animated: animateSpaceRootExpansion)
                 self.selectActiveTab()
                 self.applyFocusingSelection(for: self.browserState.focusingTab)
@@ -880,43 +876,6 @@ class SidebarTabListViewController: NSViewController {
             else { return true }
         }
         return false
-    }
-
-    static func singleRootInsertionIndex<ItemID: Equatable>(
-        from oldRootIDs: [ItemID],
-        to newRootIDs: [ItemID]
-    ) -> Int? {
-        guard newRootIDs.count == oldRootIDs.count + 1 else { return nil }
-
-        var oldIndex = 0
-        var insertionIndex: Int?
-        for newIndex in newRootIDs.indices {
-            if oldIndex < oldRootIDs.count,
-               newRootIDs[newIndex] == oldRootIDs[oldIndex] {
-                oldIndex += 1
-            } else if insertionIndex == nil {
-                insertionIndex = newIndex
-            } else {
-                return nil
-            }
-        }
-
-        guard oldIndex == oldRootIDs.count else { return nil }
-        return insertionIndex
-    }
-
-    private func suppressGroupAnimationsUntilOutlineSettles() {
-        groupAnimationSuppressionGeneration &+= 1
-        let generation = groupAnimationSuppressionGeneration
-        suppressesGroupUpdateAnimations = true
-        let delay = max(NSAnimationContext.current.duration, 0.25)
-            + Self.outlineAnimationSettlePadding
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self,
-                  self.groupAnimationSuppressionGeneration == generation
-            else { return }
-            self.suppressesGroupUpdateAnimations = false
-        }
     }
 
     private func reconcileTabGroupRowHeightsWithoutAnimation() {
@@ -1021,7 +980,7 @@ class SidebarTabListViewController: NSViewController {
     }
 
     private func clearFocusingSelection() {
-        lastScrolledFocusingTabId = nil
+        lastScrolledFocusingItemId = nil
         selectItem(nil)
     }
     
@@ -1959,6 +1918,13 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
         // this sidebar's tab strip: `sourceState.moveGroupSliceToWindow`
         // mirrors `TabStrip.groupDragControllerCommitMoveCrossWindow`.
         if pasteboard.string(forType: .tabGroup) != nil {
+            if originalResolvedItem == nil, index != NSOutlineViewDropOnItemIndex {
+                let clamped = clampedRootDropIndex(index)
+                if clamped != index {
+                    outlineView.setDropItem(nil, dropChildIndex: clamped)
+                    index = clamped
+                }
+            }
             if isCrossWindowDrag(pasteboard) {
                 guard let sourceState = sourceBrowserState(for: pasteboard),
                       browserState.canAcceptCrossWindowDrag(from: sourceState),
@@ -2708,7 +2674,8 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
             return browserState.createSplit(
                 leftTabId: side == .left ? draggedTab.guid : targetTab.guid,
                 rightTabId: side == .left ? targetTab.guid : draggedTab.guid,
-                layout: .vertical
+                layout: .vertical,
+                anchorTabId: targetTab.guid
             ) != nil
         }
 
@@ -4118,6 +4085,13 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
                 guard let self else { return }
                 self.toggleItemExpanded(self.spaceRootItem)
             }
+            rootCell.makeMoreMenu = { [weak self] in
+                let menu = NSMenu()
+                guard let self else { return menu }
+                self.contextMenuHelper.populateSpaceRootMenu(menu)
+                self.disableItemsIfAgentLocked(in: menu)
+                return menu
+            }
             cellView = rootCell
         case .bookmark, .bookmarkFolder:
             let identifier = NSUserInterfaceItemIdentifier("BookmarkCell")
@@ -4161,15 +4135,8 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
             cellView = separatorCell!
 
         case .tabGroup:
-            let identifier = NSUserInterfaceItemIdentifier("TabGroupCell")
-            let groupCell: TabGroupCellView
-            if let existing = outlineView.makeView(
-                withIdentifier: identifier, owner: self) as? TabGroupCellView {
-                groupCell = existing
-            } else {
-                groupCell = TabGroupCellView()
-                groupCell.identifier = identifier
-            }
+            let groupCell = (sidebarItem as? TabGroupSidebarItem)
+                .map { cachedGroupCell(for: $0.group.token) } ?? TabGroupCellView()
             groupCell.groupCellDelegate = self
             cellView = groupCell
 
@@ -4228,7 +4195,28 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
         }
         return cellView
     }
-    
+
+    private func cachedGroupCell(for token: String) -> TabGroupCellView {
+        // A cell still shown in a row, as while a reload replaces that row,
+        // can't be placed in a second one.
+        if let cell = groupCellsByToken[token], cell.superview?.superview == nil {
+            return cell
+        }
+        let cell = TabGroupCellView()
+        groupCellsByToken[token] = cell
+        return cell
+    }
+
+    /// Drops the cells of groups that are gone. A cached cell holds its
+    /// members' `Tab`s, so it must not outlive the group.
+    private func pruneGroupCells() {
+        guard !groupCellsByToken.isEmpty else { return }
+        let liveTokens = Set(tabSectionController.tabItems.compactMap {
+            ($0 as? TabGroupSidebarItem)?.group.token
+        })
+        groupCellsByToken = groupCellsByToken.filter { liveTokens.contains($0.key) }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let sidebarItem = item as? SidebarItem else { return 32.0 }
         
@@ -4371,8 +4359,7 @@ extension SidebarTabListViewController: SidebarTabListItemOwner {
             // insert proxy, then collapse — so the bookmark doesn't animate "into" the folder.
             if let folder = item as? Bookmark, folder.isFolder,
                let focusingTab = browserState.focusingTab,
-               let localGuid = focusingTab.guidInLocalDB,
-               let focusingBookmark = browserState.bookmarkManager.bookmark(withGuid: localGuid),
+               let focusingBookmark = backingBookmark(of: focusingTab),
                isBookmark(focusingBookmark, descendantOf: folder) {
                 
                 let desired = computeFocusedBookmarkPresentation(for: focusingTab, treatingFolderAsCollapsed: folder)
@@ -4401,8 +4388,7 @@ extension SidebarTabListViewController: SidebarTabListItemOwner {
         } else {
             if let folder = item as? Bookmark, folder.isFolder,
                let focusingTab = browserState.focusingTab,
-               let localGuid = focusingTab.guidInLocalDB,
-               let focusingBookmark = browserState.bookmarkManager.bookmark(withGuid: localGuid),
+               let focusingBookmark = backingBookmark(of: focusingTab),
                isBookmark(focusingBookmark, descendantOf: folder) {
                 
                 // Single-child shortcut: if the proxy occupies the same visual slot as the real child
@@ -4552,6 +4538,9 @@ extension SidebarTabListViewController: TabSectionDelegate {
     
     func tabSectionDidUpdate(with change: TabSectionChange) {
         guard isActive else { return }
+        if change.rootItemsChanged {
+            pruneGroupCells()
+        }
         // Only the restore transaction can deliver a whole window's tabs
         // before this window's bookmarks exist; tabs arriving one at a time
         // in steady state are never gated.
@@ -4566,10 +4555,7 @@ extension SidebarTabListViewController: TabSectionDelegate {
                 guard let self else { return }
                 self.updateVisibleBookmarkTabs()
                 self.updateFloatingNewTabVisibility()
-                self.pushMemberUpdatesToGroupCells(
-                    change.affectedGroupTokens,
-                    animated: !self.suppressesGroupUpdateAnimations
-                )
+                self.pushMemberUpdatesToGroupCells(change.affectedGroupTokens, animated: true)
                 // Off-screen groups have no cell to send a height callback.
                 // Membership, collapse, and split changes can preserve every
                 // root ID while changing their cached height and all later rows.
@@ -4577,24 +4563,23 @@ extension SidebarTabListViewController: TabSectionDelegate {
                 self.pushPaneUpdatesToSplitCells(change.affectedSplitIds)
                 self.updateSeparatorButtonVisibility()
                 self.clearFloatingProxyIfTabClosed()
+                self.revealPendingBackgroundTab()
             }
             return
         }
         // Restore transaction (T3B): apply the root snapshot without
         // insertion animations so the restored list lands fully formed in
         // the same main-thread turn as the state application.
-        refreshAllItems(
-            animated: !change.isRestoreTransaction,
-            allowsInsertedRootTabLayoutRepair: change.allowsInsertedRootTabLayoutRepair
-        ) { [weak self] outlineStructureChanged in
+        refreshAllItems(animated: !change.isRestoreTransaction) { [weak self] outlineStructureChanged in
             guard let self else { return }
             self.pushMemberUpdatesToGroupCells(
                 change.affectedGroupTokens,
-                animated: !outlineStructureChanged && !self.suppressesGroupUpdateAnimations
+                animated: !outlineStructureChanged
             )
             self.pushPaneUpdatesToSplitCells(change.affectedSplitIds)
             self.updateSeparatorButtonVisibility()
             self.clearFloatingProxyIfTabClosed()
+            self.revealPendingBackgroundTab()
         }
     }
 
@@ -4682,10 +4667,13 @@ extension SidebarTabListViewController: TabSectionDelegate {
     }
 
     private var focusingBookmarkHiddenUnderCollapsedFolder: Bookmark? {
-        guard let localGuid = browserState.focusingTab?.guidInLocalDB,
-              let bookmark = browserState.bookmarkManager.bookmark(withGuid: localGuid),
+        guard let bookmark = browserState.focusingTab.flatMap(backingBookmark(of:)),
               isHiddenUnderCollapsedFolder(bookmark) else { return nil }
         return bookmark
+    }
+
+    private func backingBookmark(of tab: Tab) -> Bookmark? {
+        browserState.bookmarkGuidBacking(tab).flatMap { browserState.bookmarkManager.bookmark(withGuid: $0) }
     }
 }
 
@@ -4733,8 +4721,7 @@ extension SidebarTabListViewController {
             restoreSpaceRootExpansion(animated: animated)
             refreshAllItems(animated: animated)
         } else {
-            let bookmark = browserState.focusingTab?.guidInLocalDB
-                .flatMap { browserState.bookmarkManager.bookmark(withGuid: $0) }
+            let bookmark = browserState.focusingTab.flatMap(backingBookmark(of:))
                 ?? floatingBookmarkGuid.flatMap { browserState.bookmarkManager.bookmark(withGuid: $0) }
             let presentation = bookmark.map { rootFloatingPresentation(for: $0, hiddenBookmarkGuid: $0.guid) }
                 ?? .cleared
@@ -4828,7 +4815,7 @@ extension SidebarTabListViewController {
         // folder still gets one, so a freshly built outline (e.g. a re-activated list) shows it.
         let hiddenFocusingGuid = browserState.isBookmarkRootExpanded
             ? focusingBookmarkHiddenUnderCollapsedFolder?.guid
-            : browserState.focusingTab?.guidInLocalDB
+            : browserState.focusingTab.flatMap(backingBookmark(of:))?.guid
         guard let bookmarkGuid = floatingBookmarkGuid ?? hiddenFocusingGuid,
               let bookmark = browserState.bookmarkManager.bookmark(withGuid: bookmarkGuid) else {
             return .cleared
@@ -4978,9 +4965,7 @@ extension SidebarTabListViewController {
             return nil
         }
         
-        guard let localGuid = tab.guidInLocalDB,
-              let bookmark = browserState.bookmarkManager.bookmark(withGuid: localGuid),
-              !bookmark.isFolder else {
+        guard let bookmark = backingBookmark(of: tab), !bookmark.isFolder else {
             return nil
         }
         
@@ -5211,22 +5196,174 @@ extension SidebarTabListViewController {
         }
     }
 
-    private func scheduleScrollToVisible(forItem item: Any?) {
+    /// The row that shows `tab`: its own row, the merged row of its split,
+    /// its member row inside a group (`groupMember`), or the bookmark row or
+    /// floating proxy backing it.
+    /// Read-only, unlike `applyFocusingSelection`: it never expands a folder.
+    private func rowTarget(for tab: Tab) -> (item: Any, groupMember: Tab?)? {
+        if let item = allItems.first(where: { $0.id == tab.id }) {
+            return (item, nil)
+        }
+        for case let split as SplitSidebarItem in allItems where split.contains(tabId: tab.guid) {
+            return (split, nil)
+        }
+        if let token = tab.groupToken {
+            for case let groupItem as TabGroupSidebarItem in allItems where groupItem.group.token == token {
+                return (groupItem, tab)
+            }
+        }
+        guard let bookmark = backingBookmark(of: tab) else { return nil }
+        if let presentation = focusedBookmarkPresentation,
+           presentation.proxy.underlyingBookmark.guid == bookmark.guid {
+            return (presentation.proxy, nil)
+        }
+        return outlineView.row(forItem: bookmark) >= 0 ? (bookmark, nil) : nil
+    }
+
+    /// Scrolls the background tab a link just opened into view, the least
+    /// distance needed, once its row exists. Runs after the group heights are
+    /// reconciled, so a new group member's row is already in place. A drag
+    /// owns the scroll position, so the reveal is dropped during one. A burst
+    /// of tabs ends on the last one: `scheduleScrollToVisible` keeps only its
+    /// latest request.
+    private func revealPendingBackgroundTab() {
+        guard let tab = pendingBackgroundRevealTab else { return }
+        guard !browserState.isDraggingTab,
+              browserState.normalTabs.contains(where: { $0 === tab }) else {
+            pendingBackgroundRevealTab = nil
+            return
+        }
+        guard let target = rowTarget(for: tab) else { return }
+        pendingBackgroundRevealTab = nil
+        scheduleScrollToVisible(forItem: target.item, groupMember: target.groupMember,
+                                duration: Self.backgroundRevealScrollDuration)
+    }
+
+    /// `groupMember` scrolls only that member's inner row of the group `item`
+    /// into view; a long group can be taller than the visible area.
+    private func scheduleScrollToVisible(forItem item: Any?, groupMember: Tab? = nil,
+                                         duration: TimeInterval = 0.14) {
         guard let item else { return }
         scrollScheduleGeneration += 1
         let generation = scrollScheduleGeneration
         DispatchQueue.main.async { [weak self] in
             guard let self, generation == self.scrollScheduleGeneration else { return }
-            let row = outlineView.row(forItem: item)
-            if row >= 0 {
-                animateScrollRowToVisible(row)
-            }
+            guard let targetRect = rowRect(forItem: item, groupMember: groupMember) else { return }
+            animateScrollRectToVisible(targetRect, duration: duration)
         }
     }
 
-    private func animateScrollRowToVisible(_ row: Int) {
-        guard row >= 0,
-              let scrollView = outlineView.enclosingScrollView else {
+    /// The outline rect of `item`'s row, narrowed to `groupMember`'s inner
+    /// row when `item` is an expanded group; nil when the row isn't there.
+    private func rowRect(forItem item: Any, groupMember: Tab?) -> NSRect? {
+        let row = outlineView.row(forItem: item)
+        guard row >= 0 else { return nil }
+        var rect = outlineView.rect(ofRow: row)
+        if let groupMember,
+           let groupItem = item as? TabGroupSidebarItem,
+           let span = TabGroupCellView.memberRowSpan(of: groupMember,
+                                                     in: groupItem,
+                                                     browserState: browserState) {
+            rect.origin.y += span.minY
+            rect.size.height = span.height
+        }
+        return rect
+    }
+
+    /// Updates the arrow on the next turn, after any scroll that
+    /// `scheduleScrollToVisible` queued in this one.
+    private func scheduleActiveTabArrowUpdate() {
+        guard !isActiveTabArrowUpdateScheduled else { return }
+        isActiveTabArrowUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isActiveTabArrowUpdateScheduled = false
+            self.updateActiveTabArrow()
+        }
+    }
+
+    /// Shows the arrow at the edge the active tab's row went past, or hides
+    /// it while any of the row is in view. Runs on every scroll tick: a scan
+    /// of the root items for the active row (plus its group's members when
+    /// grouped) and a rect comparison. Hidden while a drag owns the list,
+    /// while the create-Space form covers it, and on an inactive list; held
+    /// back from appearing while a focus scroll runs.
+    private func updateActiveTabArrow() {
+        guard isViewLoaded, isActive, !scrollView.isHidden, !browserState.isDraggingTab else {
+            activeTabArrowView?.setEdge(nil, animated: isActive, reduceMotion: prefersReducedMotion())
+            return
+        }
+        let visibleRect = scrollView.contentView.documentVisibleRect
+        let unobscuredRect = SidebarNewTabStickyResolver.visibleRectExcludingOverlay(
+            visibleRect: visibleRect,
+            overlayHeight: floatingNewTabOverlayHeight,
+            atTop: browserState.opensNewTabsAtTop,
+            isFlipped: outlineView.isFlipped)
+        // The clip follows the New Tab row even while the arrow slides out.
+        if let arrow = activeTabArrowView {
+            layoutActiveTabArrow(arrow, visibleRect: visibleRect)
+        }
+        let activeRowRect = browserState.focusingTab
+            .flatMap { rowTarget(for: $0) }
+            .flatMap { rowRect(forItem: $0.item, groupMember: $0.groupMember) }
+        guard let edge = SidebarActiveTabArrowResolver.edge(
+            activeRowRect: activeRowRect, unobscuredVisibleRect: unobscuredRect) else {
+            activeTabArrowView?.setEdge(nil, animated: true, reduceMotion: prefersReducedMotion())
+            return
+        }
+        if isFocusScrollAnimating, activeTabArrowView?.edge != edge {
+            return
+        }
+        let arrow = activeTabArrowView ?? makeActiveTabArrowView()
+        layoutActiveTabArrow(arrow, visibleRect: visibleRect)
+        arrow.stripRect = arrow.convert(
+            SidebarActiveTabArrowResolver.stripFrame(
+                unobscuredRect: unobscuredRect, edge: edge, containerIsFlipped: outlineView.isFlipped),
+            from: outlineView)
+        arrow.setEdge(edge, animated: true, reduceMotion: prefersReducedMotion())
+    }
+
+    /// Spans the arrow over the visible list and puts its clip edge on the
+    /// New Tab row: the sticky bar, or the row itself once it scrolls in.
+    private func layoutActiveTabArrow(_ arrow: SidebarActiveTabArrowView, visibleRect: NSRect) {
+        arrow.frame = view.convert(visibleRect, from: outlineView)
+        let newTabRowRect = newTabButtonItem.flatMap { item -> NSRect? in
+            let row = outlineView.row(forItem: item)
+            return row >= 0 ? outlineView.rect(ofRow: row) : nil
+        }
+        arrow.clipRect = arrow.convert(
+            SidebarActiveTabArrowResolver.clipRect(
+                visibleRect: visibleRect,
+                overlayHeight: floatingNewTabOverlayHeight,
+                newTabRowRect: newTabRowRect,
+                newTabAtTop: browserState.opensNewTabsAtTop),
+            from: outlineView)
+    }
+
+    private func makeActiveTabArrowView() -> SidebarActiveTabArrowView {
+        let arrow = SidebarActiveTabArrowView(frame: .zero)
+        arrow.scrollView = scrollView
+        arrow.clickAction = { [weak self] in
+            self?.scrollActiveTabIntoView()
+        }
+        arrow.hoverStateChanged = { [weak self] hovering in
+            self?.setVisibleTabHoverSuppressed(hovering)
+        }
+        view.addSubview(arrow, positioned: .above, relativeTo: scrollView)
+        activeTabArrowView = arrow
+        return arrow
+    }
+
+    /// The arrow's click: the same least-distance scroll focus changes use.
+    private func scrollActiveTabIntoView() {
+        defer { scheduleActiveTabArrowUpdate() }
+        guard let tab = browserState.focusingTab,
+              let target = rowTarget(for: tab) else { return }
+        scheduleScrollToVisible(forItem: target.item, groupMember: target.groupMember)
+    }
+
+    private func animateScrollRectToVisible(_ rowRect: NSRect, duration: TimeInterval = 0.14) {
+        guard let scrollView = outlineView.enclosingScrollView else {
             return
         }
 
@@ -5238,7 +5375,6 @@ extension SidebarTabListViewController {
             layer.removeAllAnimations()
         }
 
-        let rowRect = outlineView.rect(ofRow: row)
         let visibleRect = clipView.documentVisibleRect
         // A newly inserted row can overflow before the deferred sticky refresh.
         // Resolve the overlay first so focus scrolling leaves the row unobscured.
@@ -5266,9 +5402,16 @@ extension SidebarTabListViewController {
 
         scrollAnimationGeneration += 1
         let generation = scrollAnimationGeneration
+        if prefersReducedMotion() {
+            isFocusScrollAnimating = false
+            clipView.setBoundsOrigin(NSPoint(x: visibleRect.origin.x, y: targetY))
+            scrollView.reflectScrolledClipView(clipView)
+            return
+        }
+        isFocusScrollAnimating = true
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             clipView.animator().setBoundsOrigin(NSPoint(x: visibleRect.origin.x, y: targetY))
         } completionHandler: { [weak self] in
@@ -5276,21 +5419,29 @@ extension SidebarTabListViewController {
                 return
             }
             scrollView.reflectScrolledClipView(clipView)
+            self.isFocusScrollAnimating = false
+            self.updateActiveTabArrow()
         }
     }
     
     private func applyFocusingSelection(for tab: Tab?) {
+        // Deferred until after the focus scroll scheduled below, so the arrow
+        // never flashes in for a row that is about to scroll into view.
+        defer { scheduleActiveTabArrowUpdate() }
         guard let tab else {
             clearFocusingSelection()
             return
         }
         
-        let shouldScroll = tab.id != lastScrolledFocusingTabId
+        // Panes of one split share a bookmark row; switching between them must not rescroll.
+        let bookmark = backingBookmark(of: tab)
+        let scrollTargetId: AnyHashable = bookmark?.id ?? tab.id
+        let shouldScroll = scrollTargetId != lastScrolledFocusingItemId
 
         if let item = allItems.first(where: { $0.id == tab.id }) {
             selectItem(item, clearSelectionFirst: true)
             if shouldScroll {
-                lastScrolledFocusingTabId = tab.id
+                lastScrolledFocusingItemId = scrollTargetId
                 scheduleScrollToVisible(forItem: item)
             }
             return
@@ -5298,8 +5449,7 @@ extension SidebarTabListViewController {
 
         // Grouped tabs render inside `TabGroupCellView`'s inner table —
         // no outline child to select. If the focusing tab belongs to a
-        // visible group, scroll the group's row into view so the user
-        // sees the active tab inside the cell, but skip outline
+        // visible group, scroll its member row into view, but skip outline
         // selection (the inner table drives its own active highlight
         // via SwiftUI).
         for case let groupItem as TabGroupSidebarItem in allItems
@@ -5307,21 +5457,21 @@ extension SidebarTabListViewController {
             $0.guid == tab.guid && $0.groupToken == groupItem.group.token
         }) {
             if shouldScroll {
-                lastScrolledFocusingTabId = tab.id
-                scheduleScrollToVisible(forItem: groupItem)
+                lastScrolledFocusingItemId = scrollTargetId
+                scheduleScrollToVisible(forItem: groupItem, groupMember: tab)
             }
             selectItem(nil)
             return
         }
         
         if let presentation = focusedBookmarkPresentation,
-           let guid = tab.guidInLocalDB,
-           presentation.proxy.underlyingBookmark.guid == guid {
+           let bookmark,
+           presentation.proxy.underlyingBookmark.guid == bookmark.guid {
             let row = outlineView.row(forItem: presentation.proxy)
             if row >= 0 {
                 outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                 if shouldScroll {
-                    lastScrolledFocusingTabId = tab.id
+                    lastScrolledFocusingItemId = scrollTargetId
                     scheduleScrollToVisible(forItem: presentation.proxy)
                 }
             } else {
@@ -5330,8 +5480,7 @@ extension SidebarTabListViewController {
             return
         }
         
-        guard let localGuid = tab.guidInLocalDB,
-              let bookmark = browserState.bookmarkManager.bookmark(withGuid: localGuid) else {
+        guard let bookmark else {
             clearFocusingSelection()
             return
         }
@@ -5350,7 +5499,7 @@ extension SidebarTabListViewController {
         if row >= 0 {
             outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             if shouldScroll {
-                lastScrolledFocusingTabId = tab.id
+                lastScrolledFocusingItemId = scrollTargetId
                 scheduleScrollToVisible(forItem: bookmark)
             }
         } else {
@@ -5470,10 +5619,15 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
         else { return }
         let row = outlineView.row(forItem: item)
         guard row >= 0 else { return }
-        let shouldAnimate = animated && !suppressesGroupUpdateAnimations
+        // A cell also reports its height when AppKit creates it during an
+        // animated update. Noting a height that has not changed there makes
+        // the new row, and the rows after it, skip their animation.
+        let expectedHeight = self.outlineView(outlineView, heightOfRowByItem: item)
+            + outlineView.intercellSpacing.height
+        guard abs(outlineView.rect(ofRow: row).height - expectedHeight) > 0.5 else { return }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = shouldAnimate ? 0.2 : 0
-            context.allowsImplicitAnimation = shouldAnimate
+            context.duration = animated ? 0.2 : 0
+            context.allowsImplicitAnimation = animated
             outlineView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
         }
     }
@@ -5536,6 +5690,27 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
             containerView: hostVC?.view
         )
         return true
+    }
+
+    /// Where the row of split pane `tab` shows in the list, in window
+    /// coordinates: the place a pane dragged out of its split flies to when
+    /// released. A pane with no row of its own (in a collapsed tab group)
+    /// uses the first row any pane of its split has. Nil while no such row
+    /// is on screen.
+    func paneExitRect(for tab: Tab) -> CGRect? {
+        guard let sidebar = hostVC?.view, sidebar.window != nil,
+              !sidebar.isHiddenOrHasHiddenAncestor else { return nil }
+        var row = outlineView.row(forItem: tab)
+        if row < 0, let group = browserState.splitGroup(forTabId: tab.guid) {
+            row = group.tabIds.lazy
+                .compactMap { tabId in self.browserState.normalTabs.first { $0.guid == tabId } }
+                .map { self.outlineView.row(forItem: $0) }
+                .first { $0 >= 0 } ?? -1
+        }
+        guard row >= 0 else { return nil }
+        let visible = outlineView.rect(ofRow: row).intersection(outlineView.visibleRect)
+        guard !visible.isEmpty else { return nil }
+        return outlineView.convert(visible, to: nil)
     }
 
     /// A tab-row shaped drag image: the pane has no row in the list yet.
@@ -6209,3 +6384,19 @@ extension SidebarTabListViewController: NSDraggingSource {
 /// - `shouldExpandItem` blocks expansion when `isDraggingTab == true`;
 ///   `expandFloatingBookmarkParentsIfNeeded` temporarily sets `allowExpandDuringDrag = true` to bypass.
 /// - Folders stay expanded after drag ends; no restoration needed.
+
+extension SidebarTabListViewController {
+    /// Where the list is scrolled. The floating panel and the docked column
+    /// each have a list; a dock or undock gives the one taking over the
+    /// other's position, so the rows stay put.
+    var scrollOffset: NSPoint {
+        get { scrollView?.contentView.bounds.origin ?? .zero }
+        set {
+            guard let scrollView else { return }
+            let clip = scrollView.contentView
+            let target = clip.constrainBoundsRect(NSRect(origin: newValue, size: clip.bounds.size)).origin
+            clip.scroll(to: target)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+}

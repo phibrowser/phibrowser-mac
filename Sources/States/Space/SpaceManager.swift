@@ -871,6 +871,12 @@ final class SpaceManager: ObservableObject {
     /// family this belongs to; the records describe a session this side can
     /// no longer reach).
     private var parkedGhostSpaceIdsByWindowId: [Int: String] = [:]
+    /// This process is the first launch after a user-data import, read and
+    /// cleared from `chromiumSessionPredatesImportKey` in `init`. The cold
+    /// start's park receipts then retire every parked window no Space maps
+    /// to (`dropUnmappedGhosts`) instead of keeping it as an unreachable
+    /// ghost.
+    private var coldStartFollowsUserDataImport = false
     /// Index into `restoreEntries` → the windows a live slot last had recorded
     /// against that entry, ghosts excluded. Refreshed by every snapshot write
     /// that lands while a slot still speaks for the entry, and read once the
@@ -1070,6 +1076,7 @@ final class SpaceManager: ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreWillClose),
                                                name: LocalStore.willCloseNotification, object: nil)
         guard observeAccountChanges else { return }
+        coldStartFollowsUserDataImport = Self.consumeChromiumSessionPredatesImport()
 
         NotificationCenter.default.addObserver(
             self,
@@ -1328,6 +1335,7 @@ final class SpaceManager: ObservableObject {
         // mid-session would be retained here (and never deinit) until the next
         // account bind clears the map.
         restoredSlotsByIndex = restoredSlotsByIndex.filter { $0.value !== slot }
+        slotsByWindowCloseId = slotsByWindowCloseId.filter { $0.value !== slot }
         // Rewrite the restore snapshot now that the slot is gone. Nothing else
         // on the close path does — `unregisterWindow` only flushes a debounced
         // frame write, before it drains anything, and the cascade and the
@@ -1369,8 +1377,13 @@ final class SpaceManager: ObservableObject {
         // and is unchanged by it — what this gate closes is the Mac-side half,
         // where a refused write used to leave the record naming windows the store
         // had already dropped.
+        //
+        // A ghost the slot's window close took along (ADR 0013) keeps its
+        // chromium record: Undo Close of that Window materializes it from
+        // there. Only this side's record goes.
         if persistSlotsSnapshot(retiringGhostWindowIds: Set(parkedGhosts.keys)) {
-            dropParkedGhosts(parkedGhosts, reason: "removeSlot")
+            dropParkedGhosts(parkedGhosts, reason: "removeSlot",
+                             keepingChromiumRecordsOf: slot.windowCloseGhostWindowIds)
         }
     }
 
@@ -2166,12 +2179,17 @@ final class SpaceManager: ObservableObject {
     /// to reach it from; it is reported and left where it is, because it
     /// still lives in the session file and the next unfiltered restore hands
     /// it back as an ordinary window, while dropping it would destroy those
-    /// tabs for good.
+    /// tabs for good. The exceptions are windows nothing can ever claim
+    /// (`dropUnmappedGhosts`): those of a profile no Space is bound to, and,
+    /// on the cold start right after a user-data import
+    /// (`retiringImportSupersededGhosts`), every one — the user chose to
+    /// replace that session with the backup's Spaces.
     ///
     /// Must run BEFORE `endSessionRestoreTransaction`: that is the write
     /// which folds the park records into the persisted snapshot, and it has
     /// to fold the receipt rather than the prediction.
-    private func applyParkedGhostReceipt(_ receipt: ChromiumParkedGhostReceipt) {
+    private func applyParkedGhostReceipt(_ receipt: ChromiumParkedGhostReceipt,
+                                         retiringImportSupersededGhosts: Bool = false) {
         let snapshotSpaceIdsByWindowId = restoreEntries
             .reduce(into: [Int: String]()) { merged, entry in
                 // First wins on a (corrupt) duplicate, the same rule
@@ -2195,8 +2213,23 @@ final class SpaceManager: ObservableObject {
             // window is gone": predicted parked, never actually parked.
             AppLogWarn("[SpaceManager] ghost receipt: dropped \(reconciliation.unparked.count) predicted ghost(s) chromium never parked \(reconciliation.unparked)")
         }
-        let retired = dropUnmappedGhostsOfProfilesWithoutSpace(
-            reconciliation.unmapped, windowIdsByProfileId: receipt.windowIdsByProfileId)
+        var retired = dropUnmappedGhosts(
+            reconciliation.unmapped, windowIdsByProfileId: receipt.windowIdsByProfileId,
+            reason: "ghost receipt"
+        ) { profileId in
+            hasNoSpace(boundTo: profileId) ? "profile \(profileId), which no Space uses" : nil
+        }
+        // An empty record maps nothing, so every parked window would read as
+        // unmapped; only a loaded snapshot can say a window has no Space.
+        if retiringImportSupersededGhosts, !restoreEntries.isEmpty {
+            let remaining = reconciliation.unmapped.filter { !retired.contains($0) }
+            retired.formUnion(dropUnmappedGhosts(
+                remaining, windowIdsByProfileId: receipt.windowIdsByProfileId,
+                reason: "ghost receipt after user-data import"
+            ) { profileId in
+                "profile \(profileId), saved before the import"
+            })
+        }
         let unmapped = reconciliation.unmapped.filter { !retired.contains($0) }
         if !unmapped.isEmpty {
             AppLogError("[SpaceManager] ghost receipt: chromium parked \(unmapped.count) window(s) no Space maps to \(unmapped) — unreachable until the next full restore brings them back")
@@ -3567,6 +3600,27 @@ final class SpaceManager: ObservableObject {
     /// account's own snapshot, so there is no second copy that can go stale.
     static let lastBoundAccountUserIDKey = "PhiLastBoundAccountUserID"
 
+    /// App-domain flag set by the user-data import after it replaces the
+    /// `Phi` directory and before it relaunches. It lives here rather than in
+    /// the account's defaults because the import swaps that directory, while
+    /// Chromium's profile directories — and the session files the next cold
+    /// start replays — stay as the importing process leaves them at quit.
+    static let chromiumSessionPredatesImportKey = "PhiChromiumSessionPredatesUserDataImport"
+
+    /// Marks the next launch as the first after a user-data import.
+    static func markChromiumSessionPredatesImport() {
+        UserDefaults.standard.set(true, forKey: chromiumSessionPredatesImportKey)
+    }
+
+    /// Reads and clears the import flag, so exactly one launch acts on it.
+    private static func consumeChromiumSessionPredatesImport() -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: chromiumSessionPredatesImportKey) else { return false }
+        defaults.removeObject(forKey: chromiumSessionPredatesImportKey)
+        AppLogInfo("[SpaceManager] first launch after a user-data import — this cold start retires parked windows no imported Space maps to")
+        return true
+    }
+
     /// The owner map a snapshot entry stores under
     /// `snapshotSpaceProfileIdsKey`. Agent Spaces are left out: the launch
     /// that reads this excludes them from the eager set, so their owner would
@@ -3717,7 +3771,8 @@ final class SpaceManager: ObservableObject {
             windowIdsByProfileId: windowIdsByProfileId,
             // A cold start never arms through ArmForReopen, so the stale-set
             // tally this reports is never about it.
-            eagerFilterMatchedNothing: false))
+            eagerFilterMatchedNothing: false),
+            retiringImportSupersededGhosts: coldStartFollowsUserDataImport)
         if Self.coldStartReceiptWritesSnapshot(
             recordedBefore: recordedBefore,
             recordedAfter: parkedGhostSpaceIdsByWindowId) {
@@ -4091,7 +4146,11 @@ final class SpaceManager: ObservableObject {
     /// profile never loaded this run) is logged and accepted: the Mac
     /// records are gone either way, and the residue self-heals at the next
     /// cold start's unfiltered replay.
-    fileprivate func dropParkedGhosts(_ ghosts: [Int: String], reason: String) {
+    ///
+    /// `keepingChromiumRecordsOf` names ghosts whose chromium record stays:
+    /// only their Mac record is retired.
+    fileprivate func dropParkedGhosts(_ ghosts: [Int: String], reason: String,
+                                      keepingChromiumRecordsOf kept: Set<Int> = []) {
         guard !ghosts.isEmpty else { return }
         // Absence from this map IS the "no profile resolves" case below.
         let profileIdsByWindowId: [Int: String] = ghosts.compactMapValues {
@@ -4107,6 +4166,10 @@ final class SpaceManager: ObservableObject {
             return
         }
         for (windowId, spaceId) in ghosts.sorted(by: { $0.key < $1.key }) {
+            if kept.contains(windowId) {
+                AppLogInfo("[SpaceManager] \(reason): ghost \(windowId) (Space \(spaceId)) kept in chromium for Undo Close of its Window")
+                continue
+            }
             guard let profileId = profileIdsByWindowId[windowId],
                   !profileId.isEmpty else {
                 AppLogWarn("[SpaceManager] \(reason): no profile resolves for ghost \(windowId) (Space \(spaceId)) — dropped Mac-side only")
@@ -4137,15 +4200,27 @@ final class SpaceManager: ObservableObject {
         }
     }
 
-    /// Retires the parked windows of profiles no Space is bound to, among
-    /// the ghosts a receipt reports that no Space maps to. Such a window is
-    /// one the coordinator discarded when it was live
-    /// (`discardWindowOnProfileWithoutSpace`): its close never left the
-    /// session file, so each launch would park it again, and a full restore
-    /// would replay it only to have it discarded again. Returns the window
-    /// ids it retired.
-    private func dropUnmappedGhostsOfProfilesWithoutSpace(
-        _ unmapped: [Int], windowIdsByProfileId: [String: [Int]]
+    /// Retires parked windows among the ghosts a receipt reports that no
+    /// Space maps to, for the profiles `owner` names (nil skips a profile;
+    /// the string only names the ghost in the log lines). Two cases qualify,
+    /// both windows nothing can ever claim:
+    ///
+    ///   * A profile no Space is bound to. Such a window is one the
+    ///     coordinator discarded when it was live
+    ///     (`discardWindowOnProfileWithoutSpace`): its close never left the
+    ///     session file, so each launch would park it again, and a full
+    ///     restore would replay it only to have it discarded again.
+    ///   * Any profile, on the cold start right after a user-data import
+    ///     (`coldStartFollowsUserDataImport`). The import replaces only the
+    ///     `Phi` directory, so the session files still hold the windows of
+    ///     the process that ran it while the snapshot comes from the backup;
+    ///     a window the backup's snapshot cannot place belongs to no imported
+    ///     Space.
+    ///
+    /// Returns the window ids it retired.
+    private func dropUnmappedGhosts(
+        _ unmapped: [Int], windowIdsByProfileId: [String: [Int]], reason: String,
+        owner: (_ profileId: String) -> String?
     ) -> Set<Int> {
         guard !unmapped.isEmpty,
               let bridge = ChromiumLauncher.sharedInstance().bridge,
@@ -4153,12 +4228,11 @@ final class SpaceManager: ObservableObject {
                   .dropGhostWindow(_:profileId:completion:))) else { return [] }
         let unmappedIds = Set(unmapped)
         var dropped: Set<Int> = []
-        for (profileId, windowIds) in windowIdsByProfileId.sorted(by: { $0.key < $1.key })
-        where hasNoSpace(boundTo: profileId) {
+        for (profileId, windowIds) in windowIdsByProfileId.sorted(by: { $0.key < $1.key }) {
+            guard let owner = owner(profileId) else { continue }
             for windowId in windowIds.sorted() where unmappedIds.contains(windowId) {
                 dropChromiumGhostRecord(windowId: windowId, profileId: profileId,
-                                        owner: "profile \(profileId), which no Space uses",
-                                        reason: "ghost receipt", bridge: bridge)
+                                        owner: owner, reason: reason, bridge: bridge)
                 dropped.insert(windowId)
             }
         }
@@ -4507,6 +4581,107 @@ final class SpaceManager: ObservableObject {
         guard let resolvedModel = known.first(where: { $0.spaceId == resolved }),
               isAutomaticSwitchTarget(resolvedModel) else { return nil }
         return resolved
+    }
+
+    /// The Window each window close Undo Close is bringing back puts its
+    /// members into, from the first member's arrival until Chromium reports
+    /// the set settled (`windowCloseSetDidSettle`). Dropped with the slot too.
+    private var slotsByWindowCloseId: [String: SpaceWindowSlot] = [:]
+
+    /// The slot a tab-restored window ("Reopen Closed Window") on `spaceId`
+    /// goes into: always a new one, except that every member of one Window
+    /// that closed as a whole (`windowCloseId`, ADR 0013) goes into the slot
+    /// its first arriving member minted.
+    func slotForTabRestoredWindow(spaceId: String, windowCloseId: String?) -> SpaceWindowSlot {
+        guard let windowCloseId else { return createSlot(initialSpaceId: spaceId) }
+        if let slot = slotsByWindowCloseId[windowCloseId] {
+            return slot
+        }
+        let slot = createSlot(initialSpaceId: spaceId)
+        slotsByWindowCloseId[windowCloseId] = slot
+        return slot
+    }
+
+    func windowCloseSetDidSettle(_ windowCloseId: String) {
+        slotsByWindowCloseId.removeValue(forKey: windowCloseId)
+    }
+
+    /// Whether a member of a window close (ADR 0013) that Undo Close brought
+    /// back has no Space to go back into: the Space stamped on it was deleted
+    /// since, was moved to another Profile since (its tabs belong to the
+    /// member's Profile, and `restoredSpaceTarget` would re-resolve them to
+    /// another Space of it), or is an Agent Space. Such a member is closed on
+    /// arrival, recording nothing, and its Space stays empty in the restored
+    /// Window; its tabs are never moved into another Space.
+    func discardsWindowCloseMember(restoredSpaceId: String?, profileId: String,
+                                   windowCloseId: String?) -> Bool {
+        guard windowCloseId != nil, let restoredSpaceId, !restoredSpaceId.isEmpty else { return false }
+        // An empty profileId keeps the stamped Space, as in `spaceId(boundTo:preferring:)`.
+        if !profileId.isEmpty,
+           let space = spacesKnownForWindowAttribution().first(where: { $0.spaceId == restoredSpaceId }),
+           space.profileId != profileId {
+            return true
+        }
+        return restoredSpaceTarget(restoredSpaceId, profileId: profileId) == nil
+    }
+
+    /// Closes, through Chromium, a window that gets no slot. With
+    /// `recordsNothing` the window is first marked so its close puts nothing
+    /// on the recently-closed list; a framework that predates the mark
+    /// records it as before. Returns false when there is no bridge to close
+    /// it with.
+    @discardableResult
+    static func closeDiscardedWindow(windowId: Int64, recordsNothing: Bool,
+                                     bridge: PhiChromiumBridgeProtocol?) -> Bool {
+        guard let bridge else { return false }
+        if recordsNothing,
+           bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:))) {
+            bridge.markWindowRecordsNothing(onClose: windowId)
+        }
+        bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
+        return true
+    }
+
+    /// Before a window-driven close of a whole Window cascades, tells
+    /// Chromium which of its windows close together, which one it was
+    /// presenting, and which of its Space instances are still parked
+    /// (`parkedGhosts`, from `windowCloseGhosts(for:)`), so Undo Close can
+    /// bring all of them back (ADR 0013). An empty `windowCloseId` takes the
+    /// record back — the windows a vetoed cascade left open, whose later
+    /// closes are closes of their own. Skipped against a framework that
+    /// predates it: its entries then restore one at a time, the old behavior.
+    ///
+    /// Returns the parked ghosts Chromium now keeps for the Undo Close: none
+    /// against a framework that takes no ghosts with the record.
+    @discardableResult
+    static func sendWindowCloseRecord(_ windowCloseId: String, windowIds: [Int],
+                                      frontWindowId: Int?,
+                                      parkedGhosts: [[String: Any]] = [],
+                                      bridge: PhiChromiumBridgeProtocol?) -> [[String: Any]] {
+        guard let bridge, !windowIds.isEmpty else { return [] }
+        let ids = windowIds.map { NSNumber(value: $0) }
+        if bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setWindowCloseId(_:forWindowIds:frontWindowId:parkedGhosts:))) {
+            bridge.setWindowCloseId(windowCloseId, forWindowIds: ids,
+                                    frontWindowId: Int64(frontWindowId ?? 0),
+                                    parkedGhosts: parkedGhosts)
+            return parkedGhosts
+        }
+        if bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setWindowCloseId(_:forWindowIds:frontWindowId:))) {
+            bridge.setWindowCloseId(windowCloseId, forWindowIds: ids,
+                                    frontWindowId: Int64(frontWindowId ?? 0))
+        }
+        return []
+    }
+
+    /// The Space instances `slot` still has parked as lazy-restore ghosts, in
+    /// the shape `sendWindowCloseRecord` hands Chromium. A ghost whose Space
+    /// no longer resolves to a Profile is left out: Chromium could not find
+    /// its record.
+    func windowCloseGhosts(for slot: SpaceWindowSlot) -> [[String: Any]] {
+        parkedGhostEntries(for: slot).sorted { $0.key < $1.key }.compactMap { windowId, spaceId in
+            guard let profileId = boundProfileId(forSpaceId: spaceId), !profileId.isEmpty else { return nil }
+            return ["windowId": windowId, "spaceId": spaceId, "profileId": profileId]
+        }
     }
 
     /// Set once app termination begins (see `markTerminating`) and cleared if
@@ -6148,13 +6323,11 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
-                        // Append to the end of the target's normal tabs; the scheduled
-                        // insertion lands the arriving tab there, mirroring the
-                        // cross-window drag path in `TabStrip.moveTabToWindow`.
-                        let normalIndex = targetState.normalTabs.count
-                        targetState.scheduleNormalTabInsertion(tabGuid: tabGuid, at: normalIndex)
+                        let stripIndex = targetState.scheduleSpaceTabMove(
+                            tabGuid: tabGuid, fromKiosk: sourceState.isKioskWindow
+                        )
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
-                                                at: targetState.tabs.count)
+                                                at: stripIndex)
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -8032,7 +8205,17 @@ final class SpaceManager: ObservableObject {
             return
         }
 
-        let existingSlot = slots.first(where: {
+        // A link from another application has no source window, so it goes
+        // where the target Space already is: a window showing it, the key
+        // window first, then a slot holding its window behind another Space.
+        // Taking the first slot that holds a window for the Space would switch
+        // a window the user left on another Space while one shows the target.
+        let slotsKeyFirst = (keySlot.map { [$0] } ?? [])
+            + slots.filter { $0 !== keySlot }
+        let showingSlot = slotsKeyFirst.first(where: {
+            $0.visibleController?.spaceId == concreteTargetSpaceId
+        })
+        let existingSlot = showingSlot ?? slotsKeyFirst.first(where: {
             $0.windowController(for: concreteTargetSpaceId) != nil
         })
         let slot = existingSlot
@@ -10228,10 +10411,11 @@ final class SpaceWindowSlot: ObservableObject {
         guard let frame else { return nil }
         let minimum = NSSize(width: 640, height: 480)
         guard frame.width < minimum.width || frame.height < minimum.height else { return frame }
-        let size = ShellWindowController.defaultContentSize
+        var size = ShellWindowController.defaultContentSize
         var origin = frame.origin
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
+            size = ShellWindowController.fittedDefaultSize(in: visible)
             origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
             origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
         }
@@ -11184,6 +11368,14 @@ final class SpaceWindowSlot: ObservableObject {
         if shouldActivate { NSApp.activate(ignoringOtherApps: true) }
     }
 
+    /// The parked ghosts the window close in flight took along (ADR 0013), as
+    /// sent to Chromium; empty when none is in flight.
+    private var windowCloseGhosts: [[String: Any]] = []
+
+    var windowCloseGhostWindowIds: Set<Int> {
+        Set(windowCloseGhosts.compactMap { $0["windowId"] as? Int })
+    }
+
     /// The shell's close button. With sessions still open this starts the
     /// same window-driven cascade a session close does and refuses the
     /// AppKit close; the shell is closed by `removeSlot` once the cascade has
@@ -11194,6 +11386,12 @@ final class SpaceWindowSlot: ObservableObject {
         manager?.flushPendingSlotsSnapshotPersist()
         AppLogInfo("[SpaceWindowSlot] shell close requested; cascading \(windowsBySpaceId.count) session(s) via Chromium")
         isCascadingSlotClose = true
+        windowCloseGhosts = SpaceManager.sendWindowCloseRecord(
+            UUID().uuidString,
+            windowIds: windowsBySpaceId.values.map(\.windowId),
+            frontWindowId: visibleController?.windowId,
+            parkedGhosts: manager?.windowCloseGhosts(for: self) ?? [],
+            bridge: ChromiumLauncher.sharedInstance().bridge)
         cascadeCloseRemainingWindows()
         scheduleCascadeVetoRecovery()
         return false
@@ -12368,7 +12566,7 @@ final class SpaceWindowSlot: ObservableObject {
               !surface.view.isHiddenOrHasHiddenAncestor,
               !surface.spaceSwitchBandFrame.isEmpty,
               let strip = surface.spacesStripRowView as? SpacesStripHostingView,
-              strip.stripGeometry != nil else { return nil }
+              strip.stripGeometry?.showsPagination == false else { return nil }
         strip.prepareSpacesSelection(fromSpaceId: fromSpaceId, toSpaceId: toSpaceId)
         return strip
     }
@@ -13201,6 +13399,13 @@ final class SpaceWindowSlot: ObservableObject {
 
     private func recoverFromVetoedCascade() {
         isCascadingSlotClose = false
+        // The survivors no longer close with the Window that was announced;
+        // a later close of one of them must come back on its own.
+        SpaceManager.sendWindowCloseRecord(
+            "", windowIds: windowsBySpaceId.values.map(\.windowId), frontWindowId: nil,
+            parkedGhosts: windowCloseGhosts,
+            bridge: ChromiumLauncher.sharedInstance().bridge)
+        windowCloseGhosts = []
         // Prefer the Space the user is looking at — the one whose beforeunload
         // prompt they answered was presented for it — then any surviving Space.
         // Every hosted session's `window` is the shared shell, so key/visible
@@ -13623,13 +13828,14 @@ final class SpaceWindowSlot: ObservableObject {
     /// from the top-left of its frame, for the cross-launch restore record.
     /// Read by `SpaceManager.persistSlotsSnapshot`.
     ///
-    /// Skipped while the slot is fullscreen, the same exclusion
-    /// `lastKnownWindowedFrame` makes: AppKit lays a fullscreen titlebar out
+    /// Skipped while the sidebar is on the right, and while the slot is
+    /// fullscreen, the same exclusion `lastKnownWindowedFrame` makes: AppKit lays a fullscreen titlebar out
     /// differently, and the loading window is only ever placed for a slot that
     /// was NOT fullscreen. Caching it means a slot that has been fullscreen
     /// since launch still answers with the windowed origin it had before.
     fileprivate func snapshotTrafficLightOrigin() -> NSPoint? {
-        if !isFullScreen,
+        // Right-sidebar windows hold their lights in the top-right corner.
+        if !isFullScreen, !SidebarPosition.isOnRight,
            let window = visibleController?.window,
            let origin = ReopenLoadingWindow.measuredTrafficLightOrigin(in: window) {
             lastKnownTrafficLightOrigin = origin
@@ -14105,12 +14311,12 @@ extension Notification.Name {
 ///   far heavier than three 8pt layers — at +7.5ms on this same metric, and
 ///   that is a cross-batch number.
 /// - **Traffic lights need nothing known about the window** beyond where they
-///   go. Phi leaves the browser window's own buttons in the titlebar —
-///   `FloatingTrafficLightsView` draws its own and forwards clicks rather than
-///   reparenting them — and only hides them for a collapsed sidebar in a
-///   non-traditional layout, which a freshly restored window is not. What they
-///   are NOT is free: their position had to be measured, because the style
-///   mask alone does not reproduce it. See `trafficLightOrigin(remembered:)`.
+///   go. Phi leaves the browser window's own buttons in the titlebar — the
+///   floating sidebar holds separate ones (`SidebarTrafficLightsView`) — and
+///   only hides them for a collapsed sidebar in a non-traditional layout, which
+///   a freshly restored window is not. What they are NOT is free: their
+///   position had to be measured, because the style mask alone does not
+///   reproduce it. See `trafficLightOrigin(remembered:)`.
 /// - **The sidebar band needs one number, and it must be the real one.** A
 ///   guessed width would put the boundary somewhere the restored window's
 ///   sidebar does not end, and the band would step sideways at the hand-off —
@@ -14253,7 +14459,8 @@ final class ReopenLoadingWindow: NSWindow {
          trafficLightOrigin: NSPoint? = nil) {
         // Resolved before `super.init` because it decides the style mask: no
         // usable origin, no buttons at all.
-        // Right-sidebar windows reveal controls on hover, so the inert loading window must not show them.
+        // Right-sidebar windows hold their lights in the top-right corner, which a remembered leading
+        // origin cannot describe, so the inert loading window shows none.
         let lightOrigin = SidebarPosition.isOnRight ? nil : Self.trafficLightOrigin(remembered: trafficLightOrigin)
         // Byte for byte the mask the fork gives a normal browser window
         // (`BrowserNativeWidgetMac::PopulateCreateWindowParams`: titled,
@@ -14679,7 +14886,7 @@ final class ReopenLoadingWindow: NSWindow {
         // The close button specifically, not whichever one exists: the origin
         // describes the LEADING light, so reading any other would shift the
         // group by a whole 23pt pitch.
-        guard let leading = window.standardWindowButton(.closeButton),
+        guard let leading = window.titlebarButton(.closeButton),
               let titlebar = leading.superview else { return nil }
         let height = window.frame.height
         guard height > 0 else { return nil }

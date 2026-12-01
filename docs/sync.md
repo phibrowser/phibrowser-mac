@@ -476,6 +476,13 @@ store, which only the setup window's model receives from the gate.
    answers `.wrongAccount`, a failure `.failed`, both back to the explanation
    with an inline error. Cancel on the page (or closing the window) calls
    `cancelOngoingWebAuthentication()`; `.cancelled` returns to the explanation.
+   When the callback URL for the request reaches Phi, Phi activates itself and
+   raises the window the sign-in started from (here the setup window): the
+   browser that hands the callback over stays frontmost otherwise. The
+   external-browser user agent (`AuthManagerExternalBrowserWebAuthUserAgent`)
+   does this for every Auth0 sign-in, the ordinary one included, with the legacy
+   `activate(ignoringOtherApps:)`, the only form macOS 14+ honours from an
+   inactive app.
 3. The request: withdraw every pending join ticket for this device's exact public
    key (`AccountKeyManager.withdrawOutstandingJoinRequests`, the join rule; a
    withdrawal is not account activity), write the journal, then

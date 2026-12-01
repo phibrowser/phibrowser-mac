@@ -33,16 +33,16 @@ final class AuthManagerExternalBrowserWebAuthUserAgent: WebAuthUserAgent {
     }
 
     func start() {
-        let authorizeURL = self.authorizeURL
-        unregisterCallbackURLListener = registerCallbackURLListener { callbackURL in
-            guard Self.callbackMatchesAuthorizeRequest(
-                authorizeURL: authorizeURL,
-                callbackURL: callbackURL
-            ) else {
-                return
-            }
-            _ = WebAuthentication.resume(with: callbackURL)
-        }
+        // The window the user started the sign-in from, recorded before the browser takes the
+        // foreground (Phi is still active, so it is the key window).
+        let startingWindow = Thread.isMainThread
+            ? MainActor.assumeIsolated { NSApp.keyWindow ?? NSApp.mainWindow }
+            : nil
+        unregisterCallbackURLListener = registerCallbackURLListener(Self.callbackListener(
+            authorizeURL: authorizeURL,
+            resume: { _ = WebAuthentication.resume(with: $0) },
+            returnToPhi: { [weak startingWindow] in Self.bringPhiForward(startingWindow) }
+        ))
 
         let target = Self.resolveTarget()
         guard Self.open(authorizeURL, target: target) else {
@@ -83,6 +83,47 @@ final class AuthManagerExternalBrowserWebAuthUserAgent: WebAuthUserAgent {
             let configuration = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.open([url], withApplicationAt: safariURL, configuration: configuration)
             return true
+        }
+    }
+
+    /// Handles a callback URL delivered to Phi: one that answers this request brings Phi
+    /// back to the front and resumes the sign-in; any other is ignored.
+    static func callbackListener(
+        authorizeURL: URL,
+        resume: @escaping (URL) -> Void,
+        returnToPhi: @escaping () -> Void
+    ) -> (URL) -> Void {
+        { callbackURL in
+            guard callbackMatchesAuthorizeRequest(
+                authorizeURL: authorizeURL,
+                callbackURL: callbackURL
+            ) else {
+                return
+            }
+            returnToPhi()
+            resume(callbackURL)
+        }
+    }
+
+    /// The browser that handed the callback over stays frontmost (Safari after "Open in Phi"
+    /// on macOS 26), so Phi activates itself and raises the window the sign-in started from.
+    /// From an inactive app only the legacy `activate(ignoringOtherApps:)` is honoured; the
+    /// cooperative `NSApp.activate()` is declined while another app is active.
+    private static func bringPhiForward(_ window: NSWindow?) {
+        let bringForward = {
+            MainActor.assumeIsolated {
+                if !NSApp.isActive {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                if let window, window.isVisible {
+                    window.makeKeyAndOrderFront(nil)
+                }
+            }
+        }
+        if Thread.isMainThread {
+            bringForward()
+        } else {
+            DispatchQueue.main.async(execute: bringForward)
         }
     }
 

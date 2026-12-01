@@ -191,6 +191,37 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await vm.stopPolling()
     }
 
+    /// PHI-2002 staging (package 1102): right after the banner's Decline the request's join row
+    /// turned into an ordinary join (code, **Approve**, **Deny**) until the list reloaded. A
+    /// resolved request's join row leaves the list with the banner and stays out while a load
+    /// still returns it.
+    func testAResolvedResetRequestsJoinRowNeverShowsAsAnOrdinaryJoin() async throws {
+        let (api, mgr, svc, _) = try await unlockedStack()
+        let request = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        let joinRow = JoinRequestSummaryDTO(requestId: request.joinRequestId, requestingPublicKey: Data([1, 2, 3]),
+            name: "New Mac", platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt)
+        let other = JoinRequestSummaryDTO(requestId: "jr-other", requestingPublicKey: Data([4, 5, 6]),
+            name: "Air", platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt)
+        api.pendingSummaries = [joinRow, other]
+        var pendingRequest: PendingResetRequestDTO? = request
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.checkResetRequest = { pendingRequest }
+        vm.answerResetRequest = { _, _ in pendingRequest = nil } // the server still lists the join row
+        await vm.loadAll()
+        await vm.stopPolling()
+        XCTAssertEqual(Set(vm.pending.map(\.id)), [request.joinRequestId, "jr-other"])
+
+        await vm.answerResetApproval(.decline)
+        XCTAssertNil(vm.resetApprovalRequest)
+        XCTAssertEqual(vm.pending.map(\.id), ["jr-other"], "gone with the banner, although the load still returned it")
+
+        api.pendingSummaries = [other]
+        await vm.refreshPending()
+        api.pendingSummaries = [joinRow, other] // an unrelated later listing is shown as listed
+        await vm.refreshPending()
+        XCTAssertEqual(Set(vm.pending.map(\.id)), [request.joinRequestId, "jr-other"])
+    }
+
     /// A check that finishes after the pane stopped does not publish.
     func testResetApprovalCheckDoesNotPublishAfterThePaneStops() async throws {
         let (_, mgr, svc, _) = try await unlockedStack()

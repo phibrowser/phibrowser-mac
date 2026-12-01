@@ -655,7 +655,10 @@ banner above the device list shows the same facts with **Approve** and **Decline
 which run the same answers and show the same outcome alerts. The request's own join
 row stays in the waiting-for-approval list with its real expiry (`expires_at`) and
 "Asked to start sync over. Answer above." in place of a verification code (the
-requesting Mac shows none) and without buttons.
+requesting Mac shows none) and without buttons. Once the request resolves (answered here or in
+the alert, withdrawn, expired) its join row leaves the list together with the
+banner and stays out while a pending-list load still returns it, so it never
+shows as an ordinary join with a code and **Approve** (staging, package 1102).
 
 **Join expiry.** `JoinRequestSummaryDTO` and `JoinRequestDTO` decode the optional
 `expires_at`; `DeviceApprovalService.listPendingApprovals` and

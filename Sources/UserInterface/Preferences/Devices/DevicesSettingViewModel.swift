@@ -79,6 +79,11 @@ final class DevicesSettingViewModel: ObservableObject {
     /// The banner's read of the shared approval center, which `refresh()` does not hold its
     /// in-flight flag for: the center's single-flight check may be shared with other triggers.
     private var resetApprovalReadInFlight = false
+    /// Join rows of requests to start sync over that resolved while the pane showed them
+    /// (answered here or in the alert, withdrawn, expired). Hidden at once and kept out of the
+    /// pending list until a load no longer returns them: between the answer and the next load the
+    /// row would otherwise turn into an ordinary join with a code and **Approve**.
+    private var resolvedResetJoinIDs: Set<String> = []
     /// Finishes a successful pane unlock on the shared controller before requesting sync.
     var resolveMappingsAfterUnlock: () async -> Void = {}
     var syncReport: (_ requestSync: Bool) async -> SyncHelper.Report? = { _ in nil }
@@ -329,6 +334,10 @@ final class DevicesSettingViewModel: ObservableObject {
         let generation = resetApprovalGeneration
         let request = await checkResetRequest()
         guard generation == resetApprovalGeneration, isCurrentAccount() else { return }
+        if let shown = resetApprovalRequest, shown.joinRequestId != request?.joinRequestId {
+            resolvedResetJoinIDs.insert(shown.joinRequestId)
+            pending.removeAll { $0.id == shown.joinRequestId }
+        }
         resetApprovalRequest = request
     }
 
@@ -507,7 +516,8 @@ final class DevicesSettingViewModel: ObservableObject {
         do {
             let rows = try await approvals.listPendingApprovals()
             guard generation == pendingGeneration, isCurrentAccount() else { return }
-            pending = rows
+            resolvedResetJoinIDs.formIntersection(rows.map(\.id))
+            pending = rows.filter { !resolvedResetJoinIDs.contains($0.id) }
             pendingLoadError = nil
         } catch {
             guard generation == pendingGeneration, isCurrentAccount() else { return }

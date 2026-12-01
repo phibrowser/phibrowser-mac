@@ -1123,7 +1123,7 @@ extension AppController {
 
     fileprivate func rebuildDeleteProfileSubmenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        let deletable = ProfileManager.shared.profiles.filter { $0.profileId != LocalStore.defaultProfileId }
+        let deletable = ProfileManager.shared.userAssignableProfiles.filter { $0.profileId != LocalStore.defaultProfileId }
         guard !deletable.isEmpty else {
             let empty = NSMenuItem(
                 title: NSLocalizedString("app.spacesMenu.deleteProfile.emptyPlaceholder", value: "No Profiles to Delete", comment: "Spaces menu - Delete Profile submenu empty state"),

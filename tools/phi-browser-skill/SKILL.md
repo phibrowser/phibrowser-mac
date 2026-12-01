@@ -98,8 +98,8 @@ human step turns up mid-run, stop, close the window, and say what's needed.
 
 Core surface — full semantics in this file:
 
-- Context: `enterContext({kind, name?/space?, profile?, persistent?,
-  incognito?, create?, activate?, window?})` (the one entry — agent returns
+- Context: `enterContext({kind, name?/space?, profile?, agentProfile?,
+  persistent?, incognito?, create?, activate?, window?})` (the one entry — agent returns
   the Space's `tabs` and `pendingUserMessages`, shadow returns `tabs`, user
   returns `tabs`/`created`; `incognito` is shadow-only; `window` is
   user-only — a windowId pinning the binding to one specific window when
@@ -180,7 +180,7 @@ before first use:
 - Browser management → `references/management.md`: Spaces `listSpaces`,
   `createSpace`, `updateSpace`, `deleteSpace`, `openSpaceTab`,
   `activateSpace`, `userFocus`, `enterContext({kind:'user'})`; profiles
-  `createProfile`,
+  `createProfile` (`{agentOnly}`), `deleteProfile` (agent-only profiles),
   `renameProfile`; URL rules `listUrlRules`, `addUrlRule`, `updateUrlRule`,
   `deleteUrlRule`; pinned tabs `listPinnedTabs`, `addPinnedTab`,
   `updatePinnedTab`, `removePinnedTab`; bookmarks `listBookmarks`,
@@ -400,7 +400,12 @@ It picks the first browser profile by default; pass `{profile: 'Default'}`
 available. The default always resolves to a usable profile; only explicitly
 naming a profile the user blocked for agents fails
 (`profile_not_agent_allowed`) — pick an allowed one instead of retrying
-(permission model: `references/lifecycle.md`).
+(permission model: `references/lifecycle.md`). When the task needs an
+isolated environment instead of the user's logins, pass `agentProfile: true`
+for the dedicated agent-only profile, or `createProfile(name, {agentOnly:
+true})` for one of its own — NEVER a plain `createProfile` the user didn't
+ask for, which lands in their profile list (`references/lifecycle.md` ▸
+"Agent-only profiles").
 
 Agent Spaces are **ephemeral by default**: auto-closed after ~120s of driving
 silence (a live round heartbeats automatically, even through long waits — it

@@ -54,7 +54,9 @@ final class EdgeFogOverlayView: NSView {
     /// the ring follow so the lit edge lands on the page's edge. Chromium
     /// rounds them circularly, at the largest radius among the clipping views
     /// whose corner the page reaches (`ContentSurfaceHosting`), so this is
-    /// not always the panel's own radius.
+    /// not always the panel's own radius. While the mask is up, the page is
+    /// rounded a little wider than this (`agentMaskCornerOutset`), so its
+    /// arc sits inside the ring's.
     var panelCornerRadius: CGFloat = LiquidGlassCompatible.webContentInnerComponentsCornerRadius {
         didSet {
             guard panelCornerRadius != oldValue else { return }

@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import AppKit
 import CryptoKit
 @testable import Phi
 
@@ -86,6 +88,106 @@ final class DevicesSettingViewModelTests: XCTestCase {
         // Nothing pending: the banner's buttons answer nothing.
         await vm.answerResetApproval(.approve)
         XCTAssertEqual(answers.count, 1)
+        await vm.stopPolling()
+    }
+
+    static func device(_ id: String, name: String = "Mac") throws -> AccountDeviceDTO {
+        let json = #"{"device_key_id":"\#(id)","name":"\#(name)","platform":"macos","status":"active","created_at":"2026-12-01T10:00:00Z","revoked_at":null}"#
+        return try JSONDecoder().decode(AccountDeviceDTO.self, from: Data(json.utf8))
+    }
+
+    /// PHI-2002 staging (package 1101): after an answered alert the pane showed no device list
+    /// and offered "Remove this Mac from sync" on the account's only Mac until it was reopened.
+    /// The pane went away and came back while its first load was still running: the device list
+    /// of that load is discarded (its generation is stale), and the reload was dropped because
+    /// the first pass still held `refreshInFlight` waiting for the shared approval center's
+    /// check. Every later poll was dropped the same way. The reload must still load the list.
+    func testReloadDuringAnInFlightLoadStillLoadsTheDeviceList() async throws {
+        let (api, mgr, svc, provider) = try await unlockedStack()
+        let thisMac = try Self.device(try provider.deviceKeyId(), name: "This Mac")
+        api.listedDevices = [thisMac]
+        var releaseList: CheckedContinuation<Void, Never>?
+        api.beforeListDevicesOnce = { await withCheckedContinuation { releaseList = $0 } }
+        var releaseCheck: CheckedContinuation<Void, Never>?
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.checkResetRequest = {
+            if releaseCheck == nil { await withCheckedContinuation { releaseCheck = $0 } }
+            return nil
+        }
+        XCTAssertFalse(vm.devicesKnown, "no list yet: the Removal card offers nothing")
+
+        let firstLoad = Task { await vm.loadAll() }
+        while releaseList == nil || releaseCheck == nil { await Task.yield() }
+        await vm.stopPolling()          // the pane disappears …
+        let reload = Task { await vm.loadAll() } // … and appears again
+        await reload.value
+        releaseList?.resume()           // the first load's list arrives late
+
+        for _ in 0..<200 where vm.devices.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(vm.devices, [thisMac], "the reload loads the list although the first pass is still waiting for the center")
+        XCTAssertTrue(vm.devicesKnown)
+        XCTAssertNil(vm.devicesLoadError)
+        XCTAssertEqual(api.listDevicesCalls, 2)
+
+        releaseCheck?.resume()
+        await firstLoad.value
+        await vm.stopPolling()
+    }
+
+    /// PHI-2002 staging (package 1101): with the banner, its join row and the device list, the
+    /// pane is taller than the fixed Settings pane. Every card must stay reachable by scrolling.
+    func testPaneWithTheBannerScrollsToTheRemovalCard() async throws {
+        let (api, mgr, svc, provider) = try await unlockedStack()
+        let request = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        api.listedDevices = [try Self.device(try provider.deviceKeyId(), name: "This Mac")]
+        api.pendingSummaries = [JoinRequestSummaryDTO(requestId: request.joinRequestId, requestingPublicKey: Data([1, 2, 3]),
+            name: "New Mac", platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt)]
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.checkResetRequest = { request }
+        // Hosted as the Settings pane hosts it: a themed hosting controller pinned inside a
+        // fixed 680 × 561 container (`DevicesSettingViewController`).
+        let removeModel = DevicesRemoveDeviceModel(remove: {}, reset: {})
+        let hosting = ThemedHostingController(rootView: DevicesSettingView(viewModel: vm, removeModel: removeModel))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 680, height: 561))
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.topAnchor.constraint(equalTo: container.topAnchor),
+            hosting.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        let window = NSWindow(contentRect: container.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        window.orderFront(nil)
+        defer { window.close() }
+        for _ in 0..<10 { container.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+        // The cards arrive after the pane is on screen, as in the app.
+        await vm.loadAll()
+        XCTAssertNotNil(vm.resetApprovalRequest)
+        for _ in 0..<20 { container.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+        }
+        let scroll = try XCTUnwrap(scrollViews(in: hosting.view).first, "the pane's content is in a scroll view")
+        let document = try XCTUnwrap(scroll.documentView)
+        let visible = scroll.contentView.bounds.height
+        XCTAssertGreaterThan(document.frame.height, visible, "the content is taller than the pane, so it scrolls")
+        let before = scroll.contentView.bounds.origin.y
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                          wheel1: -400, wheel2: 0, wheel3: 0))
+        wheel.location = CGPoint(x: 340, y: 280)
+        scroll.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
+        for _ in 0..<10 { container.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+        let scrolled = scroll.contentView.bounds.origin.y
+        XCTAssertNotEqual(scrolled, before, "a scroll moves the content")
+        // The 3-second poll republishes the same cards; the scroll position stays.
+        try await Task.sleep(nanoseconds: 3_500_000_000)
+        for _ in 0..<5 { container.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+        print("[layout] document=\(document.frame.height) visible=\(visible) scrolled=\(scrolled - before) afterPoll=\(scroll.contentView.bounds.origin.y - before)")
+        XCTAssertEqual(scroll.contentView.bounds.origin.y, scrolled, "a poll does not scroll the pane back")
         await vm.stopPolling()
     }
 

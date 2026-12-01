@@ -13,6 +13,11 @@ final class DevicesSettingViewModel: ObservableObject {
     @Published private(set) var pendingLoadError: String?
     @Published private(set) var devices: [AccountDeviceDTO] = []
     @Published private(set) var devicesLoadError: String?
+    /// Whether `devices` is the account's device list as the server last answered it. False
+    /// until the first list lands and after a failed load: the Removal card offers no action
+    /// while it is false, because an empty or stale list would offer "Remove this Mac from
+    /// sync" on the account's only Mac.
+    @Published private(set) var devicesKnown = false
     @Published private(set) var busyRequestIDs: Set<String> = []
     @Published private(set) var contextSnapshots: [String: SyncContextSnapshot] = [:]
     @Published private(set) var requiredIDs: Set<String> = []
@@ -68,6 +73,12 @@ final class DevicesSettingViewModel: ObservableObject {
     private var deviceGeneration: UInt64 = 0
     private var pendingGeneration: UInt64 = 0
     private var refreshInFlight = false
+    /// A refresh asked for while one was running: the running one makes one more pass, so a
+    /// reload (the pane reappearing, a poll) is never dropped.
+    private var refreshAgain = false
+    /// The banner's read of the shared approval center, which `refresh()` does not hold its
+    /// in-flight flag for: the center's single-flight check may be shared with other triggers.
+    private var resetApprovalReadInFlight = false
     /// Finishes a successful pane unlock on the shared controller before requesting sync.
     var resolveMappingsAfterUnlock: () async -> Void = {}
     var syncReport: (_ requestSync: Bool) async -> SyncHelper.Report? = { _ in nil }
@@ -260,28 +271,55 @@ final class DevicesSettingViewModel: ObservableObject {
         let generation = deviceGeneration
         do {
             let rows = try await approvals.listDevices()
-            guard generation == deviceGeneration, isCurrentAccount() else { return }
+            guard generation == deviceGeneration, isCurrentAccount() else {
+                AppLogInfo("[phi-sync] settings device list discarded (superseded load)")
+                return
+            }
             devices = rows.filter { $0.status == "active" && $0.revokedAt == nil }
             devicesLoadError = nil
+            devicesKnown = true
             SyncLaunchAnalytics.recordActiveDeviceCount(SyncLaunchAnalytics.activeDeviceCount(rows))
         } catch {
             guard generation == deviceGeneration, isCurrentAccount() else { return }
             devices = []
             devicesLoadError = Self.requestFailed
+            devicesKnown = false
         }
     }
 
+    /// One pass over status, pending approvals and devices, plus the banner's read. A call that
+    /// arrives while a pass is running is not dropped: the running pass goes round once more,
+    /// with the generation of that later load. The banner's read goes through the approval
+    /// center's shared single-flight check, so it runs beside the pass and does not hold
+    /// `refreshInFlight`: a slow check must not keep later passes (and the device list) out.
     private func refresh(requestSync: Bool = false) async {
-        guard !refreshInFlight, isCurrentAccount() else { return }
-        refreshInFlight = true
-        defer { refreshInFlight = false }
-        async let pendingLoad: Void = refreshPending()
-        async let deviceLoad: Void = refreshDevices()
-        async let resetApprovalLoad: Void = refreshResetApproval()
-        await refreshStatus(requestSync: requestSync)
-        await pendingLoad
-        await deviceLoad
-        await resetApprovalLoad
+        guard isCurrentAccount() else { return }
+        let resetRead = startResetApprovalRead()
+        if refreshInFlight {
+            refreshAgain = true
+        } else {
+            refreshInFlight = true
+            repeat {
+                refreshAgain = false
+                async let pendingLoad: Void = refreshPending()
+                async let deviceLoad: Void = refreshDevices()
+                await refreshStatus(requestSync: requestSync)
+                await pendingLoad
+                await deviceLoad
+            } while refreshAgain && isCurrentAccount()
+            refreshInFlight = false
+        }
+        await resetRead?.value
+    }
+
+    /// Starts the banner's read unless one is running; returns it so a load can wait for it.
+    private func startResetApprovalRead() -> Task<Void, Never>? {
+        guard !resetApprovalReadInFlight else { return nil }
+        resetApprovalReadInFlight = true
+        return Task { @MainActor [weak self] in
+            await self?.refreshResetApproval()
+            self?.resetApprovalReadInFlight = false
+        }
     }
 
     /// The banner's request: whatever the shared controller's check answers (a failed read keeps
@@ -514,6 +552,7 @@ final class DevicesSettingViewModel: ObservableObject {
         deviceGeneration &+= 1
         pendingGeneration &+= 1
         resetApprovalGeneration &+= 1
+        refreshAgain = false
         awaitingSyncNow = false
         stopObservingConnectivity()
         doStopPolling()

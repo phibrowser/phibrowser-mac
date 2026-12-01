@@ -665,11 +665,31 @@ struct DevicesSettingView: View {
     /// model's informational `last_device` note is covered by the reset
     /// description. The confirmations come from `SelfRevokeStrings`, shared
     /// with the pairing gate's exit.
+    ///
+    /// While the device list is unknown (not loaded yet, or its last load failed) neither
+    /// variant is offered: an empty list would otherwise read as "not the only device" and offer
+    /// the removal on the account's only Mac. A removal already running, or the server's
+    /// `last_device` answer, still decides the row.
     private var removeDeviceSection: some View {
         let showsReset = isOnlyActiveDevice || removeModel.showsResetOffer
+        let undecided = !viewModel.devicesKnown && !removeModel.showsResetOffer && !removeModel.isRemoving
         return section(NSLocalizedString("sync.removal.sectionTitle", value: "Removal", comment: "Sync settings - header of the section that removes this Mac from sync")) {
             SettingsDetailCard {
-                if showsReset {
+                if undecided {
+                    if viewModel.devicesLoadError != nil {
+                        row(NSLocalizedString("sync.removal.devicesUnknown", value: "Couldn’t check which devices are set up for sync", comment: "Sync settings - Removal section while the device list failed to load; no removal is offered until it loads")) {
+                            hintText(NSLocalizedString("sync.removal.devicesUnknownHint", value: "Removal options appear once the device list loads.", comment: "Sync settings - hint under the Removal row while the device list failed to load"))
+                        } control: {
+                            actionButton(NSLocalizedString("sync.settings.retry", value: "Retry", comment: "Reload sync settings")) {
+                                Task { await viewModel.loadAll() }
+                            }
+                        }
+                    } else {
+                        row(NSLocalizedString("sync.removal.checkingDevices", value: "Checking which devices are set up for sync…", comment: "Sync settings - Removal section while the device list is loading; no removal is offered until it loads")) {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                } else if showsReset {
                     row(NSLocalizedString("sync.removal.resetRowTitle", value: "Reset sync", comment: "Sync settings - title of the row, shown when this Mac is the account's only active device, that removes it and deletes all of the account's sync data")) {
                         hintText(NSLocalizedString("sync.removal.resetRowDescription", value: "This is the only device set up for sync. Resetting removes this Mac from sync and deletes all sync data stored for this account. Your local browsing data stays on this Mac.", comment: "Sync settings - description under the Reset sync row"))
                         removalErrorNote

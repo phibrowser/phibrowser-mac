@@ -133877,6 +133877,17 @@
         }
       }
     },
+    "sync.removal.checkingDevices" : {
+      "comment" : "Sync settings - Removal section while the device list is loading; no removal is offered until it loads",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking which devices are set up for sync…"
+          }
+        }
+      }
+    },
     "sync.removal.confirmation.cancel" : {
       "comment" : "Remove this device from sync - confirmation dialog cancel button",
       "localizations" : {
@@ -134050,6 +134061,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要將這部 Mac 從帳號同步中移除嗎？"
+          }
+        }
+      }
+    },
+    "sync.removal.devicesUnknown" : {
+      "comment" : "Sync settings - Removal section while the device list failed to load; no removal is offered until it loads",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t check which devices are set up for sync"
+          }
+        }
+      }
+    },
+    "sync.removal.devicesUnknownHint" : {
+      "comment" : "Sync settings - hint under the Removal row while the device list failed to load",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removal options appear once the device list loads."
           }
         }
       }

@@ -248,7 +248,20 @@ Mac as the account's only active device, the row is **Reset sync** with a
 destructive **Reset…** button; otherwise it is **Remove this Mac from sync**.
 The list is only a hint: the server's check at reset time is the authority. If
 the list was stale and the removal answers 409 `last_device`, the same row flips
-to **Reset sync**. The setup window has no device list and keeps the
+to **Reset sync**. While the pane has no device list (`devicesKnown` false: the
+first list has not landed, or the last load failed) the row offers neither
+action: it reads "Checking which devices are set up for sync…", or after a
+failure "Couldn’t check which devices are set up for sync" with **Retry**. An
+empty list never reads as "not the only device". A removal already running and
+the server's `last_device` answer still decide the row. The pane's reloads never
+drop a device list: a reload or poll that arrives while a pass is running makes
+that pass go round once more with the newer generation, and the banner's read of
+the approval center runs beside the pass instead of holding it in flight
+(PHI-2002 staging, package 1101: after an answered "Was that you?" alert the pane
+showed no device list and offered the removal on the only Mac until it was
+reopened; a pass that waits for the center used to drop every later poll, and a
+list from a superseded load is discarded). A discarded list logs
+`settings device list discarded (superseded load)`. The setup window has no device list and keeps the
 remove-first flow: after a 409 `last_device` it disables the removal and offers
 **Remove this device and delete all sync data**. Both ask again in a
 destructive `NSAlert` before anything is sent.

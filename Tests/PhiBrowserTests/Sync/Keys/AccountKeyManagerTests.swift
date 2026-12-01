@@ -60,6 +60,9 @@ final class AccountKeyManagerTests: XCTestCase {
             var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] = []
             var resetRequestDenyError: Error?
             var approveJoinError: Error?
+            var listedDevices: [AccountDeviceDTO] = []
+            var listDevicesCalls = 0
+            var beforeListDevicesOnce: (() async -> Void)?
         }
 
         private let lock = NSLock()
@@ -71,7 +74,27 @@ final class AccountKeyManagerTests: XCTestCase {
             return try body(&state)
         }
 
-        func listDevices() async throws -> [AccountDeviceDTO] { [] }
+        /// `GET /keys/v1/devices`: `listedDevices`, after `beforeListDevicesOnce` (a gate a test
+        /// holds to keep the first read in flight).
+        func listDevices() async throws -> [AccountDeviceDTO] {
+            let hook = locked { s -> (() async -> Void)? in
+                s.listDevicesCalls += 1
+                let hook = s.beforeListDevicesOnce
+                s.beforeListDevicesOnce = nil
+                return hook
+            }
+            await hook?()
+            return locked { $0.listedDevices }
+        }
+        var listedDevices: [AccountDeviceDTO] {
+            get { locked { $0.listedDevices } }
+            set { locked { $0.listedDevices = newValue } }
+        }
+        var listDevicesCalls: Int { locked { $0.listDevicesCalls } }
+        var beforeListDevicesOnce: (() async -> Void)? {
+            get { locked { $0.beforeListDevicesOnce } }
+            set { locked { $0.beforeListDevicesOnce = newValue } }
+        }
         var account: AccountKeyStateDTO? {
             get { locked { $0.account } }
             set { locked { $0.account = newValue } }

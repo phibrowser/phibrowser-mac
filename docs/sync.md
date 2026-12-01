@@ -476,6 +476,13 @@ store, which only the setup window's model receives from the gate.
    answers `.wrongAccount`, a failure `.failed`, both back to the explanation
    with an inline error. Cancel on the page (or closing the window) calls
    `cancelOngoingWebAuthentication()`; `.cancelled` returns to the explanation.
+   When the callback URL for the request reaches Phi, Phi activates itself and
+   raises the window the sign-in started from (here the setup window): the
+   browser that hands the callback over stays frontmost otherwise. The
+   external-browser user agent (`AuthManagerExternalBrowserWebAuthUserAgent`)
+   does this for every Auth0 sign-in, the ordinary one included, with the legacy
+   `activate(ignoringOtherApps:)`, the only form macOS 14+ honours from an
+   inactive app.
 3. The request: withdraw every pending join ticket for this device's exact public
    key (`AccountKeyManager.withdrawOutstandingJoinRequests`, the join rule; a
    withdrawal is not account activity), write the journal, then
@@ -533,8 +540,17 @@ envelope drops a leftover journal and withdraws the request best effort.
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a
 **Start over pending** row with the date (from the journal) and **Cancel
-request** (`SyncKeyController.cancelResetRequest()`, the same cancel rules). The
-row reads the journal on every load; closing the setup window reloads the pane.
+request** (`SyncKeyController.cancelResetRequest()`, the same cancel rules). Once
+the journaled `executeAfterMs` has passed (`now >= execute_after`,
+`DevicesSettingViewModel.StartOverPending`), the row reads **Ready to start
+over**, says the waiting period is over and that continuing deletes the old sync
+data and sets up sync on this Mac, and offers **Continue** beside **Cancel
+request**. Continue opens the setup window, which lands on the waiting page,
+polls at once and executes as above; nothing executes and no window opens
+without that click. The row reads the journal on every load (each time the pane
+appears; closing the setup window reloads the pane), and while the pane is shown
+one wall-clock timer flips it at the date, so a Mac that slept through it flips
+on wake. The timer stops when the pane disappears.
 
 Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
 never the wire's RFC 3339. Logs carry the operation id, statuses and error codes

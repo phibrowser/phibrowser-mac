@@ -191,6 +191,18 @@ enum ResetRequestStrings {
             formatted(executeAfter))
     }
 
+    static let settingsReadyTitle = NSLocalizedString("sync.resetRequest.settings.readyTitle",
+        value: "Ready to start over",
+        comment: "Settings → Sync - title of the row shown once the waiting period of this Mac's request to start sync over has ended")
+
+    static let settingsReadyDetail = NSLocalizedString("sync.resetRequest.settings.readyDetail",
+        value: "The waiting period is over. Continue to delete the old sync data and set up sync on this Mac.",
+        comment: "Settings → Sync - detail of the ready to start over row; Continue opens sync setup, which deletes the account's sync data and then sets up sync on this Mac")
+
+    static let settingsContinue = NSLocalizedString("sync.resetRequest.settings.continue",
+        value: "Continue",
+        comment: "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac")
+
     // MARK: Dates
 
     /// How long after `execute_after` a request nobody finished expires (`PendingExpiry`, fixed

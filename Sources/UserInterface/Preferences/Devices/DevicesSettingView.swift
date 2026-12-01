@@ -11,6 +11,9 @@ struct DevicesSettingView: View {
     @ObservedObject var removeModel: DevicesRemoveDeviceModel
     var onJoinThisDevice: () -> Void = {}
     var onResolvePairing: () -> Void = {}
+    /// The ready start-over row's **Continue**: opens setup, which lands on the waiting page
+    /// and executes the request there.
+    var onContinueStartOver: () -> Void = {}
     /// Polled from the shared `SyncKeyController` rather than threaded through
     /// `DevicesSettingViewModel` (which the pane's tests construct directly):
     /// checked once when the pane appears and refreshed alongside the pending
@@ -216,17 +219,26 @@ struct DevicesSettingView: View {
     }
 
     /// While this Mac's request to start sync over is journaled (docs/sync.md, "Starting over
-    /// from a Mac that is not set up for sync").
+    /// from a Mac that is not set up for sync"): pending until its date, then ready.
     private func startOverPendingCard(_ pending: DevicesSettingViewModel.StartOverPending) -> some View {
         SettingsDetailCard {
-            row(ResetRequestStrings.settingsPendingTitle) {
-                hintText(ResetRequestStrings.settingsPendingDetail(executeAfter: pending.executeAfter))
+            row(pending.isReady ? ResetRequestStrings.settingsReadyTitle : ResetRequestStrings.settingsPendingTitle) {
+                hintText(pending.isReady
+                    ? ResetRequestStrings.settingsReadyDetail
+                    : ResetRequestStrings.settingsPendingDetail(executeAfter: pending.executeAfter))
                 if let error = viewModel.startOverError {
                     errorText(error)
                 }
             } control: {
-                actionButton(ResetRequestStrings.cancelRequest) {
-                    Task { await viewModel.cancelStartOver() }
+                HStack(spacing: 8) {
+                    actionButton(ResetRequestStrings.cancelRequest) {
+                        Task { await viewModel.cancelStartOver() }
+                    }
+                    if pending.isReady {
+                        Button(ResetRequestStrings.settingsContinue) { onContinueStartOver() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
                 }
                 .disabled(viewModel.isCancellingStartOver)
             }

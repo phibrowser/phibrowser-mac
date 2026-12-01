@@ -2227,6 +2227,26 @@ final class PhiBrowserTests: XCTestCase {
         )
     }
 
+    /// A callback that answers the request brings Phi forward before the sign-in resumes; one
+    /// from a replaced session does neither.
+    func testExternalBrowserWebAuthCallbackBringsPhiForwardOnlyForItsRequest() throws {
+        let authorizeURL = try XCTUnwrap(
+            URL(string: "https://auth.example/authorize?state=current")
+        )
+        var events: [String] = []
+        let listener = AuthManagerExternalBrowserWebAuthUserAgent.callbackListener(
+            authorizeURL: authorizeURL,
+            resume: { events.append("resume \($0.query ?? "")") },
+            returnToPhi: { events.append("forward") }
+        )
+
+        listener(try XCTUnwrap(URL(string: "phi://auth.example/callback?code=code&state=stale")))
+        XCTAssertEqual(events, [])
+
+        listener(try XCTUnwrap(URL(string: "phi://auth.example/callback?code=code&state=current")))
+        XCTAssertEqual(events, ["forward", "resume code=code&state=current"])
+    }
+
     func testReauthenticationAttemptReplacementIgnoresPreviousResult() {
         var attempts = AuthReauthenticationAttemptState()
         let previousAttemptID = attempts.begin()

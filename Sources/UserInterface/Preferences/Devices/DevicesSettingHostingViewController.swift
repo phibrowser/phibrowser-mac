@@ -194,6 +194,7 @@ final class DevicesSettingHostingViewController: NSViewController {
             removeModel: removeModel,
             onJoinThisDevice: { [weak self] in self?.presentKeyLayer() },
             onResolvePairing: { [weak self] in self?.presentKeyLayer() },
+            onContinueStartOver: { [weak self] in self?.presentKeyLayer() },
             needsPairingCheck: { [weak self] in self?.syncKeyController != nil && !ProfilePairingGate.shared.isPaired }))
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)

@@ -135412,6 +135412,17 @@
         }
       }
     },
+    "sync.resetRequest.settings.continue" : {
+      "comment" : "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue"
+          }
+        }
+      }
+    },
     "sync.resetRequest.settings.pendingDetail" : {
       "comment" : "Settings → Sync - detail of the start over pending row; %@ is the date and time the account's sync data will be deleted",
       "localizations" : {
@@ -135441,6 +135452,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start over pending"
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.readyDetail" : {
+      "comment" : "Settings → Sync - detail of the ready to start over row; Continue opens sync setup, which deletes the account's sync data and then sets up sync on this Mac",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The waiting period is over. Continue to delete the old sync data and set up sync on this Mac."
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.readyTitle" : {
+      "comment" : "Settings → Sync - title of the row shown once the waiting period of this Mac's request to start sync over has ended",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready to start over"
           }
         }
       }

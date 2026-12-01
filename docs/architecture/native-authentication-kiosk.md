@@ -13,7 +13,9 @@ window or the user reads a policy link. The root authentication Kiosk keeps
 one WebContents for the request. Each renderer-created auxiliary browsing
 context gets its own popup with the same Profile. Chromium uses the browser’s
 original opener chain to recognize its creator even for `noopener` links.
-The DOM opener remains subject to the web platform’s rules.
+The DOM opener remains subject to the web platform’s rules. Opening a link
+with Command-click, middle-click or the context menu also creates a popup in
+the same Profile, including when the browser receives only a navigation URL.
 
 Only the root handles the OS callback. Closing a parent closes its auxiliary
 windows. These windows are excluded from session restore and ordinary Space
@@ -27,9 +29,10 @@ The browser owns the selected Profile, ephemeral-session policy and OS request.
 The two sides track pending selections by OS request UUID.
 
 Chromium supplies the committed primary frame origin to the native read-only
-location field. The pending destination has no role in that display. Before
-the first content page the field is empty, a blob inherits its document origin,
-and a committed opaque origin displays as `null`. The native controller keeps
+location field. The root starts with a fresh WebContents. The field stays empty
+until the first main-frame commit. A blob inherits its document origin, and a
+committed opaque origin, including an opaque `about:blank` at history index
+zero, displays as `null`. The native controller keeps
 the field read-only and disables identity changes and Space transfers after
 account migration as well.
 

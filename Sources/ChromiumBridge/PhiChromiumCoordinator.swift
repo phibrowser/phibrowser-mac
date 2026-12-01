@@ -18,7 +18,7 @@ import SwiftUI
     /// match for the same window queues behind (rather than stacks on or
     /// replaces) the prompt and dismissal can tear the right one down.
     private var activeChoosers: [Int64: NSWindow] = [:]
-    private typealias AuthSelection = (requestID: UUID, finish: (String?) -> Void)
+    private typealias AuthSelection = (requestID: UUID, host: String?, finish: (String?) -> Void)
     private var authReadinessWaits: [UUID: AnyCancellable] = [:]
     private var authRestoreWaits: [UUID: () -> Void] = [:]
     // Chromium window IDs are positive. Windowless authentication prompts
@@ -2104,18 +2104,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     }
                     resolveAuthenticationKiosk(for: url, requestID: requestID, completion: completion)
                 }
-                if PhiBuildCapabilities.supportsAuthentication,
-                   ApplicationState.shared.browserAccessState == .loginRequired,
-                   !ApplicationState.shared.isGuestMigrationRecoveryInProgress,
-                   LoginController.shared.orderFrontLoginWindowIfNeeded() {
-                    NSApp.activate(ignoringOtherApps: true)
-                    if let window = LoginController.shared.loginWindowController?.window {
-                        if window.isMiniaturized { window.deminiaturize(nil) }
-                        window.makeKeyAndOrderFront(nil)
-                    } else {
-                        LoginController.shared.showLoginWindow()
-                    }
-                }
+                LoginController.shared.orderFrontLoginWindowIfNeeded()
                 return
             }
             let finish: (String?) -> Void = { [weak self] spaceID in
@@ -2151,7 +2140,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     }
                     let controllers = SpaceSessionControllersManager.shared
                     let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
-                    presentAuthenticationChooser(candidates: candidates, defaultSpaceId: defaultSpaceId,
+                    presentAuthenticationChooser(candidates: candidates, requestURL: url, defaultSpaceId: defaultSpaceId,
                                                  requestID: requestID, finish: finish)
                 }
                 manager.runAfterWindowlessRestore(entry: "authentication Ask rule") { [weak self] in
@@ -2162,7 +2151,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    func presentAuthenticationChooser(candidates: [SpaceSessionController], defaultSpaceId: String,
+    func presentAuthenticationChooser(candidates: [SpaceSessionController], requestURL: URL, defaultSpaceId: String,
                                       requestID: UUID, finish: @escaping (String?) -> Void) {
         let hosts = candidates.filter(\.isPresentedOrLegacy)
         let source = hosts.first { $0.window?.isVisible == true }
@@ -2174,7 +2163,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
                        sourceWindowId: source.map { Int64($0.windowId) } ?? Self.windowlessChooserID,
                        sourceIsNewTab: false,
-                       auth: (requestID, finish))
+                       auth: (requestID, requestURL.host(), finish))
     }
 
     @MainActor
@@ -2381,7 +2370,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             manager.routeAskedURL(urlString, toSpaceId: chosen, sourceWindowId: sourceWindowId,
                                   sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
         }
-        let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground) { [weak self] chosen in
+        let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground,
+                                       authenticationHost: standalone ? auth?.host : nil) { [weak self] chosen in
             if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
             resolve(chosen)
@@ -2392,8 +2382,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // sits above the parent (and its accelerated web-content surface)
         // and moves with it, so the dim reliably covers the whole window.
         let overlay = SpaceChooserOverlayWindow(
-            contentRect: sourceWindow?.frame ?? NSRect(x: 0, y: 0, width: 340, height: 400),
-            styleMask: .borderless,
+            contentRect: sourceWindow?.frame ?? NSRect(x: 0, y: 0, width: 360, height: 460),
+            styleMask: standalone ? [.titled, .closable] : .borderless,
             backing: .buffered,
             defer: false)
         overlay.isOpaque = false
@@ -2405,6 +2395,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             overlay.setFrame(sourceWindow.frame, display: false)
             sourceWindow.addChildWindow(overlay, ordered: .above)
         } else {
+            overlay.title = NSLocalizedString("sidebar.spaceChooser.signInTitle", value: "Choose a Space to sign in",
+                                              comment: "Title of the standalone Space chooser for a sign-in request")
+            overlay.level = .floating
             overlay.center()
         }
         overlay.makeKeyAndOrderFront(nil)
@@ -2415,16 +2408,19 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // so a stranded entry can't accumulate for the session. The token
         // is removed in `dismissChooser`. Hosted mode watches the source
         // Space's own Browser window: the shell outlives it.
-        guard let sourceWindow else { return }
         self.chooserCloseObservers[sourceWindowId] = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
-            object: controller?.lifecycleWindow ?? sourceWindow,
+            object: controller?.lifecycleWindow ?? sourceWindow ?? overlay,
             queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     let selection = self?.activeAuthSelections[sourceWindowId]
                     self?.dismissChooser(windowId: sourceWindowId)
                     selection?.finish(nil)
-                    self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    if standalone {
+                        self?.presentNextQueuedChooser(windowId: sourceWindowId)
+                    } else {
+                        self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    }
                 }
             }
     }
@@ -3118,11 +3114,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             
             if !ApplicationState.shared.isGuestMigrationRecoveryInProgress {
                 DispatchQueue.main.async {
-                    LoginController.shared.showLoginWindow()
-                    if let loginWindow = LoginController.shared.loginWindowController?.window {
-                        loginWindow.makeKeyAndOrderFront(nil)
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
+                    LoginController.shared.showLoginWindow(activatingApp: true)
                 }
                 AppLogInfo("🌐 [Chromium] ✅ Window stored as dangling, login window will be shown")
             } else {

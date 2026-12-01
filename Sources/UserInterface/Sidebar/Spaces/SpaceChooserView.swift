@@ -45,6 +45,7 @@ struct SpaceChooserView: View {
     /// The window's overlay-background color (its alpha is the user's Opacity
     /// setting), layered over the blur so the box matches window translucency.
     let boxBackground: Color
+    let authenticationHost: String?
     let onChoose: (String?) -> Void
 
     @State private var selection: String
@@ -53,8 +54,10 @@ struct SpaceChooserView: View {
     init(items: [SpaceChooserItem],
          defaultSpaceId: String,
          boxBackground: Color,
+         authenticationHost: String? = nil,
          onChoose: @escaping (String?) -> Void) {
         self.items = items
+        self.authenticationHost = authenticationHost
         self.boxBackground = boxBackground
         self.onChoose = onChoose
         _selection = State(initialValue: Self.initialSelection(in: items, defaultSpaceId: defaultSpaceId))
@@ -72,18 +75,28 @@ struct SpaceChooserView: View {
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { onChoose(nil) }
-            spaceList
-                .padding(8)
-                .frame(width: 300)
-                // Overlay tint (carries the Opacity setting) over a blur, so
-                // the box reads as translucent like the window itself.
-                .background(boxBackground, in: RoundedRectangle(cornerRadius: 16))
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(Color.primary.opacity(0.08))
-                )
-                .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
+            VStack(spacing: 8) {
+                if let authenticationHost {
+                    Text(verbatim: authenticationHost)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .help(Text(verbatim: authenticationHost))
+                }
+                spaceList
+            }
+            .padding(8)
+            .frame(width: 300)
+            // Overlay tint (carries the Opacity setting) over a blur, so
+            // the box reads as translucent like the window itself.
+            .background(boxBackground, in: RoundedRectangle(cornerRadius: 16))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.08))
+            )
+            .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
         }
         .focusable()
         .focusEffectDisabled()

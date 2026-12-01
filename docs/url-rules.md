@@ -261,7 +261,9 @@ existing policy handling. An Ask rule selects the identity in the existing
 Space chooser. Every Ask prompt starts with its rule target highlighted and
 scrolls it into view. With no visible browser window, authentication waits for
 session restore, then brings back a minimized Space window or shows the same
-chooser in a standalone window. The user still chooses the identity.
+chooser in a floating window titled “Choose a Space to sign in”. It shows the
+host of the initial sign-in URL. Closing the window declines that request and
+reveals the next queued choice. The user still chooses the identity.
 
 Requests can wait up to five minutes for account access and URL rules. When
 interactive Phi sign-in is required, Phi brings onboarding forward. Expiry or

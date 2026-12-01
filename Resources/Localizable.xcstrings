@@ -110098,6 +110098,18 @@
         }
       }
     },
+    "sidebar.spaceChooser.signInTitle" : {
+      "comment" : "Title of the standalone Space chooser for a sign-in request",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Choose a Space to sign in"
+          }
+        }
+      }
+    },
     "sidebar.spaceRoot.moreButton" : {
       "comment" : "Sidebar Space folder row - Button that opens the Space actions menu",
       "extractionState" : "extracted_with_value",

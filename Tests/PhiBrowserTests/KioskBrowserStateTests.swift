@@ -558,7 +558,9 @@ final class KioskBrowserStateTests: XCTestCase {
         wait(for: [minimized], timeout: 3)
         XCTAssertTrue(window.isMiniaturized)
         let restored = expectation(forNotification: NSWindow.didDeminiaturizeNotification, object: window)
-        coordinator.presentAuthenticationChooser(candidates: [host], defaultSpaceId: SpaceManager.kioskRuleTargetId,
+        let url = try XCTUnwrap(URL(string: "https://login.test"))
+        coordinator.presentAuthenticationChooser(candidates: [host], requestURL: url,
+                                                 defaultSpaceId: SpaceManager.kioskRuleTargetId,
                                                  requestID: request) { _ in XCTFail("Unexpected choice") }
         wait(for: [restored], timeout: 3)
         XCTAssertFalse(window.isMiniaturized)
@@ -570,30 +572,41 @@ final class KioskBrowserStateTests: XCTestCase {
         let first = UUID()
         let second = UUID()
         let third = UUID()
+        let fourth = UUID()
         defer {
-            [first, second, third].forEach { coordinator.cancelAuthenticationKioskSelection($0) }
+            [first, second, third, fourth].forEach { coordinator.cancelAuthenticationKioskSelection($0) }
         }
         func visibleChoosers() -> [SpaceChooserOverlayWindow] {
             NSApp.windows.compactMap { $0 as? SpaceChooserOverlayWindow }.filter { $0.isVisible && $0.parent == nil }
         }
         let target = SpaceManager.kioskRuleTargetId
         var choices: [String?] = []
-        for id in [first, second, third] {
-            coordinator.presentAuthenticationChooser(candidates: [], defaultSpaceId: target, requestID: id) {
-                XCTAssertEqual(id, third)
+        for (index, id) in [first, second, third, fourth].enumerated() {
+            let url = try XCTUnwrap(URL(string: "https://u:p@site-\(index).test/login?secret=value"))
+            coordinator.presentAuthenticationChooser(candidates: [], requestURL: url, defaultSpaceId: target, requestID: id) {
+                XCTAssertEqual(id, $0 == nil ? third : fourth)
                 choices.append($0)
             }
         }
         XCTAssertEqual(visibleChoosers().count, 1)
         let original = try XCTUnwrap(visibleChoosers().first)
+        XCTAssertEqual(original.level, .floating)
+        XCTAssertTrue(original.styleMask.contains(.closable))
+        XCTAssertFalse(original.title.isEmpty)
+        XCTAssertEqual((original.contentView as? NSHostingView<SpaceChooserView>)?.rootView.authenticationHost, "site-0.test")
         coordinator.cancelAuthenticationKioskSelection(second)
         XCTAssertTrue(visibleChoosers().first === original)
         coordinator.cancelAuthenticationKioskSelection(first)
         let next = try XCTUnwrap(visibleChoosers().first)
         XCTAssertFalse(next === original)
         let hosting = try XCTUnwrap(next.contentView as? NSHostingView<SpaceChooserView>)
-        hosting.rootView.onChoose(target)
-        XCTAssertEqual(choices, [target])
+        XCTAssertEqual(hosting.rootView.authenticationHost, "site-2.test")
+        next.performClose(nil)
+        let last = try XCTUnwrap(visibleChoosers().first)
+        let lastHosting = try XCTUnwrap(last.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertEqual(lastHosting.rootView.authenticationHost, "site-3.test")
+        lastHosting.rootView.onChoose(target)
+        XCTAssertEqual(choices, [nil, target])
         XCTAssertTrue(visibleChoosers().isEmpty)
     }
 

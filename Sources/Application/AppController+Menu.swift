@@ -65,6 +65,14 @@ enum ChromiumMainMenuRole: Int {
     }
 }
 
+extension Notification.Name {
+    /// Posted with the theme editor panel as object once it is on screen and
+    /// when it closes. A floating sidebar that is up when the editor opens
+    /// stays open while it is, as it does for its popovers.
+    static let spaceThemeEditorDidShow = Notification.Name("SpaceThemeEditorDidShow")
+    static let spaceThemeEditorDidClose = Notification.Name("SpaceThemeEditorDidClose")
+}
+
 private final class SpaceThemeEditorPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -154,6 +162,7 @@ private final class SpaceThemeEditorPanelPresenter {
             window.addChildWindow(panel, ordered: .above)
             panel.makeKeyAndOrderFront(nil)
             self.installDismissMonitors()
+            NotificationCenter.default.post(name: .spaceThemeEditorDidShow, object: panel)
         }
     }
 
@@ -217,6 +226,7 @@ private final class SpaceThemeEditorPanelPresenter {
         if let panel {
             parentWindow?.removeChildWindow(panel)
             panel.orderOut(nil)
+            NotificationCenter.default.post(name: .spaceThemeEditorDidClose, object: panel)
         }
         panel = nil
         parentWindow = nil

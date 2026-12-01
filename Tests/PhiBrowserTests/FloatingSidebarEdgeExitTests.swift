@@ -320,6 +320,65 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         XCTAssertTrue(host.isVisible)
     }
 
+    /// PHI-2289: the theme editor, opened from the panel's context menu or the
+    /// menu bar, is a window of its own; moving onto it or the page must not
+    /// close the panel.
+    func testAThemeEditorOpenedFromThePanelKeepsItOpenOverThePage() throws {
+        let (host, panel, window) = try shownPanel()
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+        showThemeEditor(in: window)
+
+        pointer = point(overPageBeside: panel)
+        send(.mouseExited, at: point(overPageBeside: panel), to: panel, in: window)
+        waitPastTheHideCheck()
+
+        XCTAssertTrue(host.isVisible)
+    }
+
+    func testClosingThePanelsThemeEditorOverThePageHidesThePanel() throws {
+        let (host, panel, window) = try shownPanel()
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+        let editor = showThemeEditor(in: window)
+        pointer = point(overPageBeside: panel)
+        send(.mouseExited, at: point(overPageBeside: panel), to: panel, in: window)
+
+        NotificationCenter.default.post(name: .spaceThemeEditorDidClose, object: editor)
+        waitPastTheHideCheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
+    /// The editor closes when the app goes inactive, typically with the
+    /// pointer out on another app's window.
+    func testClosingThePanelsThemeEditorWithThePointerOutsideTheWindowHidesThePanel() throws {
+        let (host, panel, window) = try shownPanel()
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+        let editor = showThemeEditor(in: window)
+        pointer = point(outside: panel, by: 20)
+        send(.mouseExited, at: point(outside: panel, by: 20), to: panel, in: window)
+
+        NotificationCenter.default.post(name: .spaceThemeEditorDidClose, object: editor)
+        waitPastTheHideCheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
+    /// Only a panel that is up when the editor opens is pinned; one shown
+    /// later still hides as usual.
+    func testAThemeEditorOpenedWhileThePanelIsHiddenDoesNotKeepItOpenLater() throws {
+        let (host, panel, window) = try shownPanel()
+        host.hideFloatingSidebar(animated: false)
+        showThemeEditor(in: window)
+
+        host.showFloatingSidebar()
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+        pointer = point(overPageBeside: panel)
+        send(.mouseExited, at: point(overPageBeside: panel), to: panel, in: window)
+        waitPastTheHideCheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
     func testPastTheEdgeIsLevelWithTheStripAndBeyondItOnTheSidebarsSide() {
         let strip = NSRect(x: 0, y: 0, width: 10, height: 600)
         typealias Host = FloatingSidebarHostViewController
@@ -360,6 +419,27 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
     private func point(outside view: NSView, by distance: CGFloat) -> NSPoint {
         let frame = view.convert(view.bounds, to: nil)
         return NSPoint(x: frame.minX - distance, y: frame.midY)
+    }
+
+    /// A point over the page, well past the panel's inner edge and its buffer.
+    private func point(overPageBeside panel: NSView) -> NSPoint {
+        let frame = panel.convert(panel.bounds, to: nil)
+        return NSPoint(x: frame.maxX + 200, y: frame.midY)
+    }
+
+    /// Shows a stand-in theme editor as the presenter does: a child window,
+    /// announced once it is up.
+    @discardableResult
+    private func showThemeEditor(in window: NSWindow) -> NSPanel {
+        let editor = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.addChildWindow(editor, ordered: .above)
+        addTeardownBlock { @MainActor in
+            window.removeChildWindow(editor)
+            editor.orderOut(nil)
+        }
+        NotificationCenter.default.post(name: .spaceThemeEditorDidShow, object: editor)
+        return editor
     }
 
     /// The overlay's own tracking area, the window's edge. AppKit installs

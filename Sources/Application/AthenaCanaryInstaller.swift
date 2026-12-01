@@ -27,16 +27,53 @@ enum AthenaCanaryInstaller {
             AgentPeerIdentity.verifiesCompanion(at: url, identifier: identifier)
     }
 
-    static func prepare(bundle: Bundle = .main, candidates: [URL] = candidateURLs,
-                        destination: URL = installURL) throws -> URL {
-        if let installed = candidates.first(where: verified) { return installed }
-        let files = FileManager.default
-        guard !files.fileExists(atPath: destination.path) else {
-            throw CocoaError(.fileWriteFileExists, userInfo: [NSURLErrorKey: destination])
+    struct Prepared {
+        let url: URL
+        let stoppedOlderInstance: Bool
+    }
+
+    // Athena Canary uses numeric timestamp builds. Read the file directly so that
+    // Foundation's bundle cache cannot return the version from before a swap.
+    static func buildNumber(at url: URL) throws -> UInt64 {
+        try buildNumber(in: Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")))
+    }
+
+    private static func buildNumber(in data: Data) throws -> UInt64 {
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+        guard let info = plist as? [String: Any], info["CFBundleIdentifier"] as? String == identifier,
+              let value = info["CFBundleVersion"] as? String, let build = UInt64(value), build > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
         }
+        return build
+    }
+
+    private static func bundledBuild(in archive: URL) throws -> UInt64 {
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        unzip.arguments = ["-p", archive.path, appName + "/Contents/Info.plist"]
+        let output = Pipe()
+        unzip.standardOutput = output
+        try unzip.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        unzip.waitUntilExit()
+        guard unzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return try buildNumber(in: data)
+    }
+
+    static func prepare(bundle: Bundle = .main, candidates: [URL] = candidateURLs,
+                        destination: URL = installURL,
+                        stopOlderInstances: (UInt64) async throws -> Bool) async throws -> Prepared {
+        let files = FileManager.default
         guard let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip"),
               let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        let build = try bundledBuild(in: archive)
+        for url in candidates where verified(url) {
+            if try buildNumber(at: url) >= build {
+                let stopped = try await stopOlderInstances(build)
+                return Prepared(url: url, stoppedOlderInstance: stopped)
+            }
         }
         try Task.checkCancellation()
         guard try FileSystemUtils.sha256Hex(for: archive) == digest else { throw CocoaError(.fileReadCorruptFile) }
@@ -52,13 +89,40 @@ enum AthenaCanaryInstaller {
         extract.waitUntilExit()
         let staged = stage.appendingPathComponent(appName, isDirectory: true)
         guard extract.terminationStatus == 0, verified(staged) else { throw CocoaError(.fileReadCorruptFile) }
+        guard try buildNumber(at: staged) == build else { throw CocoaError(.fileReadCorruptFile) }
         try Task.checkCancellation()
-        // Publish only the complete bundle. Another installer may have won the race.
-        if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
-            let error = POSIXErrorCode(rawValue: errno) ?? .EIO
-            guard error == .EEXIST, verified(destination) else { throw POSIXError(error) }
+        try validateDestination(destination)
+        let stopped = try await stopOlderInstances(build)
+        try publish(staged, at: destination, build: build)
+        return Prepared(url: destination, stoppedOlderInstance: stopped)
+    }
+
+    private static func validateDestination(_ url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let attributes = try url.resourceValues(forKeys: [.isSymbolicLinkKey])
+        guard attributes.isSymbolicLink == false, verified(url) else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSURLErrorKey: url])
         }
-        return destination
+    }
+
+    private static func publish(_ staged: URL, at destination: URL, build: UInt64) throws {
+        // Serialize competing Phi installers on the stable parent, then re-read the
+        // winner. A swap keeps the previous bundle intact until the new one is live.
+        let directory = open(destination.deletingLastPathComponent().path, O_RDONLY | O_CLOEXEC)
+        guard directory >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(directory) }
+        guard flock(directory, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try Task.checkCancellation()
+        let exists = FileManager.default.fileExists(atPath: destination.path)
+        if exists {
+            try validateDestination(destination)
+            if try buildNumber(at: destination) >= build { return }
+        }
+        try Task.checkCancellation()
+        let flags = UInt32(exists ? RENAME_SWAP : RENAME_EXCL)
+        guard renamex_np(staged.path, destination.path, flags) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 }
 #endif

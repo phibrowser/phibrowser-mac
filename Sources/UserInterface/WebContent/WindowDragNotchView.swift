@@ -186,10 +186,19 @@ final class WindowDragNotchView: NSView, TitlebarAwareHitTestable {
         guard let hit = super.hitTest(point) else { return nil }
         guard usesHoverNotch else { return hit }
         if notchLayer.opacity == 0 { return acceptsHiddenBandHit ? hit : nil }
-        var local = convert(point, from: superview)
+        return handleContains(convert(point, from: superview)) ? hit : nil
+    }
+
+    func isRevealedHandle(at locationInWindow: NSPoint) -> Bool {
+        guard usesHoverNotch, notchLayer.opacity > 0, !isHiddenOrHasHiddenAncestor else { return false }
+        return handleContains(convert(locationInWindow, from: nil))
+    }
+
+    private func handleContains(_ localPoint: NSPoint) -> Bool {
+        var local = localPoint
         // Test where the notch lands, so a press during the slide down still grabs it.
         local.y -= notchLayer.affineTransform().ty
-        return notchLayer.path?.contains(local) == true ? hit : nil
+        return notchLayer.path?.contains(local) == true
     }
 
     private var acceptsHiddenBandHit: Bool {

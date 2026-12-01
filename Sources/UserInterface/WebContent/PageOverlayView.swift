@@ -62,6 +62,10 @@ extension WebContentContainerViewController {
             view.addSubview(overlay, positioned: .below, relativeTo: higher)
             return
         }
+        if let ceiling = pageOverlayCeiling {
+            view.addSubview(overlay, positioned: .below, relativeTo: ceiling)
+            return
+        }
         view.addSubview(overlay, positioned: .above, relativeTo: nil)
     }
 }

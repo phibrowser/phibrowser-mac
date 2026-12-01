@@ -466,6 +466,8 @@ class WebContentContainerViewController: NSViewController {
         static let contentOuterBorder: CGFloat = 1000
         /// Reader and Peek cover the page, below the floating sidebar.
         static let pageOverlay: CGFloat = 1050
+        /// The edge-to-edge hover notch stays reachable over Reader and Peek.
+        static let windowDragNotch: CGFloat = 1075
         /// Floating sidebar slides in above the content area; must sit above
         /// `contentOuterBorder` so the outer-border stroke doesn't render on
         /// top of the panel.
@@ -484,6 +486,28 @@ class WebContentContainerViewController: NSViewController {
     /// those overlays stack above the page when performance mode hides its header.
     private let windowDragNotch = WindowDragNotchView()
     private var titleAwareAreaHeightConstraint: Constraint?
+
+    /// Page overlays stack below this view; nil lets them take the top.
+    var pageOverlayCeiling: NSView? {
+        windowDragNotch.usesHoverNotch ? windowDragNotch : nil
+    }
+
+    func isWindowDragHandle(at locationInWindow: NSPoint) -> Bool {
+        windowDragNotch.isRevealedHandle(at: locationInWindow)
+    }
+
+    private var windowDragNotchHorizontalConstraints: [Constraint] = []
+
+    /// The hover notch draws above page overlays, so it stays over the page
+    /// area instead of reaching across a docked side panel or transcript.
+    private func updateWindowDragNotchHorizontalConstraints() {
+        windowDragNotchHorizontalConstraints.forEach { $0.deactivate() }
+        let anchor: NSView = windowDragNotch.usesHoverNotch ? contentContainer : view
+        windowDragNotchHorizontalConstraints = windowDragNotch.snp.prepareConstraints { make in
+            make.leading.trailing.equalTo(anchor)
+        }
+        windowDragNotchHorizontalConstraints.forEach { $0.activate() }
+    }
     
     /// Only standalone windows mount this host. Hosted sessions use the
     /// shell's persistent floating sidebar through `floatingSidebarHost`.
@@ -689,11 +713,12 @@ class WebContentContainerViewController: NSViewController {
         // Add titlebar aware area
         view.addSubview(windowDragNotch)
         windowDragNotch.snp.makeConstraints { make in
-            make.leading.trailing.top.equalToSuperview()
+            make.top.equalToSuperview()
             titleAwareAreaHeightConstraint = make.height.equalTo(
                 contentLayout.titleAwareAreaHeight
             ).constraint
         }
+        updateWindowDragNotchHorizontalConstraints()
         
         // Observe configuration changes
         setupConfigObserver()
@@ -2497,7 +2522,14 @@ class WebContentContainerViewController: NSViewController {
         let layout = contentLayout
         let usesHoverNotch = layout.layoutMode == .performance && layout.edgeToEdgeEnabled
             && !layout.isFullScreen && browserState?.isKioskWindow == false
+        let hoverNotchChanged = windowDragNotch.usesHoverNotch != usesHoverNotch
         windowDragNotch.usesHoverNotch = usesHoverNotch
+        windowDragNotch.layer?.zPosition = usesHoverNotch ? LayerZIndex.windowDragNotch : 0
+        if hoverNotchChanged {
+            updateWindowDragNotchHorizontalConstraints()
+            // Top-down, so each overlay lands below the higher-ranked one already placed.
+            view.subviews.compactMap { $0 as? PageOverlayView }.reversed().forEach(installPageOverlay)
+        }
         currentWebContentController?.usesWindowDragNotch = usesHoverNotch
         titleAwareAreaHeightConstraint?.update(
             offset: usesHoverNotch ? WindowDragNotchView.hoverBandHeight : layout.titleAwareAreaHeight

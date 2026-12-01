@@ -989,6 +989,10 @@ enum AgentPeerIdentity {
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode)
         return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
+
+    static func verifiesRunningCompanion(pid: pid_t, identifier: String) -> Bool {
+        satisfies(companionRequirements[identifier], guestAttributes: [kSecGuestAttributePid: pid])
+    }
     #endif
 
     private static let companionRequirements: [String: SecRequirement] = {

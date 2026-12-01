@@ -309,6 +309,8 @@
 		6A4750023B12345600000502 /* ZenDataParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4750023B12345600000501 /* ZenDataParser.swift */; };
 		6A4750023B12345600000602 /* FaviconBackfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4750023B12345600000601 /* FaviconBackfill.swift */; };
 		6CA74AE48DC58F4968B8DD4E /* DeviceKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */; };
+		C65099E6160780146A69D3F7 /* SharedDeviceItemStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */; };
+		E5D553F47E94B2C3D0D47B80 /* SharedDeviceItemPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */; };
 		72458E59165A0E8FA89654B5 /* PairingWizardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FFFE1C0B7A7B38B0B896CF4 /* PairingWizardView.swift */; };
 		747241560000000000000001 /* TravelBackScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747241560000000000000011 /* TravelBackScene.swift */; };
 		747241560000000000000002 /* BrowserState+TravelBack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747241560000000000000012 /* BrowserState+TravelBack.swift */; };
@@ -1622,6 +1624,8 @@
 		E08D677F10AA9CACCB10A15C /* TabDataModelSchemaV12.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabDataModelSchemaV12.swift; sourceTree = "<group>"; };
 		E10000000000000000000001 /* PhiBrowser-OpenSource.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "PhiBrowser-OpenSource.entitlements"; sourceTree = "<group>"; };
 		E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceKeyStore.swift; sourceTree = "<group>"; };
+		223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemStore.swift; sourceTree = "<group>"; };
+		BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemPublisher.swift; sourceTree = "<group>"; };
 		E22B38E35689E8A90A4F9F3F /* SidebarActiveTabArrowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarActiveTabArrowView.swift; sourceTree = "<group>"; };
 		E259000100000000000001 /* ScreenShareMirroredBorderOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenShareMirroredBorderOverlayView.swift; sourceTree = "<group>"; };
 		E25901000000000000000001 /* TabSharingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSharingBridge.swift; sourceTree = "<group>"; };
@@ -2413,6 +2417,8 @@
 				D6CCBCF92F493BE791DFAC3A /* PhiKeyCrypto.swift */,
 				6EE9BDB8D95B7A16A1E96582 /* RecoveryCode.swift */,
 				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
+				223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */,
+				BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */,
 				254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */,
 				9F0024EB323125F300021F9D /* AccountKeyManager.swift */,
 				2A6C5B5F1BFE5B4B137F20E6 /* UI */,
@@ -4386,6 +4392,8 @@
 				C8D702469B5164CDCB72E3C8 /* PhiKeyCrypto.swift in Sources */,
 				2F3F30219641EDD78FE06E96 /* RecoveryCode.swift in Sources */,
 				6CA74AE48DC58F4968B8DD4E /* DeviceKeyStore.swift in Sources */,
+				C65099E6160780146A69D3F7 /* SharedDeviceItemStore.swift in Sources */,
+				E5D553F47E94B2C3D0D47B80 /* SharedDeviceItemPublisher.swift in Sources */,
 				05170D58572AD0BE6C62021E /* KeyEnvelopeAPIClient.swift in Sources */,
 				C5F9F384A23E1553837E302C /* AccountKeyManager.swift in Sources */,
 				968126DBA688716A15DFAC27 /* KeyLayerViewModel.swift in Sources */,

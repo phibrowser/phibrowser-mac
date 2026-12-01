@@ -325,8 +325,19 @@ import SwiftUI
         let localResetMarker = SyncPairingLocalResetMarkerStore(
             readData: { account.userDefaults.object(forKey: SyncPairingLocalResetMarkerStore.defaultsKey) as? Data },
             writeData: { account.userDefaults.set($0, forKey: SyncPairingLocalResetMarkerStore.defaultsKey) })
-        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches").
-        ProfilePairingGate.shared.pairingObserver = { SyncLaunchAnalytics.recordPaired($0) }
+        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
+        // so user-data import rolls them back together. Create it before engine construction: self-revocation
+        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
+        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
+        let markerStore = FilePhiSyncMarkerStore(
+            fileURL: syncDirectory.appendingPathComponent("marker.json"))
+        let sharedDevice = Self.makeSharedDevicePublisher(account: account, markerStore: markerStore)
+        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches"), and
+        // the shared device item after every enrollment change, the configuration below included.
+        ProfilePairingGate.shared.pairingObserver = {
+            SyncLaunchAnalytics.recordPaired($0)
+            sharedDevice.publish()
+        }
         // Bind the fail-closed prerequisite before any unlock callback can start sync.
         do {
             let deviceID = try stack.manager.deviceKeyProviderForTesting.deviceKeyId()
@@ -362,7 +373,6 @@ import SwiftUI
         // Create these stores here, before `buildPhiSyncEngine`: self-revocation (§9.1) must delete their
         // files even when unavailable device keys prevent engine construction. Both paths must share these
         // objects.
-        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
         let bookmarkAccess = AccountPhiBookmarkAccess(account: account)
         let bookmarkStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("bookmarks-cursors.json"))
@@ -373,11 +383,6 @@ import SwiftUI
         // closure below (§4.4, final two paragraphs).
         let urlRuleStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("urlrules-cursors.json"))
-        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
-        // so user-data import rolls them back together. Create it before engine construction: self-revocation
-        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
-        let markerStore = FilePhiSyncMarkerStore(
-            fileURL: syncDirectory.appendingPathComponent("marker.json"))
         syncKeyController = SyncKeyController(
             manager: stack.manager, approvals: stack.approvals, profileKeys: profileKeys,
             spaceKeys: spaceKeys,
@@ -455,7 +460,8 @@ import SwiftUI
                     && self?.pendingNativeCleanup?.removingDevice == true
             },
             localResetMarker: localResetMarker,
-            localResetAccess: Self.pairingResetLocalAccess(account: account))
+            localResetAccess: Self.pairingResetLocalAccess(account: account),
+            sharedDevice: sharedDevice)
 
         // The main-thread facade: read-only caches plus the no-engine fallback. Cleared in
         // `invalidateSyncKeyController()` — the store and the two closures are bound to THIS
@@ -591,6 +597,29 @@ import SwiftUI
             scheduleLegacyEnrollmentRetries()
         }
         return syncKeyController
+    }
+
+    /// The shared device item for `account` (docs/sync.md, "Shared device item"), written from the
+    /// same state sync itself reads: the device key item, `sync.pairingEnrollment`, the parked
+    /// registration, `marker.json` and the epoch in the account defaults.
+    @MainActor
+    private static func makeSharedDevicePublisher(account: Account,
+                                                  markerStore: any PhiSyncMarkerStore) -> SharedDeviceItemPublisher {
+        let deviceKeys = DeviceKeyStore(accountId: account.userID)
+        let parkedRegistrations = DefaultsPendingDeviceRegistrationStore()
+        return SharedDeviceItemPublisher(
+            store: SharedDeviceItemStore(accountId: account.userID, failureLog: .app),
+            deviceKeyId: { try deviceKeys.deviceKeyId() },
+            privateKey: { try deviceKeys.loadOrCreatePrivateKey().rawRepresentation },
+            enrollmentRecord: { account.userDefaults.object(forKey: ProfilePairingGate.enrollmentDefaultsKey) as? Data },
+            isRegistrationParked: { parkedRegistrations.load(deviceKeyId: $0) != nil },
+            requiresReconfiguration: {
+                let journal = markerStore.load()
+                return journal.requiresReconfiguration == true || journal.resetOperationId != nil
+            },
+            readEpoch: { account.userDefaults.object(forKey: SharedDeviceEpoch.defaultsKey) as? Data },
+            writeEpoch: { account.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) },
+            isCurrentAccount: { AccountController.shared.account === account })
     }
 
     /// Local data access for the pairing reset (docs/sync.md, "Replacing this Mac's data at

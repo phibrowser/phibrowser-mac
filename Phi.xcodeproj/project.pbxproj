@@ -3520,6 +3520,10 @@
 				"$(SRCROOT)/scripts/check_phi_data_core.py",
 				"$(SRCROOT)/PackageCollection/PhiDataCore.pin.json",
 				"$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/manifest.json",
+				"$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/libphi_ffi.a",
+				"$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/Headers/phi_core.h",
+				"$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/Headers/module.modulemap",
+				"$(SRCROOT)/../phi-data-core/include/phi_host.proto",
 			);
 			name = "Check Phi Data Core Pin";
 			outputFileListPaths = (

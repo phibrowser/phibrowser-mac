@@ -103,6 +103,13 @@ final class AccountDataCore: @unchecked Sendable {
     let syncStatus = DataCoreSyncStatusFeed()
     /// The core's reduced report of the current mount's sync (step A7a).
     let syncReport = DataCoreSyncReportFeed()
+    /// Why the account's store is not in use, when it is not: a refused
+    /// admission or a failed mount, until a mount delivers its first data.
+    /// The Sync pane shows it and offers `open()` again.
+    let storeProblem = DataCoreStoreProblemFeed()
+    /// Whether a mount of this run was already opened again by itself after
+    /// its runtime ended without a close (`runtimeEnded`); guarded by `lock`.
+    private var remountedAfterEnd = false
     /// The account's bookmarks (docs/phi-data-core.md, "The Bookmarks family"):
     /// the bookmark facade over the mounted store, following `readModels`.
     /// `LocalStore.bookmarkStore` answers it.
@@ -492,10 +499,12 @@ final class AccountDataCore: @unchecked Sendable {
         let owner = self.owner
         let request: Phi_Host_V1_OpenRequest
         let admissionStarted = DispatchTime.now()
+        let attempt = storeProblem.begin()
         do {
             request = try admit(owner)
         } catch {
             AppLogError("[PhiDataCore] account \(accountID) does not use the core: \(error)")
+            storeProblem.set(.refused, attempt: attempt)
             if let stable = error as? Unavailable, stable == .legacyData {
                 refusal = stable
             }
@@ -591,6 +600,16 @@ final class AccountDataCore: @unchecked Sendable {
                     Task { @MainActor in self?.refreshChromiumKeys() }
                 }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
+                // A runtime that ends without the app's close (it was
+                // poisoned by a panic, or its handle died) leaves a store
+                // that is not mounted any more.
+                session.onEnded { [weak self] end in
+                    guard case .withoutClose(let report) = end else { return }
+                    DispatchQueue.main.async {
+                        self?.runtimeEnded(mount: number, attempt: attempt,
+                                           report: report.map { "\($0)" } ?? "a dead handle")
+                    }
+                }
                 session.onStreamClosed { effects.streamClosed($0) }
                 let hints = DataCoreChromiumHintForwarder(accountID: accountID, sink: DataCoreAppChromiumHints())
                 session.onChromiumInvalidation { hints.take($0) }
@@ -610,6 +629,7 @@ final class AccountDataCore: @unchecked Sendable {
                 let first = await DataCoreFirstData.read(session)
                 let firstRead = DispatchTime.now()
                 handover.deliver(.success(first))
+                storeProblem.set(nil, attempt: attempt)
                 AppLogInfo("[PhiDataCore] mount phases of account \(accountID): "
                     + "admission \(DataCoreTiming.milliseconds(admissionStarted, admitted)) ms, "
                     + "task start \(DataCoreTiming.milliseconds(admitted, taskStarted)) ms, "
@@ -623,6 +643,7 @@ final class AccountDataCore: @unchecked Sendable {
                 return session
             } catch {
                 AppLogError("[PhiDataCore] mount of account \(accountID) failed: \(error)")
+                storeProblem.set(.mountFailed, attempt: attempt)
                 // A later `open` tries again.
                 lock.withLock {
                     if mountNumber == number {
@@ -792,6 +813,27 @@ final class AccountDataCore: @unchecked Sendable {
                 AppLogError("[PhiDataCore] first rows of account \(accountID) not sent: \(error)")
             }
         }
+    }
+
+    /// The runtime of mount `number` ended without the app's close: the
+    /// mount is closed, which releases its handle and ends its read model,
+    /// and the Sync pane is told. The first time in a run the account is
+    /// mounted again at once; a mount that ends this way again stays closed
+    /// until someone asks (the pane's "Try Again", or any caller of `open`),
+    /// so that a store that poisons every runtime does not mount in a loop.
+    /// A mount that is no longer the live one changes nothing. Main thread.
+    private func runtimeEnded(mount number: Int, attempt: Int, report: String) {
+        let again = lock.withLock { () -> Bool? in
+            guard liveMount == number else { return nil }
+            defer { remountedAfterEnd = true }
+            return !remountedAfterEnd
+        }
+        guard let again else { return }
+        AppLogError("[PhiDataCore] the runtime of account \(accountID) ended without a close (\(report)); "
+            + (again ? "mounting again" : "left closed"))
+        close()
+        storeProblem.set(.runtimeEnded, attempt: attempt)
+        if again { open() }
     }
 
     /// Closes the mount. Accepted work still runs. A later `open` mounts again.

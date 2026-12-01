@@ -66,6 +66,15 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
         await DataCoreAppReplaceHost(accountID: accountID).agentTaskRuns(spaces: [], profiles: [basename])
     }
 
+    /// The Space manager is bound to the mount's account: the bind is what
+    /// mounts an account's store and what closes another user's, for the
+    /// guest as for a signed-in account, so a mount that is no longer bound
+    /// is one that the app left.
+    func isCurrent() async -> Bool {
+        let accountID = accountID
+        return await MainActor.run { SpaceManager.shared.isBound(toAccountID: accountID) }
+    }
+
     func create(name: String) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async {

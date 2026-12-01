@@ -30,6 +30,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// What the store holds (step M8), as one line; nil when nothing is held.
     @Published private(set) var heldLine: String?
     private var reportObservation: DataCoreSyncStatusObservation?
+    /// Why the account's store is not in use (`AccountDataCore.storeProblem`);
+    /// nil while it is mounted or mounting.
+    @Published private(set) var storeProblem: DataCoreStoreProblem?
+    private var storeObservation: DataCoreSyncStatusObservation?
 
     /// The account's devices (step A7b, ABI 1.42).
     enum Devices: Equatable {
@@ -71,6 +75,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
         observation = nil
         reportObservation?.cancel()
         reportObservation = nil
+        storeObservation?.cancel()
+        storeObservation = nil
         if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
         accountObserver = nil
     }
@@ -165,6 +171,12 @@ final class DataCoreSyncPaneModel: ObservableObject {
         }
     }
 
+    /// Asks the account's store to open again after a refused admission or a
+    /// failed mount; the feed clears the line when it is mounted.
+    func retryStore() {
+        boundCore?.open()
+    }
+
     /// The report's lines (step A7a), with the time as the pane shows it.
     var reportLines: DataCoreSyncReportLines? {
         guard let report, state != .notStarted else { return nil }
@@ -178,6 +190,9 @@ final class DataCoreSyncPaneModel: ObservableObject {
         observation = nil
         reportObservation?.cancel()
         reportObservation = nil
+        storeObservation?.cancel()
+        storeObservation = nil
+        storeProblem = nil
         report = nil
         boundCore = nil
         setup = nil
@@ -198,6 +213,11 @@ final class DataCoreSyncPaneModel: ObservableObject {
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.state = state }
+            }
+        }
+        storeObservation = signedIn.dataCore.storeProblem.observe { [weak self] problem in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.storeProblem = problem }
             }
         }
         reportObservation = signedIn.dataCore.syncReport.observe { [weak self] report in
@@ -236,6 +256,16 @@ struct DataCoreSyncPaneView: View {
                         }
                     }
                 case .signedIn:
+                    if let problem = model.storeProblem {
+                        SettingsDetailCard {
+                            row(problem.message, detail: nil) {
+                                button(NSLocalizedString("sync.core.store.retry", value: "Try Again",
+                                                         comment: "Sync settings - opens the account's local data again")) {
+                                    model.retryStore()
+                                }
+                            }
+                        }
+                    }
                     SettingsDetailCard {
                         row(model.state.title, detail: model.state.detail) {
                             if model.state == .ready {

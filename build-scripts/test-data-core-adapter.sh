@@ -19,6 +19,9 @@ task_binding="$task_core/bindings/swift"
 # outside the allowlist that names a legacy store reader or writer of a moved
 # family fails here, before anything is compiled. It reads source files only.
 python3 "$task_root/build-scripts/check-data-core-call-sites.py"
+# The negative controls of the pin check (scripts/check_phi_data_core.py) on a
+# synthetic tree: nothing is built and the real core is not read.
+python3 "$task_root/scripts/test_check_phi_data_core.py"
 if [[ ! -d "$task_binding/PhiCore.xcframework" ]]; then
   echo "The core binding at $task_binding has no PhiCore.xcframework; run scripts/test-swift-binding.sh there." >&2
   exit 1

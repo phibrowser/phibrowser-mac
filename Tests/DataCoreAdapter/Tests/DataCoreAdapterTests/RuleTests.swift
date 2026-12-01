@@ -126,6 +126,42 @@ final class RuleTests: XCTestCase {
         await store.close()
     }
 
+    /// A rule for an app ("app:" and a bundle ID) goes to the core and comes
+    /// back with its host as it is: it is created, edited and moved as an
+    /// app rule beside a rule of a URL host, and nothing turns its host into
+    /// a URL host (no path, no changed spelling).
+    func testAnAppRuleKeepsItsHostThroughACreationAndAnEdit() async throws {
+        let store = try await TemporaryStore()
+        try await store.writeFirstRows()
+        let model = await started(store)
+        let work = try await space(store, "Work")
+        await eventually { model.spaces?.spaces.count == 2 }
+        let writer = DataCoreSpaceWriter(model: model, session: store.session)
+        let app = "app:com.example.mail"
+        let made = try await writer.editRules(upserts: [upsert("n1", app, target: work),
+                                                        upsert("n2", "example.test", target: work)],
+                                              deletes: [], targets: targets)
+        XCTAssertTrue(DataCoreSpaceWrites.rulesTaken(made))
+        await eventually { self.rules(model)?.count == 2 }
+        let rule = try XCTUnwrap(rules(model)?.first { $0.host == app })
+        XCTAssertNil(rule.pathPrefix)
+        XCTAssertEqual(rule.spaceId, work)
+        // Its content changes to another app with "ask", and it moves to the
+        // default Space: an edit of the same rule, not a new one.
+        let other = "app:com.example.chat"
+        let edited = try await writer.editRules(
+            upserts: [upsert(rule.id, other, target: "default-space", ask: true)], deletes: [], targets: targets)
+        XCTAssertTrue(DataCoreSpaceWrites.rulesTaken(edited))
+        await eventually { self.rules(model)?.first { $0.id == rule.id }?.host == other }
+        let after = try XCTUnwrap(rules(model)?.first { $0.id == rule.id })
+        XCTAssertEqual(after.spaceId, "default-space")
+        XCTAssertEqual(after.askBeforeRouting, true)
+        XCTAssertNil(after.pathPrefix)
+        XCTAssertEqual(rules(model)?.map(\.host).sorted(), [other, "example.test"])
+        model.end()
+        await store.close()
+    }
+
     func testTheUpdatesFollowTheModelAndADeletedSpaceTakesItsRules() async throws {
         let store = try await TemporaryStore()
         try await store.writeFirstRows()

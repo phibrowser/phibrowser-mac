@@ -29,6 +29,8 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     private var stopped: [CheckedContinuation<Void, Never>] = []
     private var _calls: [String] = []
     var readable = true
+    /// The account of the mount is the one whose data the app uses.
+    var current = true
     var importingProfiles: Set<String> = []
     /// Chromium's creation fails: no Profile is made.
     var createFails = false
@@ -137,6 +139,8 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
 
     /// Profiles in which an agent works.
     var agentProfiles: Set<String> = []
+
+    func isCurrent() async -> Bool { lock.withLock { current } }
 
     func agent(_ basename: String) async -> Bool? {
         lock.withLock { agentProfiles.contains(basename) }
@@ -405,6 +409,38 @@ final class ProfileTests: XCTestCase {
         fake.readable = false
         let answer15 = await restarted.answer(observeEffect("Default")).profileObserved.kind
         XCTAssertEqual(answer15, .unavailable(Phi_Host_V1_Empty()))
+    }
+
+    /// An effect that a mount queued acts on no native Profile once the app
+    /// uses another account's data: nothing is made, renamed or deleted and
+    /// no intent is kept, so the lookup of each says that it never ran; what
+    /// the record already holds is still answered.
+    func testAnEffectOfAMountThatIsNoLongerCurrentActsOnNoNativeProfile() async throws {
+        let fake = try FakeProfiles(names: [("Default", "Person 1"), ("Profile 1", "Work")])
+        let run = profilesRun(fake, file: file)
+        let work = incarnation(await run.answer(observeEffect("Profile 1")))
+        let before = await run.answer(create(1, "Desk")).profileCreation.created
+        XCTAssertEqual(before.profile, "Profile 2")
+        fake.current = false
+        let made = await run.answer(create(2, "Play")).profileCreation.kind
+        XCTAssertEqual(made, .unresolved(Phi_Host_V1_Empty()))
+        let renamed = await run.answer(rename(3, "Profile 1", "Home", incarnation: work)).profileRenamed.kind
+        XCTAssertEqual(renamed, .unresolved(Phi_Host_V1_Empty()))
+        let deleted = await run.answer(delete(4, "Profile 1", incarnation: work)).profileDeleted.outcome
+        XCTAssertEqual(deleted, .unknown)
+        XCTAssertEqual(fake.calls, ["create"])
+        XCTAssertEqual(fake.names, ["Default": "Person 1", "Profile 1": "Work", "Profile 2": "Desk"])
+        // A creation that the record holds is answered as before.
+        let known = await run.answer(create(1, "Desk")).profileCreation.created
+        XCTAssertEqual(known, before)
+        // None of the three left an intent: each lookup says that it never ran.
+        let lookup1 = await run.answer(create(2, "Play", lookup: true)).profileCreation.kind
+        XCTAssertEqual(lookup1, .notCreated(Phi_Host_V1_Empty()))
+        let lookup2 = await run.answer(rename(3, "Profile 1", "Home", lookup: true, incarnation: work)).profileRenamed.kind
+        XCTAssertEqual(lookup2, .notRenamed(Phi_Host_V1_Empty()))
+        let lookup3 = await run.answer(delete(4, "Profile 1", incarnation: work, lookup: true)).profileDeleted.outcome
+        XCTAssertEqual(lookup3, .notDeleted)
+        XCTAssertEqual(fake.calls, ["create"])
     }
 
     func testADeletionAskedTwiceDeletesOnceAndTheDefaultProfileIsNeverDeleted() async throws {

@@ -79,4 +79,33 @@ final class SyncReportTests: XCTestCase {
         XCTAssertTrue(lines.all[1].hasPrefix("sync round ended after "), lines.all[1])
         XCTAssertTrue(lines.all[1].hasSuffix(" ms (problem offline, failed rounds 2)"), lines.all[1])
     }
+
+    /// The store problem that the Sync pane shows: the latest attempt's
+    /// outcome stands, a mounted store clears it, and the outcome of an
+    /// earlier attempt that comes late changes nothing.
+    func testTheStoreProblemIsTheLatestAttemptsAndAMountClearsIt() {
+        let feed = DataCoreStoreProblemFeed()
+        let seen = TimingLines()
+        let observation = feed.observe { seen.add($0.map { "\($0)" } ?? "none") }
+        XCTAssertNil(feed.problem)
+        let first = feed.begin()
+        feed.set(.mountFailed, attempt: first)
+        XCTAssertEqual(feed.problem, .mountFailed)
+        let second = feed.begin()
+        // The first attempt reports again, late: nothing changes.
+        feed.set(.refused, attempt: first)
+        XCTAssertEqual(feed.problem, .mountFailed)
+        feed.set(nil, attempt: second)
+        XCTAssertNil(feed.problem)
+        feed.set(nil, attempt: second)
+        let third = feed.begin()
+        feed.set(.refused, attempt: third)
+        XCTAssertEqual(seen.all, ["none", "mountFailed", "none", "refused"])
+        observation.cancel()
+        feed.set(.runtimeEnded, attempt: third)
+        XCTAssertEqual(seen.all.count, 4)
+        for problem in [DataCoreStoreProblem.refused, .mountFailed, .runtimeEnded] {
+            XCTAssertFalse(problem.message.isEmpty)
+        }
+    }
 }

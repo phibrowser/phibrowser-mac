@@ -156,3 +156,84 @@ final class DataCoreRoundLog: @unchecked Sendable {
     }
 }
 
+/// Why an account's store is not in use now (the end state of the core's
+/// mount policy, R-44: after its own retries the store is unavailable until
+/// someone asks again). The Sync pane shows it with a retry.
+enum DataCoreStoreProblem: Equatable, Sendable {
+    /// The core may not take the account's directory: it holds data of an
+    /// earlier version of Phi, or the directory cannot be used.
+    case refused
+    /// The mount failed: the store did not verify, is locked by another
+    /// process or must be recovered.
+    case mountFailed
+    /// The mounted store's runtime ended without a close.
+    case runtimeEnded
+
+    /// The line of the Sync pane.
+    var message: String {
+        switch self {
+        case .refused:
+            return NSLocalizedString(
+                "sync.core.store.refused",
+                value: "This account’s data on this Mac can’t be used by this version of Phi.",
+                comment: "Sync settings - the account's local data directory was refused")
+        case .mountFailed:
+            return NSLocalizedString(
+                "sync.core.store.mountFailed",
+                value: "This account’s data on this Mac couldn’t be opened.",
+                comment: "Sync settings - the account's local store failed to open")
+        case .runtimeEnded:
+            return NSLocalizedString(
+                "sync.core.store.runtimeEnded",
+                value: "This account’s data on this Mac stopped responding.",
+                comment: "Sync settings - the account's local store ended unexpectedly")
+        }
+    }
+}
+
+/// The store problem of one account, for the Sync pane: set when an admission
+/// refuses the store, a mount fails or a mounted runtime ends, and cleared by
+/// the next mount that delivers its first data. A mount other than the latest
+/// changes nothing. Any thread.
+final class DataCoreStoreProblemFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var attempt = 0
+    private var current: DataCoreStoreProblem?
+    private var observers: [UUID: @Sendable (DataCoreStoreProblem?) -> Void] = [:]
+
+    init() {}
+
+    var problem: DataCoreStoreProblem? { lock.withLock { current } }
+
+    /// A new attempt to open the store begins; its number goes to `set`.
+    func begin() -> Int {
+        lock.withLock {
+            attempt += 1
+            return attempt
+        }
+    }
+
+    /// What the attempt ended with: a problem, or nil for a mounted store.
+    func set(_ problem: DataCoreStoreProblem?, attempt number: Int) {
+        let notify = lock.withLock { () -> [@Sendable (DataCoreStoreProblem?) -> Void] in
+            guard number == attempt, current != problem else { return [] }
+            current = problem
+            return Array(observers.values)
+        }
+        notify.forEach { $0(problem) }
+    }
+
+    func observe(_ observer: @escaping @Sendable (DataCoreStoreProblem?) -> Void) -> DataCoreSyncStatusObservation {
+        let id = UUID()
+        let now = lock.withLock { () -> DataCoreStoreProblem? in
+            observers[id] = observer
+            return current
+        }
+        observer(now)
+        return DataCoreSyncStatusObservation { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { _ = self.observers.removeValue(forKey: id) }
+        }
+    }
+}
+

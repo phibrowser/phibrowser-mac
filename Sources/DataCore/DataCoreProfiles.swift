@@ -35,6 +35,13 @@ protocol DataCoreProfileBridge: Sendable {
     /// Deletes the native Profile as the legacy engine deletes one that
     /// another device deleted; whether the deletion was scheduled.
     func delete(_ basename: String) async -> Bool
+    /// Whether the account of the mount is still the one whose data the app
+    /// uses. The native Profiles belong to the device, so an effect that a
+    /// mount queued could still act on them after the app switched to another
+    /// account: the executors make, rename and delete nothing then (the
+    /// core's obligation that a host validates the current account before
+    /// it executes queued work).
+    func isCurrent() async -> Bool
 }
 
 /// The rules by which the app compares the names of its Profiles: the ones
@@ -278,6 +285,9 @@ final class DataCoreProfiles: Sendable {
                 try await settle(intent, .notCreated)
                 return effect.profileNotCreated()
             }
+            // Not for a mount that is no longer the app's account: nothing is
+            // made and no intent is kept, so its lookup says that it never ran.
+            guard await bridge.isCurrent() else { return effect.profileCreationUnresolved() }
             try await put(intent)
             guard let basename = await bridge.create(name: name) else {
                 try await settle(intent, .notCreated)
@@ -362,6 +372,9 @@ final class DataCoreProfiles: Sendable {
                 try await settle(intent, .renamed)
                 return effect.profileRenamed(profile: rename.profile, name: target)
             }
+            // As the creation: nothing is renamed for a mount that is no
+            // longer the app's account, and no intent is kept.
+            guard await bridge.isCurrent() else { return effect.profileRenameUnresolved() }
             try await put(intent)
             guard await bridge.rename(rename.profile, to: target) else { return try await refuse() }
             try await settle(intent, .renamed)
@@ -426,6 +439,9 @@ final class DataCoreProfiles: Sendable {
             // incarnation.
             guard now == delete.incarnation else { return try await refuse() }
             intent.incarnation = now
+            // As the creation: nothing is deleted for a mount that is no
+            // longer the app's account, and no intent is kept.
+            guard await bridge.isCurrent() else { return effect.profileDeleted(.unknown) }
             try await put(intent)
             guard await bridge.delete(delete.profile) else { return try await refuse() }
             try await settle(intent, .deleted)

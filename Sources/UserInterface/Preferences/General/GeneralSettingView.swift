@@ -180,34 +180,6 @@ private struct AppearanceSectionView: View {
 
                 Divider()
 
-                #if DEBUG || NIGHTLY_BUILD
-                GeneralRowView(title: NSLocalizedString("settings.general.sidebarPosition.title", value: "Sidebar position", comment: "General settings - Side of the window containing vertical tabs")) {
-                    Picker("", selection: $sidebarPosition) {
-                        Text(NSLocalizedString("settings.general.sidebarPosition.left", value: "Left", comment: "General settings - Left sidebar position")).tag(SidebarPosition.left.rawValue)
-                        Text(NSLocalizedString("settings.general.sidebarPosition.right", value: "Right", comment: "General settings - Right sidebar position")).tag(SidebarPosition.right.rawValue)
-                    }
-                    .labelsHidden()
-                    .disabled(selectedLayoutMode.wrappedValue.isTraditional)
-                }
-
-                Divider()
-                #endif
-
-                let spaceSwitcherPositionTitle = NSLocalizedString("settings.general.spaceSwitcherPosition.title",
-                    value: "Sidebar Space switcher", comment: "Appearance setting for the placement of the Space switcher in the sidebar")
-                GeneralRowView(title: spaceSwitcherPositionTitle) {
-                    Picker(spaceSwitcherPositionTitle, selection: $spaceStripPosition) {
-                        Text(NSLocalizedString("settings.general.spaceSwitcherPosition.top", value: "Top",
-                            comment: "Appearance option: show the sidebar Space switcher at the top")).tag(SidebarSpaceStripPosition.top.rawValue)
-                        Text(NSLocalizedString("settings.general.spaceSwitcherPosition.bottom", value: "Bottom",
-                            comment: "Appearance option: place the Space switcher at the bottom of the sidebar")).tag(SidebarSpaceStripPosition.bottom.rawValue)
-                    }
-                    .labelsHidden()
-                    .disabled(selectedLayoutMode.wrappedValue.isTraditional)
-                }
-
-                Divider()
-
                 GeneralRowView(title: NSLocalizedString("settings.general.appearance.title", value: "Color appearance", comment: "General settings - Color appearance row title"), alignment: .top) {
                     HStack(spacing: 16) {
                         ForEach(UserAppearanceChoice.allCases, id: \.self) { choice in
@@ -243,6 +215,32 @@ private struct AppearanceSectionView: View {
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                         .themedTint(.themeColor)
+                }
+
+                Divider()
+
+                GeneralRowView(title: NSLocalizedString("settings.general.sidebarPosition.title", value: "Sidebar position", comment: "General settings - Side of the window containing vertical tabs")) {
+                    Picker("", selection: $sidebarPosition) {
+                        Text(NSLocalizedString("settings.general.sidebarPosition.left", value: "Left", comment: "General settings - Left sidebar position")).tag(SidebarPosition.left.rawValue)
+                        Text(NSLocalizedString("settings.general.sidebarPosition.right", value: "Right", comment: "General settings - Right sidebar position")).tag(SidebarPosition.right.rawValue)
+                    }
+                    .labelsHidden()
+                    .disabled(selectedLayoutMode.wrappedValue.isTraditional)
+                }
+
+                Divider()
+
+                let spaceSwitcherPositionTitle = NSLocalizedString("settings.general.spaceSwitcherPosition.title",
+                    value: "Sidebar Space switcher", comment: "Appearance setting for the placement of the Space switcher in the sidebar")
+                GeneralRowView(title: spaceSwitcherPositionTitle) {
+                    Picker(spaceSwitcherPositionTitle, selection: $spaceStripPosition) {
+                        Text(NSLocalizedString("settings.general.spaceSwitcherPosition.top", value: "Top",
+                            comment: "Appearance option: show the sidebar Space switcher at the top")).tag(SidebarSpaceStripPosition.top.rawValue)
+                        Text(NSLocalizedString("settings.general.spaceSwitcherPosition.bottom", value: "Bottom",
+                            comment: "Appearance option: place the Space switcher at the bottom of the sidebar")).tag(SidebarSpaceStripPosition.bottom.rawValue)
+                    }
+                    .labelsHidden()
+                    .disabled(selectedLayoutMode.wrappedValue.isTraditional)
                 }
             }
         }

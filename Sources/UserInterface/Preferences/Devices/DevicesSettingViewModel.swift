@@ -47,8 +47,11 @@ final class DevicesSettingViewModel: ObservableObject {
     /// The clock the row is evaluated against.
     var now: () -> Date = { Date() }
     /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock
-    /// deadline, so a Mac that slept through the date flips on wake.
-    private var startOverReadyTimer: DispatchWorkItem?
+    /// deadline, so a Mac that slept through the date flips on wake. A timer source with
+    /// an explicit leeway, not `asyncAfter`: that one lets the system defer the block by a
+    /// tenth of the delay, up to a minute, and the row would keep a date that has passed.
+    private var startOverReadyTimer: DispatchSourceTimer?
+    private static let startOverReadyLeeway: DispatchTimeInterval = .seconds(1)
     @Published private(set) var isCancellingStartOver = false
     @Published private(set) var startOverError: String?
     /// Another Mac's pending request to start sync over (docs/sync.md, "Answering a request to
@@ -329,12 +332,14 @@ final class DevicesSettingViewModel: ObservableObject {
         let pending = StartOverPending(journal: resetRequestJournal(), now: current)
         startOverPending = pending
         guard let pending, !pending.isReady, let executeAfter = pending.executeAfter else { return }
-        let item = DispatchWorkItem { [weak self] in
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
+                       leeway: Self.startOverReadyLeeway)
+        timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.refreshStartOverPending() }
         }
-        startOverReadyTimer = item
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
-                                      execute: item)
+        startOverReadyTimer = timer
+        timer.resume()
     }
 
     private func cancelStartOverReadyTimer() {

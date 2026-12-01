@@ -787,6 +787,16 @@ final class TabStripLayoutTests: XCTestCase {
         XCTAssertNil(cut(budget: 1000))
     }
 
+    func testNoPinnedTabsNeedNoOverflowButton() {
+        let noPinned = TabStripLayoutEngine.layoutPinned(tabCount: 0)
+        XCTAssertNil(TabStripLayoutEngine.pinnedOverflowCut(
+            pinnedLayout: noPinned,
+            budget: -100,
+            overflowButtonWidth: slimButton,
+            firstCutLead: slimButton + TabStripMetrics.PinnedTab.spacing
+        ))
+    }
+
     func testTheFirstPinnedTabLeavesOneOverflowButtonEarly() {
         XCTAssertEqual(cut(budget: 199.5), 152, "five pins stay, the sixth makes way for the button")
         XCTAssertEqual(cut(budget: 182), 152)

@@ -353,6 +353,22 @@ extension SpaceSessionController {
         browserState.focusingTab?.goForward()
     }
 
+    /// ⌘-click on the Back or Forward button. Chromium opens the destination
+    /// in a new tab, as Chrome does: a copy of the focused tab, history
+    /// included, behind it (⌘⇧: in front). Chromium reads that disposition
+    /// from the click, so the command goes through its own
+    /// `commandDispatchUsingKeyModifiers:` on this session's Chromium window.
+    func navigateHistoryInNewTab(forward: Bool) {
+        guard !AgentAnimationManager.shared.isActive(for: browserState.focusingTab?.guid ?? 0),
+              let chromiumWindow = lifecycleWindow else {
+            return
+        }
+        let selector = NSSelectorFromString("commandDispatchUsingKeyModifiers:")
+        guard chromiumWindow.responds(to: selector) else { return }
+        let command: CommandWrapper = forward ? .IDC_FORWARD : .IDC_BACK
+        _ = chromiumWindow.perform(selector, with: ChromiumDispositionCommandSender(command))
+    }
+
     private func presentBookmarkEditor(for bookmark: Bookmark) {
         let state = browserState
         let bookmarkGuid = bookmark.guid

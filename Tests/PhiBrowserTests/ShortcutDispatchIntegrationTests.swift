@@ -230,6 +230,21 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    /// Back and Forward from the menu or a key stay with Phi. A ⌘-click on
+    /// the header buttons hands them to Chromium, which opens the page in a
+    /// new tab with the disposition it reads from the click.
+    func testBackForwardSentForADispositionAreLeftToChromium() throws {
+        try withController { _, window in
+            for command in [CommandWrapper.IDC_BACK, .IDC_FORWARD] {
+                let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                item.tag = command.rawValue
+                XCTAssertTrue(CommandDispatcher.dispatchCommand(item, window: window))
+                XCTAssertFalse(CommandDispatcher.dispatchCommand(
+                    ChromiumDispositionCommandSender(command), window: window))
+            }
+        }
+    }
+
     private func assignInspectKey(to command: CommandWrapper) {
         var overrides: [CommandWrapper: ShortcutOverride] = [.PHI_COPY_URL: .disabled]
         overrides[command] = .custom(inspectKey)

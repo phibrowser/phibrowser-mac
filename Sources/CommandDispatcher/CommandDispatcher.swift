@@ -5,6 +5,19 @@
 
 import Foundation
 import AppKit
+
+/// The sender of a command Phi hands to Chromium's own
+/// `commandDispatchUsingKeyModifiers:`, which turns the current event's
+/// modifiers into a window-open disposition (⌘: background tab, ⌘⇧:
+/// foreground tab). `CommandDispatcher` leaves such a command to Chromium.
+final class ChromiumDispositionCommandSender: NSObject {
+    @objc let tag: Int
+
+    init(_ command: CommandWrapper) {
+        tag = command.rawValue
+    }
+}
+
 struct CommandDispatcher {
     // Shortcut -> Chromium command mapping for events handled on the native side.
     private static let shortcutCommandMap: [ShortcutsKey: CommandWrapper] = [
@@ -79,6 +92,9 @@ struct CommandDispatcher {
     
     @MainActor
     static func dispatchCommand(_ sender: Any, window: NSWindow) -> Bool {
+        // Phi sent this command to Chromium on purpose, for the window-open
+        // disposition Chromium reads from the event; let Chromium run it.
+        if sender is ChromiumDispositionCommandSender { return false }
         guard let command = CommandWrapper(rawValue: (sender as AnyObject).tag) else {
             return false
         }

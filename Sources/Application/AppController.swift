@@ -293,7 +293,7 @@ import PostHog
     #if ATHENA_CANARY_TRIAL
     private var handledTrialAthenaSignIn = false
     private var trialAthenaOperation: Task<Void, Never>?
-    private var trialAthenaPreparation: Task<URL, Error>?
+    private var trialAthenaPreparation: Task<AthenaCanaryInstaller.Prepared, Error>?
     private var trialAthenaSessionGeneration = 0
     @Published private(set) var preparingTrialAthena = false
 
@@ -351,26 +351,19 @@ import PostHog
             await previous?.value
             let id = AthenaCanaryInstaller.identifier
             if request == .quit {
-                let locations = Set(AthenaCanaryInstaller.candidateURLs.map { $0.resolvingSymlinksInPath() })
-                for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
-                    guard let location = app.bundleURL?.resolvingSymlinksInPath(), locations.contains(location),
-                          await Task.detached(priority: .utility, operation: {
-                              AgentPeerIdentity.verifiesCompanion(at: location, identifier: id)
-                          }).value else { continue }
-                    guard app.terminate() || app.isTerminated else {
-                        reportTrialAthenaQuitFailure()
-                        return
-                    }
-                    let deadline = ContinuousClock.now + .seconds(65)
-                    while !app.isTerminated && ContinuousClock.now < deadline {
-                        try? await Task.sleep(for: .milliseconds(200))
-                    }
-                    if !app.isTerminated { reportTrialAthenaQuitFailure() }
+                do {
+                    _ = try await stopTrialAthena()
+                } catch {
+                    reportTrialAthenaQuitFailure()
                 }
                 return
             }
             guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled else { return }
-            let preparation = Task.detached(priority: .userInitiated) { try AthenaCanaryInstaller.prepare() }
+            let preparation = Task.detached(priority: .userInitiated) {
+                try await AthenaCanaryInstaller.prepare { build in
+                    try await self.stopTrialAthena(olderThan: build)
+                }
+            }
             trialAthenaPreparation = preparation
             preparingTrialAthena = true
             defer {
@@ -378,11 +371,11 @@ import PostHog
                 preparingTrialAthena = false
             }
             do {
-                let url = try await preparation.value
+                let prepared = try await preparation.value
                 guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled,
-                      request != .installOnly else { return }
+                      request != .installOnly || prepared.stoppedOlderInstance else { return }
                 let configuration = NSWorkspace.OpenConfiguration()
-                if request == .startInBackground {
+                if request != .openWindow {
                     guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
                     configuration.activates = false
                     // Athena's login-item launch path starts its services with the library window closed.
@@ -394,13 +387,48 @@ import PostHog
                     event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: keyAELaunchedAsLogInItem)
                     configuration.appleEvent = event
                 }
-                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                _ = try await NSWorkspace.shared.openApplication(at: prepared.url, configuration: configuration)
             } catch {
                 guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled else { return }
                 AppLogError("Athena preparation or launch failed: \(error)")
                 reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
             }
         }
+    }
+
+    @MainActor
+    private func stopTrialAthena(olderThan build: UInt64? = nil) async throws -> Bool {
+        let id = AthenaCanaryInstaller.identifier
+        let candidates = Set(AthenaCanaryInstaller.candidateURLs.map { $0.resolvingSymlinksInPath() })
+        var stopped = false
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
+            if app.isTerminated { continue }
+            guard let url = app.bundleURL else { throw CocoaError(.fileReadUnknown) }
+            // A downloaded Athena may be running from a read-only App Translocation
+            // mount. Verify the running code before asking that instance to quit.
+            let pid = app.processIdentifier
+            guard await Task.detached(priority: .utility, operation: {
+                AgentPeerIdentity.verifiesRunningCompanion(pid: pid, identifier: id)
+            }).value else {
+                // A process that exited during verification no longer blocks the swap.
+                if app.isTerminated || build == nil { continue }
+                throw CocoaError(.fileReadNoPermission)
+            }
+            if let build {
+                if try AthenaCanaryInstaller.buildNumber(at: url) >= build { continue }
+            } else if !candidates.contains(url.resolvingSymlinksInPath()) && !url.pathComponents.contains("AppTranslocation") {
+                continue
+            }
+            try Task.checkCancellation()
+            guard app.terminate() || app.isTerminated else { throw CocoaError(.userCancelled) }
+            let deadline = ContinuousClock.now + .seconds(65)
+            while !app.isTerminated && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            guard app.isTerminated else { throw POSIXError(.ETIMEDOUT) }
+            stopped = true
+        }
+        return stopped
     }
 
     @MainActor

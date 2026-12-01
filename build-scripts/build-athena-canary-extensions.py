@@ -36,8 +36,8 @@ def build(repo, revision, version, workspace):
     env = dict(os.environ, DEPLOY_ENV="dev", CI_ENV_NAME="staging",
                AI_EXTENSION_VERSION=version, SIDECAR_VERSION=version, UPDATE_SERVER_URL="")
     for directory, command in (
-        (workspace, ["turbo", "run", "build", "--filter=@phi-ai/lexington...",
-                     "--filter=@phi-ai/kensington...", "--filter=@phi-ai/mirage..."]),
+        (workspace, ["--filter=@phi-ai/lexington...", "--filter=@phi-ai/kensington...",
+                     "--filter=@phi-ai/mirage...", "run", "build"]),
         (workspace / "sidecar", ["--filter", "@sidecar/extension", "pack:crx"]),
     ):
         subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=directory, env=env, check=True)

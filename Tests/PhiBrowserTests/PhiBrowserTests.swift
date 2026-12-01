@@ -2247,6 +2247,43 @@ final class PhiBrowserTests: XCTestCase {
         XCTAssertEqual(events, ["forward", "resume code=code&state=current"])
     }
 
+    /// Safari's "open Phi?" sheet takes the foreground back after the hand-off: the first
+    /// attempt activates even while Phi counts as active, later ones re-assert at bounded
+    /// delays only while Phi is not frontmost, and none runs past the deadline.
+    @MainActor
+    func testCallbackForegroundReturnRetriesBoundedWhileNotFrontmost() {
+        func run(frontmostAfterAttempts: Int?, initiallyActive: Bool) -> (activations: Int, delays: [TimeInterval], logs: [String]) {
+            var activations = 0
+            var delays: [TimeInterval] = []
+            var logs: [String] = []
+            var pending: [@MainActor () -> Void] = []
+            let foreground = CallbackForegroundReturn(
+                isActive: { initiallyActive || activations > 0 },
+                isFrontmost: { frontmostAfterAttempts.map { activations >= $0 } ?? false },
+                activate: { activations += 1 },
+                raiseWindow: {},
+                schedule: { delay, block in delays.append(delay); pending.append(block) },
+                log: { logs.append($0) }
+            )
+            foreground.run()
+            while !pending.isEmpty { pending.removeFirst()() }
+            return (activations, delays, logs)
+        }
+
+        let neverFront = run(frontmostAfterAttempts: nil, initiallyActive: true)
+        XCTAssertEqual(neverFront.activations, CallbackForegroundReturn.attemptDelays.count,
+                       "the first attempt runs although Phi counts as active; retries are bounded")
+        XCTAssertLessThanOrEqual(neverFront.delays.reduce(0, +), CallbackForegroundReturn.deadline)
+        XCTAssertEqual(neverFront.logs.first, "[auth] callback foreground attempt 1/3 active=true frontmost=false")
+
+        let frontAtOnce = run(frontmostAfterAttempts: 1, initiallyActive: false)
+        XCTAssertEqual(frontAtOnce.activations, 1, "stops once Phi is frontmost")
+        XCTAssertEqual(frontAtOnce.logs.count, 1)
+
+        let frontAfterRetry = run(frontmostAfterAttempts: 2, initiallyActive: false)
+        XCTAssertEqual(frontAfterRetry.activations, 2)
+    }
+
     func testReauthenticationAttemptReplacementIgnoresPreviousResult() {
         var attempts = AuthReauthenticationAttemptState()
         let previousAttemptID = attempts.begin()

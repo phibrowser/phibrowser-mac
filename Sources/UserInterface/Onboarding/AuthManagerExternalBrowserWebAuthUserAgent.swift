@@ -110,20 +110,15 @@ final class AuthManagerExternalBrowserWebAuthUserAgent: WebAuthUserAgent {
     /// From an inactive app only the legacy `activate(ignoringOtherApps:)` is honoured; the
     /// cooperative `NSApp.activate()` is declined while another app is active.
     private static func bringPhiForward(_ window: NSWindow?) {
-        let bringForward = {
+        let run = {
             MainActor.assumeIsolated {
-                if !NSApp.isActive {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                if let window, window.isVisible {
-                    window.makeKeyAndOrderFront(nil)
-                }
+                CallbackForegroundReturn.live(window: window).run()
             }
         }
         if Thread.isMainThread {
-            bringForward()
+            run()
         } else {
-            DispatchQueue.main.async(execute: bringForward)
+            DispatchQueue.main.async(execute: run)
         }
     }
 
@@ -153,4 +148,60 @@ final class AuthManagerExternalBrowserWebAuthUserAgent: WebAuthUserAgent {
         return bundle.bundleIdentifier
     }
 
+}
+
+/// Brings Phi to the front after a sign-in callback. Safari's "allow this website to open
+/// Phi?" sheet takes the foreground back after it hands the URL over, and Phi may count as
+/// active for a moment while the URL is delivered, so one activation guarded by
+/// `NSApp.isActive` was lost (staging, package 1101). The first attempt activates
+/// unconditionally; later ones, at fixed delays all within `deadline`, run only while Phi is
+/// not the frontmost application, and stop once it is. Each attempt raises the window the
+/// sign-in started from and logs one metadata-only line.
+@MainActor
+struct CallbackForegroundReturn {
+    /// Seconds after the callback at which an attempt runs; the first is immediate.
+    static let attemptDelays: [TimeInterval] = [0, 0.3, 1.0]
+    /// No attempt steals the foreground later than this after the callback.
+    static let deadline: TimeInterval = 2
+
+    var isActive: () -> Bool
+    var isFrontmost: () -> Bool
+    var activate: () -> Void
+    var raiseWindow: () -> Void
+    var schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void
+    var log: (String) -> Void
+
+    func run() { attempt(0) }
+
+    private func attempt(_ index: Int) {
+        let active = isActive()
+        let frontmost = isFrontmost()
+        if index > 0, frontmost { return }
+        log("[auth] callback foreground attempt \(index + 1)/\(Self.attemptDelays.count) active=\(active) frontmost=\(frontmost)")
+        activate()
+        raiseWindow()
+        let next = index + 1
+        guard next < Self.attemptDelays.count, Self.attemptDelays[next] <= Self.deadline else { return }
+        schedule(Self.attemptDelays[next] - Self.attemptDelays[index]) { attempt(next) }
+    }
+
+    static func live(window: NSWindow?) -> CallbackForegroundReturn {
+        CallbackForegroundReturn(
+            isActive: { NSApp.isActive },
+            isFrontmost: {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    == ProcessInfo.processInfo.processIdentifier
+            },
+            activate: { NSApp.activate(ignoringOtherApps: true) },
+            raiseWindow: { [weak window] in
+                if let window, window.isVisible { window.makeKeyAndOrderFront(nil) }
+            },
+            schedule: { delay, block in
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    MainActor.assumeIsolated { block() }
+                }
+            },
+            log: { AppLogInfo($0) }
+        )
+    }
 }

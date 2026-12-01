@@ -160,17 +160,6 @@ final class SplitTabDropContainer: NSView {
             }
         }
 
-        /// The create zone across the page; pane zones have none.
-        var opposite: DropZone {
-            switch self {
-            case .left: return .right
-            case .right: return .left
-            case .top: return .bottom
-            case .bottom: return .top
-            case .pane, .insert: return self
-            }
-        }
-
         var labelText: String {
             switch self {
             case .left:   return NSLocalizedString("browser.splitDropHint.leftThird", value: "Add Left Split", comment: "Drop-zone hint shown when dragging a tab over the left third of the page")
@@ -474,11 +463,6 @@ final class SplitTabDropContainer: NSView {
     private var expandedDropHintDragAnchor: CGPoint?
     private var expandedDropHintCenterAnchor: CGPoint?
 
-    /// True while the dragged tab is the focused one. Dropped on its own
-    /// page it lands on the dropped side and a new tab takes the other, so
-    /// the new pane's card belongs across from the pointer.
-    private var dragIsFocusedTab = false
-
     /// The card a drop landed on, kept on screen until its page arrives so
     /// the space it covers is never empty (`releaseDropHint()`).
     private var heldHintZone: DropZone?
@@ -615,7 +599,6 @@ final class SplitTabDropContainer: NSView {
             return
         }
         activeMode = mode
-        dragIsFocusedTab = browserState?.focusingTab?.guid == draggedTabId
         applyHintLabels(for: mode)
         showHighlights()
         if let screenPoint,
@@ -785,10 +768,10 @@ final class SplitTabDropContainer: NSView {
                                                focusedTabId: Int,
                                                zone: DropZone) {
         if draggedTabId == focusedTabId {
-            // Dragged = focused → open a new tab as the partner. The new
-            // tab takes the slot opposite the one the user dropped on,
-            // since the "dragged" tab visually lands in the dropped slot.
-            let newTabSlot: SplitSlot = zone.isPrimarySlot ? .right : .left
+            // Dragged = focused → open a new tab as the partner. Like any
+            // other dragged item, the new pane takes the dropped side and
+            // the page makes way for it there.
+            let newTabSlot: SplitSlot = zone.isPrimarySlot ? .left : .right
             state.openNewTabAsSplit(partnerTabId: focusedTabId,
                                     newTabSlot: newTabSlot,
                                     layout: zone.layout)
@@ -1033,9 +1016,7 @@ final class SplitTabDropContainer: NSView {
         case .create:
             // The opened half is wider than the edge zone that opened it:
             // stay on the zone while the pointer is anywhere in that half.
-            // Not for the focused tab dragged onto its own page, where the
-            // half lies across from the pointer.
-            if !dragIsFocusedTab, let activeDropZone, createPreview != nil,
+            if let activeDropZone, createPreview != nil,
                Self.createOpenedRect(for: activeDropZone, in: area).contains(pointInSelf) {
                 return activeDropZone
             }
@@ -1395,7 +1376,7 @@ final class SplitTabDropContainer: NSView {
                 return Self.createDropHintRects(in: area)
             }
             guard let zone = activeDropZone, createPreview != nil else { return [:] }
-            return [zone: Self.createOpenedRect(for: newPaneZone(for: zone), in: area)]
+            return [zone: Self.createOpenedRect(for: zone, in: area)]
         case .pane(let splitId):
             var rects: [DropZone: CGRect] = [:]
             let preview = addPanePreviewRects(splitId: splitId, area: area)
@@ -1422,20 +1403,12 @@ final class SplitTabDropContainer: NSView {
         activeMode == .create && !opensSpaceForCreate
     }
 
-    /// The create zone whose half the new pane takes for a drop on `zone`:
-    /// the zone itself, or the one across from it when the dragged tab is
-    /// the page, which then lands under the pointer.
-    private func newPaneZone(for zone: DropZone) -> DropZone {
-        dragIsFocusedTab ? zone.opposite : zone
-    }
-
     /// The pair a drop on the active zone would create, nil unless the page
     /// makes way for it.
     private var createPreview: CreatePreview? {
         guard opensSpaceForCreate, let zone = activeDropZone,
               Self.allZones.contains(zone) else { return nil }
-        let paneZone = newPaneZone(for: zone)
-        return CreatePreview(layout: paneZone.layout, newPaneIsPrimary: paneZone.isPrimarySlot)
+        return CreatePreview(layout: zone.layout, newPaneIsPrimary: zone.isPrimarySlot)
     }
 
     /// The half of `area` the new pane takes when it joins on `zone`'s
@@ -1453,9 +1426,8 @@ final class SplitTabDropContainer: NSView {
     /// from it, nil unless the page makes way for a drop on `zone`.
     private func createEntryRect(for zone: DropZone, area: CGRect) -> CGRect? {
         guard zone == activeDropZone, createPreview != nil else { return nil }
-        let paneZone = newPaneZone(for: zone)
-        let opened = Self.createOpenedRect(for: paneZone, in: area)
-        switch paneZone {
+        let opened = Self.createOpenedRect(for: zone, in: area)
+        switch zone {
         case .left:
             return CGRect(x: opened.minX, y: opened.minY, width: 1, height: opened.height)
         case .right:
@@ -1613,13 +1585,15 @@ final class SplitTabDropContainer: NSView {
         // Drag is contextually valid and the cursor is over the page area:
         // show the directional hint cards so the user can see where they land.
         activeMode = mode
-        if case .normalTab(let tabId) = source {
-            dragIsFocusedTab = state.focusingTab?.guid == tabId
-        } else {
-            dragIsFocusedTab = false
-        }
         applyHintLabels(for: mode)
         showHighlights()
+        // The page dragged onto itself makes way for a new tab, so the card
+        // under the cursor is that new tab, the way tab B's card is B.
+        if case .normalTab(let tabId) = source {
+            state.tabDraggingSession.setDragImageShowsNewTab(
+                mode == .create && state.focusingTab?.guid == tabId
+            )
+        }
         let resolvedZone = zone(forPoint: pointInSelf, mode: mode, area: area)
         setActiveDropZone(resolvedZone, dragPoint: resolvedZone == nil ? nil : pointInSelf)
         guard let zone = resolvedZone else {
@@ -1776,6 +1750,7 @@ final class SplitTabDropContainer: NSView {
     }
 
     private func hideHighlights() {
+        browserState?.tabDraggingSession.setDragImageShowsNewTab(false)
         if hintsVisible {
             postHintsVisibility(false)
         }
@@ -1990,9 +1965,7 @@ final class SplitTabDropContainer: NSView {
     private func labelText(for zone: DropZone, mode: Mode) -> String {
         switch mode {
         case .create:
-            // The card names the side it covers, which is across from the
-            // zone when the page itself is dragged (`newPaneZone(for:)`).
-            return (opensSpaceForCreate ? newPaneZone(for: zone) : zone).labelText
+            return zone.labelText
         case .pane(let splitId):
             let group = browserState?.splitGroup(forId: splitId)
             let layout = group?.layout ?? .vertical

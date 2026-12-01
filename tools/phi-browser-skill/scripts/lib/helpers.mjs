@@ -407,10 +407,13 @@ export async function listAgentSpaces() {
 }
 
 /** Browser profiles available for ensureAgentSpace's {profile} option, as
- *  [{profileId, displayName, agentSpacesAllowed}]. `agentSpacesAllowed: false`
+ *  [{profileId, displayName, agentSpacesAllowed, agentOnly}]. `agentSpacesAllowed: false`
  *  means the user has blocked agent Spaces in that profile (Settings ▸
  *  Developer ▸ Agent permissions) — ensureAgentSpace on it is refused; pick a
- *  profile where the flag is true. */
+ *  profile where the flag is true. `agentOnly: true` marks an agent-only
+ *  profile (the dedicated agent profile, or one made with
+ *  createProfile(name, {agentOnly: true})): hidden from the user's profile
+ *  lists, holding none of the user's logins. */
 export async function listProfiles() {
   const { profiles } = await phiSend('agentSpace.listProfiles', {})
   return profiles
@@ -420,13 +423,14 @@ export async function listProfiles() {
  * THE entry point for choosing where the page helpers act. One call, one
  * `kind`:
  *
- *   enterContext({ kind: 'agent', name, profile?, persistent? })
+ *   enterContext({ kind: 'agent', name, profile?, agentProfile?, persistent? })
  *     — a hidden AGENT Space (the default surface). `persistent: true` makes
  *       it a permanent workspace kept in the Space switcher across relaunches;
- *       omit it for the ephemeral default. Full lifecycle (ownership/handoff,
- *       keep-alive, complete()). See references/lifecycle.md.
+ *       omit it for the ephemeral default. `agentProfile: true` binds it to the
+ *       dedicated agent-only profile instead of a user profile. Full lifecycle
+ *       (ownership/handoff, keep-alive, complete()). See references/lifecycle.md.
  *
- *   enterContext({ kind: 'shadow', name, profile?, incognito? })
+ *   enterContext({ kind: 'shadow', name, profile?, agentProfile?, incognito? })
  *     — an INVISIBLE background window: no pip, no transcript, no handoff,
  *       nobody watching. Only when the user explicitly asks for background
  *       work; anything that might need a human belongs in an agent Space.
@@ -454,11 +458,13 @@ export async function enterContext(spec = {}) {
   }
   if (spec.kind === 'agent') {
     return enterAgentContext(spec.name,
-      { profile: spec.profile ?? '', persistent: spec.persistent ?? false })
+      { profile: spec.profile ?? '', agentProfile: spec.agentProfile ?? false,
+        persistent: spec.persistent ?? false })
   }
   if (spec.kind === 'shadow') {
     return enterShadowContext(spec.name,
-      { profile: spec.profile ?? '', incognito: spec.incognito ?? false })
+      { profile: spec.profile ?? '', agentProfile: spec.agentProfile ?? false,
+        incognito: spec.incognito ?? false })
   }
   if (spec.kind === 'user') {
     return enterUserContext(spec.space,
@@ -487,7 +493,10 @@ export function ensureUserSpace(space, opts = {}) {
  * Reuses the agent space whose taskId equals `name`, or creates one. Selects
  * it and re-attaches to the tab the task last drove (its first tab on a
  * fresh space). Options: {profile} — profileId or display name (defaults to
- * the first profile); {persistent: true} — a PERMANENT workspace: named
+ * the first profile the user allows for agents); {agentProfile: true} — the
+ * dedicated agent-only profile instead (created on first use, reused after;
+ * hidden from the user, none of the user's logins; overrides {profile});
+ * {persistent: true} — a PERMANENT workspace: named
  * `name` in the Space switcher, never expired by the keep-alive sweep,
  * kept on complete(), surviving app relaunches, and re-bound to by a later
  * call with the same name (see references/lifecycle.md "Persistent
@@ -495,7 +504,7 @@ export function ensureUserSpace(space, opts = {}) {
  * is decided when the Space is first created; on a re-bind both options are
  * ignored (the Space keeps its own profile).
  */
-async function enterAgentContext(name, { profile = '', persistent = false } = {}) {
+async function enterAgentContext(name, { profile = '', agentProfile = false, persistent = false } = {}) {
   if (!name || typeof name !== 'string') {
     throw new Error("enterContext({kind:'agent', name}): name is required")
   }
@@ -513,8 +522,20 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
     const created = await phiSend('agentSpace.create', {
       taskId: name,
       profileId: profile,
+      ...(agentProfile ? { agentProfile: true } : {}),
       ...(persistent ? { persistent: true } : {}),
     })
+    // An app build that predates the agent profile ignores the flag and binds
+    // a USER profile. Its reply carries no `agentProfile` echo — refuse rather
+    // than silently browse with the user's logins.
+    if (agentProfile && created.agentProfile !== true) {
+      await phiSend('agentSpace.complete', {
+        taskId: name, status: 'failure', message: 'agent profile unsupported',
+      }).catch(() => {})
+      throw new Error(
+        "enterContext({kind:'agent', agentProfile:true}): this Phi build does not " +
+        'support the agent profile — update Phi Browser, or drop `agentProfile`.')
+    }
     task = {
       taskId: name,
       spaceId: created.spaceId,
@@ -586,7 +607,7 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
       throw new Error(`enterContext(agent): could not heal tab-less space '${name}'`)
     }
     state.task = null
-    return enterAgentContext(name, { profile, persistent })
+    return enterAgentContext(name, { profile, agentProfile, persistent })
   }
   if (tabs.length > 0) {
     // Resume where the task left off: the tab the previous round drove
@@ -658,14 +679,24 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
  * from other shadow tasks, destroyed when the window closes. A taskId's
  * incognito-ness is fixed at creation — re-binding with the other value
  * fails `shadow_incognito_mismatch`.
+ *
+ * `agentProfile: true` opens the window on the dedicated agent-only profile
+ * instead of a user profile (overrides `profile`).
  */
-async function enterShadowContext(name, { profile = '', incognito = false } = {}) {
+async function enterShadowContext(name, { profile = '', agentProfile = false, incognito = false } = {}) {
   if (!name || typeof name !== 'string') {
     throw new Error("enterContext({kind:'shadow'}): `name` is required")
   }
   const created = await phiSend('agentSpace.shadow.create', {
     taskId: name, profileId: profile, incognito: !!incognito,
+    ...(agentProfile ? { agentProfile: true } : {}),
   })
+  if (agentProfile && created.agentProfile !== true) {
+    await phiSend('agentSpace.shadow.close', { taskId: name }).catch(() => {})
+    throw new Error(
+      "enterContext({kind:'shadow', agentProfile:true}): this Phi build does not " +
+      'support the agent profile — update Phi Browser, or drop `agentProfile`.')
+  }
   const { windowId } = created
   // An app build that predates incognito shadow windows ignores the flag and
   // opens a REGULAR shadow window on the profile. Its reply carries no
@@ -6800,11 +6831,37 @@ export async function deleteSpace(space) {
   return { spaceId, deleted: settled }
 }
 
-/** Creates a browser profile (its own cookies/logins). Returns {profileId}.
- *  Fails on an empty or duplicate display name. */
-export async function createProfile(displayName) {
-  const { profileId } = await phiSend('agentSpace.profiles.create', { displayName })
-  return { profileId }
+/** Creates a browser profile (its own cookies/logins). Returns {profileId,
+ *  agentOnly}. By default it is a USER profile, listed in the user's Settings
+ *  and pickers — only when the user asked for one. `{agentOnly: true}`
+ *  creates an agent-only profile instead, for an isolated environment the
+ *  task needs (e.g. one profile per account): hidden from every user-facing
+ *  profile list and never synced. Fails on an empty or duplicate display
+ *  name. */
+export async function createProfile(displayName, { agentOnly = false } = {}) {
+  const created = await phiSend('agentSpace.profiles.create',
+    { displayName, ...(agentOnly ? { agentOnly: true } : {}) })
+  // An app build that predates agent-only profiles ignores the flag and
+  // creates a visible user profile; its reply carries no `agentOnly` echo.
+  if (agentOnly && created.agentOnly !== true) {
+    throw new Error(
+      'createProfile(name, {agentOnly:true}): this Phi build created a USER ' +
+      `profile (${created.profileId}) — it does not support agent-only profiles. ` +
+      'Update Phi Browser.')
+  }
+  return { profileId: created.profileId, agentOnly: created.agentOnly === true }
+}
+
+/** Deletes an AGENT-ONLY profile (`agentOnly: true` in listProfiles()) and
+ *  all its data — cleanup for profiles you created with {agentOnly: true}.
+ *  A user profile is refused (`profile_not_agent_only`); a profile an agent
+ *  Space or shadow window still uses is refused (`profile_in_use`) —
+ *  complete()/closeShadowWindow() first. Returns {profileId, deleted}. */
+export async function deleteProfile(profileId) {
+  await phiSend('agentSpace.profiles.delete', { profileId })
+  const deleted = !!(await settle(async () =>
+    !(await listProfiles()).some((p) => p.profileId === profileId)))
+  return { profileId, deleted }
 }
 
 /** Renames a profile's display name (profileId from listProfiles()). */

@@ -18,11 +18,39 @@ Developer ▸ Agent permissions). `listProfiles()` marks each row with
 `agentSpacesAllowed`; creating in a blocked profile fails with
 `profile_not_agent_allowed`. The default (empty `{profile}`) always resolves
 to a usable profile — a still-allowed one if any exists, otherwise the app
-auto-creates a dedicated "Agent" profile for you (so a default create never
-fails for lack of a profile). You only hit `profile_not_agent_allowed` by
+falls back to the dedicated agent profile (so a default create never fails
+for lack of a profile). You only hit `profile_not_agent_allowed` by
 EXPLICITLY naming a blocked profile — pick an `agentSpacesAllowed: true`
 profile instead, and if the user asked for a blocked one, tell them it's
 disallowed rather than retrying.
+
+### Agent-only profiles
+
+Some profiles belong to agents, not the user: they never appear in the user's
+Settings, profile pickers, or menus, are never synced, and hold none of the
+user's logins. `listProfiles()` marks them `agentOnly: true`. Use them when a
+task needs an isolated browsing environment rather than the user's own
+session — instead of creating a user profile the user never asked for and
+leaving it in their profile list.
+
+- `enterContext({kind: 'agent' | 'shadow', name, agentProfile: true})` binds
+  the dedicated agent profile — one shared profile for all agents, created on
+  first use and reused after. It overrides `{profile}`.
+- `createProfile(name, {agentOnly: true})` creates an agent-only profile of
+  its own (e.g. one per account the task juggles); pass its `profileId` as
+  `{profile}` afterwards. Reuse it on later runs (find it in
+  `listProfiles()` by name) instead of creating another.
+- `deleteProfile(profileId)` deletes an agent-only profile and all its data.
+  Delete a profile you created once the task no longer needs it (a one-off
+  isolated run); keep one you will reuse (per-account logins). Finish the
+  agent Spaces and close the shadow windows that use it first
+  (`profile_in_use`). The dedicated agent profile is shared by all agents —
+  don't delete it unless the user asks; it is recreated on next use.
+  User profiles are refused (`profile_not_agent_only`).
+- A plain `createProfile(name)` still creates a USER profile — only when the
+  user asked for one.
+- User Spaces can't be bound to an agent-only profile
+  (`createSpace` fails `profile_agent_only`).
 
 ## Persistent Spaces
 

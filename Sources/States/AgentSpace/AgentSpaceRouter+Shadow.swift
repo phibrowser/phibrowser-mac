@@ -49,15 +49,20 @@ extension AgentSpaceRouter {
             // sees the field missing and can refuse to proceed, instead of
             // silently browsing in the regular profile.
             let incognito = (obj["incognito"] as? Bool) ?? false
+            // Same `agentProfile` option as `agentSpace.create`: browse in the
+            // agents' dedicated, agent-only profile.
+            let agentProfile = (obj["agentProfile"] as? Bool) ?? false
             let reply: @MainActor (Int?, String?) -> Void = { windowId, error in
                 guard let windowId else {
                     ExtensionMessaging.shared.sendResponse(
                         failure(error ?? "create_failed"), requestId: requestId)
                     return
                 }
-                ExtensionMessaging.shared.sendResponse(
-                    encode(["ok": true, "windowId": windowId, "incognito": incognito]),
-                    requestId: requestId)
+                var object: [String: Any] = ["ok": true, "windowId": windowId,
+                                             "incognito": incognito]
+                // Echoed like `incognito`, for the same reason.
+                if agentProfile { object["agentProfile"] = true }
+                ExtensionMessaging.shared.sendResponse(encode(object), requestId: requestId)
             }
             let proceed: @MainActor (String) -> Void = { profileId in
                 AgentSpaceManager.shared.createShadowWindow(
@@ -74,7 +79,10 @@ extension AgentSpaceRouter {
             // Same profile resolution and per-profile permission as
             // `agentSpace.create`: a profile the user blocked for agent Spaces
             // is blocked here too.
-            switch AgentSpaceManager.shared.resolveAgentCreateProfile(profileName: requestedProfile) {
+            let resolution: AgentSpaceManager.AgentCreateProfileResolution = agentProfile
+                ? .needsTemporary
+                : AgentSpaceManager.shared.resolveAgentCreateProfile(profileName: requestedProfile)
+            switch resolution {
             case .allowed(let profile):
                 proceed(profile.profileId)
             case .blocked:
@@ -84,7 +92,7 @@ extension AgentSpaceRouter {
                 ExtensionMessaging.shared.sendResponse(
                     failure("unknown_profile"), requestId: requestId)
             case .needsTemporary:
-                AgentSpaceManager.shared.ensureAgentFallbackProfile { profileId in
+                AgentSpaceManager.shared.ensureAgentProfile { profileId in
                     MainActor.assumeIsolated {
                         guard let profileId else {
                             ExtensionMessaging.shared.sendResponse(

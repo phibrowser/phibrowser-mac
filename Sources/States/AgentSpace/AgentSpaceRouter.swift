@@ -140,6 +140,10 @@ enum AgentSpaceRouter {
                 ?? (obj["profileName"] as? String)
                 ?? ""
             let persistent = obj["persistent"] as? Bool ?? false
+            // `agentProfile: true` binds the Space to the agents' dedicated,
+            // agent-only profile (created on first use, then reused) instead
+            // of a user profile; it takes precedence over a profile name.
+            let agentProfile = obj["agentProfile"] as? Bool ?? false
             // Per-profile agent-Space permission (Settings ▸ Developer ▸ Agent
             // permissions): refuse creation in a profile the user disallows.
             // An empty request resolves to the first allowed profile, so the
@@ -166,6 +170,9 @@ enum AgentSpaceRouter {
                             .task(forTaskId: taskId)?.ownership == .user ? "user" : "agent"
                         replyObject = ["ok": true, "spaceId": spaceId,
                                        "windowId": windowId, "ownership": owner]
+                        // Echoed so a driver can tell an app build that
+                        // predates the option (and bound a user profile).
+                        if agentProfile { replyObject?["agentProfile"] = true }
                     }
                     if let replyObject,
                        let data = try? JSONSerialization.data(withJSONObject: replyObject),
@@ -179,7 +186,10 @@ enum AgentSpaceRouter {
                 }
             }
 
-            switch AgentSpaceManager.shared.resolveAgentCreateProfile(profileName: profileName) {
+            let resolution: AgentSpaceManager.AgentCreateProfileResolution = agentProfile
+                ? .needsTemporary
+                : AgentSpaceManager.shared.resolveAgentCreateProfile(profileName: profileName)
+            switch resolution {
             case .allowed(let profile):
                 proceedCreate(profile.profileId)
             case .blocked:
@@ -191,9 +201,10 @@ enum AgentSpaceRouter {
                 // (persistent re-bind may still match by taskId).
                 proceedCreate(profileName)
             case .needsTemporary:
-                // The user left the agent no usable profile — create/reuse a
-                // dedicated one and bind the Space to it.
-                AgentSpaceManager.shared.ensureAgentFallbackProfile { profileId in
+                // An explicit `agentProfile` request, or the user left the agent
+                // no usable profile — create/reuse the dedicated agent profile
+                // and bind the Space to it.
+                AgentSpaceManager.shared.ensureAgentProfile { profileId in
                     MainActor.assumeIsolated {
                         guard let profileId else {
                             ExtensionMessaging.shared.sendResponse(
@@ -216,10 +227,15 @@ enum AgentSpaceRouter {
             // Same refresh-before-read as createAgentSpace: a headless CDP
             // call can't rely on profile UI having populated the cache.
             ProfileManager.shared.refresh()
+            let userProfileIds = Set(ProfileManager.shared.userAssignableProfiles.map(\.profileId))
             return ProfileManager.shared.profiles.map {
                 [
                     "profileId": $0.profileId,
                     "displayName": $0.displayName,
+                    // True for a profile that belongs to agents (the dedicated
+                    // agent profile, or one created with `agentOnly: true`):
+                    // hidden from the user's profile lists.
+                    "agentOnly": !userProfileIds.contains($0.profileId),
                     // Whether the agent may create a Space in this profile
                     // (Settings ▸ Developer ▸ Agent permissions). A create
                     // targeting a profile with false is refused.

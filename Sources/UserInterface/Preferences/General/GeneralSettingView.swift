@@ -231,7 +231,7 @@ private struct AppearanceSectionView: View {
                 Divider()
 
                 let spaceSwitcherPositionTitle = NSLocalizedString("settings.general.spaceSwitcherPosition.title",
-                    value: "Sidebar Space switcher", comment: "Appearance setting for the placement of the Space switcher in the sidebar")
+                    value: "Sidebar Space switcher position", comment: "Appearance setting for the placement of the Space switcher in the sidebar")
                 GeneralRowView(title: spaceSwitcherPositionTitle) {
                     Picker(spaceSwitcherPositionTitle, selection: $spaceStripPosition) {
                         Text(NSLocalizedString("settings.general.spaceSwitcherPosition.top", value: "Top",

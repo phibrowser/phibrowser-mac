@@ -190,13 +190,19 @@ directory with the output and sign the framework before the enclosing app.
 
 In Settings → Athena, enabling Athena for a signed-in user prepares the
 companion and enables Sidecar, Lexington and Kensington. Athena defaults to
-off. An explicit choice in the shared Canary preferences is preserved. Phi
-reuses a verified Athena Canary in user or system Applications or the old
-trial folder. Otherwise it verifies the embedded ZIP
-digest, extracts it in a same-volume staging directory, checks the app's code
-signature and Canary identifier, and atomically installs it at
-`~/Applications/Athena Canary.app`. First installation works offline.
-An existing app at that destination with an invalid signature is preserved.
+off. An explicit choice in the shared Canary preferences is preserved.
+When an enabled session starts, including after a browser OTA restart, Phi
+reads the numeric Athena build from the embedded ZIP. A verified installation
+in user or system Applications or the old trial directory qualifies if its
+build is at least as new. Otherwise Phi verifies the ZIP digest, stages and
+verifies the signed companion, then atomically installs it at
+`~/Applications/Athena Canary.app`. Upgrades only replace a verified bundle
+at this user path. Both first install and upgrade work offline.
+
+Before switching builds, Phi asks any running, signed older Athena Canary
+(including a translocated copy) to quit and waits for it to exit. A refused
+or timed-out quit defers installation until the next preparation. A previously
+running companion is reopened even when automatic background startup is off.
 
 Browser AI surfaces (chat sidebar, site memory and tab organization) and the extensions'
 native settings follow the effective Athena switch. The browser publishes the
@@ -221,7 +227,7 @@ The trial browser uses the Phi Sparkle menu and automatic checks. Package it
 with `APPCAST_PATH=phi-athena-canary-nightly/appcast`. The trial checks its
 dedicated feed even when regular Canary has a saved feed override. Browser
 updates replace the full trial bundle, including its extensions and embedded
-companion installer. Installed Athena companions follow their own feed.
+companion installer. Athena can also advance independently through its own feed.
 Trials shipped without the browser updater require one manual replacement.
 The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,

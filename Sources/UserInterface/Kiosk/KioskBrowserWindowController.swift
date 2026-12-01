@@ -202,6 +202,11 @@ final class KioskBrowserWindowController: SpaceSessionController {
     private var presentationOriginalIgnoresMouseEvents: Bool?
     private var shouldCaptureKioskOpened = true
 
+    /// Either side of a Profile switch: the closing source or its replacement.
+    var isReplacingProfile: Bool {
+        pendingProfileId != nil || profileReplacementSourceWindowId != nil
+    }
+
     /// The application whose link opened this Kiosk, brought back when the
     /// Kiosk closes. Cleared once focus leaves the Kiosk, so closing returns
     /// there only if the user stayed in it.

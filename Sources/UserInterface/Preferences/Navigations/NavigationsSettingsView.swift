@@ -28,6 +28,9 @@ struct NavigationsSettingsView: View {
     @AppStorage(PhiPreferences.GeneralSettings.peekPanelSizeKey)
     private var peekPanelSize: PeekPanelSize = .large
 
+    @AppStorage(PhiPreferences.GeneralSettings.kioskAutoArchiveIntervalKey)
+    private var kioskAutoArchiveInterval: KioskArchivePreference.Interval = .off
+
     @State private var kioskShortcutDescription =
         NavigationsSettingsView.currentKioskShortcutDescription
     @State private var kioskShortcutStatus = AppController.shared?.kioskGlobalShortcutStatus ?? .disabled
@@ -69,6 +72,29 @@ struct NavigationsSettingsView: View {
                             isOn: $openKioskOnCommandOptionClick,
                             onChange: { AppController.shared?.setOpenKioskOnCommandOptionClickEnabled($0) }
                         )
+
+                        SettingsRowDivider()
+
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(kioskAutoArchiveTitle)
+                                .font(.system(size: 13))
+                                .themedForeground(.textPrimary)
+                            Spacer(minLength: 12)
+                            Picker("", selection: Binding(
+                                get: { kioskAutoArchiveInterval },
+                                set: { PhiPreferences.GeneralSettings.saveKioskAutoArchiveInterval($0) }
+                            )) {
+                                ForEach(KioskArchivePreference.Interval.allCases, id: \.self) { interval in
+                                    Text(Self.kioskAutoArchiveIntervalTitle(interval)).tag(interval)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .accessibilityLabel(kioskAutoArchiveTitle)
+                        }
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
@@ -188,6 +214,23 @@ struct NavigationsSettingsView: View {
 
     private var peekPanelSizeTitle: String {
         NSLocalizedString("settings.navigations.peek.size.title", value: "Peek panel size", comment: "Navigations settings - Row title for choosing how wide the Peek panel is over the page")
+    }
+
+    private var kioskAutoArchiveTitle: String {
+        NSLocalizedString("settings.navigations.kiosk.autoArchive.title", value: "Archive inactive Kiosk windows after", comment: "Navigations settings - Row title for choosing how long an unused Kiosk window stays open before it is archived")
+    }
+
+    private static func kioskAutoArchiveIntervalTitle(_ interval: KioskArchivePreference.Interval) -> String {
+        switch interval {
+        case .off: return NSLocalizedString("settings.navigations.kiosk.autoArchive.off", value: "Off", comment: "Navigations settings - Kiosk auto archive option that keeps inactive Kiosk windows open")
+        #if DEBUG || NIGHTLY_BUILD
+        case .fifteenSeconds: return "15 seconds (Debug / Nightly)"
+        case .oneMinute: return "1 minute (Debug / Nightly)"
+        #endif
+        case .oneHour: return NSLocalizedString("settings.navigations.kiosk.autoArchive.oneHour", value: "1 hour", comment: "Navigations settings - Archive a Kiosk window after one hour of inactivity")
+        case .sixHours: return NSLocalizedString("settings.navigations.kiosk.autoArchive.sixHours", value: "6 hours", comment: "Navigations settings - Archive a Kiosk window after six hours of inactivity")
+        case .twelveHours: return NSLocalizedString("settings.navigations.kiosk.autoArchive.twelveHours", value: "12 hours", comment: "Navigations settings - Archive a Kiosk window after twelve hours of inactivity")
+        }
     }
 
     static func globalShortcutStatusDescription(_ status: KioskGlobalShortcutRegistrar.Status) -> String? {

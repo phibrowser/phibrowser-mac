@@ -287,6 +287,29 @@ extension PhiPreferences {
             defaults.string(forKey: peekPanelSizeKey).flatMap(PeekPanelSize.init(rawValue:)) ?? .large
         }
 
+        static let kioskAutoArchiveIntervalKey = "kioskAutoArchiveInterval"
+        static let kioskAutoArchiveEnabledAtKey = "kioskAutoArchiveEnabledAt"
+
+        static func loadKioskArchivePreference(from defaults: UserDefaults = .standard) -> KioskArchivePreference {
+            let interval = KioskArchivePreference.Interval(rawValue: defaults.integer(forKey: kioskAutoArchiveIntervalKey)) ?? .off
+            guard interval != .off else { return KioskArchivePreference() }
+            return KioskArchivePreference(interval: interval,
+                                          enabledAt: defaults.object(forKey: kioskAutoArchiveEnabledAtKey) as? Date)
+        }
+
+        /// Turning it on starts the idle clock now, so Kiosks already idle are not closed at once.
+        static func saveKioskAutoArchiveInterval(_ interval: KioskArchivePreference.Interval,
+                                                 now: Date = Date(), to defaults: UserDefaults = .standard) {
+            let previous = loadKioskArchivePreference(from: defaults).interval
+            if interval == .off {
+                defaults.removeObject(forKey: kioskAutoArchiveEnabledAtKey)
+            } else if previous == .off {
+                defaults.set(now, forKey: kioskAutoArchiveEnabledAtKey)
+            }
+            defaults.set(interval.rawValue, forKey: kioskAutoArchiveIntervalKey)
+            NotificationCenter.default.post(name: KioskArchivePreference.didChange, object: nil)
+        }
+
         static let autoPictureInPictureModeKey = "autoPictureInPictureMode"
 
         static func loadAutoPictureInPictureMode(

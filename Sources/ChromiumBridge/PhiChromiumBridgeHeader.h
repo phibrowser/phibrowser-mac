@@ -89,6 +89,68 @@ typedef NS_ENUM(NSInteger, PhiContentBlockingCategory) {
 /// Privacy pane's diagnostics; empty while none is published.
 @property (nonatomic, copy, readonly) NSString *lastBuildLog;
 @end
+
+// ==========================================================================
+// Native History (visits of one regular Profile)
+// ==========================================================================
+
+typedef NS_ENUM(NSInteger, PhiHistoryStatus) {
+  PhiHistoryStatusOK = 0,
+  /// Empty, unknown or unloaded profileId, or not a regular Profile.
+  PhiHistoryStatusInvalidProfile = 1,
+  /// Bad host, time range, day starts, group id or duplicate requestId.
+  PhiHistoryStatusInvalidQuery = 2,
+  /// The cursor belongs to another query, history was deleted since it was
+  /// issued, or it comes from an earlier browser session. Refresh.
+  PhiHistoryStatusInvalidCursor = 3,
+  /// The context anchor visit no longer exists.
+  PhiHistoryStatusMissingAnchor = 4,
+  /// More than 500 visit IDs.
+  PhiHistoryStatusTooMany = 5,
+  /// The history service is not available or is shutting down.
+  PhiHistoryStatusUnavailable = 6,
+  PhiHistoryStatusCancelled = 7,
+  /// The AllowDeletingBrowserHistory policy forbids deleting history.
+  PhiHistoryStatusDisallowed = 8,
+};
+
+/// Values match browsing_data::TimePeriod.
+typedef NS_ENUM(NSInteger, PhiClearTimePeriod) {
+  PhiClearTimePeriodLastHour = 0,
+  PhiClearTimePeriodLastDay = 1,
+  PhiClearTimePeriodLastWeek = 2,
+  PhiClearTimePeriodFourWeeks = 3,
+  PhiClearTimePeriodAllTime = 4,
+};
+
+typedef NS_ENUM(NSInteger, PhiHistoryChange) {
+  PhiHistoryChangeVisitAdded = 0,
+  /// Also invalidates every outstanding cursor of the Profile.
+  PhiHistoryChangeVisitsDeleted = 1,
+};
+
+/// One visible top-level visit. A URL visited three times is three visits.
+@protocol PhiHistoryVisit <NSObject>
+/// Opaque and only valid for the Profile that returned it.
+@property (nonatomic, copy, readonly) NSString *visitId;
+@property (nonatomic, copy, readonly) NSString *url;
+/// The URL's current title, not necessarily the title at visit time; may be
+/// empty.
+@property (nonatomic, copy, readonly) NSString *title;
+/// Seconds since 1970.
+@property (nonatomic, assign, readonly) NSTimeInterval visitTime;
+@end
+
+/// The matching visits of one full URL on one day.
+@protocol PhiHistoryGroup <NSObject>
+@property (nonatomic, copy, readonly) NSString *groupId;
+/// The most recent matching visit.
+@property (nonatomic, strong, readonly) id<PhiHistoryVisit> latestVisit;
+/// The entry of the request's dayStarts the group belongs to.
+@property (nonatomic, assign, readonly) NSTimeInterval dayStart;
+/// All matching visits of the group, counted in Chromium.
+@property (nonatomic, assign, readonly) NSInteger visitCount;
+@end
 // Window types reported by Chromium bridge.
 // Note: ChromiumBrowserTypeIncognito means TYPE_NORMAL + incognito profile.
 // Non-normal incognito windows (e.g. DevTools, Popup opened from incognito)
@@ -643,6 +705,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)omniboxHistoryDeletedForProfile:(NSString*)profileId
     begin:(double)begin end:(double)end
     NS_SWIFT_NAME(omniboxHistoryDeleted(profileId:begin:end:));
+/// The visible history of `profileId` gained a visit or lost visits. Sent
+/// once that Profile has served a native History request. No visit details.
+- (void)historyChangedForProfile:(NSString *)profileId
+                          change:(PhiHistoryChange)change
+    NS_SWIFT_NAME(historyChanged(profileId:change:));
 
 /// Hosted-window mode: Chromium asked to show or activate a hosted browser
 /// window — a routed navigation landing in another Space's window, a page
@@ -1304,6 +1371,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                       order:(NSArray<NSDictionary *> *)order
                      groups:(NSArray<NSDictionary *> *)groups
                      splits:(NSArray<NSDictionary *> *)splits;
+/// Same as above. With |loadInBackground|, the restored tabs then load in
+/// `order` after the snapshot, a few at a time (a split's panes together);
+/// loading stops when free memory runs low, and tabs left unloaded load when
+/// activated. Restored tabs are never selected either way.
+- (NSDictionary<NSString *, NSNumber *> *)
+    restoreTabsWithWindowId:(int64_t)windowId
+                      order:(NSArray<NSDictionary *> *)order
+                     groups:(NSArray<NSDictionary *> *)groups
+                     splits:(NSArray<NSDictionary *> *)splits
+           loadInBackground:(BOOL)loadInBackground;
 
 /// Keeps the AI Chat panel record of the page tab `tabId` for undo close
 /// (chromium ADR 0017). Chromium never reads it: it writes it into the tab's
@@ -1535,6 +1612,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// profile with a logged warning.
 - (void)openURLInNewWindow:(NSString *)url
                  profileId:(NSString * _Nullable)profileId;
+/// Opens |urls| in one new browser window: the first valid URL becomes the
+/// active tab, the rest follow in order as background tabs. Invalid URLs are
+/// skipped; nothing opens when none is valid. |profileId| follows
+/// `openURLInNewWindow:profileId:`, including the last-used fallback.
+- (void)openURLsInNewWindow:(NSArray<NSString *> *)urls
+                  profileId:(NSString * _Nullable)profileId;
 /// Creates a new Browser window of |browserType| bound to |profileId|
 /// (same wire format as above; nil = last-used profile). Unlike
 /// `openURLInNewWindow:profileId:` there is NO fallback for an
@@ -2511,6 +2594,128 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// localhost). Empty for URLs that are not http(s). Synchronous, UI thread,
 /// needs no profile; the toolbar toggle uses it so it matches the service.
 - (NSString *)contentBlockingSiteExceptionDomainForURL:(NSString *)url;
+
+// Native History. Every call names a loaded regular Profile; there is no
+// fallback to another Profile and off-the-record history is never served.
+// Filtering, counting, grouping and paging run in Chromium. Times are seconds
+// since 1970; `begin` 0 means unbounded. `end` is the query's snapshot cutoff
+// (not in the future): visits at or after it never appear in any page of
+// that query. `keyword` matches the stored title and URL with Chromium's
+// history word matching. `host` is empty or one exact host (see
+// -normalizedHistoryHost:); subdomains never match. `cursor` is @"" for the
+// first page and otherwise the `nextCursor` of the same query; `nextCursor`
+// is @"" on the last page. A cursor is bound to the Profile, the normalized
+// filter, `end` and the history state, and fails with
+// PhiHistoryStatusInvalidCursor instead of skipping. A non-empty `requestId`
+// can be passed to -cancelHistoryRequest:profileId:. `completion` runs
+// exactly once on the UI thread; on failure the arrays are empty.
+
+/// Single visits, newest first, ordered by (visit time, visit ID). `limit`
+/// is clamped to 1...150.
+- (void)queryHistoryVisitsForProfile:(NSString *)profileId
+                           requestId:(NSString *)requestId
+                             keyword:(NSString *)keyword
+                                host:(NSString *)host
+                               begin:(NSTimeInterval)begin
+                                 end:(NSTimeInterval)end
+                              cursor:(NSString *)cursor
+                               limit:(NSInteger)limit
+                          completion:(void (^)(PhiHistoryStatus status,
+                                               NSArray<id<PhiHistoryVisit>> *visits,
+                                               NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryVisits(profileId:requestId:keyword:host:begin:end:cursor:limit:completion:));
+
+/// Visits grouped by full URL and local day, ordered by each group's latest
+/// matching visit. `dayStarts` are the starts of the local days, strictly
+/// ascending, at most 4000, the first at or before `begin` (so `begin` must
+/// not be 0); a visit belongs to the last day start at or before it.
+- (void)queryHistoryGroupsForProfile:(NSString *)profileId
+                           requestId:(NSString *)requestId
+                             keyword:(NSString *)keyword
+                                host:(NSString *)host
+                               begin:(NSTimeInterval)begin
+                                 end:(NSTimeInterval)end
+                           dayStarts:(NSArray<NSNumber *> *)dayStarts
+                              cursor:(NSString *)cursor
+                               limit:(NSInteger)limit
+                          completion:(void (^)(PhiHistoryStatus status,
+                                               NSArray<id<PhiHistoryGroup>> *groups,
+                                               NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryGroups(profileId:requestId:keyword:host:begin:end:dayStarts:cursor:limit:completion:));
+
+/// The matching visits of `groupId`, newest first. Pass the filter and
+/// dayStarts of the groups query that returned it.
+- (void)queryHistoryGroupVisitsForProfile:(NSString *)profileId
+                                requestId:(NSString *)requestId
+                                  groupId:(NSString *)groupId
+                                  keyword:(NSString *)keyword
+                                     host:(NSString *)host
+                                    begin:(NSTimeInterval)begin
+                                      end:(NSTimeInterval)end
+                                dayStarts:(NSArray<NSNumber *> *)dayStarts
+                                   cursor:(NSString *)cursor
+                                    limit:(NSInteger)limit
+                               completion:(void (^)(PhiHistoryStatus status,
+                                                    NSArray<id<PhiHistoryVisit>> *visits,
+                                                    NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryGroupVisits(profileId:requestId:groupId:keyword:host:begin:end:dayStarts:cursor:limit:completion:));
+
+/// Visits next to `anchorVisitId` before `end`, without keyword, host or date
+/// filter. `older` pages run newest first, the others oldest first; both
+/// start at the anchor and exclude it. `limit` is clamped to 1...50.
+- (void)queryHistoryContextForProfile:(NSString *)profileId
+                            requestId:(NSString *)requestId
+                        anchorVisitId:(NSString *)anchorVisitId
+                                  end:(NSTimeInterval)end
+                                older:(BOOL)older
+                               cursor:(NSString *)cursor
+                                limit:(NSInteger)limit
+                           completion:(void (^)(PhiHistoryStatus status,
+                                                NSArray<id<PhiHistoryVisit>> *visits,
+                                                NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryContext(profileId:requestId:anchorVisitId:end:older:cursor:limit:completion:));
+
+/// Deletes exactly these visits (at most 500), never other visits of the same
+/// URL or day, and fires Chromium's history deletion observers. Every distinct
+/// ID lands in one of the three arrays; `alreadyGone` were not in the history
+/// any more. Local only: no History sync delete directive is sent, so a
+/// copy already synced elsewhere is not removed. Cannot be cancelled.
+/// PhiHistoryStatusDisallowed when policy forbids deleting history.
+- (void)deleteHistoryVisits:(NSArray<NSString *> *)visitIds
+                  profileId:(NSString *)profileId
+                 completion:(void (^)(PhiHistoryStatus status,
+                                      NSArray<NSString *> *deleted,
+                                      NSArray<NSString *> *alreadyGone,
+                                      NSArray<NSString *> *failed))completion
+    NS_SWIFT_NAME(deleteHistoryVisits(_:profileId:completion:));
+
+/// Clears the Profile's history in `period` like Chrome's Clear browsing data
+/// dialog, synced history included, and fires the history deletion observers.
+/// With `includeSiteDataAndCache` it also clears cookies, other site data and
+/// cached files. PhiHistoryStatusDisallowed when policy forbids deleting
+/// history; PhiHistoryStatusUnavailable when a data type fails to clear.
+- (void)clearBrowsingDataForProfile:(NSString *)profileId
+                         timePeriod:(PhiClearTimePeriod)period
+            includeSiteDataAndCache:(BOOL)includeSiteDataAndCache
+                         completion:(void (^)(PhiHistoryStatus status))completion
+    NS_SWIFT_NAME(clearBrowsingData(profileId:timePeriod:includeSiteDataAndCache:completion:));
+
+/// The subset of `visitIds` (at most 500) that still exist.
+- (void)existingHistoryVisits:(NSArray<NSString *> *)visitIds
+                    profileId:(NSString *)profileId
+                   completion:(void (^)(PhiHistoryStatus status,
+                                        NSArray<NSString *> *existing))completion
+    NS_SWIFT_NAME(existingHistoryVisits(_:profileId:completion:));
+
+/// Completes the request with PhiHistoryStatusCancelled if it is still
+/// running.
+- (void)cancelHistoryRequest:(NSString *)requestId profileId:(NSString *)profileId
+    NS_SWIFT_NAME(cancelHistoryRequest(_:profileId:));
+
+/// The exact host a History host filter uses for `input` (a hostname or an
+/// http(s) URL): lowercase, IDN as punycode, no trailing dot. @"" when it is
+/// not usable. Synchronous, UI thread.
+- (NSString *)normalizedHistoryHost:(NSString *)input;
 
 /// Opens one of `profileId`'s data/settings pages in a browser window for that
 /// profile (creating one if needed). `page` is one of @"privacy",

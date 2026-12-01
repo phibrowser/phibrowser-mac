@@ -77,6 +77,27 @@ struct SettingsDetailRow<Control: View>: View {
     }
 }
 
+/// Uniform chrome for a `SettingsDetailRow`'s trailing control (search engine,
+/// download location, auto archive): one fixed-width pill so the rows read as a
+/// single aligned control column. Content lays out leading-to-trailing inside
+/// the fixed width — put a Spacer before any trailing chevron.
+struct SettingsTrailingControlPill<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 6) { content }
+            .frame(width: 110)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 /// Hairline separator between rows inside a settings card (the system divider,
 /// matching the General pane).
 struct SettingsRowDivider: View {

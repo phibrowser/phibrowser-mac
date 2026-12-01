@@ -165,7 +165,7 @@ final class BookmarkManagerViewController: NSViewController {
     override func loadView() {
         view = NSView()
         view.wantsLayer = true
-        view.phiLayer?.setBackgroundColor(.pair(.white, .black))
+        view.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
         buildLayout()
     }
 

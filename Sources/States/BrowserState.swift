@@ -310,6 +310,10 @@ class BrowserState {
             // temporary multi-selection. Building a selection via Cmd+click
             // never reassigns this, so it won't interfere.
             if oldValue?.guid != focusingTab?.guid {
+                MainActor.assumeIsolated {
+                    AppController.shared?.tabArchiveCoordinator.noteUse(oldValue, in: self)
+                    AppController.shared?.tabArchiveCoordinator.noteUse(focusingTab, in: self)
+                }
                 clearMultiSelection()
             }
         }
@@ -3607,6 +3611,17 @@ class BrowserState {
             return  // Don't add to regular tabs
         }
 
+        let archiveMarker = MainActor.assumeIsolated { () -> String? in
+            guard let marker = tab.guidInLocalDB, marker.hasPrefix(TabArchiveCoordinator.creationPrefix) else { return nil }
+            tab.guidInLocalDB = nil
+            DispatchQueue.main.async { tab.webContentWrapper?.updateTabCustomValue("") }
+            return marker
+        }
+        defer {
+            if let archiveMarker {
+                MainActor.assumeIsolated { AppController.shared?.tabArchiveCoordinator.didCreate(tab, marker: archiveMarker) }
+            }
+        }
         let travelBackMarker = MainActor.assumeIsolated { consumeTravelBackTabMarker(tab) }
         defer {
             if let travelBackMarker {
@@ -3666,8 +3681,8 @@ class BrowserState {
             return
         }
 
-        if BookmarkManagerRoute.matches(tab.url) {
-            tab.title = BookmarkManagerRoute.tabTitle
+        if let page = NativeTabPage(url: tab.url) {
+            tab.title = page.tabTitle
         }
 
         defer {
@@ -6523,16 +6538,49 @@ class BrowserState {
     /// Restores pages as unloaded background tabs in one Chromium batch.
     /// See `restoreTabs(withWindowId:order:groups:splits:)` for the entry keys.
     /// Returns the new tab id for each restored key.
+    /// With `loadInBackground`, Chromium then loads the restored tabs in order, a few at a time.
     func restoreTabs(order: [[AnyHashable: Any]],
                      groups: [[AnyHashable: Any]],
-                     splits: [[AnyHashable: Any]]) -> [String: Int] {
+                     splits: [[AnyHashable: Any]],
+                     loadInBackground: Bool = false) -> [String: Int] {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return [:] }
+        if loadInBackground {
+            guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:loadInBackground:))) else {
+                AppLogWarn("[TabBatch] Background loading requires a framework with batch tab loading")
+                return [:]
+            }
+            return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups,
+                                      splits: splits, loadInBackground: true)
+                .mapValues(\.intValue)
+        }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:))) else {
             AppLogWarn("[TabBatch] Restore requires a framework with batch tab restore")
             return [:]
         }
         return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups, splits: splits)
             .mapValues(\.intValue)
+    }
+
+    /// Opens `pages` as one Chromium batch where the new-tab preference places
+    /// new tabs, and loads them a few at a time. Returns the indices of the
+    /// pages that opened.
+    @discardableResult
+    func openTabs(_ pages: [(url: String, title: String)], activateFirst: Bool) -> Set<Int> {
+        var order: [[AnyHashable: Any]] = pages.enumerated().map { index, page in
+            ["key": String(index), "url": page.url, "title": page.title]
+        }
+        if opensNewTabsAtTop, let firstTab = normalTabs.first {
+            order.append(["tabId": firstTab.guid])
+        }
+        let restored = restoreTabs(order: order, groups: [], splits: [], loadInBackground: true)
+        let opened = Set(restored.keys.compactMap { Int($0) })
+        if activateFirst, let first = opened.min(), let tabId = restored[String(first)] {
+            // The inserted-tabs snapshot is already queued; the tab exists once it lands.
+            EventBus.shared.enqueue { [weak self] in
+                self?.tabs.first { $0.guid == tabId }?.makeSelfActive()
+            }
+        }
+        return opened
     }
 
     // =========================================================================
@@ -6542,6 +6590,7 @@ class BrowserState {
     /// Called when a tab has completed its first visually non-empty paint.
     func handleTabReadyToDisplay(tabId: Int) {
         windowController?.handleTabReadyToDisplay(tabId: tabId)
+        NotificationCenter.default.post(name: .browserTabReadyToDisplay, object: self, userInfo: ["tabId": tabId])
     }
 
     /// Called when a tab enters/exits HTML5 content fullscreen. Writes the
@@ -6754,9 +6803,7 @@ class BrowserState {
             }
             return
         }
-        let displayTitle = BookmarkManagerRoute.matches(tab.url)
-            ? BookmarkManagerRoute.tabTitle
-            : newTitle
+        let displayTitle = NativeTabPage(url: tab.url)?.tabTitle ?? newTitle
         if tab.title != displayTitle {
             // `tab.title` is @Published on the Tab itself and every title
             // renderer (sidebar cells, pinned items, TabViewModel, group
@@ -9677,6 +9724,8 @@ extension BrowserState {
 
 extension Notification.Name {
     static let browserTabDidClose = Notification.Name("BrowserStateTabDidClose")
+    /// A tab's current page made its first visually non-empty paint. userInfo: `tabId` (Int).
+    static let browserTabReadyToDisplay = Notification.Name("BrowserStateTabReadyToDisplay")
 }
 
 enum BrowserTabCloseInfoKey {

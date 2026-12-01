@@ -311,6 +311,23 @@ extension OverlayToastCenter {
             })
     }
 
+    @MainActor
+    @discardableResult
+    func showAutoArchivedTabs(_ count: Int, in browserState: BrowserState) -> UUID? {
+        guard count > 0 else { return nil }
+        let format = NSLocalizedString("tabArchive.toast.confirmation", value: "%d tabs auto archived.",
+            comment: "Auto Archive toast - %d is the number of tabs successfully archived in this scan")
+        let viewArchive = NSLocalizedString("tabArchive.toast.viewArchive", value: "View Archive",
+            comment: "Auto Archive toast - Button opening the Archived section of History")
+        let profileId = browserState.profileId
+        return show(title: String.localizedStringWithFormat(format, count),
+                    placement: .topTrailing, in: .windowId(browserState.windowId),
+                    action: OverlayToastAction(title: viewArchive, isBordered: true) { [weak browserState] in
+                        guard let browserState, browserState.profileId == profileId else { return }
+                        browserState.createTab(HistoryRoute.archivedURL)
+                    })
+    }
+
     @discardableResult
     func showClearedTabsConfirmation(in browserState: BrowserState) -> UUID? {
         let shortcut = "⌘Z"

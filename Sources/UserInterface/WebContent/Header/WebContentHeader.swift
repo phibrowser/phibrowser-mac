@@ -554,7 +554,7 @@ class WebContentHeader: NSView {
         let tab = isSplitPreview ? nil : currentTab
         let canApplyPageStyle = tab?.hasWebContent == true
             && tab?.crashState == nil
-            && !BookmarkManagerRoute.matches(tab?.url)
+            && NativeTabPage(url: tab?.url) == nil
             && owningBrowserState?.isInPlaceholderMode != true
             && owningBrowserState?.groupOverviewState == nil
             && tab.map { owningBrowserState?.splitGroup(forTabId: $0.guid) == nil } == true

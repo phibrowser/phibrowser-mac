@@ -279,7 +279,7 @@ class WebContentViewController: NSViewController {
     private var isSubscriptionsSetup = false
     private enum ContentMode: Equatable {
         case nativeNtp
-        case bookmarkManager
+        case nativePage
         case webContent
         case groupOverview(token: String)
     }
@@ -423,7 +423,13 @@ class WebContentViewController: NSViewController {
     }
 
     private var nativeNtpController: NewTabViewController?
-    private var bookmarkManagerController: BookmarkManagerViewController?
+    private var nativePageController: NSViewController?
+    private var nativePageControllerPage: NativeTabPage?
+    /// A blank view in the native page's background kept over the web content until the page it navigated to
+    /// paints, so the tab's previous document (Chromium's own WebUI for the native route) never shows in between.
+    private var nativePageExitCover: NSView?
+    private var nativePageExitObserver: NSObjectProtocol?
+    private var nativePageExitTimeout: DispatchWorkItem?
     private var groupOverviewController: GroupOverviewViewController?
     /// Native renderer crash page, rebuilt per crash (it renders a fixed
     /// `CrashPageData` snapshot). Non-split only; split panes host their own
@@ -766,15 +772,15 @@ class WebContentViewController: NSViewController {
             return
         }
 
-        if shouldShowBookmarkManager(for: tab) {
+        if let page = nativePage(for: tab) {
             guard browserState?.groupOverviewState == nil,
                   tab.crashState == nil,
                   browserState?.splitGroup(forTabId: tab.guid) == nil ||
                   browserState?.focusingTab?.guid == tab.guid else {
                 return
             }
-            showBookmarkManager(for: tab)
-            bookmarkManagerController?.focusContent()
+            showNativePage(page, for: tab)
+            focusNativePage()
             return
         }
 
@@ -1709,18 +1715,22 @@ class WebContentViewController: NSViewController {
             updateLoginRequiredPresentation(for: tab)
             updateHeaderAndBookmarkBarSeparators()
         }
-        let showsBookmarkManager = shouldShowBookmarkManager(for: tab)
-        // Tear down a solo manager as soon as its URL leaves the native route,
+        let page = nativePage(for: tab)
+        let coversNativePageExit = page == nil && isShowingSoloNativePage(for: tab)
+        if page != nil {
+            removeNativePageExitCover()
+        }
+        // Tear down a solo native page as soon as its URL leaves the native route,
         // even if this tab's controller is currently off-window. Background
         // split members defer to the focused host's partner-URL subscription so
         // their pane is replaced atomically instead of being removed in place.
-        if !showsBookmarkManager,
+        if page == nil,
            browserState?.splitGroup(forTabId: tab.guid) == nil {
-            hideBookmarkManagerIfNeeded()
+            hideNativePageIfNeeded()
         }
         if browserState?.groupOverviewState != nil {
-            if !showsBookmarkManager {
-                hideBookmarkManagerIfNeeded()
+            if page == nil {
+                hideNativePageIfNeeded()
             }
             return
         }
@@ -1751,8 +1761,8 @@ class WebContentViewController: NSViewController {
             return
         }
         deferredContentUpdateTabId = nil
-        if !showsBookmarkManager {
-            hideBookmarkManagerIfNeeded()
+        if page == nil {
+            hideNativePageIfNeeded()
         }
         // Crashed renderer takes priority over NTP / web content. When the split
         // host can actually be mounted, the per-pane crash overlay (Task 11)
@@ -1764,12 +1774,15 @@ class WebContentViewController: NSViewController {
             showCrashedPage(for: tab)
         } else {
             teardownCrashedPage()
-            if showsBookmarkManager {
-                showBookmarkManager(for: tab)
+            if let page {
+                showNativePage(page, for: tab)
             } else if shouldShowNativeNtp(for: tab) {
                 showNativeNtp(for: tab)
             } else if let webView = tab.webContentView {
                 showWebContent(webView, tabId: tab.guid)
+                if coversNativePageExit, contentMode == .webContent, activeSplitForCurrentTab() == nil {
+                    coverWebContent(untilPaintOf: tab)
+                }
                 #if DEBUG
                 browserState?.triggerAutoReaderIfRequested(for: tab)
                 #endif
@@ -1908,30 +1921,50 @@ class WebContentViewController: NSViewController {
         return partners.allSatisfy { partner in
             partner.webContentView != nil ||
             partner.usesNativeNTP ||
-            shouldShowBookmarkManager(for: partner)
+            nativePage(for: partner) != nil
         }
     }
 
-    private func shouldShowBookmarkManager(for tab: Tab) -> Bool {
-        guard browserState?.isIncognito != true else { return false }
-        return BookmarkManagerRoute.matches(tab.url)
+    private func nativePage(for tab: Tab) -> NativeTabPage? {
+        guard browserState?.isIncognito != true else { return nil }
+        return NativeTabPage(url: tab.url)
     }
 
-    private func ensureBookmarkManagerController(
+    private func ensureNativePageController(
+        _ page: NativeTabPage,
         state: BrowserState
-    ) -> BookmarkManagerViewController {
-        if let existing = bookmarkManagerController {
+    ) -> NSViewController {
+        if let existing = nativePageController, nativePageControllerPage == page {
             return existing
         }
-        let created = BookmarkManagerViewController(browserState: state)
-        bookmarkManagerController = created
+        hideNativePageIfNeeded()
+        let created: NSViewController
+        switch page {
+        case .bookmarkManager:
+            created = BookmarkManagerViewController(browserState: state)
+        case .history(let initialTab):
+            created = NativeHistoryViewController(browserState: state, initialTab: initialTab) { [weak self] in self?.associatedTab }
+        }
+        nativePageController = created
+        nativePageControllerPage = page
         return created
     }
 
-    private func showBookmarkManager(for tab: Tab) {
+    private func focusNativePage() {
+        switch nativePageController {
+        case let controller as BookmarkManagerViewController:
+            controller.focusContent()
+        case let controller as NativeHistoryViewController:
+            controller.focusContent()
+        default:
+            break
+        }
+    }
+
+    private func showNativePage(_ page: NativeTabPage, for tab: Tab) {
         guard let state = browserState else { return }
 
-        let controller = ensureBookmarkManagerController(state: state)
+        let controller = ensureNativePageController(page, state: state)
         if controller.parent == nil {
             addChild(controller)
         }
@@ -1941,7 +1974,7 @@ class WebContentViewController: NSViewController {
         // `splitPaneContentView()`.
         if let group = activeSplitForCurrentTab() {
             guard view.window != nil else {
-                contentMode = .bookmarkManager
+                contentMode = .nativePage
                 return
             }
             controller.view.snp.removeConstraints()
@@ -1950,7 +1983,7 @@ class WebContentViewController: NSViewController {
                 ownTabId: tab.guid,
                 ownNativeView: controller.view
             )
-            contentMode = .bookmarkManager
+            contentMode = .nativePage
             return
         }
 
@@ -1966,16 +1999,68 @@ class WebContentViewController: NSViewController {
                 make.edges.equalToSuperview()
             }
         }
-        contentMode = .bookmarkManager
+        contentMode = .nativePage
     }
 
-    private func hideBookmarkManagerIfNeeded() {
-        guard let controller = bookmarkManagerController else { return }
-        controller.finishAnalyticsSession()
+    private func isShowingSoloNativePage(for tab: Tab) -> Bool {
+        guard contentMode == .nativePage,
+              browserState?.splitGroup(forTabId: tab.guid) == nil,
+              let pageView = nativePageController?.view else { return false }
+        return pageView.window != nil && pageView.superview === hostView
+    }
+
+    private func coverWebContent(untilPaintOf tab: Tab) {
+        removeNativePageExitCover()
+        let tabId = tab.guid
+        let cover = NSView()
+        cover.wantsLayer = true
+        cover.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
+        hostView.addSubview(cover)
+        cover.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
+        }
+        nativePageExitCover = cover
+        AppLogDebug("[NativePage] exit cover installed for tab \(tabId)")
+        nativePageExitObserver = NotificationCenter.default.addObserver(
+            forName: .browserTabReadyToDisplay, object: browserState, queue: .main) { [weak self] notification in
+            guard notification.userInfo?["tabId"] as? Int == tabId else { return }
+            MainActor.assumeIsolated { [weak tab] in
+                // Before the response the old document is still current: the native route's WebUI paints once its
+                // view is mounted, which is not the destination's first paint.
+                if tab?.webContentWrapper?.loadingState == .waiting {
+                    AppLogDebug("[NativePage] exit cover kept: paint before the response for tab \(tabId)")
+                    return
+                }
+                AppLogDebug("[NativePage] exit cover removed: destination painted for tab \(tabId)")
+                self?.removeNativePageExitCover()
+            }
+        }
+        // A navigation that never paints a new page (a download, a 204) must not leave the snapshot up.
+        let timeout = DispatchWorkItem { [weak self] in
+            AppLogDebug("[NativePage] exit cover timed out for tab \(tabId)")
+            self?.removeNativePageExitCover()
+        }
+        nativePageExitTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+    }
+
+    private func removeNativePageExitCover() {
+        nativePageExitTimeout?.cancel()
+        nativePageExitTimeout = nil
+        if let nativePageExitObserver { NotificationCenter.default.removeObserver(nativePageExitObserver) }
+        nativePageExitObserver = nil
+        nativePageExitCover?.removeFromSuperview()
+        nativePageExitCover = nil
+    }
+
+    private func hideNativePageIfNeeded() {
+        guard let controller = nativePageController else { return }
+        (controller as? BookmarkManagerViewController)?.finishAnalyticsSession()
         controller.view.removeFromSuperview()
         controller.removeFromParent()
-        bookmarkManagerController = nil
-        if contentMode == .bookmarkManager {
+        nativePageController = nil
+        nativePageControllerPage = nil
+        if contentMode == .nativePage {
             contentMode = nil
         }
     }
@@ -2342,14 +2427,14 @@ class WebContentViewController: NSViewController {
     /// partner borrows their view into its split host.
     func splitPaneContentView() -> NSView? {
         guard let tab = associatedTab else { return nil }
-        if shouldShowBookmarkManager(for: tab), let state = browserState {
-            let controller = ensureBookmarkManagerController(state: state)
+        if let page = nativePage(for: tab), let state = browserState {
+            let controller = ensureNativePageController(page, state: state)
             if controller.parent == nil {
                 addChild(controller)
             }
             return controller.view
         }
-        hideBookmarkManagerIfNeeded()
+        hideNativePageIfNeeded()
         if shouldShowNativeNtp(for: tab), let state = browserState {
             let controller = ensureNativeNtpController(state: state)
             if controller.parent == nil {
@@ -2950,6 +3035,8 @@ class WebContentViewController: NSViewController {
             contentSurfaceLender?.reclaimContentSurface()
             contentFullscreenOverlay?.removeFromSuperview()
         }
+        nativePageExitTimeout?.cancel()
+        if let nativePageExitObserver { NotificationCenter.default.removeObserver(nativePageExitObserver) }
     }
 
     /// Hosted mode: the session is leaving the shell's screen (a Space

@@ -751,6 +751,24 @@
 		FBD200012FD0000000000001 /* FeedbackOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD200012FD0000000000002 /* FeedbackOutbox.swift */; };
 		FBD200012FD0000000000003 /* FeedbackV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD200012FD0000000000004 /* FeedbackV2.swift */; };
 		FDBA75FD3062F5A52D24B871 /* encryption.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40BAF44C72CFEA80E580CDF7 /* encryption.pb.swift */; };
+		2C9F7D5F0DF093C8D38BF4A9 /* HistoryTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B796212214E326C706D9FE3 /* HistoryTypes.swift */; };
+		80F3F71FEE3E8C09F10DCD26 /* NativeHistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E2977212A8A37AB5262FA0 /* NativeHistoryViewController.swift */; };
+		93F3161C2203AC7808AB8099 /* HistoryRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC59328BD3CF210E5DAB85E6 /* HistoryRoute.swift */; };
+		F0F9120010DD3E7B2BE2C7F6 /* NativeTabPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74983E7A3666B737304B649C /* NativeTabPage.swift */; };
+		2FC4F20EFF74C0E55C0060B7 /* MockHistoryProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53754353FEB221A68FF1354B /* MockHistoryProvider.swift */; };
+		84178A778AA79DB72F3F2861 /* MockArchiveProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD33373D90D204F651E458E /* MockArchiveProvider.swift */; };
+		AB4B7657A3ABC8F60130556D /* NativeHistoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4031B19E91AA69E37EEC1EC5 /* NativeHistoryModel.swift */; };
+		7C694686DC80A75EC36D83DB /* NativeHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */; };
+		6453907474EA81CD7BB99630 /* HistoryCalendarSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1742054ACBF2255967CFBE46 /* HistoryCalendarSelection.swift */; };
+		D71F7A8D06CE242C67BB63C7 /* ChromiumHistoryProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */; };
+		C03D5EB007DF417C4139E37E /* HistoryCalendarPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C15E616C68293A1D054BB /* HistoryCalendarPicker.swift */; };
+		E370A139F91360CDE908398F /* HistoryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B98A4DF1C36AC6484F20C3 /* HistoryListView.swift */; };
+		0BBB0BB164DB4966BDE92B2D /* LocalStore+TabArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F67A11DC52224B2C8BD75A33 /* LocalStore+TabArchive.swift */; };
+		DF045385175149B59BBFFA40 /* TabDataModelSchemaV15.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A2FD59AD3451284F4E7B6 /* TabDataModelSchemaV15.swift */; };
+		C49B2B714C01498AA04150DB /* TabArchiveRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */; };
+		D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F079C16F5D744679780B84B /* TabArchiveCoordinator.swift */; };
+		DA2484AC034A4B8B8720361A /* LocalArchiveProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19CAA64FCFB847AE89F14608 /* LocalArchiveProvider.swift */; };
+		9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2721744939044054B6B15042 /* TabArchiveSettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1641,6 +1659,24 @@
 		FBD200012FD0000000000002 /* FeedbackOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackOutbox.swift; sourceTree = "<group>"; };
 		FBD200012FD0000000000004 /* FeedbackV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackV2.swift; sourceTree = "<group>"; };
 		FED7DED52045A7D29820DB3B /* SyncableSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncableSettings.swift; sourceTree = "<group>"; };
+		8B796212214E326C706D9FE3 /* HistoryTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTypes.swift; sourceTree = "<group>"; };
+		82E2977212A8A37AB5262FA0 /* NativeHistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryViewController.swift; sourceTree = "<group>"; };
+		CC59328BD3CF210E5DAB85E6 /* HistoryRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryRoute.swift; sourceTree = "<group>"; };
+		74983E7A3666B737304B649C /* NativeTabPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTabPage.swift; sourceTree = "<group>"; };
+		53754353FEB221A68FF1354B /* MockHistoryProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockHistoryProvider.swift; sourceTree = "<group>"; };
+		9BD33373D90D204F651E458E /* MockArchiveProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockArchiveProvider.swift; sourceTree = "<group>"; };
+		4031B19E91AA69E37EEC1EC5 /* NativeHistoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryModel.swift; sourceTree = "<group>"; };
+		E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryView.swift; sourceTree = "<group>"; };
+		1742054ACBF2255967CFBE46 /* HistoryCalendarSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryCalendarSelection.swift; sourceTree = "<group>"; };
+		E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromiumHistoryProvider.swift; sourceTree = "<group>"; };
+		041C15E616C68293A1D054BB /* HistoryCalendarPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryCalendarPicker.swift; sourceTree = "<group>"; };
+		65B98A4DF1C36AC6484F20C3 /* HistoryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryListView.swift; sourceTree = "<group>"; };
+		F67A11DC52224B2C8BD75A33 /* LocalStore+TabArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocalStore+TabArchive.swift"; path = "Sources/LocalStorage/LocalStore+TabArchive.swift"; sourceTree = SOURCE_ROOT; };
+		0C2A2FD59AD3451284F4E7B6 /* TabDataModelSchemaV15.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TabDataModelSchemaV15.swift; path = Sources/LocalStorage/TabDataModel/TabDataModelSchemaV15.swift; sourceTree = SOURCE_ROOT; };
+		BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TabArchiveRecord.swift"; path = "Sources/States/TabArchive/TabArchiveRecord.swift"; sourceTree = SOURCE_ROOT; };
+		5F079C16F5D744679780B84B /* TabArchiveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TabArchiveCoordinator.swift"; path = "Sources/States/TabArchive/TabArchiveCoordinator.swift"; sourceTree = SOURCE_ROOT; };
+		19CAA64FCFB847AE89F14608 /* LocalArchiveProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalArchiveProvider.swift; sourceTree = "<group>"; };
+		2721744939044054B6B15042 /* TabArchiveSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TabArchiveSettingsView.swift"; path = "Sources/UserInterface/Preferences/Profiles/TabArchiveSettingsView.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -2112,6 +2148,7 @@
 		37DEB42B2F63F90200129429 /* TabDataModel */ = {
 			isa = PBXGroup;
 			children = (
+				0C2A2FD59AD3451284F4E7B6 /* TabDataModelSchemaV15.swift */,
 				CC2708A32E7A65E500B65AB8 /* TabDataModel.swift */,
 				37DEB3392F63F0F500129429 /* TabDataModelSchemaV1.swift */,
 				37DEB33D2F63F13700129429 /* TabDataModelSchemaV2.swift */,
@@ -2213,6 +2250,7 @@
 		5ACE0000000000000000000A /* Profiles */ = {
 			isa = PBXGroup;
 			children = (
+				2721744939044054B6B15042 /* TabArchiveSettingsView.swift */,
 				5ACE0000000000000000000B /* ProfilesSettingViewController.swift */,
 				5ACE0000000000000000000C /* ProfilesSettingHostingViewController.swift */,
 				5ACE0000000000000000000D /* ProfilesSettingsView.swift */,
@@ -2908,6 +2946,7 @@
 		CC2708A42E7A65E500B65AB8 /* LocalStorage */ = {
 			isa = PBXGroup;
 			children = (
+				F67A11DC52224B2C8BD75A33 /* LocalStore+TabArchive.swift */,
 				CC2708A22E7A65E500B65AB8 /* LocalStore.swift */,
 				181700000000000000000003 /* OmniboxNativeSearchSnapshot.swift */,
 				181700000000000000000022 /* OmniboxLearningStore.swift */,
@@ -3252,6 +3291,8 @@
 		CCBF8FA32E69913C00B9A99E /* States */ = {
 			isa = PBXGroup;
 			children = (
+				5F079C16F5D744679780B84B /* TabArchiveCoordinator.swift */,
+				BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */,
 				4AFBF4E016A9AE2F4AD2AC8D /* ContentBlockingAnalytics.swift */,
 				37609CE6305299880098D261 /* MemoryManagement */,
 				CC59CE000001000000000003 /* Space */,
@@ -3317,6 +3358,8 @@
 				376CE2F12F2722480093D937 /* NativeNTP */,
 				8E0B00092FC0000000000001 /* GroupOverview */,
 				B06B4D210000000000000001 /* BookmarkManager */,
+				74983E7A3666B737304B649C /* NativeTabPage.swift */,
+				68684FBEF0BAA514D50E4B6A /* History */,
 				376195BE2F518DCF0094A78E /* FloatingSidebar */,
 				376195472F5152A30094A78E /* Header */,
 				8E486A762F3EEF8A00078DEC /* StatusURLViewModel.swift */,
@@ -3429,6 +3472,25 @@
 				EE7E00000000000000000015 /* ReaderPanelController.swift */,
 			);
 			path = Reader;
+			sourceTree = "<group>";
+		};
+		68684FBEF0BAA514D50E4B6A /* History */ = {
+			isa = PBXGroup;
+			children = (
+				1742054ACBF2255967CFBE46 /* HistoryCalendarSelection.swift */,
+				CC59328BD3CF210E5DAB85E6 /* HistoryRoute.swift */,
+				E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */,
+				041C15E616C68293A1D054BB /* HistoryCalendarPicker.swift */,
+				65B98A4DF1C36AC6484F20C3 /* HistoryListView.swift */,
+				19CAA64FCFB847AE89F14608 /* LocalArchiveProvider.swift */,
+				8B796212214E326C706D9FE3 /* HistoryTypes.swift */,
+				53754353FEB221A68FF1354B /* MockHistoryProvider.swift */,
+				9BD33373D90D204F651E458E /* MockArchiveProvider.swift */,
+				4031B19E91AA69E37EEC1EC5 /* NativeHistoryModel.swift */,
+				E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */,
+				82E2977212A8A37AB5262FA0 /* NativeHistoryViewController.swift */,
+			);
+			path = History;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -3701,6 +3763,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */,
+				DA2484AC034A4B8B8720361A /* LocalArchiveProvider.swift in Sources */,
+				D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */,
+				C49B2B714C01498AA04150DB /* TabArchiveRecord.swift in Sources */,
+				DF045385175149B59BBFFA40 /* TabDataModelSchemaV15.swift in Sources */,
+				0BBB0BB164DB4966BDE92B2D /* LocalStore+TabArchive.swift in Sources */,
 				3908371DDE11819BEE6F447A /* ContentBlockingAnalytics.swift in Sources */,
 				4A0B34B89EDDDD8EF26394E7 /* ContentBlockingListInfoPopover.swift in Sources */,
 				EF7BF5709C02A5EF0C4EAD3E /* AIChatPanelBridging.swift in Sources */,
@@ -4288,6 +4356,18 @@
 				AE00FFFE0000000000000004 /* PhiAgentTransport.swift in Sources */,
 				5B0000010000000000000001 /* ServiceBrokerTypes.swift in Sources */,
 				5B0000010000000000000002 /* ServiceBrokerSocketPath.swift in Sources */,
+				6453907474EA81CD7BB99630 /* HistoryCalendarSelection.swift in Sources */,
+				D71F7A8D06CE242C67BB63C7 /* ChromiumHistoryProvider.swift in Sources */,
+				C03D5EB007DF417C4139E37E /* HistoryCalendarPicker.swift in Sources */,
+				E370A139F91360CDE908398F /* HistoryListView.swift in Sources */,
+				2C9F7D5F0DF093C8D38BF4A9 /* HistoryTypes.swift in Sources */,
+				80F3F71FEE3E8C09F10DCD26 /* NativeHistoryViewController.swift in Sources */,
+				93F3161C2203AC7808AB8099 /* HistoryRoute.swift in Sources */,
+				F0F9120010DD3E7B2BE2C7F6 /* NativeTabPage.swift in Sources */,
+				2FC4F20EFF74C0E55C0060B7 /* MockHistoryProvider.swift in Sources */,
+				84178A778AA79DB72F3F2861 /* MockArchiveProvider.swift in Sources */,
+				AB4B7657A3ABC8F60130556D /* NativeHistoryModel.swift in Sources */,
+				7C694686DC80A75EC36D83DB /* NativeHistoryView.swift in Sources */,
 				3751E249305D18AE004D82C7 /* LibraryViewModule.swift in Sources */,
 				EA9211210000000000000001 /* LibraryWindowController.swift in Sources */,
 				EA9211180000000000000009 /* LibrarySpaceManagementView.swift in Sources */,

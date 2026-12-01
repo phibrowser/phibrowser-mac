@@ -25,7 +25,8 @@ private final class ClearTabsRecordingState: BrowserState {
 
     override func restoreTabs(order: [[AnyHashable: Any]],
                               groups: [[AnyHashable: Any]],
-                              splits: [[AnyHashable: Any]]) -> [String: Int] {
+                              splits: [[AnyHashable: Any]],
+                              loadInBackground: Bool = false) -> [String: Int] {
         MainActor.assumeIsolated {
             var restored: [String: Int] = [:]
             var previous: Int?

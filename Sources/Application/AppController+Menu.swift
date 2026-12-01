@@ -659,6 +659,21 @@ extension AppController {
             if menuRole == .file, let subMenu = menuItem.submenu {
                 Self.installOrUpdateFileMenuItems(in: subMenu, target: self)
             } else
+
+            if menuRole == .history, let menu = menuItem.submenu,
+               !menu.items.contains(where: { $0.action == #selector(viewArchive(_:)) }),
+               let index = menu.items.firstIndex(where: { $0.tag == CommandWrapper.IDC_SHOW_HISTORY.rawValue }) {
+                let archive = NSMenuItem(
+                    title: NSLocalizedString("app.historyMenu.viewArchive", value: "View Archive",
+                        comment: "History menu - Opens archived tabs in the History page"),
+                    action: #selector(viewArchive(_:)), keyEquivalent: "")
+                // HistoryMenuBridge accepts only known tags when switching profiles.
+                // Its kShowFullSeparator tag follows the visibility of Show Full History.
+                archive.tag = 480
+                archive.isHidden = menu.items[index].isHidden
+                archive.target = self
+                menu.insertItem(archive, at: index + 1)
+            } else
             
             if menuRole == .profiles {
                 menuItem.isHidden = true
@@ -1459,6 +1474,12 @@ extension AppController {
               !owner.browserState.isKioskWindow,
               let source = owner.window?.contentView else { return }
         owner.showLibrary(from: source)
+    }
+
+    @MainActor
+    @objc func viewArchive(_ sender: Any?) {
+        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState(), !state.isIncognito else { return }
+        state.createTab(HistoryRoute.archivedURL)
     }
 
     @MainActor
@@ -3720,6 +3741,11 @@ extension AppController {
                 guard let tab, !tab.isShowingNativeNTP else { return false }
                 return ApplicationState.shared.canUseBrowser
             }
+        }
+
+        if item.action == #selector(viewArchive(_:)) {
+            return ApplicationState.shared.canUseBrowser
+                && SpaceSessionControllersManager.shared.getActiveWindowState()?.isIncognito == false
         }
 
         if item.action == #selector(openLibrary(_:)) {

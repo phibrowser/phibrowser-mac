@@ -3873,6 +3873,9 @@
         }
       }
     },
+    "Add a Visit" : {
+
+    },
     "addressBar.configuration.defaultPlaceholder" : {
       "comment" : "Address bar - Default placeholder supplied by its configuration",
       "extractionState" : "extracted_with_value",
@@ -15332,6 +15335,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新功能"
+          }
+        }
+      }
+    },
+    "app.historyMenu.viewArchive" : {
+      "comment" : "History menu - Opens archived tabs in the History page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "View Archive"
           }
         }
       }
@@ -41212,6 +41227,18 @@
         }
       }
     },
+    "Demo Data" : {
+
+    },
+    "Demo Disabled" : {
+
+    },
+    "Disable Demo" : {
+
+    },
+    "Done" : {
+
+    },
     "download.safety.accountCompromise" : {
       "comment" : "Download safety - Warning for account-stealing malware (Chromium: IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_WARNING_COOKIE_THEFT)",
       "extractionState" : "manual",
@@ -47968,6 +47995,1638 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "來自 %@"
+          }
+        }
+      }
+    },
+    "history.archive.deletedSpaceName" : {
+      "comment" : "History - Source Space of an archived tab that no longer exists; the argument is its name when archived",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Deleted)"
+          }
+        }
+      }
+    },
+    "history.archive.profileUnavailable" : {
+      "comment" : "History - Archived tab whose Profile is missing",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The source Profile is unavailable"
+          }
+        }
+      }
+    },
+    "history.archiveFilter.all" : {
+      "comment" : "History - Archived Tabs filter menu: show archives from every source",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        }
+      }
+    },
+    "history.archiveFilter.kiosk" : {
+      "comment" : "History - Archived Tabs filter menu: show only archives from Kiosk windows",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiosk"
+          }
+        }
+      }
+    },
+    "history.calendar.applyDates" : {
+      "comment" : "History - Calendar button applying the chosen dates",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply dates"
+          }
+        }
+      }
+    },
+    "history.calendar.cancelButton" : {
+      "comment" : "History - Calendar button closing without changing dates",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "history.calendar.clearDates" : {
+      "comment" : "History - Calendar button removing the date filter",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear dates"
+          }
+        }
+      }
+    },
+    "history.calendar.endDate" : {
+      "comment" : "History - Accessibility value of the last day of the chosen range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End date"
+          }
+        }
+      }
+    },
+    "history.calendar.inRange" : {
+      "comment" : "History - Accessibility value of a day inside the chosen range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In selected range"
+          }
+        }
+      }
+    },
+    "history.calendar.mode.range" : {
+      "comment" : "History - Calendar mode choosing a date range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Date range"
+          }
+        }
+      }
+    },
+    "history.calendar.mode.single" : {
+      "comment" : "History - Calendar mode choosing one day",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Single day"
+          }
+        }
+      }
+    },
+    "history.calendar.modePicker" : {
+      "comment" : "History - Calendar picker control choosing one day or a date range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selection mode"
+          }
+        }
+      }
+    },
+    "history.calendar.nextMonth" : {
+      "comment" : "History - Calendar button showing the next month",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next month"
+          }
+        }
+      }
+    },
+    "history.calendar.notSelected" : {
+      "comment" : "History - Accessibility value of a day outside the chosen range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not selected"
+          }
+        }
+      }
+    },
+    "history.calendar.previousMonth" : {
+      "comment" : "History - Calendar button showing the previous month",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous month"
+          }
+        }
+      }
+    },
+    "history.calendar.startDate" : {
+      "comment" : "History - Accessibility value of the first day of the chosen range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start date"
+          }
+        }
+      }
+    },
+    "history.calendar.title.archives" : {
+      "comment" : "History - Calendar title on the Archived tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive dates"
+          }
+        }
+      }
+    },
+    "history.calendar.title.visits" : {
+      "comment" : "History - Calendar title on the Visits tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visit dates"
+          }
+        }
+      }
+    },
+    "history.calendar.today" : {
+      "comment" : "History - Calendar button jumping to today",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
+    "history.calendar.todayHelp" : {
+      "comment" : "History - Tooltip of the calendar Today button",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show today"
+          }
+        }
+      }
+    },
+    "history.clear.allTime" : {
+      "comment" : "History - Clear History time range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All time"
+          }
+        }
+      }
+    },
+    "history.clear.fourWeeks" : {
+      "comment" : "History - Clear History time range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 4 weeks"
+          }
+        }
+      }
+    },
+    "history.clear.lastDay" : {
+      "comment" : "History - Clear History time range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 24 hours"
+          }
+        }
+      }
+    },
+    "history.clear.lastHour" : {
+      "comment" : "History - Clear History time range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last hour"
+          }
+        }
+      }
+    },
+    "history.clear.lastWeek" : {
+      "comment" : "History - Clear History time range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 7 days"
+          }
+        }
+      }
+    },
+    "history.clearHistory.cancelButton" : {
+      "comment" : "History - Cancel Clear History",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "history.clearHistory.confirmButton" : {
+      "comment" : "History - Confirm Clear History",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear History"
+          }
+        }
+      }
+    },
+    "history.clearHistory.includeSiteData" : {
+      "comment" : "History - Clear History option to clear site data and cache",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also clear cookies and cached files"
+          }
+        }
+      }
+    },
+    "history.clearHistory.includeSiteDataHint" : {
+      "comment" : "History - Consequence of clearing cookies and site data",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signs you out of most sites."
+          }
+        }
+      }
+    },
+    "history.clearHistory.openButton" : {
+      "comment" : "History - Button next to the search field that opens Clear History",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear History…"
+          }
+        }
+      }
+    },
+    "history.clearHistory.timeRange" : {
+      "comment" : "History - Clear History time range picker label",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time range:"
+          }
+        }
+      }
+    },
+    "history.clearHistory.title" : {
+      "comment" : "History - Clear History sheet title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear History"
+          }
+        }
+      }
+    },
+    "history.confirmation.cancelButton" : {
+      "comment" : "History - Close a confirmation sheet without confirming",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "history.context.showEarlier" : {
+      "comment" : "History - Load earlier visits in the nearby visits sheet",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Earlier"
+          }
+        }
+      }
+    },
+    "history.context.showLater" : {
+      "comment" : "History - Load later visits in the nearby visits sheet",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Later"
+          }
+        }
+      }
+    },
+    "history.context.subtitle" : {
+      "comment" : "History - Explains how the nearby visits sheet is ordered",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordered by time. Search and filters don't apply here."
+          }
+        }
+      }
+    },
+    "history.context.title" : {
+      "comment" : "History - Title of the sheet listing visits before and after one visit",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visits Around This"
+          }
+        }
+      }
+    },
+    "history.dateFilter.allDates" : {
+      "comment" : "History - Date chip that removes the date filter",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Dates"
+          }
+        }
+      }
+    },
+    "history.dateFilter.calendarHelp" : {
+      "comment" : "History - Tooltip of the calendar date chip",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a day or date range"
+          }
+        }
+      }
+    },
+    "history.dateFilter.calendarLabel.archives" : {
+      "comment" : "History - Accessibility label of the calendar chip on the Archived tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive date"
+          }
+        }
+      }
+    },
+    "history.dateFilter.calendarLabel.visits" : {
+      "comment" : "History - Accessibility label of the calendar chip on the Visits tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visit date"
+          }
+        }
+      }
+    },
+    "history.dateFilter.clear" : {
+      "comment" : "History - Button removing a custom date range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear dates"
+          }
+        }
+      }
+    },
+    "history.dateRange.all" : {
+      "comment" : "History - Date filter covering every date",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any Time"
+          }
+        }
+      }
+    },
+    "history.dateRange.custom" : {
+      "comment" : "History - Date filter with a custom range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom"
+          }
+        }
+      }
+    },
+    "history.dateRange.today" : {
+      "comment" : "History - Date filter covering today",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
+    "history.dateRange.week" : {
+      "comment" : "History - Date filter covering the last 7 days",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 7 Days"
+          }
+        }
+      }
+    },
+    "history.dateRange.yesterday" : {
+      "comment" : "History - Date filter covering yesterday",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yesterday"
+          }
+        }
+      }
+    },
+    "history.dayChip.today" : {
+      "comment" : "History - Day chip title for today",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
+    "history.dayChip.yesterday" : {
+      "comment" : "History - Day chip title for yesterday",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yesterday"
+          }
+        }
+      }
+    },
+    "history.delete.cancelButton" : {
+      "comment" : "History - Cancel deletion",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "history.delete.confirmButton" : {
+      "comment" : "History - Confirm deletion",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        }
+      }
+    },
+    "history.delete.confirmMessage" : {
+      "comment" : "History - Delete confirmation message",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This action can't be undone."
+          }
+        }
+      }
+    },
+    "history.delete.confirmTitle.archives" : {
+      "comment" : "History - Delete confirmation title for archives",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete %lld archived tabs?"
+          }
+        }
+      }
+    },
+    "history.delete.confirmTitle.visits" : {
+      "comment" : "History - Delete confirmation title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete %lld items from History?"
+          }
+        }
+      }
+    },
+    "history.deleteFailure.message" : {
+      "comment" : "History - Status after a partially failed deletion",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some items weren't deleted."
+          }
+        }
+      }
+    },
+    "history.deleteFailure.review" : {
+      "comment" : "History - Show the records that weren't deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review…"
+          }
+        }
+      }
+    },
+    "history.empty.message.archives" : {
+      "comment" : "History - Empty Archived tab message",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs closed by Auto Archive will appear here."
+          }
+        }
+      }
+    },
+    "history.empty.message.visits" : {
+      "comment" : "History - Empty Visits tab message",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pages you visit will appear here."
+          }
+        }
+      }
+    },
+    "history.empty.title.archives" : {
+      "comment" : "History - Empty Archived tab title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Archived Tabs"
+          }
+        }
+      }
+    },
+    "history.empty.title.visits" : {
+      "comment" : "History - Empty Visits tab title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No History"
+          }
+        }
+      }
+    },
+    "history.error.archiveSpaceMissing" : {
+      "comment" : "History - Restoring an archived tab whose source Space was deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The original Space no longer exists. Choose another Space in the same Profile."
+          }
+        }
+      }
+    },
+    "history.error.deletionDisallowed" : {
+      "comment" : "History - Policy forbids deleting history",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your organization doesn't allow deleting history."
+          }
+        }
+      }
+    },
+    "history.error.invalidDates" : {
+      "comment" : "History - Invalid custom date range",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The end date must be on or after the start date."
+          }
+        }
+      }
+    },
+    "history.error.invalidHost" : {
+      "comment" : "History - Website filter is not a usable host",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an exact website hostname or an HTTP(S) URL. Wildcards are not supported."
+          }
+        }
+      }
+    },
+    "history.error.invalidQuery" : {
+      "comment" : "History - Chromium rejected the query",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This search couldn't be run. Change the filters and try again."
+          }
+        }
+      }
+    },
+    "history.error.missingAnchor" : {
+      "comment" : "History - Visit used for nearby visits was deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This visit no longer exists."
+          }
+        }
+      }
+    },
+    "history.error.missingProfile" : {
+      "comment" : "History - Profile of the page is not loaded",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Profile is unavailable. No other Profile was used."
+          }
+        }
+      }
+    },
+    "history.error.restoreDestinationChanged" : {
+      "comment" : "History - Retrying an archived split restore",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A partial restore must finish in its original destination Space."
+          }
+        }
+      }
+    },
+    "history.error.staleCursor" : {
+      "comment" : "History - Paging failed because history changed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These results changed. Refresh to continue; your filters will be kept."
+          }
+        }
+      }
+    },
+    "history.error.tooMany" : {
+      "comment" : "History - Selection or open limit reached",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select no more than 500 records, and open no more than 50 pages at once."
+          }
+        }
+      }
+    },
+    "history.error.unavailable" : {
+      "comment" : "History - History service unavailable",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History is temporarily unavailable. Try again."
+          }
+        }
+      }
+    },
+    "history.error.unsafeURL" : {
+      "comment" : "History - Address with an unsupported scheme",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This address cannot be opened. Only HTTP, HTTPS and file URLs are supported."
+          }
+        }
+      }
+    },
+    "history.hourStrip.label" : {
+      "comment" : "History - Accessibility label of the strip of hour buttons",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to hour"
+          }
+        }
+      }
+    },
+    "history.list.collapseVisits" : {
+      "comment" : "History - Collapse a page's visits",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse %lld visits"
+          }
+        }
+      }
+    },
+    "history.list.expandVisits" : {
+      "comment" : "History - Expand a page's visits",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand %lld visits"
+          }
+        }
+      }
+    },
+    "history.list.showEarlierVisits" : {
+      "comment" : "History - Load more visits of an expanded page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Earlier Visits"
+          }
+        }
+      }
+    },
+    "history.list.showMore" : {
+      "comment" : "History - Load the next page of results",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show More"
+          }
+        }
+      }
+    },
+    "history.list.today" : {
+      "comment" : "History - Day header for today",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
+    "history.list.tryAgain" : {
+      "comment" : "History - Retry a failed load",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        }
+      }
+    },
+    "history.list.visitCount" : {
+      "comment" : "History - Number of visits in a collapsed page row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld visits"
+          }
+        }
+      }
+    },
+    "history.list.yesterday" : {
+      "comment" : "History - Day header for yesterday",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yesterday"
+          }
+        }
+      }
+    },
+    "history.loadError.title" : {
+      "comment" : "History - Title when results fail to load",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't Load History"
+          }
+        }
+      }
+    },
+    "history.menu.copyLink" : {
+      "comment" : "History - Copy a page URL",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Link"
+          }
+        }
+      }
+    },
+    "history.menu.delete" : {
+      "comment" : "History - Delete the selected record",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete…"
+          }
+        }
+      }
+    },
+    "history.menu.hideVisits" : {
+      "comment" : "History - Collapse a page's repeated visits",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Visits"
+          }
+        }
+      }
+    },
+    "history.menu.openInNewTab" : {
+      "comment" : "History - Open a visited page in a new tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in New Tab"
+          }
+        }
+      }
+    },
+    "history.menu.openInNewWindow" : {
+      "comment" : "History - Open a visited page in a new window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in New Window"
+          }
+        }
+      }
+    },
+    "history.menu.openSelectedInNewTabs" : {
+      "comment" : "History - Open the selected visits in new tabs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open %lld in New Tabs"
+          }
+        }
+      }
+    },
+    "history.menu.openSelectedInNewWindow" : {
+      "comment" : "History - Open the selected visits in one new window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open %lld in New Window"
+          }
+        }
+      }
+    },
+    "history.menu.restore" : {
+      "comment" : "History - Restore an archived tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore"
+          }
+        }
+      }
+    },
+    "history.menu.showAllVisits" : {
+      "comment" : "History - Expand a page's repeated visits",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show All %lld Visits"
+          }
+        }
+      }
+    },
+    "history.menu.showOnlyHost" : {
+      "comment" : "History - Filter results to this website",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Only %@"
+          }
+        }
+      }
+    },
+    "history.menu.showVisitsAround" : {
+      "comment" : "History - Show visits before and after this one",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Visits Around This"
+          }
+        }
+      }
+    },
+    "history.message.archivesChanged" : {
+      "comment" : "History - Archived tabs were added or removed elsewhere",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archived tabs changed. Refresh to see the current list."
+          }
+        }
+      }
+    },
+    "history.message.cleared" : {
+      "comment" : "History - Clear History finished",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History cleared"
+          }
+        }
+      }
+    },
+    "history.message.clearFailed" : {
+      "comment" : "History - Clear History failed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't clear history: %@"
+          }
+        }
+      }
+    },
+    "history.message.deletedCount" : {
+      "comment" : "History - Number of deleted records",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleted %lld"
+          }
+        }
+      }
+    },
+    "history.message.deleteFailed" : {
+      "comment" : "History - Deletion request failed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't delete: %@"
+          }
+        }
+      }
+    },
+    "history.message.dismiss" : {
+      "comment" : "History - Close the status message",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss"
+          }
+        }
+      }
+    },
+    "history.message.failedCount" : {
+      "comment" : "History - Records that couldn't be deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld failed"
+          }
+        }
+      }
+    },
+    "history.message.filtersChanged" : {
+      "comment" : "History - Filter change cleared the selection",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filters changed. Selection cleared."
+          }
+        }
+      }
+    },
+    "history.message.missingCount" : {
+      "comment" : "History - Records already gone when deleting",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld no longer existed"
+          }
+        }
+      }
+    },
+    "history.message.newVisits" : {
+      "comment" : "History - New visits arrived",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New history is available. Refresh to see it; current results stay in place."
+          }
+        }
+      }
+    },
+    "history.message.profileChanged" : {
+      "comment" : "History - Profile switched",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profile changed. Selection and filters cleared."
+          }
+        }
+      }
+    },
+    "history.message.refreshed" : {
+      "comment" : "History - Reload cleared the selection",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Results refreshed. Selection cleared."
+          }
+        }
+      }
+    },
+    "history.message.selectionLimited" : {
+      "comment" : "History - Select All stopped at the 500-record limit",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected the first 500 loaded records. Process these before selecting more."
+          }
+        }
+      }
+    },
+    "history.message.visitsChanged" : {
+      "comment" : "History - Visits were deleted elsewhere",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History changed. Refresh to see the current records."
+          }
+        }
+      }
+    },
+    "history.noResults.title" : {
+      "comment" : "History - No results while a website filter is active",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Results"
+          }
+        }
+      }
+    },
+    "history.noResults.websiteFilterHint" : {
+      "comment" : "History - Why a website filter can show no results",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The website filter matches the exact domain. Subdomains aren't included."
+          }
+        }
+      }
+    },
+    "history.openFailure.message" : {
+      "comment" : "History - Status after some pages failed to open or restore",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some pages didn't open."
+          }
+        }
+      }
+    },
+    "history.openFailure.retry" : {
+      "comment" : "History - Retry opening the pages that failed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        }
+      }
+    },
+    "history.options.groupVisits" : {
+      "comment" : "History - Options menu toggle grouping visits to the same page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group Repeated Visits"
+          }
+        }
+      }
+    },
+    "history.options.help.archives" : {
+      "comment" : "History - Tooltip of the filter button on the Archived tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter archived tabs"
+          }
+        }
+      }
+    },
+    "history.options.help.visits" : {
+      "comment" : "History - Tooltip of the options button on the Visits tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View options"
+          }
+        }
+      }
+    },
+    "history.options.label" : {
+      "comment" : "History - Accessibility label of the options button",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Options"
+          }
+        }
+      }
+    },
+    "history.refreshSuggestion" : {
+      "comment" : "History - Link reloading results after new activity",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New activity · Refresh"
+          }
+        }
+      }
+    },
+    "history.restore.cancelButton" : {
+      "comment" : "History - Close the restore destination sheet without restoring",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "history.restore.chooseSpaceTitle" : {
+      "comment" : "History - Title of the sheet restoring archived tabs whose source Space was deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a Space"
+          }
+        }
+      }
+    },
+    "history.restore.confirmButton" : {
+      "comment" : "History - Confirm restoring archived tabs into the chosen Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore"
+          }
+        }
+      }
+    },
+    "history.restore.destinationLabel" : {
+      "comment" : "History - Picker label for the Space to restore archived tabs into",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore to"
+          }
+        }
+      }
+    },
+    "history.restore.destinationPlaceholder" : {
+      "comment" : "History - Placeholder of the restore destination picker",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a Space"
+          }
+        }
+      }
+    },
+    "history.search.clearWebsiteFilter" : {
+      "comment" : "History - Remove the website token from search",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Website Filter"
+          }
+        }
+      }
+    },
+    "history.search.exactDomainHint" : {
+      "comment" : "History - Explains that the website filter suggestion doesn't include subdomains",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Matches this exact domain."
+          }
+        }
+      }
+    },
+    "history.search.placeholder" : {
+      "comment" : "History - Placeholder of the search field",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search History"
+          }
+        }
+      }
+    },
+    "history.selection.count" : {
+      "comment" : "History - Selection bar title; %lld is the number of selected records",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Selected"
+          }
+        }
+      }
+    },
+    "history.selection.deleting" : {
+      "comment" : "History - Selection bar status while records are deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting…"
+          }
+        }
+      }
+    },
+    "history.selection.open" : {
+      "comment" : "History - Selection bar button opening the selected visits",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open"
+          }
+        }
+      }
+    },
+    "history.selection.prompt" : {
+      "comment" : "History - Selection bar title when nothing is selected",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select items"
+          }
+        }
+      }
+    },
+    "history.selection.restore" : {
+      "comment" : "History - Selection bar button restoring the selected archived tabs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore"
+          }
+        }
+      }
+    },
+    "history.tab.archives" : {
+      "comment" : "History - Tab listing archived tabs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archived"
+          }
+        }
+      }
+    },
+    "history.tab.title" : {
+      "comment" : "History - Title shown for the native history tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
+    "history.tab.visits" : {
+      "comment" : "History - Tab listing visited pages",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visits"
+          }
+        }
+      }
+    },
+    "history.tabPicker.label" : {
+      "comment" : "History - Accessibility label of the Visits and Archived picker",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source"
+          }
+        }
+      }
+    },
+    "history.title" : {
+      "comment" : "History - Page title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
+    "history.unavailable.message" : {
+      "comment" : "History - Explains why History isn't shown in a private window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open History from a regular window. Private browsing doesn't keep history."
+          }
+        }
+      }
+    },
+    "history.unavailable.title" : {
+      "comment" : "History - Title when the page is opened from a private window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History Unavailable"
           }
         }
       }
@@ -58164,6 +59823,9 @@
         }
       }
     },
+    "Operation Receipts…" : {
+
+    },
     "peek.bookmarkCell.closePeekTooltip" : {
       "comment" : "Bookmark sidebar row - Tooltip of the minus button that closes the floating page preview opened from this bookmark",
       "extractionState" : "extracted_with_value",
@@ -58520,6 +60182,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉 Peek"
+          }
+        }
+      }
+    },
+    "Profile" : {
+      "comment" : "Fallback name for an account profile registered with no name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定檔"
           }
         }
       }
@@ -59362,6 +61077,24 @@
           }
         }
       }
+    },
+    "Recently Closed" : {
+
+    },
+    "Recently Closed…" : {
+
+    },
+    "Reopen" : {
+
+    },
+    "Reopened in the demo. No real tab changed." : {
+
+    },
+    "Reset Fixtures" : {
+
+    },
+    "Scenario" : {
+
     },
     "searchTabs.bookmarkMenu.emptyFolderPlaceholder" : {
       "comment" : "Search Tabs - Empty bookmark folder placeholder",
@@ -77282,6 +79015,66 @@
         }
       }
     },
+    "settings.navigations.kiosk.autoArchive.off" : {
+      "comment" : "Navigations settings - Kiosk auto archive option that keeps inactive Kiosk windows open",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        }
+      }
+    },
+    "settings.navigations.kiosk.autoArchive.oneHour" : {
+      "comment" : "Navigations settings - Archive a Kiosk window after one hour of inactivity",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 hour"
+          }
+        }
+      }
+    },
+    "settings.navigations.kiosk.autoArchive.sixHours" : {
+      "comment" : "Navigations settings - Archive a Kiosk window after six hours of inactivity",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "6 hours"
+          }
+        }
+      }
+    },
+    "settings.navigations.kiosk.autoArchive.title" : {
+      "comment" : "Navigations settings - Row title for choosing how long an unused Kiosk window stays open before it is archived",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive inactive Kiosk windows after"
+          }
+        }
+      }
+    },
+    "settings.navigations.kiosk.autoArchive.twelveHours" : {
+      "comment" : "Navigations settings - Archive a Kiosk window after twelve hours of inactivity",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "12 hours"
+          }
+        }
+      }
+    },
     "settings.navigations.kiosk.commandOption.description" : {
       "comment" : "Navigations settings - Explanation of the Command-Option Kiosk toggle",
       "extractionState" : "extracted_with_value",
@@ -85034,7 +86827,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Clear Browsing Data"
+            "value" : "Clear browsing data"
           }
         },
         "es" : {
@@ -85154,7 +86947,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Privacy and Security"
+            "value" : "Privacy and security"
           }
         },
         "es" : {
@@ -85214,7 +87007,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Your Data and Settings"
+            "value" : "Your data and settings"
           }
         },
         "es" : {
@@ -85874,7 +87667,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Download Location"
+            "value" : "Download location"
           }
         },
         "es" : {
@@ -85994,7 +87787,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Folio Folder"
+            "value" : "Folio folder"
           }
         },
         "es" : {
@@ -86054,7 +87847,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Search Engine"
+            "value" : "Search engine"
           }
         },
         "es" : {
@@ -132042,6 +133835,151 @@
           }
         }
       }
+    },
+    "tabArchive.settings.error" : {
+      "comment" : "Profile settings - Local archive preference read or write failed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The auto archive setting could not be saved or loaded."
+          }
+        }
+      }
+    },
+    "tabArchive.settings.off" : {
+      "comment" : "Profile settings - Disable automatic tab archiving",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.oneDay" : {
+      "comment" : "Profile settings - Auto archive after one idle day",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 day"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.oneWeek" : {
+      "comment" : "Profile settings - Auto archive after seven idle days",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 days"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.thirtyDays" : {
+      "comment" : "Profile settings - Auto archive after thirty idle days",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 days"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.threeDays" : {
+      "comment" : "Profile settings - Auto archive after three idle days",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 days"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.timing" : {
+      "comment" : "Profile settings - Idle time before automatic tab archiving",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive inactive tabs after"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.title" : {
+      "comment" : "Profile settings - Automatic idle tab archiving",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive tabs after"
+          }
+        }
+      }
+    },
+    "tabArchive.settings.twelveHours" : {
+      "comment" : "Profile settings - Auto archive after twelve idle hours",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "12 hours"
+          }
+        }
+      }
+    },
+    "tabArchive.toast.confirmation" : {
+      "comment" : "Auto Archive toast - %d is the number of tabs successfully archived in this scan",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d tab auto archived."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d tabs auto archived."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tabArchive.toast.viewArchive" : {
+      "comment" : "Auto Archive toast - Button opening the Archived section of History",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Archive"
+          }
+        }
+      }
+    },
+    "Tabs you closed in this session. They come from session restore, not History." : {
+
     },
     "tabs.backgroundCreation.confirmation" : {
       "comment" : "Clickable toast shown when a link opens in a background tab while the sidebar is collapsed; clicking switches to the new tab",

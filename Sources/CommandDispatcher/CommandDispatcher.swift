@@ -21,6 +21,7 @@ struct CommandDispatcher {
 
     /// PHI-only commands intercepted in `handleKeyEquivalent` before Chromium sees them.
     private static let phiInterceptedCommands: [CommandWrapper] = [
+        .IDC_SHOW_HISTORY,
         .PHI_TAB_SWITCHER_FORWARD,
         .PHI_TAB_SWITCHER_BACKWARD,
         .PHI_SELECT_NEXT_SPACE,
@@ -164,6 +165,11 @@ struct CommandDispatcher {
             if let tab = state.focusingTab {
                 state.closeTabs(state.directionalTabCloseCandidates(anchoredAt: [tab.guid], direction: .after))
             }
+            return true
+        case .IDC_SHOW_HISTORY:
+            windowController.browserState.openTab(
+                URLProcessor.processUserInput("phi://history")
+            )
             return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.

@@ -26,10 +26,29 @@ final class DevicesSettingViewModel: ObservableObject {
     var resetRequestJournal: () -> SyncResetRequestJournal? = { nil }
     /// Withdraws that request and drops the journal; throws (journal kept) on a transport failure.
     var cancelResetRequestAction: () async throws -> Void = {}
-    /// Shown as the **Start over pending** row while the journal holds an operation; the date
-    /// is nil until the server has confirmed the request.
+    /// Shown as the **Start over pending** row while the journal holds an operation, and as
+    /// **Ready to start over** once its date has passed.
     @Published private(set) var startOverPending: StartOverPending?
-    struct StartOverPending: Equatable { let executeAfter: Date? }
+    struct StartOverPending: Equatable {
+        /// Nil until the server has confirmed the request.
+        let executeAfter: Date?
+        /// The waiting period is over (`now >= execute_after`, the rule the waiting page
+        /// executes by): the row offers **Continue**, which opens setup on the waiting page.
+        /// Nothing runs until the user clicks it.
+        let isReady: Bool
+
+        /// The row for `journal` at `now`; nil when nothing is journaled.
+        init?(journal: SyncResetRequestJournal?, now: Date) {
+            guard let journal else { return nil }
+            executeAfter = journal.executeAfter
+            isReady = journal.executeAfter.map { now >= $0 } ?? false
+        }
+    }
+    /// The clock the row is evaluated against.
+    var now: () -> Date = { Date() }
+    /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock
+    /// deadline, so a Mac that slept through the date flips on wake.
+    private var startOverReadyTimer: DispatchWorkItem?
     @Published private(set) var isCancellingStartOver = false
     @Published private(set) var startOverError: String?
     private var loadGeneration: UInt64 = 0
@@ -266,8 +285,26 @@ final class DevicesSettingViewModel: ObservableObject {
 
     var isUnlocked: Bool { unlockState == .unlocked }
 
+    /// Reads the journal (every pane load, and after Cancel request) and, while the date is
+    /// still ahead, arms one timer for it. The pane's loads run while it is shown and
+    /// `stopPolling()` cancels the timer when it disappears.
     private func refreshStartOverPending() {
-        startOverPending = resetRequestJournal().map { StartOverPending(executeAfter: $0.executeAfter) }
+        cancelStartOverReadyTimer()
+        let current = now()
+        let pending = StartOverPending(journal: resetRequestJournal(), now: current)
+        startOverPending = pending
+        guard let pending, !pending.isReady, let executeAfter = pending.executeAfter else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.refreshStartOverPending() }
+        }
+        startOverReadyTimer = item
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
+                                      execute: item)
+    }
+
+    private func cancelStartOverReadyTimer() {
+        startOverReadyTimer?.cancel()
+        startOverReadyTimer = nil
     }
 
     /// The **Start over pending** row's **Cancel request**.
@@ -291,6 +328,7 @@ final class DevicesSettingViewModel: ObservableObject {
         guard isSignedIn() else {
             stopObservingConnectivity()
             doStopPolling()
+            cancelStartOverReadyTimer()
             unlockedAccountID = nil
             actionError = nil
             pendingLoadError = nil
@@ -438,6 +476,7 @@ final class DevicesSettingViewModel: ObservableObject {
         awaitingSyncNow = false
         stopObservingConnectivity()
         doStopPolling()
+        cancelStartOverReadyTimer()
     }
 
     private func startPolling() {

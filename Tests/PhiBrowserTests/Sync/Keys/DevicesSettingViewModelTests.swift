@@ -60,6 +60,71 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await vm.stopPolling()
     }
 
+    /// PHI-2002 follow-up: the row is ready exactly when `now >= execute_after`, and never
+    /// before the server has confirmed a date.
+    func testStartOverRowIsReadyFromExecuteAfter() {
+        let executeAfter = Date(timeIntervalSince1970: 1_800_000_000)
+        let unconfirmed = SyncResetRequestJournal(operationId: UUID(), deviceKeyID: "dev", createdAt: executeAfter)
+        let confirmed = unconfirmed.confirmed(executeAfter: executeAfter, joinRequestId: "jr")
+        typealias Row = DevicesSettingViewModel.StartOverPending
+
+        XCTAssertNil(Row(journal: nil, now: executeAfter))
+        XCTAssertEqual(Row(journal: unconfirmed, now: executeAfter.addingTimeInterval(86_400))?.isReady, false)
+        XCTAssertNil(Row(journal: unconfirmed, now: executeAfter)?.executeAfter)
+        XCTAssertEqual(Row(journal: confirmed, now: executeAfter.addingTimeInterval(-1))?.isReady, false)
+        XCTAssertEqual(Row(journal: confirmed, now: executeAfter)?.isReady, true)
+        XCTAssertEqual(Row(journal: confirmed, now: executeAfter.addingTimeInterval(1))?.isReady, true)
+        XCTAssertEqual(Row(journal: confirmed, now: executeAfter)?.executeAfter, executeAfter)
+    }
+
+    /// A pane opened after the date shows the ready row at once.
+    func testStartOverRowIsReadyWhenThePaneOpensAfterTheDate() async throws {
+        let (vm, _) = startOverModel(executeAfter: Date(timeIntervalSince1970: 1_800_000_000))
+        vm.now = { Date(timeIntervalSince1970: 1_800_000_000 + 60) }
+        await vm.loadAll()
+        XCTAssertEqual(vm.startOverPending?.isReady, true)
+        await vm.stopPolling()
+    }
+
+    /// While the pane is shown the row flips at `execute_after` without a reload; once the
+    /// pane has disappeared nothing flips until it loads again.
+    func testStartOverRowFlipsAtTheDateOnlyWhileShown() async throws {
+        let (shown, _) = startOverModel(executeAfter: Date().addingTimeInterval(0.4))
+        await shown.loadAll()
+        XCTAssertEqual(shown.startOverPending?.isReady, false)
+        try await waitUntil(timeout: 5) { shown.startOverPending?.isReady == true }
+        await shown.stopPolling()
+
+        let (hidden, _) = startOverModel(executeAfter: Date().addingTimeInterval(0.4))
+        await hidden.loadAll()
+        await hidden.stopPolling()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(hidden.startOverPending?.isReady, false, "a hidden pane arms no timer")
+        await hidden.loadAll()
+        XCTAssertEqual(hidden.startOverPending?.isReady, true, "re-evaluated when the pane appears")
+        await hidden.stopPolling()
+    }
+
+    private func startOverModel(executeAfter: Date) -> (DevicesSettingViewModel, SyncResetRequestJournal) {
+        let api = FakeAPI()
+        let provider = FakeDeviceKeyProvider()
+        let mgr = AccountKeyManager(api: api, deviceKeyProvider: provider)
+        let svc = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider)
+        let journal = SyncResetRequestJournal(operationId: UUID(), deviceKeyID: "dev", createdAt: Date())
+            .confirmed(executeAfter: executeAfter, joinRequestId: "jr")
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.resetRequestJournal = { journal }
+        return (vm, journal)
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return XCTFail("condition not met within \(timeout) s") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
     func testMappingCompletionDoesNotPublishAfterThePaneStops() async throws {
         let (_, mgr, svc, _) = try await unlockedStack()
         let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)

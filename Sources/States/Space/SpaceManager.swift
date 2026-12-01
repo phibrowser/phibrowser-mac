@@ -738,7 +738,7 @@ final class SpaceManager: ObservableObject {
     /// `AppController.scheduleForwardOpenURLsToChromium`: forwarding earlier
     /// on a cold launch would resolve the URL against a routing table pushed
     /// without the persisted rules and silently bypass Space URL routing.
-    private(set) var hasLoadedURLRules = false
+    @Published private(set) var hasLoadedURLRules = false
 
     /// Loaded once per bind from `AccountUserDefaults.slotsRestoreSnapshot`.
     /// Each entry describes one user-perceived slot at the moment of the

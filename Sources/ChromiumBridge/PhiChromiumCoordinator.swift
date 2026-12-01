@@ -19,6 +19,8 @@ import SwiftUI
     /// replaces) the prompt and dismissal can tear the right one down.
     private var activeChoosers: [Int64: NSWindow] = [:]
     private typealias AuthSelection = (requestID: UUID, finish: (String?) -> Void)
+    private var authReadinessWaits: [UUID: AnyCancellable] = [:]
+    private var authRestoreWaits: [UUID: () -> Void] = [:]
     private var activeAuthSelections: [Int64: AuthSelection] = [:]
     /// Ask requests that arrived while a chooser was already up for the same
     /// source window, in arrival order. One chooser is shown at a time; the
@@ -2090,9 +2092,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                                     completion: @escaping (Bool, String?, Bool) -> Void) {
         MainActor.assumeIsolated {
             let manager = SpaceManager.shared
-            guard canOpenExternalLinksInKiosk(), manager.hasLoadedURLRules,
-                  let storeID = manager.storeIdentifier else {
-                completion(false, nil, false)
+            guard manager.hasLoadedURLRules, let storeID = manager.storeIdentifier,
+                  canOpenExternalLinksInKiosk() else {
+                waitForAuthenticationReadiness(requestID: requestID, manager: manager) { [weak self] sameStore in
+                    guard let self, sameStore else {
+                        completion(false, nil, false)
+                        return
+                    }
+                    resolveAuthenticationKiosk(for: url, requestID: requestID, completion: completion)
+                }
                 return
             }
             let finish: (String?) -> Void = { [weak self] spaceID in
@@ -2104,7 +2112,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 if spaceID == SpaceManager.kioskRuleTargetId {
                     completion(true, nil, false)
                 } else if SpaceManager.isIncognitoSpaceId(spaceID) {
-                    completion(true, nil, true)
+                    completion(true, SpaceManager.incognitoProfileId, true)
                 } else {
                     let profile = manager.profileId(forURLRuleTargetSpaceId: spaceID)
                     completion(profile?.isEmpty == false, profile, false)
@@ -2117,25 +2125,53 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             case let .useKioskWithSpaceIdentity(target), let .openInSpace(target):
                 finish(target)
             case let .ask(defaultSpaceId):
-                let controllers = SpaceSessionControllersManager.shared
-                let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
-                guard let source = candidates.first(where: {
-                    $0.isPresentedOrLegacy && $0.window?.isVisible == true
-                }) else {
-                    finish(nil)
-                    return
+                authRestoreWaits[requestID] = { [weak self] in
+                    guard let self, manager.acceptsStoreAction(from: storeID) else {
+                        finish(nil)
+                        return
+                    }
+                    let controllers = SpaceSessionControllersManager.shared
+                    let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
+                    guard let source = candidates.first(where: {
+                        $0.isPresentedOrLegacy && $0.window?.isVisible == true
+                    }) else {
+                        finish(nil)
+                        return
+                    }
+                    presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
+                                   sourceWindowId: Int64(source.windowId), sourceIsNewTab: false,
+                                   auth: (requestID, finish))
                 }
-                // The chooser selects only an identity. Chromium retains the OS
-                // request and its URL, including any OAuth query parameters.
-                presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
-                               sourceWindowId: Int64(source.windowId), sourceIsNewTab: false,
-                               auth: (requestID, finish))
+                manager.runAfterWindowlessRestore(entry: "authentication Ask rule") { [weak self] in
+                    self?.authRestoreWaits.removeValue(forKey: requestID)?()
+                }
             }
         }
     }
 
+    @MainActor
+    func waitForAuthenticationReadiness(requestID: UUID, manager: SpaceManager,
+                                        completion: @escaping (Bool) -> Void) {
+        let originalStore = manager.storeIdentifier
+        let center = NotificationCenter.default
+        // Deliver after the binding transaction, including @Published's willSet.
+        authReadinessWaits[requestID] = manager.$hasLoadedURLRules.map { _ in () }
+            .merge(with: center.publisher(for: .browserAccessStateDidChange).map { _ in () },
+                   center.publisher(for: .kioskExternalLinkAccessDidChange).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self, authReadinessWaits[requestID] != nil,
+                      manager.hasLoadedURLRules, let currentStore = manager.storeIdentifier,
+                      canOpenExternalLinksInKiosk() else { return }
+                authReadinessWaits.removeValue(forKey: requestID)
+                completion(originalStore == nil || originalStore == currentStore)
+            }
+    }
+
     func cancelAuthenticationKioskSelection(_ requestID: UUID) {
         MainActor.assumeIsolated {
+            authReadinessWaits.removeValue(forKey: requestID)
+            authRestoreWaits.removeValue(forKey: requestID)
             for (windowID, queue) in pendingChooserRequests {
                 if let index = queue.firstIndex(where: { $0.auth?.requestID == requestID }) {
                     var remaining = queue
@@ -2308,7 +2344,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             manager.routeAskedURL(urlString, toSpaceId: chosen, sourceWindowId: sourceWindowId,
                                   sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
         }
-        let chooser = SpaceChooserView(items: items, boxBackground: boxBackground) { [weak self] chosen in
+        let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground) { [weak self] chosen in
             if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
             resolve(chosen)
@@ -2950,6 +2986,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
 
+        let kioskPresentation = KioskWindowPresentationRequest(bridgeContext: presentationContext)
         if canUseBrowser,
            SpaceSessionControllersManager.shared.findControllerWith(window: window) == nil {
             // Restored sibling-Space windows must be concealed for the whole
@@ -2991,9 +3028,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     profileId: profileId,
                     spaceId: spaceId,
                     slot: resolvedSlot,
-                    presentationRequest: KioskWindowPresentationRequest(
-                        bridgeContext: presentationContext
-                    ),
+                    presentationRequest: kioskPresentation,
                     chromiumWindow: hosted ? window : nil
                 )
             }
@@ -3036,7 +3071,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 browserType: browserType,
                 profileId: profileId,
                 spaceId: spaceId,
-                slot: resolvedSlot
+                slot: resolvedSlot,
+                isWebAuthenticationSession: kioskPresentation == .webAuthenticationSession
             )
             
             if !ApplicationState.shared.isGuestMigrationRecoveryInProgress {

@@ -18,6 +18,7 @@ struct DanglingWindow {
     let browserType: ChromiumBrowserType
     let profileId: String
     let spaceId: String
+    let isWebAuthenticationSession: Bool
     /// Slot resolved at window-creation time (pre-login). Captured here so
     /// `processDanglingWindow` hands it to the real `SpaceSessionController`
     /// without re-resolving — the slot already holds any pending spawn
@@ -123,7 +124,8 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                            browserType: ChromiumBrowserType,
                            profileId: String,
                            spaceId: String = SpaceManager.shared.currentDefaultSpaceId,
-                           slot: SpaceWindowSlot? = nil) {
+                           slot: SpaceWindowSlot? = nil,
+                           isWebAuthenticationSession: Bool = false) {
         assert(Thread.isMainThread)
         AppLogInfo("🪟 [WindowManager] Adding dangling window - windowId: \(windowId), type: \(browserType.rawValue)")
 
@@ -135,6 +137,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                                             browserType: browserType,
                                             profileId: profileId,
                                             spaceId: spaceId,
+                                            isWebAuthenticationSession: isWebAuthenticationSession,
                                             slot: slot)
         danglingWindows.append(danglingWindow)
         applyGuestTransitionInteractionBlockIfNeeded(to: window)
@@ -368,6 +371,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
             spaceId: destinationSpaceId,
             account: account,
             slot: slot,
+            presentationRequest: danglingWindow.isWebAuthenticationSession ? .webAuthenticationSession : nil,
             chromiumWindow: hosted ? danglingWindow.window : nil
         )
         // The surface before the tabs: the replayed tabs mount into a
@@ -781,6 +785,8 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
             spaceId: destinationSpaceId,
             account: account,
             slot: oldController.slot,
+            presentationRequest: (oldState as? KioskBrowserState)?.isWebAuthenticationSession == true
+                ? .webAuthenticationSession : nil,
             chromiumWindow: oldController.hostedChromiumWindow
         )
         let newState = replacement.browserState

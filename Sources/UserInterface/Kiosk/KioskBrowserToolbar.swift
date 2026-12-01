@@ -177,20 +177,10 @@ final class KioskBrowserToolbar: NSVisualEffectView {
         self.onOmniBoxRequest = onOmniBoxRequest
     }
 
-    func updateAddress(with url: String?) {
+    func updateAddress(with url: String?, committedOrigin: String? = nil) {
         if browserState.isWebAuthenticationSession {
-            // Keep the security origin visible without exposing OAuth parameters
-            // or confusing a URL username with the host receiving credentials.
-            guard let url, let parts = URLComponents(string: url), let scheme = parts.scheme else {
-                addressField.stringValue = ""
-                return
-            }
-            if let host = parts.encodedHost {
-                let port = parts.port.map { ":\($0)" } ?? ""
-                addressField.stringValue = "\(scheme)://\(host)\(port)"
-            } else {
-                addressField.stringValue = "\(scheme):"
-            }
+            // An opaque committed origin is serialized by Chromium as "null".
+            addressField.stringValue = committedOrigin ?? ""
         } else {
             addressField.stringValue = displayAddressText(for: url)
         }

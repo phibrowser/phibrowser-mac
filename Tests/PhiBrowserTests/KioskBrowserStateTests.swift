@@ -444,7 +444,9 @@ final class KioskBrowserStateTests: XCTestCase {
         XCTAssertEqual(KioskWindowPresentationRequest(bridgeContext: ["kind": "webAuthenticationSession"]),
                        .webAuthenticationSession)
         let toolbar = KioskBrowserToolbar(state: try makeState(isWebAuthenticationSession: true))
-        toolbar.updateAddress(with: "https://username@login.example.test:8443/authorize?state=private")
+        let info = TabSecurityInfo(dictionary: ["url": "blob:https://login.example.test:8443/id",
+                                                "committedOrigin": "https://login.example.test:8443"])
+        toolbar.updateAddress(with: nil, committedOrigin: info.locationOrigin)
         let field = try XCTUnwrap(findTextField(in: toolbar))
         XCTAssertEqual(field.stringValue, "https://login.example.test:8443")
         XCTAssertFalse(field.isEditable)
@@ -457,8 +459,10 @@ final class KioskBrowserStateTests: XCTestCase {
                                                      modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                      context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         field.mouseDown(with: click)
-        toolbar.updateAddress(with: "https://account.example.test/callback")
-        XCTAssertEqual(field.stringValue, "https://account.example.test")
+        toolbar.updateAddress(with: "data:text/html,opaque", committedOrigin: "null")
+        XCTAssertEqual(field.stringValue, "null")
+        toolbar.updateAddress(with: nil)
+        XCTAssertEqual(field.stringValue, "")
     }
 
     func testAuthenticationKioskConsumesLocationAndNewTabCommands() throws {
@@ -483,6 +487,60 @@ final class KioskBrowserStateTests: XCTestCase {
         controller.newBrowserTab(nil)
         XCTAssertNil(controller.omniBoxContainerViewController)
         XCTAssertTrue(controller.browserState.tabs.isEmpty)
+    }
+
+    func testAuthenticationAskInitiallySelectsTheRuleTarget() throws {
+        let items = ["personal", "work"].map { id in
+            SpaceChooserItem(id: id, name: id, iconName: "circle", isCurrent: id == "personal",
+                             startsSection: false, themeColor: .gray, textColor: .primary)
+        }
+        XCTAssertEqual(SpaceChooserView.initialSelection(in: items, defaultSpaceId: "work"), "work")
+        XCTAssertEqual(SpaceChooserView.initialSelection(in: items, defaultSpaceId: "removed"), "personal")
+    }
+
+    func testAuthenticationReadinessCancellationReleasesOnlyItsRequest() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let manager = SpaceManager.makeForTesting(boundTo: nil)
+        let first = UUID()
+        let second = UUID()
+        weak var firstReceipt: NSObject?
+        weak var secondReceipt: NSObject?
+        do {
+            let one = NSObject()
+            let two = NSObject()
+            firstReceipt = one
+            secondReceipt = two
+            coordinator.waitForAuthenticationReadiness(requestID: first, manager: manager) { [one] _ in
+                XCTFail("Unbound request completed: \(one)")
+            }
+            coordinator.waitForAuthenticationReadiness(requestID: second, manager: manager) { [two] _ in
+                XCTFail("Unbound request completed: \(two)")
+            }
+        }
+        XCTAssertNotNil(firstReceipt)
+        coordinator.cancelAuthenticationKioskSelection(first)
+        XCTAssertNil(firstReceipt)
+        XCTAssertNotNil(secondReceipt)
+        coordinator.cancelAuthenticationKioskSelection(second)
+        XCTAssertNil(secondReceipt)
+    }
+
+    func testReboundAuthenticationKioskKeepsReadOnlyCommands() throws {
+        let state = try makeState()
+        let destination = try makeState()
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 640, height: 640))
+        let registry = SpaceSessionControllersManager.shared
+        let old = registry.createWindowController(
+            window: window, windowId: state.windowId, browserType: .kiosk,
+            profileId: state.profileId, account: state.localStore.account,
+            presentationRequest: .webAuthenticationSession)
+        defer { window.close() }
+        registry.rebindWindowControllerForTesting(old, to: destination.localStore.account, migrationReceipt: nil)
+        let replacement = try XCTUnwrap(registry.controller(for: state.windowId) as? KioskBrowserWindowController)
+        XCTAssertFalse(replacement === old)
+        XCTAssertEqual((replacement.browserState as? KioskBrowserState)?.isWebAuthenticationSession, true)
+        XCTAssertTrue(replacement.handleCommand(.IDC_FOCUS_LOCATION))
+        XCTAssertNil(replacement.omniBoxContainerViewController)
     }
 
     func testKioskCursorPresentationCentersAndConstrainsFinalFrame() {

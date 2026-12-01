@@ -51,12 +51,17 @@ struct SpaceChooserView: View {
     @FocusState private var focused: Bool
 
     init(items: [SpaceChooserItem],
+         defaultSpaceId: String,
          boxBackground: Color,
          onChoose: @escaping (String?) -> Void) {
         self.items = items
         self.boxBackground = boxBackground
         self.onChoose = onChoose
-        _selection = State(initialValue: items.first?.id ?? "")
+        _selection = State(initialValue: Self.initialSelection(in: items, defaultSpaceId: defaultSpaceId))
+    }
+
+    static func initialSelection(in items: [SpaceChooserItem], defaultSpaceId: String) -> String {
+        items.first { $0.id == defaultSpaceId }?.id ?? items.first?.id ?? ""
     }
 
     var body: some View {

@@ -255,15 +255,22 @@ For an OS web authentication session, the framework asks the native client
 to resolve the starting URL before it opens the authorization page. A host
 rule for a user Space selects its Profile. An unmatched URL or an explicit
 Kiosk target uses Chromium's usual startup Profile. An Incognito rule requires
-an off-the-record Profile. The OS ephemeral preference follows Chromium's
+the shared PhiIncognitoSpace off-the-record Profile. An OS ephemeral request
+retains a selected off-the-record identity and otherwise follows Chromium's
 existing policy handling. An Ask rule selects the identity in the existing
-Space chooser. Dismissing it, losing its host, or failing to load the selected
-identity cancels the request. An OS cancellation also withdraws a queued or
-visible chooser.
+Space chooser, initially highlighting the rule target. Requests wait for the
+account and URL rules to be ready. A windowless Ask waits for session restore
+before choosing a host. Dismissing the chooser, losing its host, or failing
+to load the selected identity cancels the request. The OS can cancel during
+readiness or restore waits and withdraw a queued or visible chooser.
 
 When the framework creates a Kiosk with presentation kind
 `webAuthenticationSession`, Chromium owns the OS request, its WebContents
 and its completion or cancellation. The native Kiosk displays the current
-scheme, host and port in a read-only location field. It disables the omnibox,
-Profile changes and transfers to a Space for the lifetime of that window.
+committed document origin in a read-only location field, including the origin
+of a blob document. Opaque origins display as `null`. Auxiliary sign-in
+popups retain their opener and close when it closes. The original WebContents
+owns the OS callback. The native window disables the omnibox,
+Profile changes and transfers to a Space for the lifetime of that window, including
+account migration.
 A framework that creates an ordinary authentication popup still owns its UI.

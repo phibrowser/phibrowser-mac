@@ -578,7 +578,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 @optional
 
 /// On the UI thread, resolve the starting URL once. A nil profile uses
-/// Chromium's normal profile selection. A declined request must not navigate.
+/// Chromium's normal profile selection. Incognito Space supplies its synthetic
+/// profile ID with incognito set. A declined request must not navigate.
 /// Clients implementing this callback also host the read-only authentication Kiosk.
 - (void)resolveAuthenticationKioskForURL:(NSURL *)url
                                requestID:(NSUUID *)requestID
@@ -2176,7 +2177,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Get security state and certificate chain for a tab.
 /// @param tabId The tab ID. Pass <= 0 to use active tab in the window.
 /// @param windowId The window ID. Pass <= 0 to use the active window.
-/// @return Dictionary containing security_state/SSLStatus fields and cert chain
+/// @return Dictionary containing the serialized committedOrigin (opaque: "null"),
+///         security_state/SSLStatus fields and cert chain
 ///         DER encoded as Base64 strings.
 - (NSDictionary<NSString *, id> * _Nullable)getTabSecurityInfo:(int64_t)tabId
                                                        windowId:(int64_t)windowId;

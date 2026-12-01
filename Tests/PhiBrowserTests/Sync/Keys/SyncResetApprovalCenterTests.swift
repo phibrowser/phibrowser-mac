@@ -106,13 +106,14 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         let center = try await makeCenter()
         let pending = request()
         presenter.choice = .approve
-        api.pendingResetResults = [.success(pending)] // then 204
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(pending)] // then 204
         await center.check(.unlock)
         try await waitFor { !self.presenter.outcomes.isEmpty }
         XCTAssertEqual(presenter.outcomes, [.approved])
         XCTAssertEqual(api.approveCalls.map(\.id), [pending.joinRequestId])
         XCTAssertNil(center.pending)
-        XCTAssertEqual(api.pendingResetGets, 2, "The answer is followed by a fresh read")
+        XCTAssertEqual(api.pendingResetGets, 3, "Prompt read, re-read before sealing, fresh read after")
     }
 
     func testNoDeniesAndShowsTheCompromiseWarning() async throws {
@@ -132,7 +133,8 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         let pending = request()
         api.pendingResetResults = [.success(pending)]
         await center.check(.settings)
-        api.pendingResetResults = [.success(pending)]
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(pending)]
         api.approveJoinError = JoinRequestError.notPending
         let expired = await center.answer(.approve, to: pending)
         XCTAssertEqual(expired, .failed(ResetApprovalStrings.requestExpiredError))
@@ -146,6 +148,23 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertEqual(SyncResetApprovalCenter.failureCopy(ResetRequestError.notPending(status: "approved")),
                        ResetApprovalStrings.requestExpiredError)
         XCTAssertEqual(SyncResetApprovalCenter.failureCopy(ResetRequestError.notEnrolled), ResetApprovalStrings.requestFailedError)
+    }
+
+    /// A request whose key changed after the alert was shown is refused with the error copy and
+    /// stays as the server reports it.
+    func testYesOnAChangedRequestReleasesNothing() async throws {
+        let center = try await makeCenter()
+        let shown = request()
+        let swapped = PendingResetRequestDTO(operationId: shown.operationId, deviceKeyId: shown.deviceKeyId,
+            requestingPublicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation,
+            requestingName: shown.requestingName, requestingPlatform: shown.requestingPlatform,
+            createdAt: shown.createdAt, executeAfter: shown.executeAfter, joinRequestId: shown.joinRequestId)
+        DeviceApprovalServiceTests.serve(shown, on: api, pending: .some(swapped))
+        api.pendingResetResults = [.success(swapped), .success(swapped)]
+        let outcome = await center.answer(.approve, to: shown)
+        XCTAssertEqual(outcome, .failed(ResetApprovalStrings.requestFailedError))
+        XCTAssertTrue(api.approveCalls.isEmpty)
+        XCTAssertEqual(center.pending, swapped, "The pending state is what the server reports")
     }
 
     func testRetiredCenterAsksAndAnswersNothing() async throws {
@@ -190,6 +209,8 @@ final class SyncResetApprovalAlertPresenterTests: XCTestCase {
         XCTAssertEqual(alert.buttons.map(\.title),
                        [ResetApprovalStrings.promptApprove, ResetApprovalStrings.promptDecline, ResetApprovalStrings.promptNotNow])
         XCTAssertEqual(alert.buttons[0].keyEquivalent, "", "Return must not hand over the account key")
+        XCTAssertFalse(alert.buttons.contains { $0.keyEquivalent == "\r" }, "No default button: Return decides nothing")
+        XCTAssertTrue(alert.informativeText.contains("Choose Yes only if you asked for this on that Mac"))
         XCTAssertEqual(alert.buttons[2].keyEquivalent, "\u{1b}", "Escape closes without deciding")
         XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertFirstButtonReturn), .approve)
         XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertSecondButtonReturn), .decline)

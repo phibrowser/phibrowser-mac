@@ -593,13 +593,37 @@ comes up it first checks that the request is still the pending one. Buttons:
 
 | Button | Effect |
 | --- | --- |
-| **Yes, let that Mac join** | `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver. No verification code (ruled, design §8 e). Return is not bound to it. Success: "That Mac can now set up sync. Nothing was deleted." |
+| **Yes, let that Mac join** | `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver, after the cross-check below. No verification code (ruled, design §8 e). Success: "That Mac can now set up sync. Nothing was deleted." |
 | **No, it wasn't me** | `POST /reset-requests/{operation}/deny` with this Mac's `device_key_id`, then "Someone may have access to your account." with **Open Account Page** (`SyncHelpLinks.accountPageURL`, the account host of this build) |
 | **Not Now**, Escape | Decides nothing. The alert is not shown again this launch; the banner below carries the request |
 
+**Approval safeguards** (security review, within the no-code ruling):
+
+1. *Cross-check before the ARK leaves.* `approveResetRequest` reads
+   `GET /reset-requests/pending` again and refuses unless it is the same operation with the
+   same `device_key_id`, `requesting_public_key` and `join_request_id` as the request the
+   alert or banner showed (`ResetApprovalCheckError.noLongerPending` when there is none or
+   another one, `.mismatch` otherwise). It then reads `GET /join-requests/{join_request_id}`
+   and refuses (`.mismatch`) unless that row is `pending` and its `requesting_public_key` is
+   byte-equal to the request's. A refusal sends nothing, shows the error copy below, logs only
+   the operation id and the error type, and leaves the pending state as the server reports it.
+2. *Yes is never the default.* The alert has no default button: **Yes** has no key equivalent,
+   Return presses nothing, and Escape is **Not Now**. The banner's buttons carry no keyboard
+   shortcut.
+3. *Say what Yes does.* The alert's text says "Choose Yes only if you asked for this on that
+   Mac: that Mac then gets access to your synced data, and nothing is deleted."; the banner
+   says "Approve only if you asked for this on that Mac: that Mac then gets access to your
+   synced data."
+
+**Residual.** Without a code the enrolled Mac trusts the requesting public key the server
+presents: the cross-check compares two server answers with each other and with what was shown,
+so it catches a request that changed under the user, but this path does not detect a server
+that substitutes that key consistently. The ordinary join keeps its verification code and is
+unchanged.
+
 A failed answer shows the pane's approval error copy (no account key: "This device
-isn’t unlocked yet."; `not_pending` or a missing join row: "That request already
-expired."; otherwise the request-failed copy) and leaves the request pending. After
+isn’t unlocked yet."; `not_pending`, a missing join row or a request no longer pending: "That request
+already expired."; otherwise, including a mismatch, the request-failed copy) and leaves the request pending. After
 any answer the center reads the pending request again with a fresh GET.
 
 **Settings → Sync.** While the pane is unlocked and a check answers a request, a

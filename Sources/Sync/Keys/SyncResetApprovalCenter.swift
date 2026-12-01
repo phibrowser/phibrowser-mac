@@ -202,13 +202,14 @@ final class SyncResetApprovalCenter {
     }
 
     /// The Settings pane's approval error copy, by the same rules: no account key, a request that
-    /// is no longer pending (answered elsewhere, withdrawn or expired), anything else.
-    static func failureCopy(_ error: Error) -> String {
+    /// is no longer pending (answered elsewhere, withdrawn or expired), anything else (including a
+    /// request or join row that no longer matches what the user was shown).
+    nonisolated static func failureCopy(_ error: Error) -> String {
         switch error {
         case DeviceApprovalError.notUnlocked: return ResetApprovalStrings.lockedError
         case let error as JoinRequestError where error == .notPending || error == .notFound:
             return ResetApprovalStrings.requestExpiredError
-        case ResetRequestError.notPending, ResetRequestError.notFound:
+        case ResetRequestError.notPending, ResetRequestError.notFound, ResetApprovalCheckError.noLongerPending:
             return ResetApprovalStrings.requestExpiredError
         default: return ResetApprovalStrings.requestFailedError
         }

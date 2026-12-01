@@ -82,22 +82,72 @@ final class DeviceApprovalServiceTests: XCTestCase {
             joinRequestId: joinRequestId)
     }
 
-    /// **Yes** approves the request's join row exactly as an ordinary approval: the ARK sealed to the
-    /// requester's public key, this device as the resolver. No code is involved.
-    func testApproveResetRequestSealsArkOnItsJoinRow() async throws {
+    /// The server's view the approval re-reads: the pending request and its join row.
+    static func serve(_ request: PendingResetRequestDTO, on api: FakeAPI, joinStatus: String = "pending",
+                      joinPublicKey: Data? = nil, pending: PendingResetRequestDTO?? = nil) {
+        api.pendingResetResults = [.success(pending ?? request)]
+        var rows = api.joinRequests
+        rows[request.joinRequestId] = JoinRequestDTO(requestId: request.joinRequestId,
+            requestingPublicKey: joinPublicKey ?? request.requestingPublicKey, name: request.requestingName,
+            platform: request.requestingPlatform, status: joinStatus, grantedArkEnvelope: Data(),
+            createdAt: request.createdAt, resolvedByDeviceKeyId: nil, expiresAt: request.executeAfter)
+        api.joinRequests = rows
+    }
+
+    private func unlockedService() async throws -> (FakeAPI, FakeDeviceKeyProvider, AccountKeyManager, DeviceApprovalService) {
         let api = FakeAPI()
         let provider = FakeDeviceKeyProvider()
         let mgr = AccountKeyManager(api: api, deviceKeyProvider: provider)
         _ = try await mgr.bootstrap()
+        return (api, provider, mgr, DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider))
+    }
+
+    /// **Yes** approves the request's join row exactly as an ordinary approval: the ARK sealed to the
+    /// requester's public key, this device as the resolver. No code is involved; the request and its
+    /// join row are read again first and still name the key the user was shown.
+    func testApproveResetRequestSealsArkOnItsJoinRow() async throws {
+        let (api, provider, mgr, svc) = try await unlockedService()
         let arkBytes = mgr.currentARK!.withUnsafeBytes { Data($0) }
-        let svc = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider)
         let requester = Curve25519.KeyAgreement.PrivateKey()
-        try await svc.approveResetRequest(Self.resetRequest(publicKey: requester.publicKey.rawRepresentation))
+        let request = Self.resetRequest(publicKey: requester.publicKey.rawRepresentation)
+        Self.serve(request, on: api)
+        try await svc.approveResetRequest(request)
+        XCTAssertEqual(api.pendingResetGets, 1, "The pending request is read again before the ARK is sealed")
         XCTAssertEqual(api.approveCalls.count, 1)
         XCTAssertEqual(api.approveCalls[0].id, "reset-join")
         XCTAssertEqual(api.approveCalls[0].resolvedBy, try provider.deviceKeyId())
         XCTAssertEqual(try PhiKeyCrypto.openWithPrivateKey(api.approveCalls[0].envelope, privateKey: requester), arkBytes)
         XCTAssertTrue(api.resetRequestDenies.isEmpty)
+    }
+
+    /// The key the user judged is the key that gets the envelope: a changed request, a different
+    /// join row key, a join row that is not pending, or no pending request releases nothing.
+    func testApproveResetRequestRefusesWhatTheUserWasNotShown() async throws {
+        let shownKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let otherKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let shown = Self.resetRequest(publicKey: shownKey)
+        let cases: [(String, PendingResetRequestDTO??, Data?, String, ResetApprovalCheckError)] = [
+            ("request key changed", .some(Self.resetRequest(publicKey: otherKey)), nil, "pending", .mismatch),
+            ("request device changed", .some(Self.resetRequest(publicKey: shownKey, deviceKeyId: "other-mac")), nil, "pending", .mismatch),
+            ("join row moved", .some(Self.resetRequest(publicKey: shownKey, joinRequestId: "other-join")), nil, "pending", .mismatch),
+            ("join row key differs", nil, otherKey, "pending", .mismatch),
+            ("join row resolved", nil, nil, "denied", .mismatch),
+            ("no longer pending", .some(nil), nil, "pending", .noLongerPending),
+        ]
+        for (name, pending, joinKey, joinStatus, expected) in cases {
+            let (api, _, _, svc) = try await unlockedService()
+            Self.serve(shown, on: api, joinStatus: joinStatus, joinPublicKey: joinKey, pending: pending)
+            do {
+                try await svc.approveResetRequest(shown)
+                XCTFail("\(name): expected a refusal")
+            } catch let error as ResetApprovalCheckError {
+                XCTAssertEqual(error, expected, name)
+            }
+            XCTAssertTrue(api.approveCalls.isEmpty, "\(name): no envelope may be sent")
+            XCTAssertEqual(SyncResetApprovalCenter.failureCopy(expected),
+                           expected == .noLongerPending ? ResetApprovalStrings.requestExpiredError
+                                                        : ResetApprovalStrings.requestFailedError, name)
+        }
     }
 
     func testApproveResetRequestWhenLockedSendsNothing() async throws {

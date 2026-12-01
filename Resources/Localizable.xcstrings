@@ -134978,7 +134978,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@."
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data."
           }
         }
       }
@@ -135088,7 +135088,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nIf this was you, let that Mac join instead: it can then set up sync, and nothing is deleted. If you don’t recognize this Mac, choose No."
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
           }
         }
       }

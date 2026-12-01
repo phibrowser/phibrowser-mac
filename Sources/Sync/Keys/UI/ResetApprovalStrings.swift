@@ -19,7 +19,7 @@ enum ResetApprovalStrings {
     /// The alert's text: who asked, when, and when the deletion is planned.
     static func promptMessage(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
         String(format: NSLocalizedString("sync.resetApproval.prompt.message",
-            value: "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nIf this was you, let that Mac join instead: it can then set up sync, and nothing is deleted. If you don’t recognize this Mac, choose No.",
+            value: "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No.",
             comment: "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
     }
@@ -85,7 +85,7 @@ enum ResetApprovalStrings {
 
     static func bannerDetail(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
         String(format: NSLocalizedString("sync.resetApproval.banner.detail",
-            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@.",
+            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data.",
             comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
     }

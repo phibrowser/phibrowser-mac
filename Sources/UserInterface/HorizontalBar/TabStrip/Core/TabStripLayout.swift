@@ -250,7 +250,7 @@ enum TabStripLayoutEngine {
     /// Keeps a scrolled tab's x inside the visible strip, as far from
     /// either end as the flow puts the first tab and the new-tab button,
     /// which stays at the trailing edge while the tabs scroll.
-    static func stickyActiveTabX(_ x: CGFloat, width: CGFloat, visibleWidth: CGFloat) -> CGFloat {
+    static func inViewActiveTabX(_ x: CGFloat, width: CGFloat, visibleWidth: CGFloat) -> CGFloat {
         let leadingInset = calculateStartXOffset() + TabStripMetrics.Tab.spacing
         let trailingInset = TabStripMetrics.NewTabButton.size.width
             + TabStripMetrics.NewTabButton.insets.right

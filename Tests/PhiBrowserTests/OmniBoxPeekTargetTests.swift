@@ -187,6 +187,24 @@ final class OmniBoxPeekTargetTests: XCTestCase {
         XCTAssertEqual(chromiumSelections.first?.disposition, .newBackgroundTab)
     }
 
+    /// The native new tab page hosts its own omnibox with background opens
+    /// off: ⌘+Enter there behaves as plain Enter did before.
+    func testCommandEnterWithBackgroundOpensOffBehavesAsEnter() throws {
+        let (model, state) = try makeModel()
+        model.opensCommandSubmissionInBackground = false
+        let (tab, _) = makeTab(1, url: "https://opener.example/a")
+        state.tabs = [tab]
+        state.focusingTab = tab
+        model.updateStatus(with: state.pageCommandTarget, suppressAutomaticSearch: true)
+        model.updateInputText("https://opener.example/c")
+        deliver([urlResult("https://opener.example/c")], query: "https://opener.example/c", to: state)
+
+        model.handleEnterPressed(commandKeyPressed: true)
+
+        XCTAssertEqual(chromiumSelections.count, 1)
+        XCTAssertEqual(chromiumSelections.first?.disposition, .currentTab)
+    }
+
     /// Over a peek, ⌘+Enter still opens a background tab: neither the peek
     /// nor the opener behind it is navigated.
     func testCommandEnterOverAPeekOpensABackgroundTab() throws {

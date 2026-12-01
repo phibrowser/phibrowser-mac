@@ -66,6 +66,9 @@ class OmniBoxViewModel: ObservableObject {
     /// uses it to open the chosen page in a Kiosk that does not exist yet.
     /// Kept across `reset()`; the owner clears it when its session ends.
     var submissionURLHandler: ((String) -> Void)?
+    /// Whether ⌘+Enter (or ⌘-click) opens a page in a background tab. The
+    /// native new tab page turns it off: there is no page to stay on.
+    var opensCommandSubmissionInBackground = true
 
     /// Picking the pane of `BrowserState.pendingSplitPreview`.
     var isChoosingSplitPane: Bool {
@@ -698,7 +701,7 @@ class OmniBoxViewModel: ObservableObject {
         }
         // ⌘ on any other page row opens it behind the current tab, as in
         // Chrome and Safari. Commands run in place whatever the modifier.
-        if commandKeyPressed, suggestion.v2Kind != "command" {
+        if commandKeyPressed, opensCommandSubmissionInBackground, suggestion.v2Kind != "command" {
             return .newBackgroundTab
         }
         if navigatesCurrentTab {
@@ -726,9 +729,8 @@ class OmniBoxViewModel: ObservableObject {
             } else {
                 browserState.createOrdinaryTab(url)
             }
-        } else if commandKeyPressed {
-            // ⌘+Enter: a new tab behind the current one, wherever the
-            // omnibox was opened from.
+        } else if commandKeyPressed, opensCommandSubmissionInBackground {
+            // ⌘+Enter: a new tab behind the current one.
             claimUpcomingNewTab()
             if !routeIfSpaceRuleMatches(url, ordinaryNewTab: true) {
                 browserState.createTab(url, focusAfterCreate: false)

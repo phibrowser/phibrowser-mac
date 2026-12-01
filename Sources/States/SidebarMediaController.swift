@@ -195,6 +195,7 @@ final class SidebarMediaController: ObservableObject {
     private var preferencesSubscription: AnyCancellable?
     private var isActive = false
     private var activeSurfaces = Set<Surface>()
+    private var windowConcealedSurfaces = Set<Surface>()
     private var observedTabs: [SourceKey: (tab: Tab, subscriptions: Set<AnyCancellable>)] = [:]
     private var stateSubscriptions = Set<AnyCancellable>()
     private var pollTimer: Timer?
@@ -221,14 +222,25 @@ final class SidebarMediaController: ObservableObject {
         if let browserState { setSessions([browserState], presented: browserState) }
     }
 
-    func setActive(_ active: Bool, on surface: Surface = .docked) {
+    /// `concealedByWindow` marks a sidebar that stays open while its window is
+    /// off screen (e.g. on another desktop); its return keeps dismissal.
+    func setActive(_ active: Bool, on surface: Surface = .docked, concealedByWindow: Bool = false) {
         if active {
             guard accepts(surface) else { return }
             activeSurfaces.insert(surface)
         } else {
-            activeSurfaces.remove(surface)
+            // Only a surface shown on screen can be concealed; reopening it
+            // while the window is still off screen is a reopen.
+            let wasShown = activeSurfaces.remove(surface) != nil
+                || windowConcealedSurfaces.contains(surface)
+            if concealedByWindow && wasShown {
+                windowConcealedSurfaces.insert(surface)
+            } else {
+                windowConcealedSurfaces.remove(surface)
+            }
         }
         updateActivation()
+        if active { windowConcealedSurfaces.remove(surface) }
     }
 
     private func refreshPreferences() {
@@ -258,7 +270,9 @@ final class SidebarMediaController: ObservableObject {
                 // A different Space's sidebar inherits this window's dismissal.
                 // Reopening/changing surfaces within one Space keeps the existing
                 // reset behavior, including a temporary gap with no active surface.
-                if lastPresentedSurface?.sessionID == presented.sessionID {
+                // The window merely returning on screen is not a reopen.
+                if lastPresentedSurface?.sessionID == presented.sessionID,
+                   !windowConcealedSurfaces.contains(presented) {
                     dismissedSources.removeAll()
                     isDismissed = false
                 }

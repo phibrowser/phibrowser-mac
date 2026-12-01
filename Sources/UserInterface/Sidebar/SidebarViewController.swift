@@ -1380,13 +1380,14 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     func updateMediaActivation(for layoutActive: Bool? = nil) {
         observeMediaWindowVisibilityIfNeeded()
         let window = view.window
-        let active = (layoutActive ?? isSidebarContentActive)
+        let sidebarShown = (layoutActive ?? isSidebarContentActive)
             && !state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
-            && window?.isVisible == true && window?.isMiniaturized == false
-            && window?.occlusionState.contains(.visible) == true
             && !view.isHiddenOrHasHiddenAncestor
-        mediaController.setActive(active, on: mediaSurface)
+        let windowOnScreen = window?.isVisible == true && window?.isMiniaturized == false
+            && window?.occlusionState.contains(.visible) == true
+        mediaController.setActive(sidebarShown && windowOnScreen, on: mediaSurface,
+                                  concealedByWindow: sidebarShown && window != nil && !windowOnScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {

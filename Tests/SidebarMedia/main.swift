@@ -101,6 +101,7 @@ struct SidebarMediaHarness {
     static func main() async {
         if CommandLine.arguments.contains("--dismissed-space-switch") {
             await dismissedSourceSurvivesSpaceSwitch()
+            await dismissalSurvivesWindowConcealment()
             print("Dismissed source Space-switch checks passed")
             return
         }
@@ -144,6 +145,7 @@ struct SidebarMediaHarness {
         }
         if !CommandLine.arguments.contains("--multi-source") {
             await dismissedSourceSurvivesSpaceSwitch()
+            await dismissalSurvivesWindowConcealment()
             await pausedSourceDoesNotAppearAfterNavigation()
             await pausedSplitSourceDoesNotAppearAfterSpaceSwitch()
             await observationSurvivesPresentationExit()
@@ -349,6 +351,41 @@ struct SidebarMediaHarness {
                 precondition(!c.isDismissed && probe.heights.last == 38,
                              "Replacing the media source must still restore eligibility")
             }
+        }
+    }
+
+    @MainActor
+    static func dismissalSurvivesWindowConcealment() async {
+        for kind in [SidebarMediaController.Surface.Kind.docked, .floating] {
+            let f = Fixture([260, 261]); defer { f.stop() }
+            let c = f.controller
+            let surface = SidebarMediaController.Surface(session: f.state, kind: kind)
+            c.setActive(true, on: surface)
+            c.setActive(false, on: .docked)
+            let probe = MediaPresentationProbe(controller: c, surface: surface)
+            await tick()
+            precondition(probe.heights.last == 38)
+            c.dismissCurrent(for: require(c.item), from: surface)
+            await tick()
+            c.setActive(false, on: surface, concealedByWindow: true)
+            c.setActive(true, on: surface)
+            await tick()
+            precondition(c.isDismissed && probe.heights.last == 0,
+                         "Returning from another desktop must keep the player dismissed")
+            c.setActive(false, on: surface, concealedByWindow: true)
+            c.setActive(false, on: surface)
+            c.setActive(true, on: surface)
+            await tick()
+            precondition(!c.isDismissed && probe.heights.last == 38,
+                         "Closing the sidebar while off screen must still reset dismissal on reopen")
+            c.dismissCurrent(for: require(c.item), from: surface)
+            c.setActive(false, on: surface, concealedByWindow: true)
+            c.setActive(false, on: surface)
+            c.setActive(false, on: surface, concealedByWindow: true)
+            c.setActive(true, on: surface)
+            await tick()
+            precondition(!c.isDismissed && probe.heights.last == 38,
+                         "Reopening the sidebar while off screen must still reset dismissal")
         }
     }
 

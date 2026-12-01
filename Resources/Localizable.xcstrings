@@ -84951,7 +84951,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Space-Umschalter in der Seitenleiste"
+            "value" : "Position des Space-Umschalters in der Seitenleiste"
           }
         },
         "en" : {
@@ -84963,43 +84963,43 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selector de Espacios de la barra lateral"
+            "value" : "Posición del selector de Espacios de la barra lateral"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sélecteur d'Espaces de la barre latérale"
+            "value" : "Position du sélecteur d'Espaces de la barre latérale"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サイドバーのスペース切り替え"
+            "value" : "サイドバーのスペース切り替えの位置"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사이드바 스페이스 전환기"
+            "value" : "사이드바 스페이스 전환기 위치"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Space-kiezer in zijbalk"
+            "value" : "Positie van Space-kiezer in zijbalk"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "侧边栏空间切换器"
+            "value" : "侧边栏空间切换器位置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "側邊欄空間切換器"
+            "value" : "側邊欄空間切換器位置"
           }
         }
       }
@@ -93467,10 +93467,58 @@
       "comment" : "Profiles settings - explanation under the Agent Profiles section header",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten verwenden diese Profile zum eigenen Surfen. In deinen Profillisten erscheinen sie nicht."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Used by agents for their own browsing. Hidden from your profile lists."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los agentes los usan para su propia navegación. No aparecen en tus listas de perfiles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisés par les agents pour leur propre navigation. Masqués dans vos listes de profils."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが自身のブラウジングに使用します。あなたのプロファイルのリストには表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 자체 브라우징에 사용해요. 내 프로필 목록에는 표시되지 않아요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Door agents gebruikt om zelf te browsen. Niet zichtbaar in je profiellijsten."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供智能体自行浏览时使用。不会显示在你的个人资料列表中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供 AI 代理自行瀏覽時使用。不會顯示在你的設定檔列表中。"
           }
         }
       }
@@ -93479,10 +93527,58 @@
       "comment" : "Profiles settings - header of the list section with the profiles agents use, shown after the user's own profiles",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Agent Profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 代理設定檔"
           }
         }
       }
@@ -95350,10 +95446,58 @@
       "comment" : "Profiles settings - tooltip of the toolbar button that hides the agent profiles section",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile ausblenden"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Hide agent profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer les profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルを非表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필 숨기기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verberg agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏 AI 代理設定檔"
           }
         }
       }
@@ -95842,10 +95986,58 @@
       "comment" : "Profiles settings - tooltip of the toolbar button that shows the profiles agents created for their own work",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile einblenden"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Show agent profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필 표시"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示 AI 代理設定檔"
           }
         }
       }

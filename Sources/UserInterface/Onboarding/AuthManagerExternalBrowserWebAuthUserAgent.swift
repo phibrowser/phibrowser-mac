@@ -150,49 +150,124 @@ final class AuthManagerExternalBrowserWebAuthUserAgent: WebAuthUserAgent {
 
 }
 
-/// Brings Phi to the front after a sign-in callback. Safari's "allow this website to open
-/// Phi?" sheet takes the foreground back after it hands the URL over, and Phi may count as
-/// active for a moment while the URL is delivered, so one activation guarded by
-/// `NSApp.isActive` was lost (staging, package 1101). The first attempt activates
-/// unconditionally; later ones, at fixed delays all within `deadline`, run only while Phi is
-/// not the frontmost application, and stop once it is. Each attempt raises the window the
-/// sign-in started from and logs one metadata-only line.
+/// Brings Phi to the front after a sign-in callback, in up to three steps, each only while Phi
+/// is not the frontmost application:
+///
+/// 1. at once: the legacy `activate(ignoringOtherApps:)` (unconditionally) and the window the
+///    sign-in started from raised. This is honoured when the browser handed the URL over
+///    directly;
+/// 2. at 0.3 s: Launch Services activates the running app (`NSWorkspace.openApplication` on
+///    this bundle, no new instance), then the window is raised. After the user answered
+///    Safari's "allow this website to open Phi?" sheet, macOS 26.6.2 declined step 1 three
+///    times (staging, package 1102), while a Launch Services open of the same running app was
+///    honoured. That open also sends the app a reopen event, which is ignored once
+///    (`consumeReopenSuppression()`): it must not show the login window or open a browser
+///    window. No URL is opened, so the callback is not delivered again;
+/// 3. at 1 s: the Dock icon asks for attention (`requestUserAttention`).
+///
+/// Nothing runs after `deadline`. Each step logs its route and whether Phi was active and
+/// frontmost before it; a last line logs the outcome. Metadata only.
 @MainActor
 struct CallbackForegroundReturn {
-    /// Seconds after the callback at which an attempt runs; the first is immediate.
-    static let attemptDelays: [TimeInterval] = [0, 0.3, 1.0]
-    /// No attempt steals the foreground later than this after the callback.
+    enum Route: String {
+        case legacyActivate = "legacy_activate"
+        case launchServices = "launch_services"
+        case dockAttention = "dock_attention"
+    }
+
+    static let steps: [(delay: TimeInterval, route: Route)] = [
+        (0, .legacyActivate), (0.3, .launchServices), (1.0, .dockAttention),
+    ]
+    /// No step runs, and the outcome is logged, this long after the callback.
     static let deadline: TimeInterval = 2
 
     var isActive: () -> Bool
     var isFrontmost: () -> Bool
     var activate: () -> Void
+    /// Asks Launch Services to activate the running app; calls back on the main actor.
+    var activateThroughLaunchServices: (@escaping @MainActor () -> Void) -> Void
+    var requestAttention: () -> Void
     var raiseWindow: () -> Void
     var schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void
     var log: (String) -> Void
 
-    func run() { attempt(0) }
+    func run() { step(0) }
 
-    private func attempt(_ index: Int) {
+    private func step(_ index: Int) {
         let active = isActive()
         let frontmost = isFrontmost()
-        if index > 0, frontmost { return }
-        log("[auth] callback foreground attempt \(index + 1)/\(Self.attemptDelays.count) active=\(active) frontmost=\(frontmost)")
-        activate()
-        raiseWindow()
+        if index > 0, frontmost {
+            logOutcome()
+            return
+        }
+        let route = Self.steps[index].route
+        log("[auth] callback foreground step \(index + 1)/\(Self.steps.count) route=\(route.rawValue) active=\(active) frontmost=\(frontmost)")
+        switch route {
+        case .legacyActivate:
+            activate()
+            raiseWindow()
+        case .launchServices:
+            let raise = raiseWindow
+            activateThroughLaunchServices { raise() }
+        case .dockAttention:
+            requestAttention()
+        }
         let next = index + 1
-        guard next < Self.attemptDelays.count, Self.attemptDelays[next] <= Self.deadline else { return }
-        schedule(Self.attemptDelays[next] - Self.attemptDelays[index]) { attempt(next) }
+        if next < Self.steps.count {
+            schedule(Self.steps[next].delay - Self.steps[index].delay) { step(next) }
+        } else {
+            schedule(Self.deadline - Self.steps[index].delay) { logOutcome() }
+        }
+    }
+
+    private func logOutcome() {
+        log("[auth] callback foreground outcome active=\(isActive()) frontmost=\(isFrontmost())")
+    }
+
+    // MARK: The reopen event of the Launch Services step
+
+    private static var reopenSuppressedUntil: Date?
+
+    /// True once for a reopen event that arrives within `deadline` of the Launch Services step;
+    /// `applicationShouldHandleReopen` then does nothing.
+    static func consumeReopenSuppression(now: Date = Date()) -> Bool {
+        guard let until = reopenSuppressedUntil else { return false }
+        reopenSuppressedUntil = nil
+        return now <= until
+    }
+
+    static func suppressNextReopen(now: Date = Date()) {
+        reopenSuppressedUntil = now.addingTimeInterval(deadline)
     }
 
     static func live(window: NSWindow?) -> CallbackForegroundReturn {
-        CallbackForegroundReturn(
+        let log: (String) -> Void = { AppLogInfo($0) }
+        return CallbackForegroundReturn(
             isActive: { NSApp.isActive },
             isFrontmost: {
                 NSWorkspace.shared.frontmostApplication?.processIdentifier
                     == ProcessInfo.processInfo.processIdentifier
             },
             activate: { NSApp.activate(ignoringOtherApps: true) },
+            activateThroughLaunchServices: { completion in
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                configuration.createsNewApplicationInstance = false
+                configuration.addsToRecentItems = false
+                configuration.promptsUserIfNeeded = false
+                suppressNextReopen()
+                NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
+                                                   configuration: configuration) { _, error in
+                    let code = (error as NSError?).map { "\($0.domain):\($0.code)" } ?? "none"
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            log("[auth] callback foreground launch_services done error=\(code) frontmost=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)")
+                            completion()
+                        }
+                    }
+                }
+            },
+            requestAttention: { _ = NSApp.requestUserAttention(.informationalRequest) },
             raiseWindow: { [weak window] in
                 if let window, window.isVisible { window.makeKeyAndOrderFront(nil) }
             },
@@ -201,7 +276,7 @@ struct CallbackForegroundReturn {
                     MainActor.assumeIsolated { block() }
                 }
             },
-            log: { AppLogInfo($0) }
+            log: log
         )
     }
 }

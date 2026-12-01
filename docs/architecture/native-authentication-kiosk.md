@@ -1,0 +1,39 @@
+# Native authentication Kiosk
+
+Status is proposed for PHI-1974. Security-team consultation for the change to
+Chromium’s authentication location UI is pending. The canonical Chromium ADR
+belongs in the maintainer’s vault under `chromium/adr/`.
+
+## Window ownership
+
+An ordinary Phi Kiosk redirects requests for new windows into its single
+WebContents. For an OS web authentication request, the browser must preserve
+the authorization page while an identity provider opens a separate sign-in
+window or the user reads a policy link. The root authentication Kiosk keeps
+one WebContents for the request. Each renderer-created auxiliary browsing
+context gets its own popup with the same Profile. Chromium uses the browser’s
+original opener chain to recognize its creator even for `noopener` links.
+The DOM opener remains subject to the web platform’s rules.
+
+Only the root handles the OS callback. Closing a parent closes its auxiliary
+windows. These windows are excluded from session restore and ordinary Space
+URL routing.
+
+## Identity and visible origin
+
+The Mac client resolves the initial URL rule before loading any authorization
+page. Ask requires an explicit choice even when all Space windows are closed.
+The browser owns the selected Profile, ephemeral-session policy and OS request.
+The two sides track pending selections by OS request UUID.
+
+Chromium supplies the committed primary frame origin to the native read-only
+location field. The pending destination has no role in that display. Before
+the first content page the field is empty, a blob inherits its document origin,
+and a committed opaque origin displays as `null`. The native controller keeps
+the field read-only and disables identity changes and Space transfers after
+account migration as well.
+
+The optional Objective-C resolver selector identifies clients supporting this
+location contract and the distinction between cancellation and unavailability.
+If framework and client do not agree on that selector, the framework uses
+Chromium’s authentication popup.

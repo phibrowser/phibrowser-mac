@@ -24,13 +24,7 @@ struct TabSecurityInfo {
     let raw: [String: Any]
 
     var locationOrigin: String? {
-        if let origin = raw["committedOrigin"] as? String { return origin }
-        // Older frameworks provide only the visible URL in the security snapshot.
-        guard let url = raw["url"] as? String, let parts = URLComponents(string: url),
-              let scheme = parts.scheme else { return nil }
-        guard let host = parts.encodedHost else { return "\(scheme):" }
-        let port = parts.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)"
+        raw["committedOrigin"] as? String
     }
 
     init(isSecure: Bool, certificates: [SecCertificate], raw: [String: Any]) {

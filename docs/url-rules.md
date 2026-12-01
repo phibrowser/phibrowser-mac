@@ -258,19 +258,29 @@ Kiosk target uses Chromium's usual startup Profile. An Incognito rule requires
 the shared PhiIncognitoSpace off-the-record Profile. An OS ephemeral request
 retains a selected off-the-record identity and otherwise follows Chromium's
 existing policy handling. An Ask rule selects the identity in the existing
-Space chooser, initially highlighting the rule target. Requests wait for the
-account and URL rules to be ready. A windowless Ask waits for session restore
-before choosing a host. Dismissing the chooser, losing its host, or failing
-to load the selected identity cancels the request. The OS can cancel during
-readiness or restore waits and withdraw a queued or visible chooser.
+Space chooser. Every Ask prompt starts with its rule target highlighted and
+scrolls it into view. With no visible browser window, authentication waits for
+session restore, then brings back a minimized Space window or shows the same
+chooser in a standalone window. The user still chooses the identity.
+
+Requests can wait up to five minutes for account access and URL rules. When
+interactive Phi sign-in is required, Phi brings onboarding forward. Expiry or
+loss of the selected account reports an invalid presentation context. Dismissing
+the chooser or losing its host cancels the request. The OS can withdraw an
+individual request during readiness, restore, or selection, including while it
+is queued behind another prompt.
 
 When the framework creates a Kiosk with presentation kind
-`webAuthenticationSession`, Chromium owns the OS request, its WebContents
-and its completion or cancellation. The native Kiosk displays the current
-committed document origin in a read-only location field, including the origin
-of a blob document. Opaque origins display as `null`. Auxiliary sign-in
-popups retain their opener and close when it closes. The original WebContents
-owns the OS callback. The native window disables the omnibox,
-Profile changes and transfers to a Space for the lifetime of that window, including
-account migration.
-A framework that creates an ordinary authentication popup still owns its UI.
+`webAuthenticationSession`, Chromium owns the OS request, its WebContents,
+and its completion or cancellation. The native location field shows the
+committed document origin, including the origin of a blob document. It stays
+empty during bootstrap. A committed opaque document displays `null`.
+Authorization links that open a new browsing context get their own window.
+Chromium preserves the page's opener policy and closes these windows with the
+parent. Only the original WebContents handles the OS callback. The native
+window disables the omnibox, Profile changes and transfers to a Space for
+its lifetime, including account migration.
+
+The framework checks for the native resolver that supports committed origins.
+When that resolver is unavailable, Chromium presents its own read-only popup.
+See [Native authentication Kiosk](architecture/native-authentication-kiosk.md).

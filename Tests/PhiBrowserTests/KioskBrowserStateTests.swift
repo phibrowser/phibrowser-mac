@@ -5,6 +5,7 @@
 
 import AppKit
 import Combine
+import SwiftUI
 import XCTest
 @testable import Phi
 
@@ -461,7 +462,9 @@ final class KioskBrowserStateTests: XCTestCase {
         field.mouseDown(with: click)
         toolbar.updateAddress(with: "data:text/html,opaque", committedOrigin: "null")
         XCTAssertEqual(field.stringValue, "null")
-        toolbar.updateAddress(with: nil)
+        let pending = TabSecurityInfo(dictionary: ["url": "https://pending.example.test"])
+        XCTAssertNil(pending.locationOrigin)
+        toolbar.updateAddress(with: "https://pending.example.test", committedOrigin: pending.locationOrigin)
         XCTAssertEqual(field.stringValue, "")
     }
 
@@ -523,6 +526,75 @@ final class KioskBrowserStateTests: XCTestCase {
         XCTAssertNotNil(secondReceipt)
         coordinator.cancelAuthenticationKioskSelection(second)
         XCTAssertNil(secondReceipt)
+    }
+
+    func testAuthenticationReadinessExpires() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let manager = SpaceManager.makeForTesting(boundTo: nil)
+        let expired = expectation(description: "Readiness deadline")
+        coordinator.waitForAuthenticationReadiness(requestID: UUID(), manager: manager,
+                                                  timeout: .milliseconds(10)) { ready in
+            XCTAssertFalse(ready)
+            expired.fulfill()
+        }
+        wait(for: [expired], timeout: 2)
+    }
+
+    func testAuthenticationChooserRestoresMinimizedHost() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let state = try makeState()
+        let window = makeWindow(frame: NSRect(x: 120, y: 120, width: 640, height: 640))
+        let host = SpaceSessionControllersManager.shared.createWindowController(
+            window: window, windowId: state.windowId, browserType: .kiosk,
+            profileId: state.profileId, account: state.localStore.account)
+        let request = UUID()
+        defer {
+            coordinator.cancelAuthenticationKioskSelection(request)
+            window.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        let minimized = expectation(forNotification: NSWindow.didMiniaturizeNotification, object: window)
+        window.miniaturize(nil)
+        wait(for: [minimized], timeout: 3)
+        XCTAssertTrue(window.isMiniaturized)
+        let restored = expectation(forNotification: NSWindow.didDeminiaturizeNotification, object: window)
+        coordinator.presentAuthenticationChooser(candidates: [host], defaultSpaceId: SpaceManager.kioskRuleTargetId,
+                                                 requestID: request) { _ in XCTFail("Unexpected choice") }
+        wait(for: [restored], timeout: 3)
+        XCTAssertFalse(window.isMiniaturized)
+        XCTAssertTrue(window.childWindows?.contains { $0 is SpaceChooserOverlayWindow && $0.isVisible } == true)
+    }
+
+    func testWindowlessAuthenticationChooserSurvivesQueuedCancellation() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let first = UUID()
+        let second = UUID()
+        let third = UUID()
+        defer {
+            [first, second, third].forEach { coordinator.cancelAuthenticationKioskSelection($0) }
+        }
+        func visibleChoosers() -> [SpaceChooserOverlayWindow] {
+            NSApp.windows.compactMap { $0 as? SpaceChooserOverlayWindow }.filter { $0.isVisible && $0.parent == nil }
+        }
+        let target = SpaceManager.kioskRuleTargetId
+        var choices: [String?] = []
+        for id in [first, second, third] {
+            coordinator.presentAuthenticationChooser(candidates: [], defaultSpaceId: target, requestID: id) {
+                XCTAssertEqual(id, third)
+                choices.append($0)
+            }
+        }
+        XCTAssertEqual(visibleChoosers().count, 1)
+        let original = try XCTUnwrap(visibleChoosers().first)
+        coordinator.cancelAuthenticationKioskSelection(second)
+        XCTAssertTrue(visibleChoosers().first === original)
+        coordinator.cancelAuthenticationKioskSelection(first)
+        let next = try XCTUnwrap(visibleChoosers().first)
+        XCTAssertFalse(next === original)
+        let hosting = try XCTUnwrap(next.contentView as? NSHostingView<SpaceChooserView>)
+        hosting.rootView.onChoose(target)
+        XCTAssertEqual(choices, [target])
+        XCTAssertTrue(visibleChoosers().isEmpty)
     }
 
     func testReboundAuthenticationKioskKeepsReadOnlyCommands() throws {

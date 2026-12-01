@@ -140,6 +140,12 @@ typedef NS_ENUM(NSUInteger, BrowserType) {
     BrowserTypeDia
 };
 
+typedef NS_ENUM(NSInteger, PhiAuthenticationKioskDecision) {
+    PhiAuthenticationKioskDecisionProceed,
+    PhiAuthenticationKioskDecisionCanceled,
+    PhiAuthenticationKioskDecisionUnavailable,
+};
+
 /// Loading state mapped from Chromium TabNetworkState.
 typedef NS_ENUM(NSInteger, PhiTabLoadingState) {
     PhiTabLoadingStateNone = 0,
@@ -581,9 +587,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Chromium's normal profile selection. Incognito Space supplies its synthetic
 /// profile ID with incognito set. A declined request must not navigate.
 /// Clients implementing this callback also host the read-only authentication Kiosk.
-- (void)resolveAuthenticationKioskForURL:(NSURL *)url
+- (void)resolveAuthenticationKioskWithCommittedOriginForURL:(NSURL *)url
                                requestID:(NSUUID *)requestID
-                              completion:(void (^)(BOOL proceed, NSString * _Nullable profileId, BOOL incognito))completion
+                              completion:(void (^)(PhiAuthenticationKioskDecision decision, NSString * _Nullable profileId, BOOL incognito))completion
     NS_SWIFT_NAME(resolveAuthenticationKiosk(for:requestID:completion:));
 - (void)cancelAuthenticationKioskSelection:(NSUUID *)requestID
     NS_SWIFT_NAME(cancelAuthenticationKioskSelection(_:));

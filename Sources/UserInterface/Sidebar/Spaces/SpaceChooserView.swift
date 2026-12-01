@@ -110,6 +110,7 @@ struct SpaceChooserView: View {
                 }
             }
             .frame(height: listHeight)
+            .onAppear { proxy.scrollTo(selection, anchor: .center) }
             .onChange(of: selection) {
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo(selection, anchor: .center)

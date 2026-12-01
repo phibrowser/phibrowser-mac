@@ -2247,41 +2247,67 @@ final class PhiBrowserTests: XCTestCase {
         XCTAssertEqual(events, ["forward", "resume code=code&state=current"])
     }
 
-    /// Safari's "open Phi?" sheet takes the foreground back after the hand-off: the first
-    /// attempt activates even while Phi counts as active, later ones re-assert at bounded
-    /// delays only while Phi is not frontmost, and none runs past the deadline.
+    /// After Safari's "open Phi?" sheet macOS declines the in-process activation, so the
+    /// callback falls back to Launch Services at 0.3 s and the Dock at 1 s, each only while Phi
+    /// is not frontmost, logs every route, and logs the outcome by the deadline.
     @MainActor
-    func testCallbackForegroundReturnRetriesBoundedWhileNotFrontmost() {
-        func run(frontmostAfterAttempts: Int?, initiallyActive: Bool) -> (activations: Int, delays: [TimeInterval], logs: [String]) {
-            var activations = 0
-            var delays: [TimeInterval] = []
-            var logs: [String] = []
+    func testCallbackForegroundReturnFallsBackToLaunchServicesThenTheDock() {
+        struct Run { var routes: [String] = []; var delays: [TimeInterval] = []; var logs: [String] = []; var raises = 0 }
+        func run(frontAfter route: String?) -> Run {
+            var result = Run()
+            var front = false
             var pending: [@MainActor () -> Void] = []
             let foreground = CallbackForegroundReturn(
-                isActive: { initiallyActive || activations > 0 },
-                isFrontmost: { frontmostAfterAttempts.map { activations >= $0 } ?? false },
-                activate: { activations += 1 },
-                raiseWindow: {},
-                schedule: { delay, block in delays.append(delay); pending.append(block) },
-                log: { logs.append($0) }
+                isActive: { front },
+                isFrontmost: { front },
+                activate: { result.routes.append("activate"); if route == "activate" { front = true } },
+                activateThroughLaunchServices: { done in
+                    result.routes.append("launch_services")
+                    if route == "launch_services" { front = true }
+                    pending.append(done)
+                },
+                requestAttention: { result.routes.append("attention") },
+                raiseWindow: { result.raises += 1 },
+                schedule: { delay, block in result.delays.append(delay); pending.append(block) },
+                log: { result.logs.append($0) }
             )
             foreground.run()
             while !pending.isEmpty { pending.removeFirst()() }
-            return (activations, delays, logs)
+            return result
         }
 
-        let neverFront = run(frontmostAfterAttempts: nil, initiallyActive: true)
-        XCTAssertEqual(neverFront.activations, CallbackForegroundReturn.attemptDelays.count,
-                       "the first attempt runs although Phi counts as active; retries are bounded")
-        XCTAssertLessThanOrEqual(neverFront.delays.reduce(0, +), CallbackForegroundReturn.deadline)
-        XCTAssertEqual(neverFront.logs.first, "[auth] callback foreground attempt 1/3 active=true frontmost=false")
+        let declined = run(frontAfter: nil)
+        XCTAssertEqual(declined.routes, ["activate", "launch_services", "attention"])
+        XCTAssertEqual(declined.raises, 2, "the window is raised after the activation and after Launch Services")
+        XCTAssertEqual(declined.delays.reduce(0, +), CallbackForegroundReturn.deadline, accuracy: 0.0001)
+        XCTAssertEqual(declined.logs, [
+            "[auth] callback foreground step 1/3 route=legacy_activate active=false frontmost=false",
+            "[auth] callback foreground step 2/3 route=launch_services active=false frontmost=false",
+            "[auth] callback foreground step 3/3 route=dock_attention active=false frontmost=false",
+            "[auth] callback foreground outcome active=false frontmost=false",
+        ])
 
-        let frontAtOnce = run(frontmostAfterAttempts: 1, initiallyActive: false)
-        XCTAssertEqual(frontAtOnce.activations, 1, "stops once Phi is frontmost")
-        XCTAssertEqual(frontAtOnce.logs.count, 1)
+        let direct = run(frontAfter: "activate")
+        XCTAssertEqual(direct.routes, ["activate"], "no fallback once Phi is frontmost")
+        XCTAssertEqual(direct.logs.last, "[auth] callback foreground outcome active=true frontmost=true")
 
-        let frontAfterRetry = run(frontmostAfterAttempts: 2, initiallyActive: false)
-        XCTAssertEqual(frontAfterRetry.activations, 2)
+        let viaLaunchServices = run(frontAfter: "launch_services")
+        XCTAssertEqual(viaLaunchServices.routes, ["activate", "launch_services"])
+        XCTAssertEqual(viaLaunchServices.logs.last, "[auth] callback foreground outcome active=true frontmost=true")
+    }
+
+    /// The reopen event that the Launch Services activation sends is ignored once, and only
+    /// within the deadline.
+    @MainActor
+    func testCallbackForegroundReopenIsIgnoredOnceWithinTheDeadline() {
+        let now = Date()
+        XCTAssertFalse(CallbackForegroundReturn.consumeReopenSuppression(now: now))
+        CallbackForegroundReturn.suppressNextReopen(now: now)
+        XCTAssertTrue(CallbackForegroundReturn.consumeReopenSuppression(now: now.addingTimeInterval(0.5)))
+        XCTAssertFalse(CallbackForegroundReturn.consumeReopenSuppression(now: now.addingTimeInterval(0.6)))
+        CallbackForegroundReturn.suppressNextReopen(now: now)
+        XCTAssertFalse(CallbackForegroundReturn.consumeReopenSuppression(now: now.addingTimeInterval(5)),
+                       "a later reopen (a Dock click) is handled normally")
     }
 
     func testReauthenticationAttemptReplacementIgnoresPreviousResult() {

@@ -495,12 +495,15 @@ store, which only the setup window's model receives from the gate.
    external-browser user agent (`AuthManagerExternalBrowserWebAuthUserAgent`)
    does this for every Auth0 sign-in, the ordinary one included, with the legacy
    `activate(ignoringOtherApps:)`, the only form macOS 14+ honours from an
-   inactive app. Safari's "allow this website to open Phi?" sheet takes the
-   foreground back after the hand-off, so the first attempt activates
-   unconditionally and `CallbackForegroundReturn` re-asserts at 0.3 s and 1 s
-   while Phi is not the frontmost application, stopping once it is and never
-   after 2 s; each attempt logs its number and whether Phi was active and
-   frontmost.
+   inactive app. After the user answered Safari's "allow this website to open
+   Phi?" sheet, macOS 26.6.2 declined that call (staging, package 1102), so
+   `CallbackForegroundReturn` falls back while Phi is not the frontmost
+   application: at 0.3 s Launch Services activates the running app
+   (`NSWorkspace.openApplication`, no new instance; the reopen event it sends is
+   ignored once, so no login or browser window opens and no URL is delivered
+   again) and the window is raised; at 1 s the Dock icon asks for attention.
+   Nothing runs after 2 s. Each step logs its route and whether Phi was active
+   and frontmost, and a last line logs the outcome.
 3. The request: withdraw every pending join ticket for this device's exact public
    key (`AccountKeyManager.withdrawOutstandingJoinRequests`, the join rule; a
    withdrawal is not account activity), write the journal, then

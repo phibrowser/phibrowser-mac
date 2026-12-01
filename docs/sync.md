@@ -550,7 +550,10 @@ polls at once and executes as above; nothing executes and no window opens
 without that click. The row reads the journal on every load (each time the pane
 appears; closing the setup window reloads the pane), and while the pane is shown
 one wall-clock timer flips it at the date, so a Mac that slept through it flips
-on wake. The timer stops when the pane disappears.
+on wake. The timer is a dispatch timer source with a one-second leeway;
+`asyncAfter` lets the system defer a long delay by up to a minute, which left
+the row showing a date that had passed. The timer stops when the pane
+disappears.
 
 Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
 never the wire's RFC 3339. Logs carry the operation id, statuses and error codes

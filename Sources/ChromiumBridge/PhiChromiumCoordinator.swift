@@ -332,6 +332,17 @@ import SwiftUI
         let markerStore = FilePhiSyncMarkerStore(
             fileURL: syncDirectory.appendingPathComponent("marker.json"))
         let sharedDevice = Self.makeSharedDevicePublisher(account: account, markerStore: markerStore)
+        // The engine pausing on `not_my_birthday`, a journaled reset and the confirmed cleanup all
+        // change marker.json without changing the enrollment, so they publish from here: Athena
+        // must stop counting on this Mac's sync state when Phi Browser does. The engine writes
+        // from its own actor; the publisher belongs to the main actor.
+        markerStore.onSetupBlockChange = { [weak sharedDevice] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { sharedDevice?.publish() }
+            } else {
+                DispatchQueue.main.async { sharedDevice?.publish() }
+            }
+        }
         // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches"), and
         // the shared device item after every enrollment change, the configuration below included.
         ProfilePairingGate.shared.pairingObserver = {
@@ -604,7 +615,7 @@ import SwiftUI
     /// registration, `marker.json` and the epoch in the account defaults.
     @MainActor
     private static func makeSharedDevicePublisher(account: Account,
-                                                  markerStore: any PhiSyncMarkerStore) -> SharedDeviceItemPublisher {
+                                                  markerStore: FilePhiSyncMarkerStore) -> SharedDeviceItemPublisher {
         let deviceKeys = DeviceKeyStore(accountId: account.userID)
         let parkedRegistrations = DefaultsPendingDeviceRegistrationStore()
         return SharedDeviceItemPublisher(
@@ -613,10 +624,7 @@ import SwiftUI
             privateKey: { try deviceKeys.loadOrCreatePrivateKey().rawRepresentation },
             enrollmentRecord: { account.userDefaults.object(forKey: ProfilePairingGate.enrollmentDefaultsKey) as? Data },
             isRegistrationParked: { parkedRegistrations.load(deviceKeyId: $0) != nil },
-            requiresReconfiguration: {
-                let journal = markerStore.load()
-                return journal.requiresReconfiguration == true || journal.resetOperationId != nil
-            },
+            requiresReconfiguration: { markerStore.blocksSetup },
             readEpoch: { account.userDefaults.object(forKey: SharedDeviceEpoch.defaultsKey) as? Data },
             writeEpoch: { account.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) },
             isCurrentAccount: { AccountController.shared.account === account })

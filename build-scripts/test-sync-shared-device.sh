@@ -5,7 +5,17 @@ set -euo pipefail
 task_root="$(cd "$(dirname "$0")/.." && pwd)"
 task_build="$(mktemp -d "${TMPDIR:-/tmp}/phi-sync-shared-device.XXXXXX")"
 trap 'rm -rf "$task_build"' EXIT
+# marker.json's type and its file store, as production has them, without the engine they sit beside.
+python3 - "$task_root" "$task_build/MarkerStore.swift" <<'PYMARKER'
+from pathlib import Path
+import sys
+marker = (Path(sys.argv[1]) / 'Sources/Sync/Phi/PhiSyncMarkerFile.swift').read_text()
+a = marker.index('struct PhiSyncMarkerFile:')
+b = marker.index('/// Fallback for tests/unwired construction', a)
+Path(sys.argv[2]).write_text('import Foundation\n' + marker[a:b])
+PYMARKER
 sources=(
+  "$task_build/MarkerStore.swift"
   "$task_root/Sources/Sync/Keys/SharedDeviceItemStore.swift"
   "$task_root/Sources/Sync/Keys/SharedDeviceItemPublisher.swift"
   "$task_root/Sources/Sync/Keys/SyncPairingState.swift"

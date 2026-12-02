@@ -37,11 +37,26 @@ struct SharedDeviceEpochRecord: Codable, Equatable {
     /// without this build raising the epoch (an older build removed or reset this Mac, or the
     /// item was restored from elsewhere), so the next publish raises it.
     let deviceKeyID: String
+    /// True once this epoch went out in an item with `setup_complete` true: an app may hold sync
+    /// state under it. Such an epoch is spent the moment setup stops being complete, so the next
+    /// publish that finds setup incomplete raises it. A raise that comes this way does not depend
+    /// on one write at the moment of the reset: it is made again at every publish until it is on
+    /// disk. A record without the field counts as shown.
+    let shownReady: Bool
 
-    init(epoch: Int64, deviceKeyID: String) {
+    init(epoch: Int64, deviceKeyID: String, shownReady: Bool) {
         self.v = Self.currentVersion
         self.epoch = epoch
         self.deviceKeyID = deviceKeyID
+        self.shownReady = shownReady
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        v = try container.decode(Int.self, forKey: .v)
+        epoch = try container.decode(Int64.self, forKey: .epoch)
+        deviceKeyID = try container.decode(String.self, forKey: .deviceKeyID)
+        shownReady = try container.decodeIfPresent(Bool.self, forKey: .shownReady) ?? true
     }
 }
 
@@ -59,11 +74,22 @@ enum SharedDeviceEpoch {
         return old == .max ? old : max(old + 1, nowMs)
     }
 
-    /// The record a publish mirrors.
-    static func current(stored: SharedDeviceEpochRecord?, deviceKeyID: String, nowMs: Int64) -> SharedDeviceEpochRecord {
-        guard let stored else { return SharedDeviceEpochRecord(epoch: nowMs, deviceKeyID: deviceKeyID) }
-        if stored.v == SharedDeviceEpochRecord.currentVersion, stored.deviceKeyID == deviceKeyID { return stored }
-        return SharedDeviceEpochRecord(epoch: raised(from: stored.epoch, nowMs: nowMs), deviceKeyID: deviceKeyID)
+    /// The record a publish mirrors, for an item whose `setup_complete` is `ready`. The epoch is
+    /// raised when the key is not the one it was confirmed under, when a raise is owed
+    /// (`raiseOwed`: one that could not be saved earlier), and when setup is not complete under an
+    /// epoch that was shown ready. A ready item marks its epoch as shown.
+    static func current(stored: SharedDeviceEpochRecord?, deviceKeyID: String, ready: Bool, raiseOwed: Bool,
+                        nowMs: Int64) -> SharedDeviceEpochRecord {
+        guard let stored else { return SharedDeviceEpochRecord(epoch: nowMs, deviceKeyID: deviceKeyID, shownReady: ready) }
+        let sameKey = stored.v == SharedDeviceEpochRecord.currentVersion && stored.deviceKeyID == deviceKeyID
+        if !sameKey || raiseOwed || (stored.shownReady && !ready) {
+            return SharedDeviceEpochRecord(epoch: raised(from: stored.epoch, nowMs: nowMs), deviceKeyID: deviceKeyID,
+                                           shownReady: ready)
+        }
+        if ready && !stored.shownReady {
+            return SharedDeviceEpochRecord(epoch: stored.epoch, deviceKeyID: deviceKeyID, shownReady: true)
+        }
+        return stored
     }
 }
 
@@ -89,6 +115,9 @@ final class SharedDeviceItemPublisher {
     private let isCurrentAccount: () -> Bool
     private let now: () -> Date
     private let failureLog: SharedDeviceFailureLog
+    /// A raise that could not be saved. Until one is, no item goes out with `setup_complete` true:
+    /// the epoch on disk may be one that an app still holds sync state under.
+    private var raiseOwed = false
 
     init(store: SharedDeviceItemStore,
          deviceKeyId: @escaping () throws -> String,
@@ -131,11 +160,15 @@ final class SharedDeviceItemPublisher {
                 failureLog.note("key-moved", "device key changed while publishing; not written")
                 return
             }
-            guard let epoch = confirmedEpoch(deviceKeyID: keyId) else { return }
             let enrollment = enrollmentRecord().flatMap { try? JSONDecoder().decode(SyncPairingRecord.self, from: $0) }
-            item = .mirroring(accountId: store.accountId, deviceKeyId: keyId, rawPrivateKey: raw,
-                              enrollment: enrollment, registrationParked: isRegistrationParked(keyId),
-                              requiresReconfiguration: requiresReconfiguration(), epoch: epoch)
+            let state = SharedDeviceItem.mirroring(
+                accountId: store.accountId, deviceKeyId: keyId, rawPrivateKey: raw, enrollment: enrollment,
+                registrationParked: isRegistrationParked(keyId), requiresReconfiguration: requiresReconfiguration(),
+                epoch: 0)
+            guard let epoch = confirmedEpoch(deviceKeyID: keyId, ready: state.setupComplete) else { return }
+            item = SharedDeviceItem(v: state.v, account: state.account, deviceKeyId: state.deviceKeyId,
+                                    x25519PrivateKey: state.x25519PrivateKey, enrolled: state.enrolled,
+                                    setupComplete: state.setupComplete, epoch: epoch)
         } catch {
             failureLog.note("device-key", "this device's key could not be read; not written")
             return
@@ -146,28 +179,41 @@ final class SharedDeviceItemPublisher {
     /// Raises the epoch in Phi Browser's own storage, for the operations after which local sync
     /// state is no longer valid (remove this Mac, reset sync, set up sync again). Synchronous, so
     /// the raise is on disk before the operation goes on; the item follows at the next publish.
+    /// A raise that cannot be saved is owed: `publish()` makes it again, and writes no item with
+    /// `setup_complete` true before it is on disk.
     func raiseEpoch() {
         let stored = storedEpoch()
         let keyID = (try? deviceKeyId()) ?? stored?.deviceKeyID ?? ""
         let raised = SharedDeviceEpochRecord(
             epoch: SharedDeviceEpoch.raised(from: stored?.epoch, nowMs: SharedDeviceEpoch.milliseconds(now())),
-            deviceKeyID: keyID)
-        if !persist(raised) {
-            failureLog.note("epoch-raise", "the raised epoch could not be saved")
+            deviceKeyID: keyID, shownReady: false)
+        raiseOwed = !persist(raised)
+        if raiseOwed {
+            failureLog.note("epoch-raise", "the raised epoch could not be saved; it is raised again before sync counts as set up")
         }
     }
 
-    /// The epoch to publish under `deviceKeyID`, saved first when it is new. Nil when it could
-    /// not be saved: an epoch that is not on disk would be a different "now" at every publish.
-    private func confirmedEpoch(deviceKeyID: String) -> Int64? {
+    /// The epoch to publish under `deviceKeyID`, saved first when the record changes. A ready
+    /// item (`setup_complete` true) gets an epoch only when its record is on disk: nil otherwise,
+    /// and nothing is written. An item that is not ready is written all the same, under the epoch
+    /// on disk, because another app has to see that setup is no longer complete; the raise it
+    /// could not save stays owed.
+    private func confirmedEpoch(deviceKeyID: String, ready: Bool) -> Int64? {
         let stored = storedEpoch()
-        let current = SharedDeviceEpoch.current(stored: stored, deviceKeyID: deviceKeyID,
-                                                nowMs: SharedDeviceEpoch.milliseconds(now()))
-        guard current == stored || persist(current) else {
+        let current = SharedDeviceEpoch.current(stored: stored, deviceKeyID: deviceKeyID, ready: ready,
+                                                raiseOwed: raiseOwed, nowMs: SharedDeviceEpoch.milliseconds(now()))
+        if current == stored { return current.epoch }
+        if persist(current) {
+            if current.epoch != stored?.epoch { raiseOwed = false }
+            return current.epoch
+        }
+        if current.epoch != stored?.epoch, stored != nil { raiseOwed = true }
+        guard !ready else {
             failureLog.note("epoch-save", "the epoch could not be saved; not written")
             return nil
         }
-        return current.epoch
+        failureLog.note("epoch-save", "the epoch could not be saved; written as not set up under the saved one")
+        return stored?.epoch ?? current.epoch
     }
 
     private func storedEpoch() -> SharedDeviceEpochRecord? {

@@ -827,17 +827,25 @@ account is the signed-in one:
 - after a silent unlock that answered `.unlocked`, which may have sent a parked
   registration or rotated a revoked key;
 - when **Remove this Mac from sync**, **Reset sync** or **Set up sync again**
-  returns, whatever its outcome.
-
-`marker.json`'s reconfiguration flag set by an engine round (`not_my_birthday`)
-reaches the item at the next of these triggers, at the latest the next launch;
-Athena meets the same refusal on its own round meanwhile.
+  returns, whatever its outcome;
+- when `marker.json` starts or stops requiring that sync be set up again
+  (`PhiSyncMarkerFile.blocksSetup`: `requiresReconfiguration`, or a journaled
+  `resetOperationId`). `FilePhiSyncMarkerStore.onSetupBlockChange` reports the
+  change from the write that made it, and the coordinator publishes on the main
+  actor. This is how the item follows an engine round that pauses on
+  `not_my_birthday`, which changes no enrollment, and how a reset shows as not
+  set up once its operation is journaled, before its request goes out. A
+  requirement the file could not save counts too, as it does for the engine
+  that asked. Added 2026-12-01 after review: without it Athena went on reading
+  `setup_complete` true, and kept its key, while Phi Browser was paused.
 
 **The epoch** changes after every operation that leaves local sync state no
 longer valid. Its truth is `sync.sharedDeviceEpoch` in the account defaults, a
-JSON record `{v, epoch, deviceKeyID}` under its own key: `sync.pairingEnrollment`
-is rebuilt on every write and `marker.json` is deleted by the cleanup and on an
-account switch. Rules:
+JSON record `{v, epoch, deviceKeyID, shownReady}` under its own key:
+`sync.pairingEnrollment` is rebuilt on every write and `marker.json` is deleted
+by the cleanup and on an account switch. `shownReady` says the epoch went out in
+an item with `setup_complete` true, so another app may hold sync state under it.
+Rules:
 
 - Raising is `max(old + 1, now in milliseconds since 1970)`. The shared cleanup
   (`SyncKeyController.clearLocalSyncState`, behind remove, reset and set up
@@ -848,15 +856,28 @@ account switch. Rules:
 - A record whose `deviceKeyID` is not the current key is raised at the next
   publish: the key changed without this build raising the epoch, as when an
   older build removed this Mac.
+- An epoch that was shown ready is spent once setup is no longer complete: a
+  publish that finds `setup_complete` false under a `shownReady` record raises
+  it. The raise therefore does not depend on the one write in the cleanup. It
+  is made again at every publish until it is saved, also after a relaunch.
+- An item with `setup_complete` true is written only when its record, with
+  `shownReady` true, is on disk. A raise that could not be saved is owed
+  (in memory): the next publish makes it, and until it is saved no ready item
+  goes out. An item that is not set up is written all the same, under the
+  saved epoch, because Athena has to see that state. Added 2026-12-01 after
+  review: a failed save in the cleanup was only logged, and the next publish
+  showed the old epoch as ready.
 - The epoch must never return to an earlier value. A user-data import that
   restores an older account defaults file can roll the record back; when the
   restore predates a removal the key differs and the epoch is raised, but a
-  restore across a set up again that kept the key is not detected.
+  restore across a set up again that kept the key is not detected. Nor is a
+  set up again during which the account defaults refused every write and Phi
+  Browser was relaunched before one succeeded.
 
 **Failure isolation.** Sync behaves exactly as before whatever happens to the
 item. No sync path waits on, branches on or fails because of it: the
 publisher's calls neither throw nor return anything, and a failed epoch save
-only skips the item. Every failure (a build not signed into the group gets
+only skips a ready item or holds it back. Every failure (a build not signed into the group gets
 `-34018`, as local ad-hoc, unsigned Debug and open-source builds do; a locked
 Keychain; an unreadable device key) is logged once per launch with its
 `OSStatus`, never with key material, and otherwise ignored. The private key is

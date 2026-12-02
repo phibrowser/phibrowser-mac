@@ -5,6 +5,9 @@ import Foundation
 import Security
 
 func AppLogWarn(_ message: String) { fatalError("tests pass their own failure log") }
+/// The marker store logs a failed save; the test that makes one fail reads the result instead.
+func AppLogError(_ message: String) {}
+enum PhiSyncLog { static func describe(_ error: Error) -> String { "\(type(of: error))" } }
 
 private func expect(_ condition: Bool, _ message: String, line: Int = #line) {
     if !condition { fatalError("line \(line): \(message)") }
@@ -100,6 +103,14 @@ final class Harness {
                                       postChange: { postSink($0) }, failureLog: log)
         logSink = { [unowned self] in self.logs.append($0) }
         postSink = { [unowned self] in self.posted.append($0) }
+        self.log = log
+        relaunch()
+    }
+
+    private var log: SharedDeviceFailureLog!
+
+    /// A new publisher over the same storage: what a relaunch keeps is what is on disk.
+    func relaunch() {
         publisher = SharedDeviceItemPublisher(
             store: store,
             deviceKeyId: { [unowned self] in
@@ -174,17 +185,32 @@ func epochRuleTests() {
         expect(epoch.map { next > $0 } ?? true && seen.insert(next).inserted, "never repeats")
         epoch = next
     }
-    let stored = SharedDeviceEpochRecord(epoch: 700, deviceKeyID: "kid")
-    expect(SharedDeviceEpoch.current(stored: nil, deviceKeyID: "kid", nowMs: 5) == SharedDeviceEpochRecord(epoch: 5, deviceKeyID: "kid"),
+    func current(_ stored: SharedDeviceEpochRecord?, key: String = "kid", ready: Bool = true, owed: Bool = false,
+                 now: Int64 = 5) -> SharedDeviceEpochRecord {
+        SharedDeviceEpoch.current(stored: stored, deviceKeyID: key, ready: ready, raiseOwed: owed, nowMs: now)
+    }
+    let shown = SharedDeviceEpochRecord(epoch: 700, deviceKeyID: "kid", shownReady: true)
+    let unshown = SharedDeviceEpochRecord(epoch: 700, deviceKeyID: "kid", shownReady: false)
+    expect(current(nil) == SharedDeviceEpochRecord(epoch: 5, deviceKeyID: "kid", shownReady: true),
            "missing record starts from now")
-    expect(SharedDeviceEpoch.current(stored: stored, deviceKeyID: "kid", nowMs: 9_999) == stored, "same key keeps the epoch")
-    expect(SharedDeviceEpoch.current(stored: stored, deviceKeyID: "new", nowMs: 5) == SharedDeviceEpochRecord(epoch: 701, deviceKeyID: "new"),
+    expect(current(nil, ready: false) == SharedDeviceEpochRecord(epoch: 5, deviceKeyID: "kid", shownReady: false),
+           "and is not shown ready by an item that is not")
+    expect(current(shown, now: 9_999) == shown, "same key, still ready: the epoch stays")
+    expect(current(unshown, ready: false, now: 9_999) == unshown, "same key, still not ready: the epoch stays")
+    expect(current(unshown) == shown, "the first ready item marks its epoch as shown, without raising it")
+    expect(current(shown, ready: false) == SharedDeviceEpochRecord(epoch: 701, deviceKeyID: "kid", shownReady: false),
+           "setup no longer complete under an epoch that was shown ready: raised")
+    expect(current(shown, key: "new") == SharedDeviceEpochRecord(epoch: 701, deviceKeyID: "new", shownReady: true),
            "another key raises")
+    expect(current(unshown, owed: true) == SharedDeviceEpochRecord(epoch: 701, deviceKeyID: "kid", shownReady: true)
+           && current(shown, owed: true).epoch == 701, "an owed raise is made")
     let future = try! JSONDecoder().decode(SharedDeviceEpochRecord.self,
                                            from: Data(#"{"v":2,"epoch":800,"deviceKeyID":"kid"}"#.utf8))
-    expect(SharedDeviceEpoch.current(stored: future, deviceKeyID: "kid", nowMs: 5).epoch == 801,
-           "an unknown version is raised from, never reused or lowered")
-    print("PASS epoch rule: max(old + 1, now), missing means now, never repeating, key change raises")
+    expect(current(future).epoch == 801, "an unknown version is raised from, never reused or lowered")
+    let noFlag = try! JSONDecoder().decode(SharedDeviceEpochRecord.self,
+                                           from: Data(#"{"v":1,"epoch":800,"deviceKeyID":"kid"}"#.utf8))
+    expect(noFlag.shownReady && current(noFlag, ready: false).epoch == 801, "a record without the flag counts as shown")
+    print("PASS epoch rule: max(old + 1, now), missing means now, never repeating, raised on a key change, an owed raise and a spent epoch")
 }
 
 @MainActor
@@ -193,7 +219,8 @@ func publishTests() throws {
     h.publisher.publish()
     expect(h.fake.calls == ["copy", "update", "add"], "first write: update, then add on not-found: \(h.fake.calls)")
     expect(h.posted == [SharedDeviceItemStore.changeNotification], "one change signal")
-    expect(h.storedEpoch == SharedDeviceEpochRecord(epoch: h.nowMs, deviceKeyID: "kid-1"), "first run starts from now")
+    expect(h.storedEpoch == SharedDeviceEpochRecord(epoch: h.nowMs, deviceKeyID: "kid-1", shownReady: true),
+           "first run starts from now")
     let first = try expectItem(h)
     expect(first.epoch == h.nowMs && first.enrolled && first.setupComplete && first.deviceKeyId == "kid-1", "first item")
 
@@ -213,22 +240,26 @@ func publishTests() throws {
     expect(h.fake.calls == ["copy"] && h.posted.count == 1, "an equal value is skipped: \(h.fake.calls)")
     expect(try expectItem(h).epoch == first.epoch, "epoch stable without a raise")
 
-    // A change replaces the value in place: one update, never delete-then-add.
+    // A change replaces the value in place: one update, never delete-then-add. Setup that is no
+    // longer complete spends the epoch that was shown ready, even with the clock behind it.
     h.fake.calls = []
     h.reconfig = true
+    h.nowMs = first.epoch - 5_000
     h.setKey("kid-1")
     h.publisher.publish()
     expect(h.fake.calls == ["copy", "update"] && h.posted.count == 2, "update in place: \(h.fake.calls)")
-    expect(try !expectItem(h).setupComplete, "set up again withdraws setup_complete")
+    let withdrawn = try expectItem(h)
+    expect(!withdrawn.setupComplete && withdrawn.epoch == first.epoch + 1, "set up again withdraws setup_complete and raises")
+    expect(h.storedEpoch == SharedDeviceEpochRecord(epoch: first.epoch + 1, deviceKeyID: "kid-1", shownReady: false),
+           "the raised epoch is on disk, not yet shown ready")
 
     // Raise: above the old value even with the clock behind it, then mirrored.
-    h.nowMs = first.epoch - 5_000
     h.setKey("kid-1")
     h.publisher.raiseEpoch()
-    expect(h.storedEpoch?.epoch == first.epoch + 1, "raise with the clock behind")
+    expect(h.storedEpoch?.epoch == first.epoch + 2, "raise with the clock behind")
     h.setKey("kid-1")
     h.publisher.publish()
-    expect(try expectItem(h).epoch == first.epoch + 1, "raised epoch mirrored")
+    expect(try expectItem(h).epoch == first.epoch + 2, "raised epoch mirrored")
     h.nowMs = first.epoch + 3_600_000
     h.setKey("kid-1")
     h.publisher.raiseEpoch()
@@ -268,6 +299,109 @@ func publishTests() throws {
     expect(h.fake.calls == ["copy", "update"] && h.item != nil, "unreadable value replaced in place")
     expect(h.logs.isEmpty, "nothing failed: \(h.logs)")
     print("PASS publish: first add, equal skip, update in place, raise, rewrite after delete, key change, missing epoch")
+}
+
+/// The epoch never comes back with `setup_complete` true after sync was set up again, whatever
+/// happens to the write that raises it (review of 2026-12-01: a failed `raiseEpoch()` was only
+/// logged, and the next publish showed the old epoch as ready).
+@MainActor
+func epochAfterFailedRaiseTests() throws {
+    // Set up again with the key kept, and the account defaults refusing every write meanwhile.
+    let h = Harness()
+    h.publisher.publish()
+    let before = try expectItem(h)
+    expect(before.setupComplete, "ready before")
+    h.epochWriteFails = true
+    h.reconfig = true
+    h.setKey("kid-1")
+    h.publisher.publish()
+    let paused = try expectItem(h)
+    expect(!paused.setupComplete && paused.epoch == before.epoch, "not set up is written at once, under the saved epoch")
+    h.publisher.raiseEpoch()
+    // Setup completes while the raise is still not on disk: the ready state is held back.
+    h.reconfig = false
+    h.nowMs += 5_000
+    h.setKey("kid-1")
+    h.publisher.publish()
+    expect(try !expectItem(h).setupComplete, "no ready item before the raise is saved")
+    // The defaults take writes again: the raise is made, and only then the ready state goes out.
+    h.epochWriteFails = false
+    h.setKey("kid-1")
+    h.publisher.publish()
+    let after = try expectItem(h)
+    expect(after.setupComplete && after.epoch > before.epoch, "ready again under a new epoch: \(after.epoch)")
+    expect(h.storedEpoch == SharedDeviceEpochRecord(epoch: after.epoch, deviceKeyID: "kid-1", shownReady: true), "on disk")
+
+    // No publish saw setup incomplete: the failed raise alone is remembered.
+    let missed = Harness()
+    missed.publisher.publish()
+    let shown = try expectItem(missed).epoch
+    missed.epochWriteFails = true
+    missed.publisher.raiseEpoch()
+    missed.epochWriteFails = false
+    missed.setKey("kid-1")
+    missed.publisher.publish()
+    expect(try expectItem(missed).epoch > shown, "an owed raise is made before the next ready item")
+
+    // A relaunch forgets what was owed in memory; the record says the epoch was shown ready, so
+    // the first publish that finds setup incomplete raises it.
+    let relaunched = Harness()
+    relaunched.publisher.publish()
+    let old = try expectItem(relaunched).epoch
+    relaunched.epochWriteFails = true
+    relaunched.reconfig = true
+    relaunched.setKey("kid-1")
+    relaunched.publisher.publish()
+    relaunched.publisher.raiseEpoch()
+    relaunched.epochWriteFails = false
+    relaunched.relaunch()
+    relaunched.setKey("kid-1")
+    relaunched.publisher.publish()
+    expect(try expectItem(relaunched).epoch > old && relaunched.storedEpoch?.shownReady == false, "raised after the relaunch")
+    relaunched.reconfig = false
+    relaunched.setKey("kid-1")
+    relaunched.publisher.publish()
+    let again = try expectItem(relaunched)
+    expect(again.setupComplete && again.epoch > old, "ready under the new epoch")
+    for harness in [h, missed, relaunched] {
+        for line in harness.logs { expect(!line.contains(harness.raw.base64EncodedString()), "no key material in logs") }
+    }
+    print("PASS epoch after a failed raise: held back until saved, owed in memory, raised again after a relaunch")
+}
+
+/// marker.json tells when "sync has to be set up again" changes, which is when the item is
+/// published: the engine pausing on `not_my_birthday`, a journaled reset, the confirmed cleanup.
+func markerBlockTests() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("phi-shared-device-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = FilePhiSyncMarkerStore(fileURL: directory.appendingPathComponent("sync/marker.json"))
+    var changes: [Bool] = []
+    store.onSetupBlockChange = { changes.append(store.blocksSetup) }
+
+    expect(store.update { $0.marker = Data([1]) } && changes.isEmpty && !store.blocksSetup, "a round's write is not a change")
+    expect(store.update { $0.requiresReconfiguration = true } && changes == [true], "not_my_birthday: told at once")
+    expect(store.update { $0.marker = Data([2]) } && store.update { $0.resetOperationId = UUID() } && changes == [true],
+           "still blocked: nothing more to tell")
+    expect(store.update { $0.requiresReconfiguration = nil } && changes == [true], "the journaled reset still blocks")
+    expect(store.update { $0.resetOperationId = nil } && changes == [true, false], "unblocked")
+    expect(store.update { $0.resetOperationId = UUID() } && changes == [true, false, true],
+           "a reset is told when it is journaled, before its request goes out")
+    store.deleteFile()
+    expect(changes == [true, false, true, false] && !store.blocksSetup, "the confirmed cleanup deletes the file")
+    var whole = PhiSyncMarkerFile()
+    whole.requiresReconfiguration = true
+    expect(store.save(whole) && changes.count == 5 && store.blocksSetup, "a whole-file save counts too")
+
+    // A requirement that cannot be saved still pauses the engine that asked, so it still counts.
+    try Data().write(to: directory.appendingPathComponent("file"))
+    let unsaved = FilePhiSyncMarkerStore(fileURL: directory.appendingPathComponent("file/sync/marker.json"))
+    var unsavedChanges = 0
+    unsaved.onSetupBlockChange = { unsavedChanges += 1 }
+    expect(!unsaved.update { $0.requiresReconfiguration = true } && unsavedChanges == 1 && unsaved.blocksSetup,
+           "an unsaved requirement is told and counts")
+    expect(!unsaved.update { $0.marker = Data([3]) } && unsavedChanges == 1 && unsaved.blocksSetup, "and stays")
+    print("PASS marker block: told when it changes, by update, save and delete, and when it could not be saved")
 }
 
 @MainActor
@@ -361,6 +495,8 @@ struct SharedDeviceTests {
         mappingTests()
         epochRuleTests()
         try publishTests()
+        try epochAfterFailedRaiseTests()
+        try markerBlockTests()
         try failureIsolationTests()
         try deleteAndNamesTests()
     }

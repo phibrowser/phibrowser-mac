@@ -246,16 +246,58 @@ final class LegacyImportTests: XCTestCase {
     }
 
     /// The same never-synced store with one URL rule: the rule carries the
-    /// sync identity that the earlier version minted at its creation, the
-    /// core does not mount a rule identity without its state yet, and the
-    /// account waits with its legacy files untouched.
-    func testANeverSyncedStoreWithAURLRuleWaitsWithItsFilesUntouched() throws {
+    /// sync identity that the earlier version minted at its creation and was
+    /// never published, so the core imports it as its own unpublished rule
+    /// (core M6-4a): the account migrates and mounts with the rule, and the
+    /// legacy files are untouched.
+    func testANeverSyncedStoreWithAURLRuleMigratesAndMountsWithTheRule() async throws {
         let account = try account()
         try neverSynced(account, rule: true)
+        let before = legacyDigests(account)
+        XCTAssertEqual(driver(account).run(), .activated)
+        XCTAssertEqual(legacyDigests(account), before)
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertEqual(snapshots[.rules]?.rules.rules.map(\.host), ["rule.example"])
+    }
+
+    /// With the legacy engine's rule cursors (`sync/urlrules-cursors.json`)
+    /// the rules may have been published: they need the sync state (M6-4),
+    /// and the account waits with its files untouched.
+    func testAStoreWithARuleAndTheRuleCursorFileWaits() throws {
+        let account = try account()
+        try neverSynced(account, rule: true)
+        let sync = account.directory.appendingPathComponent("sync", isDirectory: true)
+        try FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
+        try Data("{\"formatVersion\":1,\"cursors\":{}}".utf8)
+            .write(to: sync.appendingPathComponent("urlrules-cursors.json"))
         let before = legacyDigests(account)
         XCTAssertEqual(driver(account).run(), .waitsForSyncImport)
         XCTAssertEqual(legacyDigests(account), before)
         XCTAssertThrowsError(try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory))
+    }
+
+    /// The host's files: an abort removes the aborted attempt's sealed copy
+    /// and export files, and the activation leaves nothing under
+    /// `core/migration/` but the marker (finding of the device run of
+    /// 2026-12-02: an aborted attempt's copy was left).
+    func testAnAbortedAttemptLeavesNoFilesAndTheActivationOnlyTheMarker() throws {
+        let account = try account()
+        try neverSynced(account)
+        let work = account.directory.appendingPathComponent("core/migration")
+        let exported = {
+            ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []).contains { name in
+                FileManager.default.fileExists(atPath: work.appendingPathComponent(name)
+                    .appendingPathComponent("export/manifest.bin").path)
+            }
+        }
+        XCTAssertEqual(driver(account, isStopped: exported).run(), .stopped)
+        let first = try marker(account).migration
+        XCTAssertTrue(FileManager.default.fileExists(atPath: work.appendingPathComponent(first).path))
+        // Another build takes the account over, as in the device run: the
+        // attempt that the earlier build began is aborted and begun again.
+        XCTAssertEqual(driver(account, build: "2").run(), .activated)
+        XCTAssertNotEqual(try marker(account).migration, first)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["marker.json"])
     }
 
     func testAStoreWithSyncIdentitiesWaitsForTheSyncImportAndIsNotRepeated() throws {
@@ -270,9 +312,12 @@ final class LegacyImportTests: XCTestCase {
         // The same build and source: the hopeless attempt is not repeated.
         XCTAssertEqual(driver(account).run(), .waitsForSyncImport)
         XCTAssertEqual(try self.marker(account).migration, marker.migration)
-        // A newer build begins again from a fresh attempt.
+        // A newer build begins again from a fresh attempt; the aborted
+        // attempt's sealed copy and export files are gone.
         XCTAssertEqual(driver(account, build: "2").run(), .waitsForSyncImport)
         XCTAssertNotEqual(try self.marker(account).migration, marker.migration)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: account.directory.appendingPathComponent("core/migration/\(marker.migration)").path))
         XCTAssertEqual(legacyDigests(account), before)
     }
 

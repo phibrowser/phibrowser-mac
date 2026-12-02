@@ -1136,7 +1136,11 @@ with a fresh migration UUID and the source digest; `Quiescing` → seal, export 
 the manifest; `Sealed` → submit the chunks that the status does not list as staged, then build;
 `Building` → build (resume) and verify; `Verified` → activate; `CoreActive` → activate again to
 finish the retention; `Retained` → write the claim `{"imported_migration":"<UUID>"}` and remove
-the host's sealed copy and export files. A kill at any point resumes from the status. The
+everything of the host's under `core/migration/` but the marker (this attempt's sealed copy and
+export, an earlier attempt's, the seal of the defaults; 2026-12-02). An abort that the core took
+removes that attempt's sealed copy and export files at once (finding of the device run of
+2026-12-02: an aborted attempt's copy was left beside the next one). A kill at any point resumes
+from the status. The
 export is written to files (`core/migration/<UUID>/export/`, the manifest last) before the
 manifest is submitted, so a resumed run resubmits the same bytes and never regenerates them.
 
@@ -1226,10 +1230,16 @@ the attempt and begins again, so a later build never activates a target that an 
 | `TARGET_NOT_MOUNTABLE` | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
 | Verification failed, invalid export, unreadable copy, any failed step (tried again at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
 
-`TARGET_NOT_MOUNTABLE` is every account that has synced, and also a never-synced account with a
-URL rule: the legacy client mints a rule's `syncId` at its insertion, synced or not, and the
-core does not mount a rule identity without its state yet (the coordinator takes that as the next
-core piece). No abort is offered to the user: an abort only starts the same attempt again, and
+After the import, a round that cannot send an item of this Mac for want of its local state
+(core ABI 1.57, `SYNC_PROBLEM_LOCAL_STATE_MISSING`) shows in the Sync pane's problem line as
+"Some items on this Mac can’t be sent yet", and the round log names it (`localStateMissing`); such a
+round is counted as failed, never as a success.
+
+`TARGET_NOT_MOUNTABLE` is every account that has synced: an item of a family whose legacy sync
+state the export carries (a `sync/` cursor file, a sync identity) needs the sync state (M6-4).
+A never-synced account migrates with every item, URL rules included: the core gives each
+never-published item the state of its own create (core M6-4a, 2026-12-02; the rule's minted
+`syncId` is kept), so that it is published once after the join. No abort is offered to the user: an abort only starts the same attempt again, and
 the driver aborts by itself when the build or the source changed; after the activation the core
 refuses an abort.
 
@@ -1291,6 +1301,20 @@ began with schema 14 against an export that declares 15; after the fix `LegacyIm
 again, 13 tests, 0 failures) and the unsigned Canary Debug build, `** BUILD SUCCEEDED **`, 20
 `_phi_core_` symbols in `Phi Canary.debug.dylib`; never launched. Not run: the app-hosted tests,
 the client, the device part.
+
+Witnesses of core M6-4a (2026-12-02, Mac on core `d9e4e7e`, ABI 1.57, `LegacyImportTests`): a
+never-synced store with a URL rule migrates and mounts with the rule; the same store with
+`sync/urlrules-cursors.json` waits with its files untouched; a first attempt stopped after its
+export and taken over by another build is aborted, its sealed copy and export files are removed,
+and the next attempt's activation leaves only the marker under `core/migration/`; a waiting
+attempt aborted by a newer build leaves no files of its own. Found on the way, not fixed here: a
+legacy source that changes after the first begin cannot be activated (the control keeps the
+source digest of its creation, `control.rs` `activate_import`, and refuses an attempt of another
+digest), so such an account stays `importFailed`; reported to the core. Ran: the call-site gate
+(650 files, 0 violations), the pin check (core `d9e4e7e8fe17`, ABI 1.57), the hostless suite whole
+(281 tests, 0 failures; an earlier whole run failed 2 assertions of the new cleanup test, which
+first changed the source and so met that limit), the unsigned Canary Debug build, `** BUILD
+SUCCEEDED **`, 20 `_phi_core_` symbols; never launched.
 
 ## The removal of the legacy layers (2026-11-22)
 

@@ -67,6 +67,12 @@ struct DataCoreSyncReportLines: Equatable, Sendable {
         case .resetRequired:
             return NSLocalizedString("sync.status.problem.resetRequired", value: "Sync needs to be reset",
                                      comment: "Sync status - the account was reset elsewhere")
+        case .localStateMissing:
+            // ABI 1.57: an item that no round can send for want of its local
+            // state (the core's `SYNC_PROBLEM_LOCAL_STATE_MISSING`).
+            return NSLocalizedString("sync.core.report.localStateMissing",
+                                     value: "Some items on this Mac can’t be sent yet",
+                                     comment: "Sync settings - items of this Mac that sync cannot send because their local data is incomplete")
         case .unnamedFailure:
             return String(format: NSLocalizedString("sync.core.report.unnamedFailure",
                                                     value: "Sync didn’t finish %lld times in a row. Phi keeps trying.",

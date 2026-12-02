@@ -117515,6 +117515,18 @@
         }
       }
     },
+    "sync.core.report.localStateMissing" : {
+      "comment" : "Sync settings - items of this Mac that sync cannot send because their local data is incomplete",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Some items on this Mac can’t be sent yet"
+          }
+        }
+      }
+    },
     "sync.core.report.noSuccessYet" : {
       "comment" : "Sync settings - before the first finished sync of this launch",
       "extractionState" : "extracted_with_value",

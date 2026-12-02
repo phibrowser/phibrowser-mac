@@ -221,7 +221,7 @@ final class DataCoreMigrationDriver {
         if attempt.source.digest != digest
             || (marker.map { $0.migration == hex(attempt.migration)
                 && ($0.appBuild != appBuild || $0.sourceDigest != hex(digest)) } ?? false) {
-            return ask(client, .abort(.with { $0.migration = attempt.migration }))
+            return abort(client, attempt.migration)
         }
         if let marker, marker.migration == hex(attempt.migration), marker.appBuild == appBuild,
            marker.sourceDigest == hex(digest), let outcome = hopeless(marker.outcome) {
@@ -290,7 +290,7 @@ final class DataCoreMigrationDriver {
                 let sealed = try source.seal(into: sealedURL)
                 guard try sealed.digest() == attempt.source.digest else {
                     // The source changed while it was copied: begin again.
-                    return ask(client, .abort(.with { $0.migration = attempt.migration }))
+                    return abort(client, attempt.migration)
                 }
                 var marker = Marker(migration: hex(attempt.migration), outcome: "exporting", appBuild: appBuild,
                                     sourceDigest: hex(digest), foundFormat: sealed.recordedFormat,
@@ -340,7 +340,7 @@ final class DataCoreMigrationDriver {
         guard let export = try? readExport(attempt.migration), export.digest == attempt.exportDigest else {
             // The host's export files are gone or another export's: the
             // attempt cannot go on; begin again.
-            return ask(client, .abort(.with { $0.migration = attempt.migration }))
+            return abort(client, attempt.migration)
         }
         let staged = Set(status.export.staged)
         for (index, chunk) in export.chunks.enumerated() where !staged.contains(UInt32(index)) {
@@ -380,13 +380,28 @@ final class DataCoreMigrationDriver {
         } catch {
             return .done(.failed("claim: \(type(of: error))"))
         }
-        try? fileManager.removeItem(at: attemptDirectory(migration))
-        removeDefaultsSeals()
+        // Nothing of the host's but the marker stays: this attempt's sealed
+        // copy and export, an earlier attempt's that an abort left, and the
+        // seal of the account's defaults.
+        for name in (try? fileManager.contentsOfDirectory(atPath: work.path)) ?? [] where name != "marker.json" {
+            try? fileManager.removeItem(at: work.appendingPathComponent(name))
+        }
         if var marker = readMarker() {
             marker.outcome = Outcome.activated.tag
             writeMarker(marker)
         }
         return .done(.activated)
+    }
+
+    /// Aborts the attempt `migration` and, once the core took the abort,
+    /// removes its sealed copy and export files (the legacy files are never
+    /// touched).
+    private func abort(_ client: CoreClient, _ migration: Data) -> Step {
+        let step = ask(client, .abort(.with { $0.migration = migration }))
+        if case .status = step {
+            try? fileManager.removeItem(at: attemptDirectory(migration))
+        }
+        return step
     }
 
     /// Submits one migration step and waits for its answer: the status after

@@ -64,7 +64,7 @@ final class ThemePaletteTests: XCTestCase {
             let colors = ThemeColorSettingsRow.indicatorColors(
                 theme: manager.resolvedTheme(forSpaceId: spaceId), appearance: appearance)
             XCTAssertEqual(colors.count, 1)
-            let actual = try XCTUnwrap(NSColor(cgColor: colors[0])?.usingColorSpace(.sRGB))
+            let actual = try XCTUnwrap(colors[0].usingColorSpace(.sRGB))
             let expected = try XCTUnwrap(saved.color(for: .windowOverlayBackground, appearance: appearance)
                 .usingColorSpace(.sRGB))
             XCTAssertEqual(actual.hueComponent, expected.hueComponent, accuracy: 0.00001)
@@ -84,10 +84,10 @@ final class ThemePaletteTests: XCTestCase {
             for appearance in [Appearance.light, .dark] {
                 let colors = ThemeColorSettingsRow.indicatorColors(
                     theme: palette.applying(to: .mint), appearance: appearance)
-                let endpoints = palette.colors(for: appearance).map { $0.withAlphaComponent(1).cgColor }
+                let endpoints = palette.colors(for: appearance).map { $0.withAlphaComponent(1) }
                 XCTAssertEqual(colors.first, endpoints.first)
                 XCTAssertEqual(colors.last, endpoints.last)
-                XCTAssertEqual(colors.count, harmony == .single ? 1 : 513)
+                XCTAssertEqual(colors.count, harmony.colorCount)
             }
         }
     }
@@ -220,11 +220,11 @@ final class ThemePaletteTests: XCTestCase {
         }
     }
 
-    func testAnalogousColorsStayFortyFiveDegreesApartAcrossTheHueBoundary() {
+    func testAnalogousColorsStayFortyDegreesApartAcrossTheHueBoundary() {
         let palette = ThemePalette(hue: 0.96, saturation: 0.65, brightness: 0.4, harmony: .analogous)
         XCTAssertEqual(palette.colorCount, 2)
         XCTAssertEqual(palette.hue(at: 0), 0.96, accuracy: 0.000001)
-        XCTAssertEqual(palette.hue(at: 1), 0.085, accuracy: 0.000001)
+        XCTAssertEqual(palette.hue(at: 1), (0.96 + 40 / 360 - 1), accuracy: 0.000001)
         XCTAssertEqual(palette.rotatingHue(by: 0.1).harmony, .analogous)
         XCTAssertEqual(palette.settingBrightness(0.8).harmony, .analogous)
         for harmony in ThemePalette.Harmony.allCases {
@@ -294,7 +294,7 @@ final class ThemePaletteTests: XCTestCase {
         XCTAssertEqual(ThemeColorAdjustment.applyingStandardAlpha(to: derived).navigationPalette, palette)
         for appearance in [Appearance.light, .dark] {
             XCTAssertEqual(palette.colors(for: appearance).count, 3)
-            XCTAssertEqual(derived.windowOverlayOpacity(for: appearance), 0.8)
+            XCTAssertEqual(derived.windowOverlayOpacity(for: appearance), palette.resolvedOpacity(for: appearance))
             XCTAssertEqual(derived.color(for: .windowBackground, appearance: appearance).alphaComponent, 1)
             XCTAssertEqual(derived.color(for: .windowBackground, appearance: appearance),
                            base.color(for: .windowBackground, appearance: appearance),
@@ -323,54 +323,136 @@ final class ThemePaletteTests: XCTestCase {
         XCTAssertEqual(ThemePalette(hue: 0.3, saturation: 0.7).brightness, 1)
     }
 
-    func testDarkOuterColorsAreBrighterAndMoreDistinctThanTheCenter() {
-        let center = ThemePalette(hue: 0.6, saturation: 0).colors(for: .dark)[0]
-        let edge = ThemePalette(hue: 0.6, saturation: 1).colors(for: .dark)[0]
-        XCTAssertGreaterThan(edge.brightnessComponent - center.brightnessComponent, 0.2)
-        XCTAssertGreaterThan(edge.saturationComponent, center.saturationComponent)
-        let lightEdge = ThemePalette(hue: 0.6, saturation: 1).colors(for: .light)[0]
-        XCTAssertEqual(edge.saturationComponent, 0.45, accuracy: 0.000001)
-        XCTAssertEqual(lightEdge.saturationComponent, 0.52, accuracy: 0.000001)
-        XCTAssertEqual(center.brightnessComponent, 0.36, accuracy: 0.000001)
-        XCTAssertEqual(edge.brightnessComponent, 0.9, accuracy: 0.000001)
-        XCTAssertEqual(edge.alphaComponent, center.alphaComponent)
-    }
-
-    func testDarkSaturationPeaksInsideAndFadesTowardTheBrighterEdge() {
-        let radii = [0.0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
-        let colors = radii.map { ThemePalette(hue: 0.6, saturation: $0).colors(for: .dark)[0] }
-        XCTAssertEqual(colors[0].saturationComponent, 0, accuracy: 0.000001)
-        XCTAssertEqual(colors[3].saturationComponent, 0.9, accuracy: 0.000001)
-        XCTAssertEqual(colors[2].saturationComponent, 0.225, accuracy: 0.000001,
-                       "The inner half of the transition must offer muted colors away from the center.")
-        for index in 1..<colors.count {
-            XCTAssertGreaterThan(colors[index].brightnessComponent, colors[index - 1].brightnessComponent)
-            if index <= 3 {
-                XCTAssertGreaterThan(colors[index].saturationComponent, colors[index - 1].saturationComponent)
-            } else {
-                XCTAssertLessThan(colors[index].saturationComponent, colors[index - 1].saturationComponent)
+    func testArcAppearanceRangesAndIndependentSaturation() {
+        for appearance in [Appearance.light, .dark] {
+            for radius in [0.0, 0.25, 0.5, 1.0] {
+                for hue in [0.0, 0.3, 0.6, 0.9] {
+                    let palette = ThemePalette(hue: hue, saturation: radius, colorSaturation: 0.6)
+                    let selected = palette.selectionColors(for: appearance)[0]
+                    let lightness = (max(selected.redComponent, selected.greenComponent, selected.blueComponent)
+                        + min(selected.redComponent, selected.greenComponent, selected.blueComponent)) / 2
+                    let expected = appearance.isDark ? 0.02 + 0.405 * radius : 0.575 + 0.395 * radius
+                    XCTAssertEqual(lightness, expected, accuracy: 0.000001)
+                    XCTAssertEqual(palette.settingOpacity(0).selectionColors(for: appearance),
+                                   palette.settingOpacity(1).selectionColors(for: appearance))
+                }
             }
-        }
-        for color in colors {
-            let restored = ThemePalette(color: color, appearance: .dark).colors(for: .dark)[0]
-            XCTAssertEqual(restored.redComponent, color.redComponent, accuracy: 0.000001)
-            XCTAssertEqual(restored.greenComponent, color.greenComponent, accuracy: 0.000001)
-            XCTAssertEqual(restored.blueComponent, color.blueComponent, accuracy: 0.000001)
         }
     }
 
-    func testDarkInnerTransitionOffersMutedColorsAwayFromTheCenter() {
-        for hue in [0.0, 0.17, 0.33, 0.5, 0.67, 0.83] {
-            for radius in [0.1, 0.2] {
-                let color = ThemePalette(hue: hue, saturation: radius).colors(for: .dark)[0]
-                XCTAssertLessThanOrEqual(color.saturationComponent, radius == 0.1 ? 0.05 : 0.25)
-                XCTAssertLessThan(color.brightnessComponent, 0.5)
-                let restored = ThemePalette(color: color, appearance: .dark).colors(for: .dark)[0]
-                XCTAssertEqual(restored.redComponent, color.redComponent, accuracy: 0.000001)
-                XCTAssertEqual(restored.greenComponent, color.greenComponent, accuracy: 0.000001)
-                XCTAssertEqual(restored.blueComponent, color.blueComponent, accuracy: 0.000001)
+    func testPresetRangeSurvivesDraggingAndReloading() throws {
+        for (seed, lower, upper) in [(0.16, 0.01, 0.41), (0.88, 0.63, 0.97)] {
+            let halfChroma = min(seed, 1 - seed) / 2
+            let seedColor = NSColor(srgbRed: seed + halfChroma, green: seed - halfChroma,
+                                    blue: seed - halfChroma, alpha: 1)
+            let preset = ThemePalette(presetColor: seedColor).settingOpacity(0.8)
+            let center = preset.movingHandle(at: 0, to: CGPoint(x: 0.5, y: 0.5))
+            let edited = center.movingHandle(at: 0, to: CGPoint(x: 1, y: 0.5))
+                .settingHarmony(.analogous)
+            let reloaded = try JSONDecoder().decode(ThemePalette.self, from: JSONEncoder().encode(edited))
+            XCTAssertEqual(reloaded.opacity, 0.8)
+            XCTAssertEqual(reloaded.harmony, .analogous)
+
+            for appearance in [Appearance.light, .dark] {
+                for (palette, expected) in [(preset, seed), (center, lower), (reloaded, upper)] {
+                    let color = palette.selectionColors(for: appearance)[0]
+                    XCTAssertEqual((color.redComponent + color.blueComponent) / 2, expected, accuracy: 0.000001)
+                    XCTAssertEqual(color.redComponent - color.blueComponent, min(expected, 1 - expected),
+                                   accuracy: 0.000001)
+                }
             }
         }
+    }
+
+    func testArcIntensityCompositeMatchesReferenceChannels() {
+        for (appearance, expectedAlpha) in [(Appearance.light, 0.724375), (.dark, 0.56228125)] {
+            let palette = ThemePalette(hue: 0, saturation: 0)
+            let color = palette.colors(for: appearance)[0]
+            let raw = palette.selectionColors(for: appearance)[0]
+            let alpha = 0.475
+            let neutral = appearance.isDark ? 0.0 : 1.0
+            XCTAssertEqual(color.alphaComponent, expectedAlpha, accuracy: 0.000001)
+            for (actual, selected) in [(color.redComponent, raw.redComponent),
+                                       (color.greenComponent, raw.greenComponent),
+                                       (color.blueComponent, raw.blueComponent)] {
+                XCTAssertEqual(actual, (selected * alpha + neutral * (expectedAlpha - alpha)) / expectedAlpha,
+                               accuracy: 0.000001)
+            }
+        }
+    }
+
+    func testPaletteOpacityReachesSolidAndGradientBackdropLayers() throws {
+        for appearance in [Appearance.light, .dark] {
+            for count in [1, 3] {
+                for opacity in [0.0, 0.25, 0.5, 1.0] {
+                    let palette = ThemePalette(hue: 0.3, saturation: 0.4, opacity: opacity, colorCount: count)
+                    let alpha = 0.2 + 0.55 * opacity
+                    let expectedOpacity = alpha + min(alpha, 0.5) * (appearance.isDark ? 0.35 : 1) * (1 - alpha)
+                    let theme = palette.applying(to: Theme(id: "opacity-test", name: "Opacity test"))
+                    XCTAssertEqual(theme.windowOverlayOpacity(for: appearance), expectedOpacity, accuracy: 0.000001)
+                    let context = BrowserThemeContext(configuration: BrowserThemeConfiguration(
+                        currentTheme: theme,
+                        userAppearanceChoice: appearance.isDark ? .dark : .light,
+                        mirrorsSharedTheme: false, mirrorsSharedAppearance: false
+                    ))
+                    XCTAssertEqual(context.currentTheme.windowOverlayOpacity(for: appearance), expectedOpacity, accuracy: 0.000001)
+                    context.setTheme(theme)
+                    XCTAssertEqual(context.currentTheme.windowOverlayOpacity(for: appearance), expectedOpacity, accuracy: 0.000001)
+                    let view = ColoredVisualEffectView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+                    view.subtreeThemeSource = context
+                    view.themedBackgroundColor = .windowOverlayBackground
+                    view.usesThemePalette = true
+                    let layer = try XCTUnwrap(view.subviews.first?.layer?.sublayers?.first as? NavigationPaletteLayer)
+                    XCTAssertEqual(Double(layer.opacity), expectedOpacity, accuracy: 0.000001,
+                                   "The slider controls opacity after the accent layers are composed.")
+                    let adjusted = palette.settingOpacity(1 - opacity)
+                    context.setTheme(adjusted.applying(to: theme))
+                    XCTAssertEqual(Double(layer.opacity), adjusted.resolvedOpacity(for: appearance), accuracy: 0.000001,
+                                   "The backdrop must follow live slider previews.")
+                }
+            }
+        }
+        let legacy = Theme(id: "legacy-opacity", name: "Legacy opacity")
+        legacy.setColor(light: .clear, dark: .clear, for: .windowOverlayBackground)
+        XCTAssertEqual(legacy.windowOverlayOpacity(for: .dark), ThemeColorAdjustment.defaultOverlayAlpha)
+    }
+
+    func testArcIntensityPersistsAndSurvivesPaletteEdits() throws {
+        let palette = ThemePalette(hue: 0.3, saturation: 0.4, opacity: 0.8, harmony: .analogous)
+        XCTAssertEqual(try JSONDecoder().decode(ThemePalette.self, from: JSONEncoder().encode(palette)), palette)
+        XCTAssertEqual(palette.rotatingHue(by: 0.1).opacity, 0.8)
+        XCTAssertEqual(palette.settingBrightness(0.7).opacity, 0.8)
+        XCTAssertEqual(palette.settingHarmony(.complementary).opacity, 0.8)
+        XCTAssertEqual(palette.movingHandle(at: 0, to: CGPoint(x: 0.7, y: 0.6)).opacity, 0.8)
+        XCTAssertEqual(palette.movingHandle(at: 0, to: CGPoint(x: 0.5, y: 0.5), snappingToCenter: true).opacity, 0.8)
+        XCTAssertEqual(palette.settingOpacity(0).colors(for: .dark)[0].alphaComponent, 0.256, accuracy: 0.000001)
+        XCTAssertEqual(palette.settingOpacity(1).colors(for: .dark)[0].alphaComponent, 0.79375, accuracy: 0.000001)
+        let legacy = Data(#"{"version":4,"hue":0.3,"saturation":0.4,"brightness":1,"intensity":0.8,"colorCount":1}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ThemePalette.self, from: legacy).opacity, 0.766, accuracy: 0.000001)
+
+    }
+
+    func testNoisePersistsAndCompositesOverSolidNavigationFill() throws {
+        let legacy = Data(#"{"version":7,"hue":0.3,"saturation":0.4,"brightness":1,"colorCount":1}"#.utf8)
+        let palette = try JSONDecoder().decode(ThemePalette.self, from: legacy)
+        XCTAssertEqual(palette.noise, 0)
+        let adjusted = palette.settingNoise(0.75)
+        XCTAssertEqual(try JSONDecoder().decode(ThemePalette.self, from: JSONEncoder().encode(adjusted)), adjusted)
+        XCTAssertEqual(adjusted.settingOpacity(0.2).settingHarmony(.analogous).noise, 0.75)
+        XCTAssertEqual(adjusted.colors(for: .light), palette.colors(for: .light))
+        XCTAssertEqual(palette.settingNoise(-1).noise, 0)
+        XCTAssertEqual(palette.settingNoise(2).noise, 1)
+
+        let base = Theme(id: "noise", name: "Noise")
+        let theme = adjusted.applying(to: base)
+        let backdrop = ColoredVisualEffectView(frame: CGRect(x: 0, y: 0, width: 64, height: 64))
+        backdrop.setStaticFill(theme.color(for: .windowOverlayBackground, appearance: .light),
+                               paletteColors: theme.navigationColors(for: .light), noise: theme.navigationNoise)
+        let layer = try XCTUnwrap(backdrop.subviews.first?.layer?.sublayers?.first as? NavigationPaletteLayer)
+        let fill = try XCTUnwrap(layer.presentedFill)
+        XCTAssertFalse(layer.isHidden)
+        XCTAssertEqual(fill.noiseOpacity, 0.21, accuracy: 0.000001)
+        XCTAssertEqual(fill.primary.alpha, adjusted.resolvedOpacity(for: .light), accuracy: 0.000001)
     }
 
     func testFieldSamplesMatchEveryLinkedHandleColor() throws {
@@ -397,62 +479,37 @@ final class ThemePaletteTests: XCTestCase {
         }
     }
 
-    func testRenderedFieldsAreOpaqueAndSoftenedWithoutLosingHueDirection() throws {
-        let size = 128
+    func testRenderedPickerGridIsTransparent() throws {
         for appearance in [Appearance.light, .dark] {
-            var previousBrightness: [Int: CGFloat] = [:]
-            for brightness in [0.0, 0.4, 1.0] {
-                let image = try XCTUnwrap(ThemeEditorPaletteRenderer.image(brightness: brightness, appearance: appearance, pixelSize: size))
-                XCTAssertEqual(image.bitsPerComponent, 16)
-                XCTAssertEqual(image.colorSpace?.name, CGColorSpace.sRGB)
-                let bitmap = NSBitmapImageRep(cgImage: image)
-                let palette = ThemePalette(hue: 0, saturation: 0.9, brightness: brightness)
-                for step in 0..<12 {
-                    let sample = palette.rotatingHue(by: Double(step) / 12)
-                    let position = sample.handlePosition(at: 0)
-                    let color = try XCTUnwrap(bitmap.colorAt(
-                        x: Int(position.x * Double(size)), y: Int(position.y * Double(size))
-                    )?.usingColorSpace(.sRGB))
-                    XCTAssertEqual(color.alphaComponent, 1, accuracy: 0.0001)
-                    if let previous = previousBrightness[step] {
-                        XCTAssertGreaterThan(color.brightnessComponent, previous)
-                    }
-                    previousBrightness[step] = color.brightnessComponent
-                    if brightness == 1 {
-                        let expected = try XCTUnwrap(sample.colors(for: appearance)[0].usingColorSpace(.sRGB))
-                        let difference = abs(color.hueComponent - expected.hueComponent)
-                        XCTAssertLessThan(min(difference, 1 - difference), 0.06,
-                                          "Softening must preserve the color direction at every handle.")
-                        XCTAssertLessThan(color.saturationComponent, expected.saturationComponent,
-                                          "The field is deliberately quieter than the exact handle color.")
-                    }
-                }
-                for (x, y) in [(0, 0), (127, 0), (0, 127), (127, 127)] {
-                    XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 1, accuracy: 0.0001,
-                                   "Blur must not introduce translucent fringes.")
-                }
-            }
+            let image = try XCTUnwrap(ThemeEditorPaletteRenderer.image(appearance: appearance))
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            XCTAssertEqual(image.bitsPerComponent, 16)
+            let empty = try XCTUnwrap(bitmap.colorAt(x: 0, y: 0))
+            let dot = try XCTUnwrap(bitmap.colorAt(x: 6, y: 6))
+            XCTAssertEqual(empty.alphaComponent, 0, accuracy: 0.0001)
+            XCTAssertGreaterThan(dot.alphaComponent, 0)
+            XCTAssertLessThan(dot.alphaComponent, 0.11)
+            let other = try XCTUnwrap(ThemeEditorPaletteRenderer.image(appearance: appearance))
+            XCTAssertEqual(image.dataProvider?.data as Data?, other.dataProvider?.data as Data?)
         }
     }
 
-    func testPaletteFieldRendersOnceOffMainAndServesLaterRequestsFromCache() {
-        let brightness = 0.37
+    func testPickerGridSharesCachedImageAcrossRequests() {
         let rendered = expectation(description: "field rendered")
         rendered.expectedFulfillmentCount = 2
         var images: [CGImage] = []
         for _ in 0..<2 {
-            ThemeEditorPaletteRenderer.field(brightness: brightness, appearance: .dark) { image in
+            ThemeEditorPaletteRenderer.field(appearance: .dark) { image in
                 images.append(image)
                 rendered.fulfill()
             }
         }
-        XCTAssertTrue(images.isEmpty, "Uncached fields render off the main thread.")
         wait(for: [rendered], timeout: 10)
         XCTAssertEqual(images.count, 2)
         XCTAssertTrue(images.first === images.last, "Concurrent requests share one render.")
 
         var cached: CGImage?
-        ThemeEditorPaletteRenderer.field(brightness: brightness, appearance: .dark) { cached = $0 }
+        ThemeEditorPaletteRenderer.field(appearance: .dark) { cached = $0 }
         XCTAssertTrue(cached === images.first, "Cached fields are delivered synchronously.")
     }
 
@@ -521,37 +578,37 @@ final class ThemePaletteTests: XCTestCase {
         backdrop.usesThemePalette = true
         backdrop.layoutSubtreeIfNeeded()
         let backing = try XCTUnwrap(backdrop.subviews.first)
-        let gradient = try XCTUnwrap(backing.layer?.sublayers?.first as? CAGradientLayer)
-        XCTAssertTrue(gradient.isHidden)
+        let gradient = try XCTUnwrap(backing.layer?.sublayers?.first as? NavigationPaletteLayer)
+        XCTAssertEqual(gradient.presentedFill?.upperAccent?.alpha, 0)
+        XCTAssertEqual(gradient.presentedFill?.lowerAccent?.alpha, 0)
 
         let palette = ThemePalette(hue: 0.95, saturation: 0.6, colorCount: 3)
         context.setTheme(palette.applying(to: base))
         drainThemeUpdates()
         XCTAssertFalse(gradient.isHidden)
         XCTAssertNil(backing.layer?.backgroundColor)
-        let lightColors = try XCTUnwrap(gradient.colors as? [CGColor])
-        XCTAssertEqual(lightColors.first, palette.colors(for: .light).first?.cgColor)
-        XCTAssertEqual(lightColors.last, palette.colors(for: .light).last?.cgColor)
+        XCTAssertEqual(gradient.backgroundColor, palette.colors(for: .light)[0].cgColor.copy(alpha: 1))
+        let accents = try XCTUnwrap(gradient.sublayers as? [CAGradientLayer])
+        let original = try XCTUnwrap(accents.first?.colors as? [CGColor])
+        XCTAssertGreaterThan(original[1].alpha, 0)
 
         context.setTheme(palette.applying(to: base))
         drainThemeUpdates()
-        let repeatedColors = try XCTUnwrap(gradient.colors as? [CGColor])
-        XCTAssertTrue(zip(lightColors, repeatedColors).allSatisfy { $0 === $1 },
-                      "Repeated theme notifications must reuse unchanged gradient samples.")
+        let repeated = try XCTUnwrap(accents.first?.colors as? [CGColor])
+        XCTAssertTrue(zip(original, repeated).allSatisfy { $0 === $1 },
+                      "Repeated theme notifications must reuse unchanged gradient colors.")
 
         context.setUserAppearanceChoice(.dark)
         drainThemeUpdates()
-        let darkColors = try XCTUnwrap(gradient.colors as? [CGColor])
-        XCTAssertEqual(darkColors.first, palette.colors(for: .dark).first?.cgColor)
-        XCTAssertEqual(darkColors.last, palette.colors(for: .dark).last?.cgColor)
+        XCTAssertEqual(gradient.backgroundColor, palette.colors(for: .dark)[0].cgColor.copy(alpha: 1))
 
         context.setTheme(palette.settingColorCount(1).applying(to: base))
         drainThemeUpdates()
-        XCTAssertTrue(gradient.isHidden)
-        XCTAssertNotNil(backing.layer?.backgroundColor)
+        XCTAssertEqual(gradient.presentedFill?.upperAccent?.alpha, 0)
+        XCTAssertEqual(gradient.presentedFill?.lowerAccent?.alpha, 0)
         context.setTheme(base)
         drainThemeUpdates()
-        XCTAssertTrue(gradient.isHidden)
+        XCTAssertEqual(gradient.presentedFill?.upperAccent?.alpha, 0)
     }
 
     func testSplitNavigationBackdropsShareOnePaletteCoordinateSpace() throws {
@@ -565,7 +622,7 @@ final class ThemePaletteTests: XCTestCase {
             backdrop.paletteCoordinateView = sidebar
             backdrop.layoutSubtreeIfNeeded()
             let backing = try XCTUnwrap(backdrop.subviews.first)
-            let gradient = try XCTUnwrap(backing.layer?.sublayers?.first as? CAGradientLayer)
+            let gradient = try XCTUnwrap(backing.layer?.sublayers?.first as? NavigationPaletteLayer)
             let frameInSidebar = sidebar.convert(gradient.frame, from: backing)
             XCTAssertEqual(frameInSidebar, sidebar.bounds)
         }
@@ -575,42 +632,26 @@ final class ThemePaletteTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 
-    func testNavigationGradientsHaveNoAbruptColorOrSlopeChanges() throws {
-        for count in [2, 3] {
-            for appearance in [Appearance.light, .dark] {
-                for hue in [0.0, 1.0 / 3, 2.0 / 3] {
-                    let palette = ThemePalette(hue: hue, saturation: 1, colorCount: count)
-                    let base = Theme(id: "smooth-gradient", name: "Smooth gradient")
-                    let context = BrowserThemeContext(configuration: BrowserThemeConfiguration(
-                        currentTheme: palette.applying(to: base),
-                        userAppearanceChoice: appearance.isDark ? .dark : .light,
-                        mirrorsSharedTheme: false, mirrorsSharedAppearance: false
-                    ))
-                    let view = ColoredVisualEffectView(frame: NSRect(x: 0, y: 0, width: 300, height: 800))
-                    view.subtreeThemeSource = context
-                    view.themedBackgroundColor = .windowOverlayBackground
-                    view.usesThemePalette = true
-                    let gradient = try XCTUnwrap(view.subviews.first?.layer?.sublayers?.first as? CAGradientLayer)
-                    let colors = try XCTUnwrap(gradient.colors as? [CGColor])
-                    XCTAssertGreaterThan(colors.count, palette.colorCount)
-                    XCTAssertEqual(colors.first, palette.colors(for: appearance).first?.cgColor)
-                    XCTAssertEqual(colors.last, palette.colors(for: appearance).last?.cgColor)
-                    let channels = try colors.map { color -> [CGFloat] in
-                        let rgb = try XCTUnwrap(NSColor(cgColor: color)?.usingColorSpace(.sRGB))
-                        XCTAssertEqual(rgb.alphaComponent, ThemeColorAdjustment.defaultOverlayAlpha, accuracy: 0.00001)
-                        return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
-                    }
-                    for channel in 0..<3 {
-                        let changes = zip(channels, channels.dropFirst()).map { $1[channel] - $0[channel] }
-                        for change in changes {
-                            XCTAssertLessThan(abs(change), 0.06, "Neighboring samples should blend without a jump.")
-                        }
-                        for (previous, next) in zip(changes, changes.dropFirst()) {
-                            XCTAssertLessThan(abs(next - previous), 0.015, "The transition rate should remain continuous.")
-                        }
-                    }
-                }
-            }
+    func testThreeColorGradientFadesAccentsVerticallyOverPrimary() throws {
+        let palette = ThemePalette(hue: 0, saturation: 0.5, harmony: .analogousThree)
+        XCTAssertEqual(palette.hue(at: 1), 40 / 360, accuracy: 0.000001)
+        XCTAssertEqual(palette.hue(at: 2), 320 / 360, accuracy: 0.000001)
+        let layer = NavigationPaletteLayer()
+        let colors = palette.colors(for: .light)
+        layer.setColors(colors)
+        XCTAssertEqual(layer.backgroundColor, colors[0].cgColor.copy(alpha: 1))
+        let accents = try XCTUnwrap(layer.sublayers as? [CAGradientLayer])
+        XCTAssertEqual(accents.count, 2)
+        XCTAssertEqual(accents[0].endPoint, CGPoint(x: 0.5, y: 1))
+        XCTAssertEqual(accents[1].endPoint, CGPoint(x: 0.5, y: 0))
+        for (index, accent) in accents.enumerated() {
+            XCTAssertEqual(accent.startPoint.x, accent.endPoint.x)
+            let stops = try XCTUnwrap(accent.colors as? [CGColor])
+            XCTAssertEqual(stops.first?.alpha, 0)
+            let end = try XCTUnwrap(stops.last)
+            XCTAssertGreaterThan(end.alpha, 0)
+            XCTAssertLessThan(end.alpha, 1)
+            XCTAssertEqual(end.copy(alpha: 1), colors[index + 1].cgColor.copy(alpha: 1))
         }
     }
 
@@ -652,43 +693,39 @@ final class ThemePaletteTests: XCTestCase {
             return window
         }
         defer { windows.forEach { $0.close() } }
-        let lightGradient = try XCTUnwrap(backdrops[1].subviews.first?.layer?.sublayers?.first as? CAGradientLayer)
-        let lightGradientColors = try XCTUnwrap(lightGradient.colors as? [CGColor])
+        let lightGradient = try XCTUnwrap(backdrops[1].subviews.first?.layer?.sublayers?.first as? NavigationPaletteLayer)
+        let lightGradientColor = try XCTUnwrap(lightGradient.backgroundColor)
         let observers = contexts.map { ThemeObserver(themeSource: $0) }
         manager.setUserAppearanceChoice(.dark)
         for index in contexts.indices {
             XCTAssertEqual(contexts[index].currentAppearance, .dark, "Window appearance updates in the click handler.")
             XCTAssertEqual(observers[index].appearance, .dark, "The editor receives immediate selection feedback.")
             let backing = try XCTUnwrap(backdrops[index].subviews.first?.layer)
-            let target = index == 0 ? backing : try XCTUnwrap(backing.sublayers?.first)
+            let target = try XCTUnwrap(backing.sublayers?.first as? NavigationPaletteLayer)
             XCTAssertNotNil(target.animation(forKey: "phi.appearanceRamp"), "The transition starts without queueing.")
         }
         drainThemeUpdates()
 
         for index in backdrops.indices {
             let backing = try XCTUnwrap(backdrops[index].subviews.first?.layer)
-            let target = index == 0 ? backing : try XCTUnwrap(backing.sublayers?.first)
+            let target = try XCTUnwrap(backing.sublayers?.first as? NavigationPaletteLayer)
             XCTAssertEqual(contexts[index].currentAppearance, .dark)
             XCTAssertEqual(observers[index].appearance, .dark, "Deferred initial binding cannot restore stale appearance.")
             let ramp = try XCTUnwrap(target.animation(forKey: "phi.appearanceRamp") as? CABasicAnimation,
                                     "Backdrop \(index) should interpolate its appearance colors.")
             XCTAssertEqual(ramp.duration, 0.3)
-            if index == 0 {
-                XCTAssertEqual(ramp.keyPath, "backgroundColor")
-                XCTAssertEqual(try XCTUnwrap(ramp.fromValue) as! CGColor, palettes[index].colors(for: .light)[0].cgColor)
-                XCTAssertEqual(try XCTUnwrap(ramp.toValue) as! CGColor, palettes[index].colors(for: .dark)[0].cgColor)
-            } else {
-                XCTAssertEqual(ramp.keyPath, "colors")
-                XCTAssertEqual(ramp.fromValue as? [CGColor], lightGradientColors)
-                XCTAssertEqual(ramp.toValue as? [CGColor], (target as? CAGradientLayer)?.colors as? [CGColor])
-            }
-            target.removeAnimation(forKey: "phi.appearanceRamp")
+            XCTAssertEqual(ramp.keyPath, "backgroundColor")
+            let lightColor = index == 0 ? palettes[index].colors(for: .light)[0].cgColor.copy(alpha: 1)
+                : lightGradientColor
+            XCTAssertEqual(try XCTUnwrap(ramp.fromValue) as! CGColor, lightColor)
+            XCTAssertEqual(try XCTUnwrap(ramp.toValue) as! CGColor, target.backgroundColor)
+            target.removeFillAnimation(forKey: "phi.appearanceRamp")
             contexts[index].setTheme(palettes[index].rotatingHue(by: 0.1).applying(to: base))
         }
         drainThemeUpdates()
         for (index, view) in backdrops.enumerated() {
             let backing = try XCTUnwrap(view.subviews.first?.layer)
-            let target = index == 0 ? backing : try XCTUnwrap(backing.sublayers?.first)
+            let target = try XCTUnwrap(backing.sublayers?.first as? NavigationPaletteLayer)
             XCTAssertNil(target.animation(forKey: "phi.appearanceRamp"), "Direct color edits stay immediate.")
         }
     }

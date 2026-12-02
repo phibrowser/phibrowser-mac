@@ -86,6 +86,17 @@ final class ProfileSpaceSnapshotReportingTests: XCTestCase {
         XCTAssertEqual(harness.reported, [snapshot(account, 1, 1)])
     }
 
+    /// The lists republish on every rename, reorder and activation. With the
+    /// counts unchanged, none of that may push the report back.
+    func testARepeatedReadingDoesNotRestartTheSettle() {
+        let harness = Harness(store: account)
+        harness.read(account, profiles: 1, spaces: 3)
+        harness.scheduler.advance(by: .seconds(1))
+        harness.read(account, profiles: 1, spaces: 3)
+        harness.scheduler.advance(by: .seconds(1))
+        XCTAssertEqual(harness.reported, [snapshot(account, 1, 3)])
+    }
+
     func testABurstReportsWhereItEnds() {
         let harness = Harness(store: account)
         harness.read(account, profiles: 1, spaces: 1)
@@ -124,10 +135,27 @@ final class ProfileSpaceSnapshotReportingTests: XCTestCase {
         harness.settle()
         XCTAssertEqual(harness.reported, [])
 
+        // Coming back publishes an unready reading first (the unbind, then
+        // the rebind's seed), so the same counts are taken again.
         harness.currentStore = account
+        harness.readings.send(nil)
         harness.read(account, profiles: 1, spaces: 2)
         harness.settle()
         XCTAssertEqual(harness.reported, [snapshot(account, 1, 2)])
+    }
+
+    func testASignedInAccountWaitsForItsOwnSyncTable() {
+        XCTAssertFalse(ProfileSpaceSnapshot.knowsHiddenSpaces(
+            of: "user", signedInAccountID: "user", syncTableAccountID: nil))
+        XCTAssertFalse(ProfileSpaceSnapshot.knowsHiddenSpaces(
+            of: "user", signedInAccountID: "user", syncTableAccountID: "previous"))
+        XCTAssertTrue(ProfileSpaceSnapshot.knowsHiddenSpaces(
+            of: "user", signedInAccountID: "user", syncTableAccountID: "user"))
+    }
+
+    func testGuestDataHasNoSyncTableToWaitFor() {
+        XCTAssertTrue(ProfileSpaceSnapshot.knowsHiddenSpaces(
+            of: "guest", signedInAccountID: nil, syncTableAccountID: nil))
     }
 
     private func snapshot(_ store: UUID, _ profiles: Int, _ spaces: Int) -> ProfileSpaceSnapshot {

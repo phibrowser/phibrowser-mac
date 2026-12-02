@@ -132,14 +132,23 @@ struct ProfileSpaceSnapshot: Equatable {
 
     /// How long a reading must stand before it is reported. Bulk changes (an
     /// import, a Migration run, a first sync download) then report where they
-    /// end instead of every step, and a launch reading taken before the sync
-    /// state has named its hidden Spaces is usually replaced before it leaves.
+    /// end instead of every step.
     static let settleInterval: DispatchQueue.SchedulerTimeType.Stride = .seconds(2)
 
+    /// Whether a count of `dataAccountID`'s Spaces can leave out the ones
+    /// sync hides. A signed-in account's hidden Spaces are named by its sync
+    /// table, which the sync wiring loads after the launch login refresh;
+    /// counted before that, they would be reported as ordinary Spaces. Guest
+    /// data has no such table.
+    static func knowsHiddenSpaces(of dataAccountID: String, signedInAccountID: String?,
+                                  syncTableAccountID: String?) -> Bool {
+        dataAccountID != signedInAccountID || syncTableAccountID == dataAccountID
+    }
+
     /// Reduces raw readings to the ones worth reporting. A nil reading means
-    /// the lists are not ready (no bound store, or a first-run store whose
-    /// default Space is not seeded yet). The scheduler is injected so tests
-    /// drive time by hand.
+    /// the lists are not ready (no bound store, a first-run store whose
+    /// default Space is not seeded yet, or hidden Spaces not known yet). The
+    /// scheduler is injected so tests drive time by hand.
     static func reportable<Readings: Publisher, Context: Scheduler>(
         from readings: Readings,
         settlingFor interval: Context.SchedulerTimeType.Stride,
@@ -148,6 +157,12 @@ struct ProfileSpaceSnapshot: Equatable {
     ) -> AnyPublisher<ProfileSpaceSnapshot, Never>
     where Readings.Output == ProfileSpaceSnapshot?, Readings.Failure == Never {
         readings
+            // The lists republish far more often than the counts move, and a
+            // repeat must not restart the settle. Applied before the unready
+            // readings are dropped, so one of those ends the run: an unbind
+            // or a rebind publishes one, and the reading that follows is
+            // taken again even when its counts are the ones seen before.
+            .removeDuplicates()
             .compactMap { $0 }
             .debounce(for: interval, scheduler: scheduler)
             // The account can change while a reading settles.
@@ -376,6 +391,7 @@ extension AppController {
     /// Reports the user-facing Profile and Space counts once they settle,
     /// starting with the launch reading. Installed only once PostHog is
     /// configured.
+    @MainActor
     func observeProfileSpaceCountsForAnalytics() {
         guard profileSpaceSnapshotObservation == nil else { return }
         let profiles = ProfileManager.shared
@@ -383,10 +399,16 @@ extension AppController {
         profiles.refreshIfChanged()
         // @Published delivers before assignment, so count the incoming lists
         // instead of reading them back from the managers.
-        let readings = profiles.$profiles.combineLatest(spaces.$spaces)
-            .map { profileList, spaceList -> ProfileSpaceSnapshot? in
-                guard let store = AccountController.shared.localDataAccount?.localStorage,
-                      spaces.acceptsStoreAction(from: store.identifier),
+        let readings = profiles.$profiles
+            .combineLatest(spaces.$spaces, PhiSpaceSyncState.shared.$tableAccountID)
+            .map { profileList, spaceList, syncTableAccountID -> ProfileSpaceSnapshot? in
+                guard let account = AccountController.shared.localDataAccount,
+                      ProfileSpaceSnapshot.knowsHiddenSpaces(
+                          of: account.userID,
+                          signedInAccountID: AccountController.shared.account?.userID,
+                          syncTableAccountID: syncTableAccountID) else { return nil }
+                let store = account.localStorage
+                guard spaces.acceptsStoreAction(from: store.identifier),
                       spaces.hasStoredSpacesForAnalytics else { return nil }
                 let currentProfiles = profileList.isEmpty ? ProfileManager.readProfiles() : profileList
                 guard let currentProfiles else { return nil }

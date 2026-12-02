@@ -166,7 +166,7 @@ import PostHog
         // first reading on subscription, and by now the Space registry is
         // warmed and Chromium has finished launching.
         if isPostHogConfigured {
-            observeProfileSpaceCountsForAnalytics()
+            MainActor.assumeIsolated { observeProfileSpaceCountsForAnalytics() }
         }
         SentinelTelemetryConsentPublisher.shared.start()
         #endif

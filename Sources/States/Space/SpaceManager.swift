@@ -489,8 +489,8 @@ final class SpaceManager: ObservableObject {
     /// Count ordinary Spaces across windows. The hidden set is applied here
     /// as well as in `handleSpacesUpdate` because the synchronous bind seed
     /// is published unfiltered. At launch that set is still empty: the sync
-    /// state names its hidden Spaces only after the login refresh, so a count
-    /// taken before then includes them.
+    /// wiring loads it only after the login refresh, so a count taken before
+    /// `PhiSpaceSyncState.tableAccountID` names the account includes them.
     var userSpaceCountForAnalytics: Int {
         Self.userSpaceCountForAnalytics(in: spaces)
     }

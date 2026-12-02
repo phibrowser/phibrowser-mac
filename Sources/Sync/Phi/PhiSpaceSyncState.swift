@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import Combine
 import Foundation
 
 extension Notification.Name {
@@ -565,6 +566,11 @@ final class PhiSpaceSyncState {
     /// Local Space IDs for SpaceManager.handleSpacesUpdate filtering (SpaceManager.swift:2691-2692),
     /// preserving its existing semantics.
     private(set) var hiddenSpaceIds: Set<String> = []
+    /// User id of the account whose table `hiddenSpaceIds` was last loaded from, nil while the sync
+    /// wiring is not built. Set by `PhiChromiumCoordinator` after that load and cleared when it drops
+    /// the wiring. Until it names an account, `hiddenSpaceIds` is empty because nothing was read, so
+    /// a reader that must leave hidden Spaces out (`profile_space_snapshot`) waits for it.
+    @Published var tableAccountID: String?
     /// syncUuids with real account entities (§3.5); excluded from changed comparison.
     private(set) var publishedSyncUuids: Set<String> = []
     private(set) var hasDrainedFullReplay = false

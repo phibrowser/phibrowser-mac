@@ -914,9 +914,11 @@ final class SplitPaneHostView: NSView {
     /// Opens the space for a pane a dragged tab would join at `slot`, or
     /// closes it when nil. The panes' pages are cropped rather than resized
     /// so hovering never reflows them; they take their new size on the drop.
-    func setInsertionPreview(slot: Int?) {
+    /// `animated: false` places the panes at once, for a split that has only
+    /// just come on screen.
+    func setInsertionPreview(slot: Int?, animated: Bool = true) {
         guard !isHoldingPanePreview else { return }
-        applyPanePreview(slot.map { .insertion(slot: $0) })
+        applyPanePreview(slot.map { .insertion(slot: $0) }, animated: animated)
     }
 
     /// Keeps the space for `slot` open until the dropped pane arrives.
@@ -963,14 +965,21 @@ final class SplitPaneHostView: NSView {
         }
     }
 
-    private func applyPanePreview(_ preview: PanePreview?) {
+    private func applyPanePreview(_ preview: PanePreview?, animated: Bool = true) {
         guard preview != panePreview else { return }
         if preview != nil {
             pinPaneChildren()
         }
         panePreview = preview
-        syncPaneBorders(animated: true)
-        animatePaneFrames(completion: preview == nil ? { [weak self] in self?.unpinPaneChildren() } : nil)
+        syncPaneBorders(animated: animated)
+        let finish: (() -> Void)? = preview == nil ? { [weak self] in self?.unpinPaneChildren() } : nil
+        if animated {
+            animatePaneFrames(completion: finish)
+        } else {
+            stopPaneAnimation()
+            applyPaneFrames(targetPaneRects())
+            finish?()
+        }
     }
 
     /// A pane that fills the host on its own shows no card border: the last

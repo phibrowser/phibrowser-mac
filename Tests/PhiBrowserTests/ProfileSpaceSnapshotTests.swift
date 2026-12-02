@@ -144,20 +144,6 @@ final class ProfileSpaceSnapshotReportingTests: XCTestCase {
         XCTAssertEqual(harness.reported, [snapshot(account, 1, 2)])
     }
 
-    func testASignedInAccountWaitsForItsOwnSyncTable() {
-        XCTAssertFalse(ProfileSpaceSnapshot.knowsHiddenSpaces(
-            of: "user", signedInAccountID: "user", syncTableAccountID: nil))
-        XCTAssertFalse(ProfileSpaceSnapshot.knowsHiddenSpaces(
-            of: "user", signedInAccountID: "user", syncTableAccountID: "previous"))
-        XCTAssertTrue(ProfileSpaceSnapshot.knowsHiddenSpaces(
-            of: "user", signedInAccountID: "user", syncTableAccountID: "user"))
-    }
-
-    func testGuestDataHasNoSyncTableToWaitFor() {
-        XCTAssertTrue(ProfileSpaceSnapshot.knowsHiddenSpaces(
-            of: "guest", signedInAccountID: nil, syncTableAccountID: nil))
-    }
-
     private func snapshot(_ store: UUID, _ profiles: Int, _ spaces: Int) -> ProfileSpaceSnapshot {
         ProfileSpaceSnapshot(storeID: store, profiles: profiles, spaces: spaces)
     }

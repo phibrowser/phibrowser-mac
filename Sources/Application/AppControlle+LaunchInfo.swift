@@ -132,23 +132,16 @@ struct ProfileSpaceSnapshot: Equatable {
 
     /// How long a reading must stand before it is reported. Bulk changes (an
     /// import, a Migration run, a first sync download) then report where they
-    /// end instead of every step.
+    /// end instead of every step, and a launch reading taken before the sync
+    /// state has named its hidden Spaces is usually replaced before it leaves.
+    /// Reporting does not wait for that state: a session in which it never
+    /// loads still reports its counts.
     static let settleInterval: DispatchQueue.SchedulerTimeType.Stride = .seconds(2)
 
-    /// Whether a count of `dataAccountID`'s Spaces can leave out the ones
-    /// sync hides. A signed-in account's hidden Spaces are named by its sync
-    /// table, which the sync wiring loads after the launch login refresh;
-    /// counted before that, they would be reported as ordinary Spaces. Guest
-    /// data has no such table.
-    static func knowsHiddenSpaces(of dataAccountID: String, signedInAccountID: String?,
-                                  syncTableAccountID: String?) -> Bool {
-        dataAccountID != signedInAccountID || syncTableAccountID == dataAccountID
-    }
-
     /// Reduces raw readings to the ones worth reporting. A nil reading means
-    /// the lists are not ready (no bound store, a first-run store whose
-    /// default Space is not seeded yet, or hidden Spaces not known yet). The
-    /// scheduler is injected so tests drive time by hand.
+    /// the lists are not ready (no bound store, or a first-run store whose
+    /// default Space is not seeded yet). The scheduler is injected so tests
+    /// drive time by hand.
     static func reportable<Readings: Publisher, Context: Scheduler>(
         from readings: Readings,
         settlingFor interval: Context.SchedulerTimeType.Stride,
@@ -391,7 +384,6 @@ extension AppController {
     /// Reports the user-facing Profile and Space counts once they settle,
     /// starting with the launch reading. Installed only once PostHog is
     /// configured.
-    @MainActor
     func observeProfileSpaceCountsForAnalytics() {
         guard profileSpaceSnapshotObservation == nil else { return }
         let profiles = ProfileManager.shared
@@ -399,16 +391,10 @@ extension AppController {
         profiles.refreshIfChanged()
         // @Published delivers before assignment, so count the incoming lists
         // instead of reading them back from the managers.
-        let readings = profiles.$profiles
-            .combineLatest(spaces.$spaces, PhiSpaceSyncState.shared.$tableAccountID)
-            .map { profileList, spaceList, syncTableAccountID -> ProfileSpaceSnapshot? in
-                guard let account = AccountController.shared.localDataAccount,
-                      ProfileSpaceSnapshot.knowsHiddenSpaces(
-                          of: account.userID,
-                          signedInAccountID: AccountController.shared.account?.userID,
-                          syncTableAccountID: syncTableAccountID) else { return nil }
-                let store = account.localStorage
-                guard spaces.acceptsStoreAction(from: store.identifier),
+        let readings = profiles.$profiles.combineLatest(spaces.$spaces)
+            .map { profileList, spaceList -> ProfileSpaceSnapshot? in
+                guard let store = AccountController.shared.localDataAccount?.localStorage,
+                      spaces.acceptsStoreAction(from: store.identifier),
                       spaces.hasStoredSpacesForAnalytics else { return nil }
                 let currentProfiles = profileList.isEmpty ? ProfileManager.readProfiles() : profileList
                 guard let currentProfiles else { return nil }

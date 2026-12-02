@@ -503,8 +503,6 @@ import SwiftUI
             account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) }
         }
         PhiSpaceSyncState.shared.refreshCaches(from: spaceStateStore.load())
-        // After the load, so its subscribers read this account's hidden set.
-        PhiSpaceSyncState.shared.tableAccountID = account.userID
         ProfilePairingGate.shared.modalHost = AppModalPairingHost()
         ProfilePairingGate.shared.start(controller: syncKeyController)
         // Re-resolve when the profile list changes (keyed by profile ids so a
@@ -1568,8 +1566,6 @@ import SwiftUI
         PhiSpaceSyncState.shared.syncUuidLookup = nil
         SpaceManager.shared.ruleTieBreakKeyResolver = { _ in nil }
         PhiSpaceSyncState.shared.localSpaceProfileIds = nil
-        // Before the reset, which can republish the Space list with nothing hidden.
-        PhiSpaceSyncState.shared.tableAccountID = nil
         PhiSpaceSyncState.shared.refreshCaches(from: PhiSpaceSyncTable())
         ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?()
     }

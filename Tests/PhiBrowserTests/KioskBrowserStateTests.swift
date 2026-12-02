@@ -558,13 +558,18 @@ final class KioskBrowserStateTests: XCTestCase {
         wait(for: [minimized], timeout: 3)
         XCTAssertTrue(window.isMiniaturized)
         let restored = expectation(forNotification: NSWindow.didDeminiaturizeNotification, object: window)
-        let url = try XCTUnwrap(URL(string: "https://login.test"))
+        let url = try XCTUnwrap(URL(string: "https://user:password@login.test/sign-in?code=test"))
         coordinator.presentAuthenticationChooser(candidates: [host], requestURL: url,
                                                  defaultSpaceId: SpaceManager.kioskRuleTargetId,
                                                  requestID: request) { _ in XCTFail("Unexpected choice") }
         wait(for: [restored], timeout: 3)
         XCTAssertFalse(window.isMiniaturized)
-        XCTAssertTrue(window.childWindows?.contains { $0 is SpaceChooserOverlayWindow && $0.isVisible } == true)
+        let overlay = try XCTUnwrap(window.childWindows?.first { $0 is SpaceChooserOverlayWindow && $0.isVisible })
+        let hosting = try XCTUnwrap(overlay.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertEqual(hosting.rootView.authenticationHost, "login.test")
+        XCTAssertFalse(hosting.rootView.isStandalone)
+        XCTAssertFalse(overlay.isOpaque)
+        XCTAssertFalse(overlay.hasShadow)
     }
 
     func testWindowlessAuthenticationChooserSurvivesQueuedCancellation() throws {
@@ -593,7 +598,11 @@ final class KioskBrowserStateTests: XCTestCase {
         XCTAssertEqual(original.level, .floating)
         XCTAssertTrue(original.styleMask.contains(.closable))
         XCTAssertFalse(original.title.isEmpty)
-        XCTAssertEqual((original.contentView as? NSHostingView<SpaceChooserView>)?.rootView.authenticationHost, "site-0.test")
+        XCTAssertTrue(original.isOpaque)
+        XCTAssertTrue(original.hasShadow)
+        let initialView = try XCTUnwrap(original.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertTrue(initialView.rootView.isStandalone)
+        XCTAssertEqual(initialView.rootView.authenticationHost, "site-0.test")
         coordinator.cancelAuthenticationKioskSelection(second)
         XCTAssertTrue(visibleChoosers().first === original)
         coordinator.cancelAuthenticationKioskSelection(first)
@@ -608,6 +617,49 @@ final class KioskBrowserStateTests: XCTestCase {
         lastHosting.rootView.onChoose(target)
         XCTAssertEqual(choices, [nil, target])
         XCTAssertTrue(visibleChoosers().isEmpty)
+    }
+
+    func testOnlyHostedChooserDismissesOnMarginClick() throws {
+        let window = makeWindow(frame: NSRect(x: 120, y: 120, width: 360, height: 240))
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        NSApp.activate(ignoringOtherApps: true)
+        defer { window.close() }
+        let item = SpaceChooserItem(id: "work", name: "Work", iconName: "briefcase", isCurrent: false,
+                                    startsSection: false, themeColor: .gray, textColor: .primary)
+        var choices: [String?] = []
+        for standalone in [false, true] {
+            let view = SpaceChooserView(items: [item], defaultSpaceId: item.id, boxBackground: .gray,
+                                        isStandalone: standalone, authenticationHost: "login.test") { choices.append($0) }
+            window.contentView = NSHostingView(rootView: view)
+            try clickChooserMargin(in: window)
+            XCTAssertEqual(choices, standalone ? [] : [nil])
+            choices.removeAll()
+        }
+    }
+
+    private func clickChooserMargin(in window: NSWindow) throws {
+        let content = try XCTUnwrap(window.contentView)
+        window.makeKeyAndOrderFront(nil)
+        let deadline = Date().addingTimeInterval(1)
+        while !window.isKeyWindow, Date() < deadline {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01),
+                                          inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+        try XCTSkipUnless(window.isKeyWindow, "The window needs an active desktop to receive mouse gestures")
+        content.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let location = content.convert(NSPoint(x: 5, y: content.bounds.midY), to: nil)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                                                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: window.windowNumber, context: nil,
+                                                        eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+        drainThemeUpdates()
     }
 
     func testReboundAuthenticationKioskKeepsReadOnlyCommands() throws {

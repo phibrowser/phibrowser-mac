@@ -40,3 +40,12 @@ The optional Objective-C resolver selector identifies clients supporting this
 location contract and the distinction between cancellation and unavailability.
 If framework and client do not agree on that selector, the framework uses
 Chromium’s authentication popup.
+
+## Open security review question
+
+Check the visible location in Chromium’s auxiliary popup when a sign-in page
+calls `window.open('')` and writes content into the initial document. The
+popup uses Chromium’s own location UI. The native committed-origin snapshot
+can be empty while the navigation entry is initial. Verify the location shown
+before the first navigation and after a cross-origin commit. Record whether
+the initial indication adequately identifies the document to the user.

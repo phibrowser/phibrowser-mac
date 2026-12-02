@@ -2371,27 +2371,25 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                                   sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
         }
         let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground,
-                                       authenticationHost: standalone ? auth?.host : nil) { [weak self] chosen in
+                                       isStandalone: standalone, authenticationHost: auth?.host) { [weak self] chosen in
             if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
             resolve(chosen)
             self?.presentNextQueuedChooser(windowId: sourceWindowId)
         }
 
-        // Borderless child window over the source window: a child window
-        // sits above the parent (and its accelerated web-content surface)
-        // and moves with it, so the dim reliably covers the whole window.
+        let hosting = NSHostingView(rootView: chooser)
         let overlay = SpaceChooserOverlayWindow(
-            contentRect: sourceWindow?.frame ?? NSRect(x: 0, y: 0, width: 360, height: 460),
+            contentRect: sourceWindow?.frame ?? NSRect(origin: .zero, size: hosting.fittingSize),
             styleMask: standalone ? [.titled, .closable] : .borderless,
             backing: .buffered,
             defer: false)
-        overlay.isOpaque = false
-        overlay.backgroundColor = .clear
-        overlay.hasShadow = false
         overlay.isReleasedWhenClosed = false
-        overlay.contentView = NSHostingView(rootView: chooser)
+        overlay.contentView = hosting
         if let sourceWindow {
+            overlay.isOpaque = false
+            overlay.backgroundColor = .clear
+            overlay.hasShadow = false
             overlay.setFrame(sourceWindow.frame, display: false)
             sourceWindow.addChildWindow(overlay, ordered: .above)
         } else {

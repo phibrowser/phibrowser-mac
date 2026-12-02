@@ -45,6 +45,7 @@ struct SpaceChooserView: View {
     /// The window's overlay-background color (its alpha is the user's Opacity
     /// setting), layered over the blur so the box matches window translucency.
     let boxBackground: Color
+    let isStandalone: Bool
     let authenticationHost: String?
     let onChoose: (String?) -> Void
 
@@ -54,9 +55,11 @@ struct SpaceChooserView: View {
     init(items: [SpaceChooserItem],
          defaultSpaceId: String,
          boxBackground: Color,
-         authenticationHost: String? = nil,
+         isStandalone: Bool,
+         authenticationHost: String?,
          onChoose: @escaping (String?) -> Void) {
         self.items = items
+        self.isStandalone = isStandalone
         self.authenticationHost = authenticationHost
         self.boxBackground = boxBackground
         self.onChoose = onChoose
@@ -68,35 +71,27 @@ struct SpaceChooserView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Dim everything behind the list. A tap on the backdrop (or Esc)
-            // keeps the page where it is.
-            Color.black.opacity(0.4)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { onChoose(nil) }
-            VStack(spacing: 8) {
-                if let authenticationHost {
-                    Text(verbatim: authenticationHost)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .help(Text(verbatim: authenticationHost))
+        Group {
+            if isStandalone {
+                choices.padding(16).frame(width: 360)
+            } else {
+                ZStack {
+                    Color.black.opacity(0.4)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { onChoose(nil) }
+                    choices
+                        .padding(8)
+                        .frame(width: 300)
+                        .background(boxBackground, in: RoundedRectangle(cornerRadius: 16))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16)
+                                .strokeBorder(Color.primary.opacity(0.08))
+                        )
+                        .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
                 }
-                spaceList
             }
-            .padding(8)
-            .frame(width: 300)
-            // Overlay tint (carries the Opacity setting) over a blur, so
-            // the box reads as translucent like the window itself.
-            .background(boxBackground, in: RoundedRectangle(cornerRadius: 16))
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(Color.primary.opacity(0.08))
-            )
-            .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
         }
         .focusable()
         .focusEffectDisabled()
@@ -106,6 +101,20 @@ struct SpaceChooserView: View {
         .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
         .onKeyPress(.return) { onChoose(selection); return .handled }
         .onKeyPress(.escape) { onChoose(nil); return .handled }
+    }
+
+    private var choices: some View {
+        VStack(spacing: 8) {
+            if let authenticationHost {
+                Text(verbatim: authenticationHost)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(Text(verbatim: authenticationHost))
+            }
+            spaceList
+        }
     }
 
     private var spaceList: some View {

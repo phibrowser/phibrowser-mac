@@ -518,13 +518,17 @@ store, which only the setup window's model receives from the gate.
    (`KeyLayerViewModel.startOverExecutionConfirmed`): the window showed the
    waiting page while the date was still ahead (the page names the date and
    offers **Cancel request**), or the window was opened by **Continue** on the
-   Settings row **Ready to start over**. Otherwise the window shows
-   `.resetReady`: the Settings row's title and text ("The waiting period is
+   Settings row **Ready to start over**. **Cancel request** pressed in the
+   window takes that agreement back, whatever its answer, and the waiting page
+   does not give it again: a cancel that could not reach the server keeps the
+   request and the poll, and a request then found pending at its date is not
+   executed. Without the agreement the window shows `.resetReady`: the Settings row's title and text ("The waiting period is
    over. Continue to delete the old sync data and set up sync on this Mac.")
    with **Cancel request** and **Continue**. Continue reads the status again and
    executes; it is never the default button. This is where the ordinary **Set up
    sync on this device** entry, a window reopened after the date and Try again
-   after a lost answer land: the user may have found the recovery code since,
+   after a lost answer land, and the waiting page after a failed Cancel request:
+   the user may have found the recovery code since,
    and Cancel request returns to the join choices. Closing the window keeps the
    request.
 
@@ -545,7 +549,7 @@ envelope drops a leftover journal and withdraws the request best effort.
 | `PUT` | 200 `pending` | Journal gets the date and join row; waiting page |
 | `PUT` | 409 `devices_active` | "A Mac set up for sync was used on <last_active_at>…"; Back to join method; journal cleared |
 | `PUT` | 409 `reset_request_exists` | "Another Mac already asked… from <execute_after>; … ask again from <execute_after + 7 days>"; journal cleared |
-| `PUT` | 403 `stale_authentication` | Journal cleared (a journaled operation was asked about first and is not on the server, so nothing was created); the fresh sign-in runs once more with a new operation; a second refusal shows fixed copy |
+| `PUT` | 403 `stale_authentication` | The fresh sign-in runs once more; a second refusal shows fixed copy. An operation journaled by this attempt is cleared (nothing was created) and the second attempt is a new operation. An operation journaled by an earlier attempt is kept: that attempt may still create it after the question answered 404, so the second sign-in asks about it again (`GET`), and if that sign-in is abandoned the journal stays for the next window, Try again or the Settings row |
 | `PUT` | 404 `account_not_found` | Journal cleared; `.introduction` (first-device setup) |
 | `PUT` | 400 `device_known`, 400 | Fixed copy; journal cleared (the server holds nothing for the operation); Try again starts from the explanation |
 | `PUT` | 409 `reset_request_conflict` | Fixed copy; journal kept: the operation exists on the server with other input (it appeared after the question, and this Mac was renamed since); Try again reads its status |
@@ -569,7 +573,7 @@ envelope drops a leftover journal and withdraws the request best effort.
 | execute | 409 `not_pending` | The status is read again and handled as above |
 | execute | other | Fixed copy; journal kept; Try again asks again |
 | cancel | 200, 409 `not_pending`, 404, 403 `not_requester` | Journal cleared; join method |
-| cancel | transport | Inline error; journal and page kept |
+| cancel | transport | Inline error; journal and page kept; the window no longer executes the request without **Continue** on the ready page (step 5) |
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a
 **Start over pending** row with the date (from the journal) and **Cancel

@@ -313,6 +313,63 @@ final class KeyLayerResetRequestTests: XCTestCase {
         f.model.stopPolling()
     }
 
+    /// Codex review of `b150ee1e`, finding 2: the question before a repeated `PUT` answers
+    /// 404 while the first `PUT` is still on its way, and the repeated `PUT` is refused for a
+    /// stale sign-in. The first one may still create the request, so the operation stays
+    /// journaled through the second sign-in, which asks about it again, and when that sign-in
+    /// is abandoned.
+    func testAStaleSignInKeepsAnOperationJournaledByAnEarlierAttempt() async throws {
+        let executeAfter = Date().addingTimeInterval(3600)
+        let f = try await makeFixture(signIns: [.signedIn, .cancelled])
+        f.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost))),
+                                        .failure(ResetRequestError.staleAuthentication)]
+        await requestStartOver(f)
+        let kept = try XCTUnwrap(f.journal.store.load())
+        await f.model.retryReset()  // GET 404, PUT stale, the second sign-in is cancelled
+        XCTAssertEqual(f.api.resetRequestGets, [kept.operationId])
+        XCTAssertEqual(f.api.resetRequestPuts.count, 2)
+        XCTAssertEqual(f.signIns.calls, 2)
+        XCTAssertEqual(f.model.phase, .resetExplanation)
+        XCTAssertEqual(f.journal.store.load(), kept, "the first PUT may still create the request")
+
+        // Continue: after the sign-in the same operation is asked about, and it is there.
+        f.api.resetRequestGetResults = [.success(pending(kept.operationId, executeAfter: executeAfter))]
+        await f.model.continueStartOver()
+        XCTAssertEqual(f.api.resetRequestGets, [kept.operationId, kept.operationId])
+        XCTAssertEqual(f.api.resetRequestPuts.count, 2, "an existing request is not sent again")
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: executeAfter))
+        XCTAssertEqual(f.journal.store.load()?.operationId, kept.operationId)
+        f.model.stopPolling()
+
+        // The second sign-in completes: it reads the request the first PUT created meanwhile.
+        let g = try await makeFixture()
+        g.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost))),
+                                        .failure(ResetRequestError.staleAuthentication)]
+        await requestStartOver(g)
+        let original = try XCTUnwrap(g.journal.store.load())
+        g.api.resetRequestGetResults = [.failure(ResetRequestError.notFound),
+                                        .success(pending(original.operationId, executeAfter: executeAfter))]
+        await g.model.retryReset()
+        XCTAssertEqual(g.signIns.calls, 2)
+        XCTAssertEqual(g.api.resetRequestPuts.count, 2)
+        XCTAssertEqual(g.model.phase, .waitingForReset(executeAfter: executeAfter))
+        XCTAssertEqual(g.journal.store.load()?.operationId, original.operationId)
+        g.model.stopPolling()
+
+        // Still unknown to the server after the second sign-in: sent again under the same
+        // operation; a second stale refusal shows the fixed copy and keeps the journal.
+        let h = try await makeFixture()
+        h.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost))),
+                                        .failure(ResetRequestError.staleAuthentication),
+                                        .failure(ResetRequestError.staleAuthentication)]
+        await requestStartOver(h)
+        let first = try XCTUnwrap(h.journal.store.load())
+        await h.model.retryReset()
+        XCTAssertEqual(h.api.resetRequestPuts.map(\.operationId), [first.operationId, first.operationId, first.operationId])
+        XCTAssertEqual(h.model.phase, .resetError(ResetRequestStrings.staleSignIn))
+        XCTAssertEqual(h.journal.store.load(), first)
+    }
+
     func testDefinitiveRefusalDropsTheJournal() async throws {
         let f = try await makeFixture()
         f.api.resetRequestPutResults = [.failure(ResetRequestError.deviceKnown)]
@@ -570,6 +627,67 @@ final class KeyLayerResetRequestTests: XCTestCase {
         await g.model.cancelResetRequest()
         XCTAssertEqual(g.model.phase, .chooseJoinMethod)
         XCTAssertNil(g.journal.data)
+    }
+
+    /// Codex review of `b150ee1e`, finding 1: Cancel request failed offline on the waiting
+    /// page, the poll went on with the window's confirmation, and the request was executed
+    /// when the network came back after the date. A pressed Cancel request takes the
+    /// confirmation back: the request is executed only by Continue on the ready page.
+    func testAFailedCancelTakesBackTheConfirmationToExecute() async throws {
+        let ahead = Date().addingTimeInterval(3600)
+        let past = Date().addingTimeInterval(-1)
+        let (f, operation) = try await journaled(executeAfter: ahead)
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead))]
+        await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        f.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        XCTAssertEqual(f.model.inputError, ResetRequestStrings.cancelFailed)
+
+        // Back online before the date: the waiting page does not confirm again.
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
+                                        .success(pending(operation, executeAfter: past))]
+        await f.model.pollResetOnce()
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        await f.model.pollResetOnce()
+        XCTAssertEqual(f.model.phase, .resetReady, "past the date the window asks")
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty, "a request the user tried to cancel is not executed")
+        XCTAssertNotNil(f.journal.data)
+
+        // Cancel request works again from the ready page.
+        f.api.resetRequestCancelError = nil
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.model.phase, .chooseJoinMethod)
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty)
+        XCTAssertNil(f.journal.data)
+
+        // Continue on the ready page is the explicit confirmation that executes it.
+        let (g, op2) = try await journaled(executeAfter: ahead)
+        g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: ahead))]
+        await g.model.beginSetup()
+        g.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
+        await g.model.cancelResetRequest()
+        g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past)),
+                                        .success(pending(op2, executeAfter: past))]
+        await g.model.pollResetOnce()
+        XCTAssertEqual(g.model.phase, .resetReady)
+        await g.model.continueReadyStartOver()
+        XCTAssertEqual(g.api.resetRequestExecutes.map(\.operationId), [op2])
+        XCTAssertEqual(g.model.phase, .introduction)
+
+        // The same in a window opened by Continue on the Settings row, held on the waiting
+        // page by a failed status read.
+        let (h, op3) = try await journaled(executeAfter: past)
+        h.api.resetRequestGetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        await h.model.beginSetup(startOverConfirmed: true)
+        guard case .waitingForReset = h.model.phase else { return XCTFail("the journal's date stays on the waiting page") }
+        h.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
+        await h.model.cancelResetRequest()
+        h.api.resetRequestGetResults = [.success(pending(op3, executeAfter: past))]
+        await h.model.pollResetOnce()
+        XCTAssertEqual(h.model.phase, .resetReady)
+        XCTAssertTrue(h.api.resetRequestExecutes.isEmpty)
     }
 
     func testClosingTheWindowKeepsTheRequest() async throws {

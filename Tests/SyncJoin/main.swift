@@ -450,7 +450,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         await afterCancel.pollResetOnce()
         let kept3 = await api.resets[unwanted]?.status
         try require(afterCancel.phase == .resetReady && kept3 == "pending",
-                    "A later window remembers the cancel attempt and asks at the date")
+                    "A later window did not make the request and asks at the date")
         await afterCancel.cancelResetRequest()
         try require(afterCancel.phase == .chooseJoinMethod && journal.data == nil, "Cancel request from the ready page withdraws it")
 

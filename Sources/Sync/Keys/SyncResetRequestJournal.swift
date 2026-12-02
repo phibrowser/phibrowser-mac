@@ -13,12 +13,6 @@ import Foundation
 /// `executeAfter` and `joinRequestId` are nil until the server has answered the request: the
 /// waiting page and the Settings row show the date from here without a network call, and an
 /// approval opens the join request named here.
-///
-/// `cancelAttempted` records that the user pressed **Cancel request** for this operation, in
-/// the setup window or in Settings. It is written before the cancel is sent and goes with the
-/// journal when the cancel succeeds, so it is only ever read after a cancel that did not reach
-/// the server. Such a request is still on the server and may come due, but no window executes
-/// it on its own any more: only **Continue** does (`KeyLayerViewModel.apply`).
 struct SyncResetRequestJournal: Codable, Equatable {
     static let currentVersion = 1
 
@@ -30,8 +24,6 @@ struct SyncResetRequestJournal: Codable, Equatable {
     let createdAtMs: Int64
     var executeAfterMs: Int64?
     var joinRequestId: String?
-    /// Absent in journals written before the field existed, which reads as false.
-    var cancelAttempted: Bool?
 
     init(operationId: UUID, deviceKeyID: String, createdAt: Date,
          executeAfter: Date? = nil, joinRequestId: String? = nil) {
@@ -54,13 +46,6 @@ struct SyncResetRequestJournal: Codable, Equatable {
         return copy
     }
 
-    /// The same request with the user's Cancel request recorded.
-    func withCancelAttempted() -> SyncResetRequestJournal {
-        var copy = self
-        copy.cancelAttempted = true
-        return copy
-    }
-
     private static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
@@ -73,7 +58,8 @@ enum SyncResetRequestJournalError: Error { case writeFailed }
 /// testable without an account. It lives in the same account defaults as `sync.pairingEnrollment`.
 ///
 /// Cleared when the server answers a terminal status (approved, denied, blocked, expired,
-/// cancelled, executed, gone) or a definitive refusal of the request. Kept on transport errors and
+/// cancelled, executed, gone) or a definitive refusal of the request, and only while it still
+/// holds the operation the answer is about (`clear(operation:)`). Kept on transport errors and
 /// on sign-out: the request lives on the server regardless. An account switch needs no clearing:
 /// another account never reads this account's defaults.
 struct SyncResetRequestJournalStore {
@@ -103,13 +89,24 @@ struct SyncResetRequestJournalStore {
         }
     }
 
-    /// Records the user's Cancel request on the stored journal, before the cancel is sent.
-    /// Returns false when there is no journal or the write failed.
+    /// Writes `journal` unless the store holds another operation. For an answer that says the
+    /// request exists and arrives after its window closed: the journal may have been dropped
+    /// since (a status read that ran before the request was created answered 404), and a
+    /// request on the server needs its journal to be seen and cancelled. Returns false when
+    /// another operation is journaled or the write failed.
     @discardableResult
-    func markCancelAttempted() -> Bool {
-        guard let journal = load() else { return false }
-        guard journal.cancelAttempted != true else { return true }
-        return (try? save(journal.withCancelAttempted())) != nil
+    func restore(_ journal: SyncResetRequestJournal) -> Bool {
+        if let current = load(), current.operationId != journal.operationId { return false }
+        return (try? save(journal)) != nil
+    }
+
+    /// Removes the journal only while it still holds `operation`. An answer about a request
+    /// clears with this: it may arrive after its window closed and another window journaled a
+    /// new request, which must stay. Returns false when the removal could not be persisted.
+    @discardableResult
+    func clear(operation: UUID) -> Bool {
+        guard let journal = load(), journal.operationId == operation else { return true }
+        return writeData(nil)
     }
 
     /// Removes the journal whatever it holds. Idempotent. Returns false when the removal could not

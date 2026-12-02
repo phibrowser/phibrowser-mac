@@ -102,16 +102,17 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertEqual(loaded.executeAfter!.timeIntervalSince1970, after.timeIntervalSince1970, accuracy: 0.001)
         XCTAssertEqual(loaded.createdAt.timeIntervalSince1970, created.timeIntervalSince1970, accuracy: 0.001)
 
-        // A pressed Cancel request is recorded and survives the server's later answers.
-        XCTAssertNil(loaded.cancelAttempted, "a journal written before the field reads as not attempted")
-        XCTAssertTrue(store.markCancelAttempted())
-        XCTAssertEqual(store.load()?.cancelAttempted, true)
-        XCTAssertEqual(store.load()?.confirmed(executeAfter: after, joinRequestId: "jr-2").cancelAttempted, true)
+        // An answer about another operation leaves this one journaled.
+        XCTAssertTrue(store.clear(operation: UUID()))
         XCTAssertEqual(store.load()?.operationId, operation)
+        XCTAssertFalse(store.restore(SyncResetRequestJournal(operationId: UUID(), deviceKeyID: "dev-2", createdAt: created)))
+        XCTAssertEqual(store.load()?.operationId, operation)
+        XCTAssertTrue(store.clear(operation: operation))
+        XCTAssertNil(memory.data)
+        try store.save(journal)
 
         memory.data = Data("not json".utf8)
         XCTAssertNil(store.load(), "a malformed journal reads as none")
-        XCTAssertFalse(store.markCancelAttempted(), "nothing to mark")
         memory.data = Data(#"{"v":2,"operationId":"\#(operation.uuidString)","deviceKeyID":"d","createdAtMs":1}"#.utf8)
         XCTAssertNil(store.load(), "an unknown version reads as none")
         XCTAssertTrue(store.clear())
@@ -536,17 +537,33 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertTrue(g.api.resetRequestExecutes.isEmpty)
     }
 
-    /// A window that showed the waiting page while the date was ahead executes at the date.
-    func testTheOpenWaitingPageExecutesAtTheDate() async throws {
+    /// The window that made the request and stays open on its waiting page executes at the
+    /// date. A window that only found the request (reopened, the ordinary setup entry) asks,
+    /// however long its waiting page stays open: Codex review of `cb4d613c`, finding 2.
+    func testOnlyTheWindowThatMadeTheRequestExecutesAtTheDate() async throws {
         let ahead = Date().addingTimeInterval(3600)
-        let (f, operation) = try await journaled(executeAfter: ahead)
-        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
-                                        .success(pending(operation, executeAfter: Date().addingTimeInterval(-1)))]
-        await f.model.beginSetup()
+        let past = Date().addingTimeInterval(-1)
+        let f = try await makeFixture()
+        f.api.resetRequestPutResults = [.success(pending(UUID(), executeAfter: ahead))]
+        await requestStartOver(f)
         XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        let operation = try XCTUnwrap(f.journal.store.load()).operationId
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
         await f.model.pollResetOnce()
         XCTAssertEqual(f.api.resetRequestExecutes.map(\.operationId), [operation])
         XCTAssertEqual(f.model.phase, .introduction)
+
+        let (g, found) = try await journaled(executeAfter: ahead)
+        g.api.resetRequestGetResults = [.success(pending(found, executeAfter: ahead)),
+                                        .success(pending(found, executeAfter: past)),
+                                        .success(pending(found, executeAfter: past))]
+        await g.model.beginSetup()
+        XCTAssertEqual(g.model.phase, .waitingForReset(executeAfter: ahead))
+        await g.model.pollResetOnce()
+        XCTAssertEqual(g.model.phase, .resetReady)
+        XCTAssertTrue(g.api.resetRequestExecutes.isEmpty, "a found request is not executed without Continue")
+        await g.model.continueReadyStartOver()
+        XCTAssertEqual(g.api.resetRequestExecutes.map(\.operationId), [found])
     }
 
     /// Continue on the Settings row **Ready to start over** opens the window confirmed.
@@ -638,22 +655,23 @@ final class KeyLayerResetRequestTests: XCTestCase {
     }
 
     /// Codex review of `b150ee1e`, finding 1: Cancel request failed offline on the waiting
-    /// page, the poll went on with the window's confirmation, and the request was executed
-    /// when the network came back after the date. A pressed Cancel request takes the
-    /// confirmation back: the request is executed only by Continue on the ready page.
-    func testAFailedCancelTakesBackTheConfirmationToExecute() async throws {
+    /// page, the poll went on with the window's agreement, and the request was executed when
+    /// the network came back after the date. A pressed Cancel request takes the agreement
+    /// back: the request is executed only by Continue on the ready page.
+    func testAFailedCancelTakesBackTheAgreementToExecute() async throws {
         let ahead = Date().addingTimeInterval(3600)
         let past = Date().addingTimeInterval(-1)
-        let (f, operation) = try await journaled(executeAfter: ahead)
-        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead))]
-        await f.model.beginSetup()
+        let f = try await makeFixture()
+        f.api.resetRequestPutResults = [.success(pending(UUID(), executeAfter: ahead))]
+        await requestStartOver(f)  // this window made the request: it would execute at the date
         XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        let operation = try XCTUnwrap(f.journal.store.load()).operationId
         f.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
         await f.model.cancelResetRequest()
         XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
         XCTAssertEqual(f.model.inputError, ResetRequestStrings.cancelFailed)
 
-        // Back online before the date: the waiting page does not confirm again.
+        // Back online before the date: the waiting page does not agree again.
         f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
                                         .success(pending(operation, executeAfter: past))]
         await f.model.pollResetOnce()
@@ -670,10 +688,21 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertTrue(f.api.resetRequestExecutes.isEmpty)
         XCTAssertNil(f.journal.data)
 
+        // A new request made in the same window is its own: it executes at its date.
+        f.model.showStartOver()
+        f.api.resetRequestPutResults = [.success(pending(UUID(), executeAfter: ahead))]
+        await f.model.continueStartOver()
+        let second = try XCTUnwrap(f.journal.store.load()).operationId
+        XCTAssertNotEqual(second, operation)
+        f.api.resetRequestGetResults = [.success(pending(second, executeAfter: past))]
+        await f.model.pollResetOnce()
+        XCTAssertEqual(f.api.resetRequestExecutes.map(\.operationId), [second])
+
         // Continue on the ready page is the explicit confirmation that executes it.
-        let (g, op2) = try await journaled(executeAfter: ahead)
-        g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: ahead))]
-        await g.model.beginSetup()
+        let g = try await makeFixture()
+        g.api.resetRequestPutResults = [.success(pending(UUID(), executeAfter: ahead))]
+        await requestStartOver(g)
+        let op2 = try XCTUnwrap(g.journal.store.load()).operationId
         g.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
         await g.model.cancelResetRequest()
         g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past)),
@@ -698,19 +727,22 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertTrue(h.api.resetRequestExecutes.isEmpty)
     }
 
-    /// Codex review of `6b05d803`: after the failed cancel the user closed the window and
-    /// opened setup again before the date. The new window showed the waiting page with the
-    /// date ahead, took that as agreement and executed at the date. The cancel attempt is
-    /// journaled, so no later window executes the request without Continue.
-    func testAFailedCancelIsRememberedByALaterWindow() async throws {
+    /// Codex reviews of `6b05d803` and `cb4d613c`: after the failed cancel the user closed the
+    /// window and opened setup again before the date. The new window showed the waiting page
+    /// with the date ahead, took that as agreement and executed at the date. A window never
+    /// executes a request it did not make, so nothing has to be remembered for it to ask, and
+    /// a journal that cannot be written changes nothing.
+    func testAFailedCancelIsNotExecutedByALaterWindow() async throws {
         let ahead = Date().addingTimeInterval(3600)
         let past = Date().addingTimeInterval(-1)
-        let (f, operation) = try await journaled(executeAfter: ahead)
-        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead))]
-        await f.model.beginSetup()
+        let f = try await makeFixture()
+        f.api.resetRequestPutResults = [.success(pending(UUID(), executeAfter: ahead))]
+        await requestStartOver(f)
+        let operation = try XCTUnwrap(f.journal.store.load()).operationId
+        f.journal.failWrites = true  // nothing can be persisted about the cancel
         f.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
         await f.model.cancelResetRequest()
-        XCTAssertEqual(f.journal.store.load()?.cancelAttempted, true)
+        XCTAssertNotNil(f.journal.data)
         f.model.cancelFlow()  // Close
 
         // Back online, the ordinary setup entry before the date, the window left open.
@@ -719,13 +751,13 @@ final class KeyLayerResetRequestTests: XCTestCase {
                                         .success(pending(operation, executeAfter: past))]
         await g.model.beginSetup()
         XCTAssertEqual(g.model.phase, .waitingForReset(executeAfter: ahead))
-        XCTAssertEqual(g.journal.store.load()?.cancelAttempted, true, "the server's answer keeps the mark")
         await g.model.pollResetOnce()
         XCTAssertEqual(g.model.phase, .resetReady)
         XCTAssertTrue(g.api.resetRequestExecutes.isEmpty, "a request the user tried to cancel is not executed")
         g.model.cancelFlow()
 
         // The same for a window opened after the date, and Continue there executes.
+        f.journal.failWrites = false
         let h = try await makeFixture(journal: f.journal, api: f.api, provider: f.provider)
         h.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past)),
                                         .success(pending(operation, executeAfter: past))]
@@ -735,17 +767,10 @@ final class KeyLayerResetRequestTests: XCTestCase {
         await h.model.continueReadyStartOver()
         XCTAssertEqual(h.api.resetRequestExecutes.map(\.operationId), [operation])
         XCTAssertNil(h.journal.data)
-
-        // Continue on the Settings row is explicit and executes whatever the mark says.
-        let (s, op2) = try await journaled(executeAfter: past)
-        XCTAssertTrue(s.journal.store.markCancelAttempted())
-        s.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past))]
-        await s.model.beginSetup(startOverConfirmed: true)
-        XCTAssertEqual(s.api.resetRequestExecutes.map(\.operationId), [op2])
     }
 
-    /// A cancel from Settings → Sync that fails offline is remembered the same way.
-    func testAFailedCancelFromSettingsIsRememberedBySetup() async throws {
+    /// A cancel from Settings → Sync that fails offline: setup opened afterwards asks too.
+    func testAFailedCancelFromSettingsIsNotExecutedBySetup() async throws {
         let ahead = Date().addingTimeInterval(3600)
         let past = Date().addingTimeInterval(-1)
         let (f, operation) = try await journaled(executeAfter: ahead)
@@ -761,7 +786,6 @@ final class KeyLayerResetRequestTests: XCTestCase {
             try await controller.cancelResetRequest()
             XCTFail("an offline cancel throws")
         } catch {}
-        XCTAssertEqual(f.journal.store.load()?.cancelAttempted, true)
         XCTAssertEqual(f.journal.store.load()?.operationId, operation)
 
         f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
@@ -775,6 +799,61 @@ final class KeyLayerResetRequestTests: XCTestCase {
         f.api.resetRequestCancelError = nil
         try await controller.cancelResetRequest()
         XCTAssertNil(f.journal.data, "an online cancel drops the journal")
+    }
+
+    /// Codex review of `cb4d613c`, finding 1: window A asked about the old request and was
+    /// closed; window B got 404 and made a new request; then A's 404 arrived and cleared the
+    /// journal of B's request, which stayed pending on the server with no way to see or cancel
+    /// it. An answer clears the journal only while it holds the operation the answer is about.
+    func testALateAnswerFromAClosedWindowLeavesANewRequestJournaled() async throws {
+        let (a, old) = try await journaled()
+        let (held, release) = AsyncStream<Void>.makeStream()
+        a.api.beforeResetRequestGetOnce = { for await _ in held { break } }
+        let windowA = Task { @MainActor in await a.model.beginSetup() }
+        for _ in 0..<400 where a.api.resetRequestGets.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(a.api.resetRequestGets, [old], "A's status read is in flight")
+        a.model.cancelFlow()  // Close
+
+        let b = try await makeFixture(journal: a.journal, api: a.api, provider: a.provider)
+        await b.model.beginSetup()  // 404: the old request is gone
+        XCTAssertEqual(b.model.phase, .chooseJoinMethod)
+        XCTAssertNil(b.journal.data)
+        b.model.showStartOver()
+        await b.model.continueStartOver()
+        guard case .waitingForReset = b.model.phase else { return XCTFail("B's request waits") }
+        let new = try XCTUnwrap(b.journal.store.load())
+        XCTAssertNotEqual(new.operationId, old)
+
+        release.finish()  // A's 404 arrives now
+        await windowA.value
+        XCTAssertEqual(b.journal.store.load(), new, "the new request stays journaled")
+        guard case .waitingForReset = b.model.phase else { return XCTFail("B is untouched") }
+        b.model.stopPolling()
+    }
+
+    /// The mirror case: the window is closed while its `PUT` is on the way, a new window asks
+    /// about the operation before the server has created it, gets 404 and drops the journal,
+    /// and then the `PUT` answers pending. The request exists, so it is journaled again.
+    func testAPendingAnswerAfterTheWindowClosedIsJournaled() async throws {
+        let a = try await makeFixture()
+        let (held, release) = AsyncStream<Void>.makeStream()
+        a.api.beforeResetRequestPutAnswerOnce = { for await _ in held { break } }
+        let windowA = Task { @MainActor in await self.requestStartOver(a) }
+        for _ in 0..<400 where a.api.resetRequestPuts.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let operation = try XCTUnwrap(a.journal.store.load()).operationId
+        a.model.cancelFlow()  // Close
+
+        let b = try await makeFixture(journal: a.journal, api: a.api, provider: a.provider)
+        await b.model.beginSetup()  // 404: not created yet
+        XCTAssertEqual(b.model.phase, .chooseJoinMethod)
+        XCTAssertNil(b.journal.data)
+
+        release.finish()  // the PUT is answered: pending
+        await windowA.value
+        let restored = try XCTUnwrap(a.journal.store.load())
+        XCTAssertEqual(restored.operationId, operation)
+        XCTAssertNotNil(restored.executeAfter)
+        XCTAssertEqual(b.model.phase, .chooseJoinMethod, "the open window is not moved")
     }
 
     func testClosingTheWindowKeepsTheRequest() async throws {

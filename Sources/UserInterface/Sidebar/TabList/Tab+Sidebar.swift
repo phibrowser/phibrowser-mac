@@ -1114,11 +1114,18 @@ extension Tab: ContextMenuRepresentable {
         }
     }
 
-    /// Re-opens a split as a fresh split.
+    /// Duplicates a normal split like Duplicate Tabs; re-opens a pinned or
+    /// bookmark split from its URLs.
     @MainActor
     @objc private func duplicateSplitTab() {
         guard let state = contextMenuState,
               let membership = state.splitMembership(forCellTab: self) else {
+            return
+        }
+        let normalTabIds = Set(state.normalTabs.map(\.guid))
+        if !membership.isPinned, membership.liveGroup != nil,
+           membership.panes.allSatisfy({ normalTabIds.contains($0.guid) }) {
+            state.duplicateTabs(membership.panes)
             return
         }
         let urls = membership.panes.compactMap { pane in pane.url.flatMap { $0.isEmpty ? nil : $0 } }

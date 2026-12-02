@@ -141,6 +141,11 @@ final class AccountDataCore: @unchecked Sendable {
     /// sync report, for the Sync pane and a feedback report.
     let heldInput = DataCoreHeldInputCache()
     private var heldOnReport: DataCoreSyncStatusObservation?
+    /// Shows `presentStoreProblem` for a store that is not in use.
+    private var storeAlert: DataCoreSyncStatusObservation?
+    /// Whether this run already told the user about the store; guarded by
+    /// `lock`. "Try Again" of the alert clears it.
+    private var storeAlertShown = false
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
@@ -188,6 +193,15 @@ final class AccountDataCore: @unchecked Sendable {
         heldOnReport = syncReport.observe { [weak self] report in
             guard report != nil, let self else { return }
             Task.detached { _ = await self.refreshHeldInput() }
+        }
+        // The owner's decision of 2026-12-01: the window says why it is empty.
+        // A moment later, so that a mount that is opened again at once (a
+        // runtime that ended) says nothing.
+        storeAlert = storeProblem.observe { [weak self] problem in
+            guard let problem else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                MainActor.assumeIsolated { self?.presentStoreProblem(problem, tries: 5) }
+            }
         }
         launchMirror = syncStatus.observe { state in
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
@@ -834,6 +848,44 @@ final class AccountDataCore: @unchecked Sendable {
         close()
         storeProblem.set(.runtimeEnded, attempt: attempt)
         if again { open() }
+    }
+
+    /// Tells the user, on the browser's window, that the account's data is
+    /// not in use, once in a run: the window shows no Space, Pin or bookmark
+    /// then, and nothing else says why. "Try Again" opens the store again and
+    /// lets a new failure be told. Without a window yet it waits and tries
+    /// again a few times; it never blocks the launch with a modal alert.
+    @MainActor
+    private func presentStoreProblem(_ problem: DataCoreStoreProblem, tries: Int) {
+        guard storeProblem.problem == problem else { return }
+        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else {
+            guard tries > 1 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                MainActor.assumeIsolated { self?.presentStoreProblem(problem, tries: tries - 1) }
+            }
+            return
+        }
+        let first = lock.withLock { () -> Bool in
+            defer { storeAlertShown = true }
+            return !storeAlertShown
+        }
+        guard first else { return }
+        AppLogInfo("[PhiDataCore] account \(accountID): the window says that the store is not in use (\(problem))")
+        let alert = NSAlert()
+        alert.messageText = problem.message
+        alert.informativeText = NSLocalizedString(
+            "sync.core.store.alert.detail",
+            value: "Your Spaces, pinned tabs and bookmarks aren’t shown until it can be opened. Nothing was deleted.",
+            comment: "Alert on the browser window - the account's local data is not in use")
+        alert.addButton(withTitle: NSLocalizedString("sync.core.store.retry", value: "Try Again",
+                                                     comment: "Sync settings - opens the account's local data again"))
+        alert.addButton(withTitle: NSLocalizedString("sync.core.store.alert.later", value: "Not Now",
+                                                     comment: "Alert on the browser window - leaves the store as it is"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            self.lock.withLock { self.storeAlertShown = false }
+            self.open()
+        }
     }
 
     /// Closes the mount. Accepted work still runs. A later `open` mounts again.

@@ -54,12 +54,9 @@ final class NavigationPaletteLayer: CALayer {
     func setNoise(_ strength: Double) {
         if noiseLayer.superlayer == nil {
             guard strength > 0 else { return }
-            noiseLayer.contentsScale = 2
             noiseLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-            noiseLayer.needsDisplayOnBoundsChange = true
             noiseLayer.frame = bounds
             addSublayer(noiseLayer)
-            noiseLayer.setNeedsDisplay()
         }
         noiseLayer.opacity = Float(strength) * 0.28
     }
@@ -111,9 +108,10 @@ final class NavigationPaletteLayer: CALayer {
     }
 }
 
-/// Reuses one stationary tile while tint and grain strength change.
+/// Tiles one stationary grain image as a pattern fill. Core Animation repeats
+/// the tile when compositing, so resizes never redraw a full-size backing store.
 private final class NavigationPaletteNoiseLayer: CALayer {
-    private static let tile: CGImage? = {
+    private static let grain: CGColor? = {
         let side = 128
         var pixels = [UInt8]()
         pixels.reserveCapacity(side * side * 2)
@@ -130,15 +128,19 @@ private final class NavigationPaletteNoiseLayer: CALayer {
             space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        )
+        ).map {
+            // Two tile pixels per point keep the grain at device-pixel size on Retina displays.
+            NSColor(patternImage: NSImage(cgImage: $0, size: NSSize(width: side / 2, height: side / 2))).cgColor
+        }
     }()
 
-    override func draw(in context: CGContext) {
-        guard let tile = Self.tile else { return }
-        context.interpolationQuality = .none
-        context.draw(tile, in: CGRect(x: 0, y: 0, width: CGFloat(tile.width) / contentsScale,
-                                      height: CGFloat(tile.height) / contentsScale), byTiling: true)
+    override init() {
+        super.init()
+        backgroundColor = Self.grain
     }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 class ColoredVisualEffectView: NSVisualEffectView {

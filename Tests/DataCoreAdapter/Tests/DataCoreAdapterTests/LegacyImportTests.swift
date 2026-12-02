@@ -281,6 +281,16 @@ final class LegacyImportTests: XCTestCase {
     /// `core/migration/` but the marker (finding of the device run of
     /// 2026-12-02: an aborted attempt's copy was left).
     func testAnAbortedAttemptLeavesNoFilesAndTheActivationOnlyTheMarker() throws {
+        try abortedAttempt(byBuild: false)
+    }
+
+    /// The same with another build taking the account over, as in the device
+    /// run of 2026-12-02.
+    func testAnAttemptAbortedByAnotherBuildLeavesNoFiles() throws {
+        try abortedAttempt(byBuild: true)
+    }
+
+    private func abortedAttempt(byBuild: Bool) throws {
         let account = try account()
         try neverSynced(account)
         let work = account.directory.appendingPathComponent("core/migration")
@@ -293,9 +303,17 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(driver(account, isStopped: exported).run(), .stopped)
         let first = try marker(account).migration
         XCTAssertTrue(FileManager.default.fileExists(atPath: work.appendingPathComponent(first).path))
-        // Another build takes the account over, as in the device run: the
-        // attempt that the earlier build began is aborted and begun again.
-        XCTAssertEqual(driver(account, build: "2").run(), .activated)
+        if byBuild {
+            XCTAssertEqual(driver(account, build: "2").run(), .activated)
+        } else {
+            // The source changed (a legacy client wrote its progress marker):
+            // the attempt is aborted and begun again with the same build, and
+            // the core's control follows the new attempt's source.
+            let sync = account.directory.appendingPathComponent("sync", isDirectory: true)
+            try FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: sync.appendingPathComponent("marker.json"))
+            XCTAssertEqual(driver(account).run(), .activated)
+        }
         XCTAssertNotEqual(try marker(account).migration, first)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["marker.json"])
     }

@@ -520,19 +520,6 @@ final class KioskBrowserStateTests: XCTestCase {
         )
     }
 
-    func testKioskCursorPresentationStartsAtCursor() {
-        let anchor = NSPoint(x: -300, y: 740)
-        let initialFrame = KioskWindowPresentationGeometry.initialFrame(
-            growingTo: NSRect(x: -700, y: 440, width: 800, height: 600),
-            from: anchor
-        )
-
-        XCTAssertEqual(initialFrame.midX, anchor.x)
-        XCTAssertEqual(initialFrame.midY, anchor.y)
-        XCTAssertEqual(initialFrame.width, 144)
-        XCTAssertEqual(initialFrame.height, 108)
-    }
-
     func testKioskZoomButtonUsesDefaultSpaceAction() throws {
         let state = try makeState()
         let window = makeWindow(

@@ -789,8 +789,13 @@ extension Tab: ContextMenuRepresentable {
 
     @MainActor
     @objc private func duplicateTab() {
+        guard let state = contextMenuState else { return }
+        if state.normalTabs.contains(where: { $0.guid == guid }) {
+            state.duplicateTabs([self])
+            return
+        }
         guard let tabURL = url, !tabURL.isEmpty else { return }
-        contextMenuState?.createTab(tabURL, focusAfterCreate: true)
+        state.createTab(tabURL, focusAfterCreate: true)
     }
 
     /// Builds the tab-group block of the right-click menu. Branches on

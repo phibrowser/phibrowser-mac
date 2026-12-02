@@ -239,10 +239,77 @@ final class KeyLayerResetRequestTests: XCTestCase {
         f.api.pendingSummaries = [JoinRequestSummaryDTO(requestId: "reset-join", requestingPublicKey: ownKey, name: "Mac",
                                                         platform: "macos", status: "pending", createdAt: Date())]
         await f.model.retryReset()
+        XCTAssertEqual(f.api.resetRequestGets, [kept.operationId], "Retry first asks whether the operation exists")
         XCTAssertEqual(f.signIns.calls, 1, "a replay needs no second sign-in while it is fresh")
         XCTAssertEqual(f.api.denyCalls, [], "a replay withdraws nothing: the request's own join row must survive")
         XCTAssertEqual(f.api.resetRequestPuts.map(\.operationId), [kept.operationId, kept.operationId])
         guard case .waitingForReset = f.model.phase else { return XCTFail("Retry reaches the waiting page") }
+        f.model.stopPolling()
+    }
+
+    /// Codex review of PR #378, findings 2 and 3: the first `PUT` created the request and its
+    /// answer was lost. A replayed `PUT` would be refused once the sign-in is older than the
+    /// server's window (`stale_authentication`, checked before the operation is looked up) or
+    /// the Mac was renamed (`reset_request_conflict`), and the client used to drop the journal
+    /// of a request that was still pending. Retry reads the status under the same operation.
+    func testRetryAfterALostAnswerReadsTheExistingRequestInsteadOfSendingAgain() async throws {
+        let f = try await makeFixture()
+        f.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost))),
+                                        .failure(ResetRequestError.staleAuthentication)]
+        await requestStartOver(f)
+        let kept = try XCTUnwrap(f.journal.store.load())
+        let executeAfter = Date().addingTimeInterval(3600)
+        f.api.resetRequestGetResults = [.success(pending(kept.operationId, executeAfter: executeAfter))]
+        await f.model.retryReset()
+        XCTAssertEqual(f.api.resetRequestPuts.count, 1, "an existing request is not sent again")
+        XCTAssertEqual(f.signIns.calls, 1, "and needs no second sign-in")
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: executeAfter))
+        let confirmed = try XCTUnwrap(f.journal.store.load())
+        XCTAssertEqual(confirmed.operationId, kept.operationId, "the original operation stays journaled")
+        XCTAssertEqual(confirmed.joinRequestId, "reset-join")
+        f.model.stopPolling()
+
+        // The same through the explanation page (Back, Start over, Continue, a new sign-in).
+        let g = try await makeFixture()
+        g.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost)))]
+        await requestStartOver(g)
+        let original = try XCTUnwrap(g.journal.store.load())
+        g.model.leaveStartOver()
+        g.model.showStartOver()
+        g.api.resetRequestGetResults = [.success(pending(original.operationId, executeAfter: executeAfter))]
+        await g.model.continueStartOver()
+        XCTAssertEqual(g.api.resetRequestPuts.count, 1)
+        XCTAssertEqual(g.api.denyCalls, [], "the request's own join row is not withdrawn")
+        XCTAssertEqual(g.model.phase, .waitingForReset(executeAfter: executeAfter))
+        XCTAssertEqual(g.journal.store.load()?.operationId, original.operationId)
+        g.model.stopPolling()
+    }
+
+    func testRetryKeepsTheJournalWhileTheExistingRequestCannotBeRead() async throws {
+        let f = try await makeFixture()
+        f.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost)))]
+        await requestStartOver(f)
+        let kept = try XCTUnwrap(f.journal.store.load())
+
+        // Offline: nothing is sent, the journal stays.
+        f.api.resetRequestGetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        await f.model.retryReset()
+        XCTAssertEqual(f.api.resetRequestPuts.count, 1)
+        XCTAssertEqual(f.model.phase, .resetError(ResetRequestStrings.requestFailed))
+        XCTAssertEqual(f.journal.store.load(), kept)
+
+        // The operation appears between the question and the replay, under this Mac's old
+        // name: the conflict says it exists, so the journal stays and the next Retry reads it.
+        f.api.resetRequestPutResults = [.failure(ResetRequestError.conflict)]
+        await f.model.retryReset()
+        XCTAssertEqual(f.api.resetRequestPuts.count, 2)
+        XCTAssertEqual(f.model.phase, .resetError(ResetRequestStrings.requestFailed))
+        XCTAssertEqual(f.journal.store.load(), kept, "a conflict keeps the journal")
+        let executeAfter = Date().addingTimeInterval(3600)
+        f.api.resetRequestGetResults = [.success(pending(kept.operationId, executeAfter: executeAfter))]
+        await f.model.retryReset()
+        XCTAssertEqual(f.api.resetRequestPuts.count, 2)
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: executeAfter))
         f.model.stopPolling()
     }
 
@@ -342,11 +409,87 @@ final class KeyLayerResetRequestTests: XCTestCase {
 
     // MARK: Execution
 
-    func testPendingPastTheDateExecutesAndRoutesToFirstDeviceSetup() async throws {
+    /// Codex review of PR #378, finding 1: a window opened by the ordinary setup entry on a
+    /// request past its date deleted the account's sync data at once. It asks first.
+    func testReopenPastTheDateAsksBeforeExecuting() async throws {
         let past = Date().addingTimeInterval(-60)
         let (f, operation) = try await journaled(executeAfter: past)
         f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
         await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .resetReady)
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty, "nothing is deleted without Continue")
+        XCTAssertNotNil(f.journal.data)
+
+        // Continue offline: back on the ready page with the error, still nothing executed.
+        f.api.resetRequestGetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        await f.model.continueReadyStartOver()
+        XCTAssertEqual(f.model.phase, .resetReady)
+        XCTAssertEqual(f.model.inputError, KeyLayerStrings.connectionFailed)
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty)
+
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
+        await f.model.continueReadyStartOver()
+        XCTAssertEqual(f.api.resetRequestExecutes.map(\.operationId), [operation])
+        XCTAssertNil(f.journal.data)
+        XCTAssertEqual(f.model.phase, .introduction)
+
+        // Cancel request on the ready page withdraws it: the user joins another way.
+        let (g, op2) = try await journaled(executeAfter: past)
+        g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past))]
+        await g.model.beginSetup()
+        XCTAssertEqual(g.model.phase, .resetReady)
+        await g.model.cancelResetRequest()
+        XCTAssertEqual(g.api.resetRequestCancels.map(\.operationId), [op2])
+        XCTAssertTrue(g.api.resetRequestExecutes.isEmpty)
+        XCTAssertNil(g.journal.data)
+        XCTAssertEqual(g.model.phase, .chooseJoinMethod)
+    }
+
+    /// The same for a request whose creation was never confirmed (the Settings row cannot be
+    /// ready without a date, so only the ordinary entry reaches it) and for Try again.
+    func testAnUnconfirmedRequestFoundPastItsDateAsksBeforeExecuting() async throws {
+        let past = Date().addingTimeInterval(-60)
+        let journal = MemoryJournal()
+        let operation = UUID()
+        let provider = AccountKeyManagerTests.FakeDeviceKeyProvider()
+        try journal.store.save(SyncResetRequestJournal(operationId: operation, deviceKeyID: try provider.deviceKeyId(),
+                                                       createdAt: Date()))
+        let f = try await makeFixture(journal: journal, provider: provider)
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
+        await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .resetReady)
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty)
+        XCTAssertNotNil(f.journal.store.load()?.executeAfter, "the answer is journaled")
+
+        let g = try await makeFixture()
+        g.api.resetRequestPutResults = [.failure(KeyAPIError.transport(URLError(.networkConnectionLost)))]
+        await requestStartOver(g)
+        let kept = try XCTUnwrap(g.journal.store.load())
+        g.api.resetRequestGetResults = [.success(pending(kept.operationId, executeAfter: past))]
+        await g.model.retryReset()
+        XCTAssertEqual(g.model.phase, .resetReady)
+        XCTAssertTrue(g.api.resetRequestExecutes.isEmpty)
+    }
+
+    /// A window that showed the waiting page while the date was ahead executes at the date.
+    func testTheOpenWaitingPageExecutesAtTheDate() async throws {
+        let ahead = Date().addingTimeInterval(3600)
+        let (f, operation) = try await journaled(executeAfter: ahead)
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
+                                        .success(pending(operation, executeAfter: Date().addingTimeInterval(-1)))]
+        await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        await f.model.pollResetOnce()
+        XCTAssertEqual(f.api.resetRequestExecutes.map(\.operationId), [operation])
+        XCTAssertEqual(f.model.phase, .introduction)
+    }
+
+    /// Continue on the Settings row **Ready to start over** opens the window confirmed.
+    func testPendingPastTheDateExecutesAndRoutesToFirstDeviceSetup() async throws {
+        let past = Date().addingTimeInterval(-60)
+        let (f, operation) = try await journaled(executeAfter: past)
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
+        await f.model.beginSetup(startOverConfirmed: true)
         XCTAssertEqual(f.api.resetRequestExecutes.map(\.operationId), [operation])
         XCTAssertEqual(f.api.resetRequestExecutes.first?.deviceKeyId, try f.provider.deviceKeyId())
         XCTAssertNil(f.journal.data)
@@ -360,7 +503,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
         f.api.resetRequestExecuteErrors = [ResetRequestError.notFound]
         f.api.account = nil  // the row went with the account
         f.api.initialized = false
-        await f.model.beginSetup()
+        await f.model.beginSetup(startOverConfirmed: true)
         XCTAssertNil(f.journal.data)
         XCTAssertEqual(f.model.phase, .introduction)
     }
@@ -371,7 +514,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
         let (f, operation) = try await journaled(executeAfter: past)
         f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
         f.api.resetRequestExecuteErrors = [ResetRequestError.tooEarly(executeAfter: serverDate)]
-        await f.model.beginSetup()
+        await f.model.beginSetup(startOverConfirmed: true)
         XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: serverDate))
         XCTAssertNotNil(f.journal.data, "still pending")
         XCTAssertEqual(f.journal.store.load()!.executeAfter!.timeIntervalSince1970,
@@ -385,14 +528,14 @@ final class KeyLayerResetRequestTests: XCTestCase {
         let (f, operation) = try await journaled(executeAfter: past)
         f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past))]
         f.api.resetRequestExecuteErrors = [ResetRequestError.devicesActive(lastActiveAt: lastActive, deviceName: nil)]
-        await f.model.beginSetup()
+        await f.model.beginSetup(startOverConfirmed: true)
         XCTAssertEqual(f.model.phase, .resetRefused(.devicesActive(lastActiveAt: lastActive)))
         XCTAssertNil(f.journal.data)
 
         let (g, op2) = try await journaled(executeAfter: past)
         g.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past)), .success(pending(op2, executeAfter: past))]
         g.api.resetRequestExecuteErrors = [KeyAPIError.http(500, "")]
-        await g.model.beginSetup()
+        await g.model.beginSetup(startOverConfirmed: true)
         XCTAssertEqual(g.model.phase, .resetError(ResetRequestStrings.executeFailed))
         XCTAssertNotNil(g.journal.data, "an unknown outcome keeps the journal")
         await g.model.retryReset()

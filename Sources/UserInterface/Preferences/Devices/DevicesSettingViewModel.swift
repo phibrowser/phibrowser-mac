@@ -44,6 +44,13 @@ final class DevicesSettingViewModel: ObservableObject {
             isReady = journal.executeAfter.map { now >= $0 } ?? false
         }
     }
+    /// Whether the pane shows the ordinary **Set up sync on this device** card while this Mac
+    /// is not set up. A pending reconfiguration wins: its card is the only way forward. So
+    /// does a start over request past its date: the ready row says that continuing deletes
+    /// the old sync data, and **Cancel request** brings the card back.
+    var showsOrdinarySetupEntry: Bool {
+        !requiresReconfiguration && startOverPending?.isReady != true
+    }
     /// The clock the row is evaluated against.
     var now: () -> Date = { Date() }
     /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock

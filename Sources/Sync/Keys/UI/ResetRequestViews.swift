@@ -113,6 +113,45 @@ struct WaitingForResetView: View {
     }
 }
 
+/// The request was found past its date by a window that had not shown the date ahead (the
+/// ordinary setup entry, a reopened window, Try again after a lost answer). Nothing is deleted
+/// until **Continue**; it is never the default button. Closing the window keeps the request.
+struct ResetReadyView: View {
+    @ObservedObject var viewModel: KeyLayerViewModel
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(ResetRequestStrings.settingsReadyTitle)
+                .font(.title2.bold())
+                .themedForeground(.textPrimaryStrong)
+            Text(ResetRequestStrings.settingsReadyDetail)
+                .font(.body)
+                .themedForeground(.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let error = viewModel.inputError {
+                Text(error).font(.callout).foregroundColor(.red)
+            }
+
+            HStack(spacing: 12) {
+                Button(ResetRequestStrings.cancelRequest) {
+                    Task { await viewModel.cancelResetRequest() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.workingOperation)
+                Button(ResetRequestStrings.settingsContinue) {
+                    Task { await viewModel.continueReadyStartOver() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.workingOperation)
+            }
+        }
+        .padding(32)
+        .frame(minWidth: 360)
+    }
+}
+
 /// A refusal or the end of a request. Every one returns to the join-method page except an
 /// expired request, which offers to start over again.
 struct ResetRefusalView: View {

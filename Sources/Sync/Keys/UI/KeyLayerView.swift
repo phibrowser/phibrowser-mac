@@ -75,6 +75,8 @@ struct KeyLayerView: View {
                         MainActor.assumeIsolated { onFinish() }
                     }
                 })
+            case .resetReady:
+                ResetReadyView(viewModel: viewModel)
             case .resetRefused(let refusal):
                 ResetRefusalView(viewModel: viewModel, refusal: refusal)
             case .resetError(let m):

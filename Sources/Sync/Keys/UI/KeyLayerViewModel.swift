@@ -53,10 +53,12 @@ enum KeyLayerPhase: Equatable {
     case pairingProfiles(locals: [PairingLocal], remotes: [RemoteProfile])
     /// Starting over without the old data (docs/sync.md, "Starting over from a Mac that is not
     /// set up for sync"): the explanation page, the fresh sign-in in the browser, the waiting
-    /// page, a refusal, and an error that keeps the journal for Retry.
+    /// page, the page that asks before a request found past its date is executed, a refusal,
+    /// and an error that keeps the journal for Retry.
     case resetExplanation
     case resetSigningIn
     case waitingForReset(executeAfter: Date)
+    case resetReady
     case resetRefused(ResetRefusal)
     case resetError(String)
 
@@ -195,10 +197,15 @@ final class KeyLayerViewModel: ObservableObject {
 
     /// Entry point when opening the key-layer window: unlock if possible, otherwise route to
     /// first-device bootstrap or the join-method choice.
-    func beginSetup(controller: SyncKeyController? = nil) async {
+    ///
+    /// `startOverConfirmed` is true only when the window was opened by **Continue** on the
+    /// Settings row **Ready to start over**: a start-over request found past its date is then
+    /// executed without asking again (`startOverExecutionConfirmed`).
+    func beginSetup(controller: SyncKeyController? = nil, startOverConfirmed: Bool = false) async {
         // Reopening or retrying a live host must not erase its only display of the code.
         guard !phase.requiresAcknowledgement else { return }
         flowController = controller
+        if startOverConfirmed { startOverExecutionConfirmed = true }
         guard controller?.requiresReconfiguration != true else {
             phase = .error(SyncReconfigurationStrings.returnToSettings); return
         }
@@ -457,6 +464,14 @@ final class KeyLayerViewModel: ObservableObject {
     /// Set when the account probe answered that the account exists while this Mac holds no
     /// envelope (`.needsJoin`), the only situation the third join choice is offered in.
     private var accountExistsWithoutEnvelope = false
+    /// Whether a request found pending at or after its date may be executed. Executing deletes
+    /// the account's sync data, so it needs one of: this window showed the waiting page while
+    /// the date was still ahead (the page names the date and offers **Cancel request**), the
+    /// user pressed **Continue** on the Settings row **Ready to start over**, or on the
+    /// `.resetReady` page. Any other way of reaching a request past its date (the ordinary
+    /// **Set up sync on this device** entry, Try again after a lost answer) lands on
+    /// `.resetReady` first. A new window starts a new model, so this never outlives the window.
+    private var startOverExecutionConfirmed = false
 
     /// Whether the join-method page offers **Start over without the old data**.
     var canStartOver: Bool { resetJournal != nil && accountExistsWithoutEnvelope }
@@ -518,6 +533,13 @@ final class KeyLayerViewModel: ObservableObject {
     /// withdrew the old tickets, and the only pending ticket for this key may now be the
     /// request's own join row, which a withdrawal through the join route would end as denied.
     /// So a journaled operation withdraws nothing.
+    ///
+    /// A journaled operation is first asked about (`GET`): the earlier `PUT` may have created
+    /// it although its answer was lost. If it exists, its status is handled and nothing is sent
+    /// again. A replayed `PUT` could not tell: the server checks the sign-in's age before it
+    /// looks for the operation, and compares the Mac's name with the first attempt's, so it
+    /// refuses an existing request with `stale_authentication` or `reset_request_conflict`.
+    /// Only an operation the server does not know is sent again.
     private func sendResetRequest(staleRetryLeft: Bool) async {
         guard let store = resetJournal else { return }
         operationGeneration += 1
@@ -527,7 +549,32 @@ final class KeyLayerViewModel: ObservableObject {
         inputError = nil
         phase = .working
         let existing = store.load()
-        if existing == nil {
+        if let existing {
+            let operation = existing.operationId.uuidString.lowercased()
+            do {
+                let request = try await manager.syncResetStatus(operationId: existing.operationId)
+                guard generation == operationGeneration, flowIsCurrent else { return }
+                AppLogInfo("[phi-sync] reset request \(operation) already exists: \(request.status)")
+                await apply(request, journal: existing, store: store, generation: generation)
+                return
+            } catch ResetRequestError.notFound {
+                // Never created: it is sent below under the same operation.
+                guard generation == operationGeneration, flowIsCurrent else { return }
+            } catch ResetRequestError.notRequester {
+                store.clear()
+                guard generation == operationGeneration, flowIsCurrent else { return }
+                AppLogWarn("[phi-sync] reset request \(operation) belongs to another device key; journal dropped")
+                stopPolling()
+                phase = .chooseJoinMethod
+                return
+            } catch {
+                // Still unknown: the journal stays and Try again asks again.
+                guard generation == operationGeneration, flowIsCurrent else { return }
+                AppLogWarn("[phi-sync] reset request \(operation) status failed: \(PhiSyncLog.describe(error))")
+                phase = .resetError(ResetRequestStrings.requestFailed)
+                return
+            }
+        } else {
             do {
                 try await manager.withdrawOutstandingJoinRequests()
             } catch {
@@ -561,7 +608,8 @@ final class KeyLayerViewModel: ObservableObject {
             AppLogInfo("[phi-sync] reset request \(operation) answered: \(request.status)")
             await apply(request, journal: journal, store: store, generation: generation)
         } catch ResetRequestError.staleAuthentication {
-            // Nothing was created: the journal goes, and a second attempt is a new operation.
+            // Nothing was created (a journaled operation was asked about above and is not on
+            // the server): the journal goes, and a second attempt is a new operation.
             store.clear()
             guard generation == operationGeneration, flowIsCurrent else { return }
             AppLogWarn("[phi-sync] reset request \(operation) refused: stale_authentication; sign-in retry left: \(staleRetryLeft)")
@@ -588,9 +636,16 @@ final class KeyLayerViewModel: ObservableObject {
             AppLogInfo("[phi-sync] reset request \(operation) refused: account_not_found; routing to first-device setup")
             accountExistsWithoutEnvelope = false
             phase = .introduction
+        } catch ResetRequestError.conflict {
+            // The operation exists on the server with other input (it appeared after the
+            // question above, and this Mac was renamed since). It is still this Mac's request:
+            // the journal stays and Try again reads its status.
+            guard generation == operationGeneration, flowIsCurrent else { return }
+            AppLogWarn("[phi-sync] reset request \(operation) refused: reset_request_conflict; journal kept")
+            phase = .resetError(ResetRequestStrings.requestFailed)
         } catch let error as ResetRequestError {
-            // A definitive refusal (`device_known`, `reset_request_conflict`, 400): the server
-            // holds nothing for this operation, so the journal goes and Retry starts afresh.
+            // A definitive refusal (`device_known`, 400): the server holds nothing for this
+            // operation, so the journal goes and Retry starts afresh.
             store.clear()
             guard generation == operationGeneration, flowIsCurrent else { return }
             AppLogWarn("[phi-sync] reset request \(operation) refused: \(error)")
@@ -616,8 +671,9 @@ final class KeyLayerViewModel: ObservableObject {
     }
 
     /// One `GET /keys/v1/reset-requests/{operation}`: every 60 seconds while the waiting page
-    /// is open, and on each (re)open.
-    func pollResetOnce() async {
+    /// is open, and on each (re)open. `fromReadyPage` is the ready page's Continue: a failure
+    /// to reach the server returns there.
+    func pollResetOnce(fromReadyPage: Bool = false) async {
         guard let store = resetJournal, let journal = store.load(),
               !pollingInFlight, !workingOperation else { return }
         pollingInFlight = true
@@ -644,7 +700,10 @@ final class KeyLayerViewModel: ObservableObject {
         } catch {
             guard generation == operationGeneration, flowIsCurrent else { return }
             AppLogWarn("[phi-sync] reset request \(operation) status failed: \(PhiSyncLog.describe(error))")
-            if let executeAfter = journal.executeAfter {
+            if fromReadyPage {
+                phase = .resetReady
+                inputError = KeyLayerStrings.connectionFailed
+            } else if let executeAfter = journal.executeAfter {
                 if phase != .waitingForReset(executeAfter: executeAfter) {
                     phase = .waitingForReset(executeAfter: executeAfter)
                     startResetPollTimer()
@@ -671,8 +730,19 @@ final class KeyLayerViewModel: ObservableObject {
                 catch { AppLogWarn("[phi-sync] reset request \(operation): journal update failed: \(PhiSyncLog.describe(error))") }
             }
             if Date() >= request.executeAfter {
-                await executeReset(confirmed, store: store, generation: generation)
+                if startOverExecutionConfirmed {
+                    await executeReset(confirmed, store: store, generation: generation)
+                } else {
+                    // Found past its date by a window that never showed the date ahead: ask
+                    // before deleting. The user may have meant to join another way.
+                    stopPolling()
+                    AppLogInfo("[phi-sync] reset request \(operation) is past its date; waiting for Continue")
+                    phase = .resetReady
+                }
             } else {
+                // The waiting page names the date and offers Cancel request: a window left
+                // open on it executes at the date.
+                startOverExecutionConfirmed = true
                 if phase != .waitingForReset(executeAfter: request.executeAfter) {
                     phase = .waitingForReset(executeAfter: request.executeAfter)
                 }
@@ -819,9 +889,21 @@ final class KeyLayerViewModel: ObservableObject {
         await beginSetup(controller: flowController)
     }
 
-    /// **Cancel request** on the waiting page. Answers that leave nothing to withdraw count as
-    /// done (`AccountKeyManager.cancelSyncReset`); a transport failure keeps the request, the
-    /// journal and the page.
+    /// **Continue** on the `.resetReady` page: the status is read again and, when the request
+    /// is still pending past its date, it is executed.
+    func continueReadyStartOver() async {
+        guard phase == .resetReady, !workingOperation, !pollingInFlight else { return }
+        // Nothing journaled any more (withdrawn elsewhere): back to the join choices.
+        guard resetJournal?.load() != nil else { cancelJoin(); return }
+        startOverExecutionConfirmed = true
+        inputError = nil
+        phase = .working
+        await pollResetOnce(fromReadyPage: true)
+    }
+
+    /// **Cancel request** on the waiting and ready pages. Answers that leave nothing to
+    /// withdraw count as done (`AccountKeyManager.cancelSyncReset`); a transport failure keeps
+    /// the request, the journal and the page.
     func cancelResetRequest() async {
         guard !workingOperation else { return }
         guard let store = resetJournal, let journal = store.load() else {
@@ -846,13 +928,14 @@ final class KeyLayerViewModel: ObservableObject {
             guard generation == operationGeneration, flowIsCurrent else { return }
             AppLogWarn("[phi-sync] reset request \(operation) cancel failed: \(PhiSyncLog.describe(error))")
             inputError = ResetRequestStrings.cancelFailed
-            startResetPollTimer()
+            if case .waitingForReset = phase { startResetPollTimer() }
         }
     }
 
     /// Try again on a start over error page: a journaled request whose creation was never
-    /// confirmed is sent again under the same operation; a confirmed one is asked about; with
-    /// no journal the flow starts again from the explanation.
+    /// confirmed is asked about and, only when the server does not know it, sent again under
+    /// the same operation (`sendResetRequest`); a confirmed one is asked about; with no journal
+    /// the flow starts again from the explanation.
     func retryReset() async {
         guard !workingOperation else { return }
         guard let journal = resetJournal?.load() else {

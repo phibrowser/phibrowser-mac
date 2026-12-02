@@ -403,6 +403,23 @@ actor JoinAPI: KeyEnvelopeAPI {
         try require(vm.phase == .introduction && journal.data == nil && !vm.canStartOver,
                     "An executed request clears the journal and routes to first-device setup")
 
+        // A window opened after the date asks first: nothing is deleted until Continue.
+        (api, provider, manager, journal, vm) = await fixture()
+        await vm.beginSetup()
+        vm.showStartOver()
+        await vm.continueStartOver()
+        let due = journal.store.load()!.operationId
+        vm.cancelFlow()
+        await api.resetStatus(due, "pending", executeAfter: Date().addingTimeInterval(-1))
+        let late = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+                                     reauthenticate: { .signedIn }, cancelReauthentication: {})
+        await late.beginSetup()
+        let untouched = await api.resets[due]?.status
+        try require(late.phase == .resetReady && untouched == "pending" && journal.data != nil,
+                    "A request found past its date waits for Continue")
+        await late.continueReadyStartOver()
+        try require(late.phase == .introduction && journal.data == nil, "Continue executes the request")
+
         // A transport failure keeps the journal; Retry replays the same operation.
         (api, provider, manager, journal, vm) = await fixture()
         await vm.beginSetup()
@@ -432,6 +449,6 @@ actor JoinAPI: KeyEnvelopeAPI {
         let puts = await api.resets.count
         try require(puts == 0, "Nothing is requested without the fresh sign-in")
         _ = provider
-        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, transport retry keeps the operation, cancel, cancelled sign-in")
+        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, a late window asks before executing, transport retry keeps the operation, cancel, cancelled sign-in")
     }
 }

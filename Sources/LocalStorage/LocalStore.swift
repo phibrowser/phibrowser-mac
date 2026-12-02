@@ -11,6 +11,27 @@ import Combine
 @ModelActor
 actor LocalStoreActor {
     private var omniboxMutationEpoch: UInt64 = 0
+    /// Says whether the rows of this store are no longer the app's to change
+    /// (`refuseWrites`); nil for a store that nothing retired.
+    private var isRetired: (@Sendable () -> Bool)?
+
+    /// From now on a writer job that changed rows is refused while `isRetired`
+    /// says so: the rows of an account whose store is the data core's are the
+    /// M6 import source, and nothing reads a row that is written there
+    /// (docs/phi-data-core.md, "The legacy store's writers").
+    func refuseWrites(while isRetired: @escaping @Sendable () -> Bool) {
+        self.isRetired = isRetired
+    }
+
+    /// Saves what a writer job changed, or throws `legacyStoreRetired` for a
+    /// retired store; the callers roll back. A job that changed nothing, as
+    /// the jobs that only order the core's commands, passes.
+    private func save() throws {
+        if modelContext.hasChanges, isRetired?() == true {
+            throw LocalStoreWriteError.legacyStoreRetired
+        }
+        try modelContext.save()
+    }
 
     func beginOmniboxWriteJob() {
         // Saturation disables future reads; never reuse an earlier authority.
@@ -29,7 +50,7 @@ actor LocalStoreActor {
     func perform(_ block: (ModelContext) -> Void) {
         block(modelContext)
         do {
-            try modelContext.save()
+            try save()
         } catch {
             AppLogError("[LocalStore] save error: \(error)")
             // Roll back as performThrowing does. All background writes share this ModelActor's modelContext;
@@ -44,7 +65,7 @@ actor LocalStoreActor {
     ) throws -> Result {
         do {
             let result = try block(modelContext)
-            try modelContext.save()
+            try save()
             return result
         } catch {
             modelContext.rollback()
@@ -189,6 +210,14 @@ class LocalStore {
             }
             // The Pins are the data core's in every build: no legacy Pin repair runs at the open
             // (decision H of open point 51; `healDuplicatePinnedTabRowsBody` stays for the tests).
+            // The account's own store refuses a writer job that changes its rows once the data
+            // core has claimed the account. The first job of the queue, so it is in force before
+            // any write; a store at another place (a test's, a migration's) is not the account's.
+            if storeDirectoryURL == nil {
+                continuation.yield {
+                    await actor.refuseWrites { DataCoreDataGuards.coreOwns(accountDirectory: userDir) }
+                }
+            }
         } catch {
             AppLogError("Failed to create ModelContainer: \(error)")
             container = nil

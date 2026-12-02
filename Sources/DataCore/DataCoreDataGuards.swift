@@ -40,10 +40,17 @@ enum DataCoreDataGuards {
     /// nothing reads that store any more and a write there would only put
     /// rows that the core never sees beside the account's data.
     static func guestRecoveryMayWriteTarget(accountDirectory: URL, fileManager: FileManager = .default) -> Bool {
+        !coreOwns(accountDirectory: accountDirectory, fileManager: fileManager)
+    }
+
+    /// Whether the core has claimed the account's directory. The legacy
+    /// store of such an account refuses every writer job that changes its
+    /// rows (`LocalStoreActor.refuseWrites`).
+    static func coreOwns(accountDirectory: URL, fileManager: FileManager = .default) -> Bool {
         let claim = accountDirectory
             .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
             .appendingPathComponent(DataCoreAdmission.claimFileName)
-        return !fileManager.fileExists(atPath: claim.path)
+        return fileManager.fileExists(atPath: claim.path)
     }
 
     /// C1 (clear data): how long the closes of the core's mounts may take

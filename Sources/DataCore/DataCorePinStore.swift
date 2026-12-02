@@ -570,7 +570,7 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
                 answer.skipped = imported.entries.indices.filter { imported.entries[$0].skipped }
                 return answer
             }
-            let outcome = try await mount.session.execute(operation: creation.operation, fill)
+            let outcome = try await mount.session.executeSettled(operation: creation.operation, fill)
             var answer = Answer(outcome: DataCorePinAnswers.outcome(outcome),
                                 revision: DataCorePinAnswers.changedRevision(outcome))
             if answer.outcome == .taken { answer.affected = queued.affected.sorted() }
@@ -731,7 +731,7 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
             let fill = DataCorePinCommands.changeScope(from: forest.scope, to: scope, generation: forest.generation,
                                                        preferredProfile: preferredProfile,
                                                        preferredSpace: preferredSpace)
-            guard let outcome = try? await mount.session.execute(operation: operation, fill) else {
+            guard let outcome = try? await mount.session.executeSettled(operation: operation, fill) else {
                 return Answer(outcome: .refused(.failed("change of scope not sent")))
             }
             guard case .pinScopeRequested? = outcome.kind else {

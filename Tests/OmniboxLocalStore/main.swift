@@ -6,8 +6,25 @@ typealias ProfileModel = TabDataModelSchemaV14.ProfileModel
 typealias BrowserDataSettingsModel = TabDataModelSchemaV14.BrowserDataSettingsModel
 enum TabDataType: Int { case tab, pinnedTab, bookmark, bookmarkFolder }
 enum PinnedTabScope: String { case space, profile, app }
-enum LocalStoreWriteError: Error { case storeUnavailable }
-func AppLogError(_ message: String) { fatalError(message) }
+enum LocalStoreWriteError: Error { case storeUnavailable, legacyStoreRetired }
+/// An error log fails the run, except the ones that a test said it expects.
+final class ExpectedErrorLogs: @unchecked Sendable {
+    static let shared = ExpectedErrorLogs()
+    private let lock = NSLock()
+    private var expected = 0
+    private(set) var seen: [String] = []
+    func expect(_ count: Int) { lock.lock(); expected += count; lock.unlock() }
+    func take(_ message: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard expected > 0 else { return false }
+        expected -= 1
+        seen.append(message)
+        return true
+    }
+}
+func AppLogError(_ message: String) {
+    if !ExpectedErrorLogs.shared.take(message) { fatalError(message) }
+}
 func AppLogDebug(_ message: @autoclosure () -> String) {}
 
 /* PRODUCTION_ACTOR */
@@ -37,6 +54,13 @@ final class LocalStore {
     @MainActor private func releaseStoreForAccountDirectoryRemoval() {
         writeActor = nil
         container = nil
+    }
+
+    /// As `LocalStore.init` does for an account that the data core claimed:
+    /// the first job of the queue.
+    func refuseWrites(while isRetired: @escaping @Sendable () -> Bool) {
+        guard let writeActor, let writeJobContinuation else { return }
+        writeJobContinuation.yield { await writeActor.refuseWrites(while: isRetired) }
     }
 
     /* PRODUCTION_METHODS */
@@ -110,12 +134,72 @@ enum OmniboxLocalStoreTests {
         try await splitSnapshot(store)
         try await coreBookmarks(store)
         try await corePins(store)
+        try await retiredStore()
         let _: Bool = try await store.performFinalBackgroundOperationAndClose { _ in true }
         do {
             _ = try await epoch(store, coordinator)
             fatalError("Closed store must reject read")
         } catch OmniboxNativeQueryError.unavailable {}
         print("OmniboxLocalStore: read/write/selection/close integration passed")
+    }
+
+    /// The legacy store of an account whose store is the data core's refuses a
+    /// writer job that changes its rows and writes nothing; a job that changes
+    /// nothing passes, and so does every job while the account is not the
+    /// core's (the register's run-time negative control of the retained
+    /// writers).
+    @MainActor
+    static func retiredStore() async throws {
+        final class Flag: @unchecked Sendable { var retired = false }
+        let flag = Flag()
+        let store = try LocalStore()
+        store.refuseWrites { flag.retired }
+        func profiles() async throws -> [String] {
+            try await store.performBackgroundWriteAndWaitThrowing { context in
+                try context.fetch(FetchDescriptor<ProfileModel>()).map(\.profileId).sorted()
+            }
+        }
+        // Not retired: a write lands.
+        try await store.performBackgroundWriteAndWaitThrowing { context in
+            context.insert(ProfileModel(profileId: "before"))
+        }
+        let before = try await profiles()
+        precondition(before == ["before"])
+
+        flag.retired = true
+        // A throwing job that changes rows is refused and rolled back.
+        do {
+            try await store.performBackgroundWriteAndWaitThrowing { context in
+                context.insert(ProfileModel(profileId: "refused"))
+            }
+            fatalError("A retired store must refuse a write of rows")
+        } catch LocalStoreWriteError.legacyStoreRetired {}
+        // So is a job without an answer, which logs the refusal.
+        ExpectedErrorLogs.shared.expect(1)
+        await store.performBackgroundWriteAndWait { context in
+            context.insert(ProfileModel(profileId: "refused-too"))
+        }
+        precondition(ExpectedErrorLogs.shared.seen.count == 1
+                     && ExpectedErrorLogs.shared.seen[0].contains("legacyStoreRetired"))
+        // A change of an existing row is a write as well.
+        do {
+            try await store.performBackgroundWriteAndWaitThrowing { context in
+                try context.fetch(FetchDescriptor<ProfileModel>()).first?.profileId = "renamed"
+            }
+            fatalError("A retired store must refuse a change of a row")
+        } catch LocalStoreWriteError.legacyStoreRetired {}
+        // Jobs that change nothing pass, and nothing of the refused jobs is in the store.
+        await store.performBackgroundWriteAndWait { _ in }
+        let after = try await profiles()
+        precondition(after == ["before"], "A refused job must leave no row: \(after)")
+
+        flag.retired = false
+        try await store.performBackgroundWriteAndWaitThrowing { context in
+            context.insert(ProfileModel(profileId: "later"))
+        }
+        let later = try await profiles()
+        precondition(later == ["before", "later"])
+        let _: Bool = try await store.performFinalBackgroundOperationAndClose { _ in true }
     }
 
     /// The bookmark and Pin facades' writer (`enqueueBackgroundWrite`, the

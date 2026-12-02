@@ -250,7 +250,7 @@ struct DataCoreSpaceWriter {
         optimistic(space.id)
         let session = session
         let creation = Task { @MainActor in
-            let outcome = try? await session.execute(operation: operation, fill)
+            let outcome = try? await session.executeSettled(operation: operation, fill)
             if case .spaceCreated(let created)? = outcome?.kind, created.id == space.id {
                 finished(.created(space.id))
             } else {

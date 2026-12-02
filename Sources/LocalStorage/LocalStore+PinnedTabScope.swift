@@ -12,10 +12,13 @@ enum LocalStoreWriteError: LocalizedError, Equatable {
     case storeUnavailable
     case migrationInFlight
     case targetNotWritable
+    /// A writer job changed rows of an account whose store is the data
+    /// core's; nothing was written (`LocalStoreActor.refuseWrites`).
+    case legacyStoreRetired
 
     var errorDescription: String? {
         switch self {
-        case .targetNotWritable:
+        case .targetNotWritable, .legacyStoreRetired:
             return nil
         case .storeUnavailable:
             return NSLocalizedString("localData.pinnedTabScope.unavailableError", value: "Local browser data is unavailable.",

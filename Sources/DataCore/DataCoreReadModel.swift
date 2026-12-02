@@ -246,7 +246,9 @@ final class DataCoreReadModel {
     /// is now, or nil to give up. Each attempt has an operation of its own:
     /// its planned IDs go to `optimistic`, which shows the caller's value
     /// under them, and the command is checked against the model's revision.
-    /// A rejection, and a failure to send, withdraw the optimistic value.
+    /// A rejection, and a failure to send, withdraw the optimistic value; a
+    /// store that could not say whether it committed is asked for the receipt
+    /// of the same operation first (`DataCoreUnknownOutcome`).
     /// After `STALE_REVISION` the model reads its loaded families again and
     /// the caller decides again, up to `attempts` times; then the rejection
     /// is the answer. An accepted command keeps the optimistic value until
@@ -271,7 +273,7 @@ final class DataCoreReadModel {
             let outcome: Phi_Host_V1_Outcome
             do {
                 let expected = family.flatMap { loadedRevisions[$0] } ?? revision
-                outcome = try await session.execute(operation: operation, expectedRevision: expected, fill)
+                outcome = try await session.executeSettled(operation: operation, expectedRevision: expected, fill)
             } catch {
                 withdraw(operation)
                 throw error
@@ -284,3 +286,42 @@ final class DataCoreReadModel {
         return nil
     }
 }
+
+// MARK: - An unknown commit outcome
+
+/// The answer of a command whose store could not say whether it committed
+/// (docs/phi-data-core.md, "The write helper", rule 7).
+enum DataCoreUnknownOutcome {
+    /// Whether `error` is the store's `COMMIT_OUTCOME_UNKNOWN`.
+    static func isUnknown(_ error: Error) -> Bool {
+        if case AccountSessionError.failed(let store) = error { return store.code == .commitOutcomeUnknown }
+        return false
+    }
+
+    /// Settles `error`, the failure of a command, by the receipt of the same
+    /// operation. After `COMMIT_OUTCOME_UNKNOWN` the receipt is asked once,
+    /// and its outcome is the command's answer. Without a receipt the command
+    /// did not commit and `error` is the answer, as it is when the receipt
+    /// cannot be read. No other failure asks: after `interrupted` the runtime
+    /// is gone, and the next mount's snapshots show what the store holds.
+    /// The command is never sent again, under this operation or another.
+    static func settle(_ error: Error,
+                       receipt: () async throws -> Phi_Host_V1_Outcome?) async throws -> Phi_Host_V1_Outcome {
+        guard isUnknown(error), let outcome = try? await receipt() else { throw error }
+        return outcome
+    }
+}
+
+extension AccountSession {
+    /// `execute`, with an unknown commit outcome settled by the receipt of
+    /// the same operation (`DataCoreUnknownOutcome.settle`).
+    func executeSettled(operation: UUID, expectedRevision: Int64? = nil,
+                        _ fill: (inout Phi_Host_V1_Command) -> Void) async throws -> Phi_Host_V1_Outcome {
+        do {
+            return try await execute(operation: operation, expectedRevision: expectedRevision, fill)
+        } catch {
+            return try await DataCoreUnknownOutcome.settle(error) { try await self.receipt(operation: operation) }
+        }
+    }
+}
+

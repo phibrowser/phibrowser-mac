@@ -262,4 +262,83 @@ final class ReadModelTests: XCTestCase {
         secondModel.end()
         await second.close()
     }
+
+    /// An unknown commit outcome is settled by the receipt of the same
+    /// operation, asked once; no other failure asks, and nothing is sent
+    /// again.
+    func testAnUnknownCommitOutcomeIsSettledByTheReceiptOfTheSameOperation() async throws {
+        var unknown = Phi_Host_V1_StoreError()
+        unknown.code = .commitOutcomeUnknown
+        var busy = Phi_Host_V1_StoreError()
+        busy.code = .busy
+        var committed = Phi_Host_V1_Outcome()
+        committed.revision = 7
+        committed.changed = Phi_Host_V1_Empty()
+        final class Asked: @unchecked Sendable { var count = 0 }
+        let asked = Asked()
+
+        // The store kept a receipt: the command committed, and its outcome is the answer.
+        let outcome = try await DataCoreUnknownOutcome.settle(AccountSessionError.failed(unknown)) {
+            asked.count += 1
+            return committed
+        }
+        XCTAssertEqual(outcome, committed)
+        XCTAssertEqual(asked.count, 1)
+
+        // No receipt: the command did not commit, and the failure is the answer.
+        do {
+            _ = try await DataCoreUnknownOutcome.settle(AccountSessionError.failed(unknown)) {
+                asked.count += 1
+                return nil
+            }
+            XCTFail("a command without a receipt has no outcome")
+        } catch {
+            XCTAssertTrue(DataCoreUnknownOutcome.isUnknown(error))
+        }
+        XCTAssertEqual(asked.count, 2)
+
+        // A receipt that cannot be read leaves the failure as the answer.
+        do {
+            _ = try await DataCoreUnknownOutcome.settle(AccountSessionError.failed(unknown)) {
+                asked.count += 1
+                throw AccountSessionError.closed
+            }
+            XCTFail("an unread receipt gives no outcome")
+        } catch {
+            XCTAssertTrue(DataCoreUnknownOutcome.isUnknown(error))
+        }
+        XCTAssertEqual(asked.count, 3)
+
+        // Another failure, and a poisoned runtime, ask for nothing.
+        for failure in [AccountSessionError.failed(busy), .interrupted, .retired, .cancelled] {
+            do {
+                _ = try await DataCoreUnknownOutcome.settle(failure) {
+                    asked.count += 1
+                    return committed
+                }
+                XCTFail("only an unknown commit outcome is settled by a receipt")
+            } catch {
+                XCTAssertFalse(DataCoreUnknownOutcome.isUnknown(error))
+            }
+        }
+        XCTAssertEqual(asked.count, 3)
+    }
+
+    /// A command that committed has a receipt with its outcome, and one that
+    /// was never sent has none: what `executeSettled` reads after an unknown
+    /// outcome.
+    func testACommittedCommandHasAReceiptAndAnUnsentOneHasNone() async throws {
+        let store = try await TemporaryStore()
+        try await store.writeFirstRows()
+        let operation = UUID()
+        let profile = try await store.session.refresh(.profiles).profiles.profiles[0].id
+        let fill = DataCoreSpaceCommands.create(profile: profile, name: "Receipt", colorHex: "#000000",
+                                                iconName: "", rootTitle: "Receipt", after: nil)
+        let outcome = try await store.session.executeSettled(operation: operation, fill)
+        let receipt = try await store.session.receipt(operation: operation)
+        XCTAssertEqual(receipt, outcome)
+        let none = try await store.session.receipt(operation: UUID())
+        XCTAssertNil(none)
+        await store.close()
+    }
 }

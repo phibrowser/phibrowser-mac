@@ -444,7 +444,7 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
                 }
                 return answer
             }
-            let outcome = try await session.execute(operation: creation.operation, creation.fill)
+            let outcome = try await session.executeSettled(operation: creation.operation, creation.fill)
             return Answer(outcome: DataCoreBookmarkAnswers.outcome(outcome),
                           revision: DataCoreBookmarkAnswers.changedRevision(outcome))
         } catch {

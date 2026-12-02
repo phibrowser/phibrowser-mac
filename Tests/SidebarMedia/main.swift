@@ -367,25 +367,30 @@ struct SidebarMediaHarness {
             precondition(probe.heights.last == 38)
             c.dismissCurrent(for: require(c.item), from: surface)
             await tick()
-            c.setActive(false, on: surface, concealedByWindow: true)
+            // Another desktop, minimize/restore or occlusion: the sidebar stays open.
+            c.setActive(true, on: surface, onScreen: false)
+            precondition(c.activeSurface == surface, "An off-screen window must not close the sidebar's player")
             c.setActive(true, on: surface)
             await tick()
             precondition(c.isDismissed && probe.heights.last == 0,
-                         "Returning from another desktop must keep the player dismissed")
-            c.setActive(false, on: surface, concealedByWindow: true)
+                         "The window returning on screen must keep the player dismissed")
             c.setActive(false, on: surface)
+            c.setActive(true, on: surface, onScreen: false)
             c.setActive(true, on: surface)
             await tick()
             precondition(!c.isDismissed && probe.heights.last == 38,
-                         "Closing the sidebar while off screen must still reset dismissal on reopen")
-            c.dismissCurrent(for: require(c.item), from: surface)
-            c.setActive(false, on: surface, concealedByWindow: true)
-            c.setActive(false, on: surface)
-            c.setActive(false, on: surface, concealedByWindow: true)
+                         "Reopening the sidebar, even while off screen, must still reset dismissal")
+            guard kind == .docked else { continue }
+            let controls = f.tabs[0].controls
+            c.setActive(true, on: surface, onScreen: false)
+            let offScreenSnapshots = controls.snapshotCount
+            await tick(1_200)
+            precondition(controls.snapshotCount == offScreenSnapshots,
+                         "Progress polling must pause while the window is off screen")
             c.setActive(true, on: surface)
-            await tick()
-            precondition(!c.isDismissed && probe.heights.last == 38,
-                         "Reopening the sidebar while off screen must still reset dismissal")
+            await tick(1_200)
+            precondition(controls.snapshotCount > offScreenSnapshots,
+                         "Progress polling must resume when the window returns on screen")
         }
     }
 

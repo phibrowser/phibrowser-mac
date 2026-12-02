@@ -765,13 +765,13 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     func updateMediaActivation() {
         observeMediaWindowVisibilityIfNeeded()
         let window = view.window
-        let sidebarShown = isMediaPresented && isContentActive && state.sidebarCollapsed
+        let active = isMediaPresented && isContentActive && state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
+            && window != nil
             && !view.isHiddenOrHasHiddenAncestor
-        let windowOnScreen = window?.isVisible == true && window?.isMiniaturized == false
+        let onScreen = window?.isVisible == true && window?.isMiniaturized == false
             && window?.occlusionState.contains(.visible) == true
-        mediaController.setActive(sidebarShown && windowOnScreen, on: mediaSurface,
-                                  concealedByWindow: sidebarShown && window != nil && !windowOnScreen)
+        mediaController.setActive(active, on: mediaSurface, onScreen: onScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {

@@ -195,7 +195,7 @@ final class SidebarMediaController: ObservableObject {
     private var preferencesSubscription: AnyCancellable?
     private var isActive = false
     private var activeSurfaces = Set<Surface>()
-    private var windowConcealedSurfaces = Set<Surface>()
+    private var offScreenSurfaces = Set<Surface>()
     private var observedTabs: [SourceKey: (tab: Tab, subscriptions: Set<AnyCancellable>)] = [:]
     private var stateSubscriptions = Set<AnyCancellable>()
     private var pollTimer: Timer?
@@ -222,25 +222,25 @@ final class SidebarMediaController: ObservableObject {
         if let browserState { setSessions([browserState], presented: browserState) }
     }
 
-    /// `concealedByWindow` marks a sidebar that stays open while its window is
-    /// off screen (e.g. on another desktop); its return keeps dismissal.
-    func setActive(_ active: Bool, on surface: Surface = .docked, concealedByWindow: Bool = false) {
+    /// An open sidebar stays active while its window is off screen (another
+    /// desktop, minimized, covered); `onScreen` only pauses progress polling.
+    func setActive(_ active: Bool, on surface: Surface = .docked, onScreen: Bool = true) {
         if active {
             guard accepts(surface) else { return }
             activeSurfaces.insert(surface)
         } else {
-            // Only a surface shown on screen can be concealed; reopening it
-            // while the window is still off screen is a reopen.
-            let wasShown = activeSurfaces.remove(surface) != nil
-                || windowConcealedSurfaces.contains(surface)
-            if concealedByWindow && wasShown {
-                windowConcealedSurfaces.insert(surface)
-            } else {
-                windowConcealedSurfaces.remove(surface)
-            }
+            activeSurfaces.remove(surface)
+        }
+        if active && !onScreen {
+            offScreenSurfaces.insert(surface)
+        } else {
+            offScreenSurfaces.remove(surface)
         }
         updateActivation()
-        if active { windowConcealedSurfaces.remove(surface) }
+    }
+
+    private var isPresentationOnScreen: Bool {
+        activeSurface.map { !offScreenSurfaces.contains($0) } ?? false
     }
 
     private func refreshPreferences() {
@@ -270,9 +270,7 @@ final class SidebarMediaController: ObservableObject {
                 // A different Space's sidebar inherits this window's dismissal.
                 // Reopening/changing surfaces within one Space keeps the existing
                 // reset behavior, including a temporary gap with no active surface.
-                // The window merely returning on screen is not a reopen.
-                if lastPresentedSurface?.sessionID == presented.sessionID,
-                   !windowConcealedSurfaces.contains(presented) {
+                if lastPresentedSurface?.sessionID == presented.sessionID {
                     dismissedSources.removeAll()
                     isDismissed = false
                 }
@@ -281,7 +279,7 @@ final class SidebarMediaController: ObservableObject {
             activeSurface = presented
             applyPresentationMode(resetDynamic: true)
         }
-        if presented == nil { pollTimer?.invalidate(); pollTimer = nil }
+        if !isPresentationOnScreen { pollTimer?.invalidate(); pollTimer = nil }
         let observing = isEnabled && !sessions.isEmpty
         guard observing != isActive else {
             if presented != nil && item != nil { startPolling() }
@@ -814,7 +812,7 @@ final class SidebarMediaController: ObservableObject {
     }
 
     private func startPolling() {
-        guard isActive, activeSurface != nil, pollTimer == nil else { return }
+        guard isActive, isPresentationOnScreen, pollTimer == nil else { return }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.pollSelected() }
         }

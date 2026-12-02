@@ -25,8 +25,8 @@ final class AccountDataCore: @unchecked Sendable {
     /// Why an account has no mounted core.
     enum Unavailable: Error, Equatable {
         /// Files of the legacy store or of the legacy sync engine exist, and
-        /// the account was never claimed for the core. The core has no import
-        /// yet, so such an account does not use the core on this branch.
+        /// the account was never claimed for the core: the import of its data
+        /// runs (M6-6) and the account mounts when it activates.
         case legacyData
         /// The account's core directory could not be prepared.
         case directory(String)
@@ -85,6 +85,8 @@ final class AccountDataCore: @unchecked Sendable {
     private var closing: Task<Void, Never>?
     /// A refusal that cannot change while the app runs.
     private var refusal: Unavailable?
+    /// The import of the account's legacy data, while it runs (M6-6).
+    private var importing: Task<Void, Never>?
     private var sendsFirstRows = false
     /// The effect executors of the mount (`DataCoreEffects`).
     private var effects: DataCoreEffects?
@@ -518,9 +520,11 @@ final class AccountDataCore: @unchecked Sendable {
             request = try admit(owner)
         } catch {
             AppLogError("[PhiDataCore] account \(accountID) does not use the core: \(error)")
-            storeProblem.set(.refused, attempt: attempt)
             if let stable = error as? Unavailable, stable == .legacyData {
                 refusal = stable
+                startImport(owner: owner, attempt: attempt)
+            } else {
+                storeProblem.set(.refused, attempt: attempt)
             }
             return (Task<AccountSession, Error> { throw error }, .refused)
         }
@@ -893,6 +897,10 @@ final class AccountDataCore: @unchecked Sendable {
     func close() -> Task<Void, Never> {
         lock.lock()
         defer { lock.unlock() }
+        // A superseded bind stops the import at its next step; its session
+        // closes and the journal resumes at the next bind.
+        importing?.cancel()
+        importing = nil
         let mount = opening
         opening = nil
         handoff = nil
@@ -982,6 +990,34 @@ final class AccountDataCore: @unchecked Sendable {
                                         token: AuthManager.shared.getAccessTokenSyncly())
             }
         })
+    }
+
+    /// Runs the import of the account's legacy data off the main thread
+    /// (`DataCoreMigrationDriver`); caller holds `lock`. An activation lifts
+    /// the refusal and mounts; any other outcome keeps the account unavailable
+    /// with the outcome's problem and the legacy files untouched.
+    private func startImport(owner: DataCoreMountOwner, attempt: Int) {
+        guard importing == nil else { return }
+        storeProblem.set(.importing, attempt: attempt)
+        let directory = accountDirectory
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        importing = Task.detached(priority: .utility) { [weak self] in
+            let outcome = DataCoreMigrationDriver(
+                accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,
+                appBuild: build, device: .standard, note: { AppLogInfo($0) }).run()
+            guard let self else { return }
+            let activated: Bool = self.lock.withLock {
+                self.importing = nil
+                guard outcome == .activated, !Task.isCancelled else { return false }
+                self.refusal = nil
+                return true
+            }
+            if activated {
+                self.open()
+            } else if !Task.isCancelled, let problem = outcome.problem {
+                self.storeProblem.set(problem, attempt: attempt)
+            }
+        }
     }
 
     /// Decides whether the core may mount this account's or the guest's

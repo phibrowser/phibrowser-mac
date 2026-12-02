@@ -213,7 +213,11 @@ class LocalStore {
             // The account's own store refuses a writer job that changes its rows once the data
             // core has claimed the account. The first job of the queue, so it is in force before
             // any write; a store at another place (a test's, a migration's) is not the account's.
-            if storeDirectoryURL == nil {
+            // The account's legacy-format shell (`Account.localStorage` since M6-6) refuses the
+            // same way, so a legacy write path fails loudly instead of writing where nobody reads.
+            if storeDirectoryURL == nil
+                || storeDirectoryURL?.standardizedFileURL
+                    == DataCoreAdmission.legacyShellDirectory(in: userDir).standardizedFileURL {
                 continuation.yield {
                     await actor.refuseWrites { DataCoreDataGuards.coreOwns(accountDirectory: userDir) }
                 }

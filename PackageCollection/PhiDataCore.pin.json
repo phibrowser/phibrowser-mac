@@ -1,8 +1,8 @@
 {
   "abi_major": 1,
-  "abi_minor": 52,
+  "abi_minor": 56,
   "architecture": "arm64",
-  "core_revision": "d942b6094ce5b7ca6f4696181b1fcb415851c5a9",
+  "core_revision": "08ca406608b21ce768e6324ae0d03ada3806a3d6",
   "crypto": {
     "aes-gcm": "0.11.1",
     "chacha20": "0.10.2",

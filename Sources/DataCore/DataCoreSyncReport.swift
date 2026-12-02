@@ -168,6 +168,18 @@ enum DataCoreStoreProblem: Equatable, Sendable {
     case mountFailed
     /// The mounted store's runtime ended without a close.
     case runtimeEnded
+    /// The account's data of an earlier version of Phi is being imported
+    /// (M6-6).
+    case importing
+    /// The import of the account's earlier data needs a repair that this
+    /// version cannot make; the data is unchanged.
+    case importNeedsRepair
+    /// The account's earlier data holds items with sync identities (synced
+    /// ones, or URL rules, which the earlier version identified at creation)
+    /// that a later version imports; the data is unchanged.
+    case importWaitsForSync
+    /// The account's earlier data could not be imported; it is unchanged.
+    case importFailed
 
     /// The line of the Sync pane.
     var message: String {
@@ -187,6 +199,26 @@ enum DataCoreStoreProblem: Equatable, Sendable {
                 "sync.core.store.runtimeEnded",
                 value: "This account’s data on this Mac stopped responding.",
                 comment: "Sync settings - the account's local store ended unexpectedly")
+        case .importing:
+            return NSLocalizedString(
+                "sync.core.store.importing",
+                value: "Importing this account’s data from an earlier version of Phi…",
+                comment: "Sync settings - the account's data of an earlier version is being imported")
+        case .importNeedsRepair:
+            return NSLocalizedString(
+                "sync.core.store.importNeedsRepair",
+                value: "This account’s data from an earlier version of Phi needs a repair that this version can’t make yet. Your data is unchanged.",
+                comment: "Sync settings - the import of the account's earlier data was refused and needs a repair")
+        case .importWaitsForSync:
+            return NSLocalizedString(
+                "sync.core.store.importWaitsForSync",
+                value: "This account’s data from an earlier version of Phi can be imported by a later version. Your data is unchanged.",
+                comment: "Sync settings - the account's earlier data holds items that this version does not import yet")
+        case .importFailed:
+            return NSLocalizedString(
+                "sync.core.store.importFailed",
+                value: "This account’s data from an earlier version of Phi couldn’t be imported. Your data is unchanged.",
+                comment: "Sync settings - the import of the account's earlier data failed")
         }
     }
 }

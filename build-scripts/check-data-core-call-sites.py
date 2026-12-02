@@ -146,6 +146,9 @@ ALLOW = [
     ("Sources/States/BrowserState+Omnibox.swift", {"DIRECT:a legacy store's container"},
      "whether the store is open, which gates the omnibox's admitted jobs on the store's writer "
      "queue; it reads no row"),
+    ("Sources/DataCore/LegacyExport/DataCoreLegacyExport.swift", {"DIRECT"},
+     "the import's exporter (M6-6): it opens the sealed copy of a legacy store, never the original, "
+     "with the kept models and their migration plan, and only reads its rows into the export"),
 ]
 
 RULES = ([("REMOVED", n, re.compile(r"\b" + re.escape(n) + r"\(")) for n in REMOVED_UNIQUE]

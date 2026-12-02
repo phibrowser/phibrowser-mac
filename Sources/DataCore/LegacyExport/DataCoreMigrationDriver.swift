@@ -1,0 +1,465 @@
+// Copyright 2026 Phinomenon Inc.
+import Foundation
+import PhiDataCore
+
+/// The import of an account directory's legacy data through the core's
+/// migration session (M6-6, docs/phi-data-core.md, "The import of legacy
+/// data"). It runs off the main thread when the admission finds legacy data
+/// and no claim, and it is driven by the journal's status, so a run that ends
+/// at any point (a kill, a sign-out, a newer bind) resumes or restarts at the
+/// next bind: begin, seal and export, the manifest and chunks, the build, the
+/// verification, the activation and its retention. The legacy files are only
+/// read (digested and byte-copied); every outcome but an activation leaves
+/// them and the account as they were.
+final class DataCoreMigrationDriver {
+    /// How a run ended. Only `activated` lets the account mount.
+    enum Outcome: Equatable {
+        case activated
+        /// The core refused the export: it needs a repair (classes and counts
+        /// for the log, no content).
+        case needsRepair([String])
+        /// The imported store would not mount before the core holds the state
+        /// of items with sync identities: every account that has synced, and
+        /// a never-synced one with a URL rule (the earlier version minted a
+        /// rule's sync identity at its creation), ends here for now.
+        case waitsForSyncImport
+        /// The target did not hold the export, the export was invalid, or a
+        /// step failed; nothing changed.
+        case failed(String)
+        /// The legacy store's copy cannot be read by this version (newer or
+        /// damaged), or the directory holds no store.
+        case unreadableSource(String)
+        /// The run was asked to stop; the journal resumes at the next bind.
+        case stopped
+
+        /// The account's problem while it is not activated.
+        var problem: DataCoreStoreProblem? {
+            switch self {
+            case .activated: return nil
+            case .needsRepair: return .importNeedsRepair
+            case .waitsForSyncImport: return .importWaitsForSync
+            case .failed, .unreadableSource: return .importFailed
+            case .stopped: return .importing
+            }
+        }
+
+        /// An outcome that a run with the same build and source repeats.
+        var isHopeless: Bool {
+            switch self {
+            case .needsRepair, .waitsForSyncImport, .failed, .unreadableSource: return true
+            case .activated, .stopped: return false
+            }
+        }
+
+        var tag: String {
+            switch self {
+            case .activated: return "activated"
+            case .needsRepair: return "needsRepair"
+            case .waitsForSyncImport: return "waitsForSyncImport"
+            case .failed: return "failed"
+            case .unreadableSource: return "unreadableSource"
+            case .stopped: return "stopped"
+            }
+        }
+    }
+
+    /// The host's record of its last run, in `core/migration/marker.json`:
+    /// no user content.
+    struct Marker: Codable, Equatable {
+        var migration: String
+        var outcome: String
+        var appBuild: String
+        var sourceDigest: String
+        /// The legacy store's format before the copy was migrated, when its
+        /// compatibility record names one.
+        var foundFormat: Int?
+        /// Entries of `sync/` outside the format's list, not exported.
+        var otherSyncEntries: Int
+    }
+
+    let accountDirectory: URL
+    let backend: String
+    let storageID: String
+    let appBuild: String
+    let device: UserDefaults
+    let isStopped: () -> Bool
+    /// The app's log (no user content passes through it).
+    let note: (String) -> Void
+    private let fileManager = FileManager.default
+
+    init(accountDirectory: URL, backend: String, storageID: String, appBuild: String,
+         device: UserDefaults, isStopped: @escaping () -> Bool = { Task.isCancelled },
+         note: @escaping (String) -> Void = { _ in }) {
+        self.note = note
+        self.accountDirectory = accountDirectory
+        self.backend = backend
+        self.storageID = storageID
+        self.appBuild = appBuild
+        self.device = device
+        self.isStopped = isStopped
+    }
+
+    private var core: URL { accountDirectory.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true) }
+    private var work: URL { core.appendingPathComponent("migration", isDirectory: true) }
+    private var markerURL: URL { work.appendingPathComponent("marker.json") }
+    private func attemptDirectory(_ migration: Data) -> URL { work.appendingPathComponent(hex(migration), isDirectory: true) }
+
+    /// One run: open the migration session, act on the journal's status
+    /// until the account is activated or an outcome stops the run, and close
+    /// the session.
+    func run() -> Outcome {
+        let source: DataCoreLegacySource
+        let digest: Data
+        do {
+            source = try DataCoreLegacySource.discover(in: accountDirectory)
+            digest = try source.digest()
+        } catch {
+            return log(.unreadableSource("discovery: \(type(of: error))"))
+        }
+        let client: CoreClient
+        do {
+            try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
+            let store = core.appendingPathComponent(DataCoreAdmission.storeDirectoryName, isDirectory: true)
+            try fileManager.createDirectory(at: store, withIntermediateDirectories: true)
+            var request = Phi_Host_V1_OpenRequest()
+            request.backendIdentity = backend
+            request.accountStorageID = storageID
+            request.controlDirectory = try CoreClient.resolvedPath(store)
+            request.dataFile = DataCoreAdmission.dataFileName
+            request.migration = true
+            client = try CoreClient(request)
+        } catch {
+            return log(.failed("session: \(type(of: error))"))
+        }
+        defer { close(client) }
+        var status: Phi_Host_V1_MigrationStatus
+        switch waitForSession(client) {
+        case .some(let first): status = first
+        case .none: return log(isStopped() ? .stopped : .failed("the migration session did not open"))
+        }
+        // Each pass takes one step; a migration needs about ten.
+        for _ in 0..<64 {
+            if isStopped() { return .stopped }
+            switch next(status: status, source: source, digest: digest, client: client) {
+            case .status(let after): status = after
+            case .done(let outcome): return log(outcome)
+            }
+        }
+        return log(.failed("too many steps"))
+    }
+
+    private enum Step {
+        case status(Phi_Host_V1_MigrationStatus)
+        case done(Outcome)
+    }
+
+    private func next(status: Phi_Host_V1_MigrationStatus, source: DataCoreLegacySource, digest: Data,
+                      client: CoreClient) -> Step {
+        let attempt = status.hasAttempt ? status.attempt : nil
+        if status.authority == .core {
+            guard let attempt, [.coreActive, .retained].contains(attempt.stage) else {
+                return .done(.failed("the core owns a store that no import of this directory made"))
+            }
+            if attempt.stage == .coreActive {
+                return ask(client, .activateTarget(.with {
+                    $0.migration = attempt.migration
+                    $0.verificationDigest = attempt.verificationDigest
+                }))
+            }
+            return finish(attempt.migration)
+        }
+        guard let attempt, !attempt.abandoned else {
+            return begin(client, digest: digest)
+        }
+        let marker = readMarker()
+        // A source that changed since the begin, or a hopeless attempt that a
+        // newer build or a changed source may now take further, starts again:
+        // a later build never activates a target that an older core built.
+        if attempt.source.digest != digest
+            || (marker.map { $0.migration == hex(attempt.migration)
+                && ($0.appBuild != appBuild || $0.sourceDigest != hex(digest)) } ?? false) {
+            return ask(client, .abort(.with { $0.migration = attempt.migration }))
+        }
+        if let marker, marker.migration == hex(attempt.migration), marker.appBuild == appBuild,
+           marker.sourceDigest == hex(digest), let outcome = hopeless(marker.outcome) {
+            return .done(outcome)
+        }
+        switch attempt.stage {
+        case .blocked where attempt.blocked == .refused:
+            let counts = attempt.refusals.map { "\($0.class):\($0.count)" }
+            return .done(record(.needsRepair(counts), attempt: attempt.migration, digest: digest, source: source))
+        case .quiescing:
+            return seal(client, attempt: attempt, source: source, digest: digest)
+        case .sealed:
+            return submitChunks(client, attempt: attempt, status: status, digest: digest, source: source)
+        case .building:
+            if status.hasBuild, status.build.complete {
+                return verify(client, attempt: attempt, digest: digest, source: source)
+            }
+            return ask(client, .buildTarget(.with {
+                $0.migration = attempt.migration
+                $0.exportDigest = attempt.exportDigest
+            }))
+        case .verified:
+            return ask(client, .activateTarget(.with {
+                $0.migration = attempt.migration
+                $0.verificationDigest = attempt.verificationDigest
+            }))
+        default:
+            return .done(.failed("stage \(attempt.stage)"))
+        }
+    }
+
+    private func hopeless(_ tag: String) -> Outcome? {
+        switch tag {
+        case "needsRepair": return .needsRepair([])
+        case "waitsForSyncImport": return .waitsForSyncImport
+        case "failed": return .failed("an earlier run")
+        case "unreadableSource": return .unreadableSource("an earlier run")
+        default: return nil
+        }
+    }
+
+    private func begin(_ client: CoreClient, digest: Data) -> Step {
+        // A version-4 UUID: 122 random bits from the system's generator.
+        let migration = withUnsafeBytes(of: UUID().uuid) { Data($0) }
+        return ask(client, .begin(.with {
+            $0.migration = migration
+            $0.source = .with {
+                $0.digest = digest
+                $0.kind = .mac
+                $0.schemaVersion = DataCoreLegacyExport.sourceSchema
+            }
+        }))
+    }
+
+    /// `Quiescing`: seal the source, export it to files (unless an earlier
+    /// run did), then submit the manifest.
+    private func seal(_ client: CoreClient, attempt: Phi_Host_V1_MigrationAttempt,
+                      source: DataCoreLegacySource, digest: Data) -> Step {
+        let export: DataCoreLegacyExport.Export
+        do {
+            if let kept = try readExport(attempt.migration) {
+                export = kept
+            } else {
+                let directory = attemptDirectory(attempt.migration)
+                let sealedURL = directory.appendingPathComponent("sealed", isDirectory: true)
+                try? fileManager.removeItem(at: sealedURL)
+                let sealed = try source.seal(into: sealedURL)
+                guard try sealed.digest() == attempt.source.digest else {
+                    // The source changed while it was copied: begin again.
+                    return ask(client, .abort(.with { $0.migration = attempt.migration }))
+                }
+                var marker = Marker(migration: hex(attempt.migration), outcome: "exporting", appBuild: appBuild,
+                                    sourceDigest: hex(digest), foundFormat: sealed.recordedFormat,
+                                    otherSyncEntries: source.otherSyncEntries)
+                writeMarker(marker)
+                note("[PhiDataCore] legacy import: store format \(sealed.recordedFormat.map(String.init) ?? "unknown") before the copy's migration; \(source.otherSyncEntries) other sync entries not exported")
+                guard let store = sealed.storeFile else {
+                    return .done(record(.unreadableSource("no store"), attempt: attempt.migration, digest: digest,
+                                        source: source))
+                }
+                let stored: [Phi_Host_V1_LegacyExportRecord]
+                do {
+                    stored = try DataCoreLegacyExport.storeRecords(sealedStore: store)
+                } catch {
+                    return .done(record(.unreadableSource(String(describing: error)), attempt: attempt.migration,
+                                        digest: digest, source: source))
+                }
+                let parts = try DataCoreLegacyExport.fileRecords(sealed)
+                let defaults = try DataCoreLegacyExport.defaultRecords(account: accountDefaults(), device: device)
+                export = try DataCoreLegacyExport.build(records: stored + parts.records + defaults.records,
+                                                        files: parts.files, defaults: defaults.entries,
+                                                        migration: attempt.migration,
+                                                        sourceDigest: attempt.source.digest)
+                try writeExport(export, attempt.migration)
+                marker.outcome = "exported"
+                writeMarker(marker)
+            }
+        } catch {
+            return .done(record(.failed("export: \(type(of: error))"), attempt: attempt.migration, digest: digest,
+                                source: source))
+        }
+        return ask(client, .submitManifest(.with {
+            $0.migration = attempt.migration
+            $0.manifest = export.manifest
+        }))
+    }
+
+    /// `Sealed`: submit the chunks that the status does not list as staged,
+    /// then build.
+    private func submitChunks(_ client: CoreClient, attempt: Phi_Host_V1_MigrationAttempt,
+                              status: Phi_Host_V1_MigrationStatus, digest: Data, source: DataCoreLegacySource) -> Step {
+        guard let export = try? readExport(attempt.migration), export.digest == attempt.exportDigest else {
+            // The host's export files are gone or another export's: the
+            // attempt cannot go on; begin again.
+            return ask(client, .abort(.with { $0.migration = attempt.migration }))
+        }
+        let staged = Set(status.export.staged)
+        for (index, chunk) in export.chunks.enumerated() where !staged.contains(UInt32(index)) {
+            if isStopped() { return .done(.stopped) }
+            let step = ask(client, .importChunk(.with {
+                $0.migration = attempt.migration
+                $0.exportDigest = attempt.exportDigest
+                $0.index = UInt32(index)
+                $0.chunk = chunk
+            }))
+            guard case .status = step else { return step }
+        }
+        return ask(client, .buildTarget(.with {
+            $0.migration = attempt.migration
+            $0.exportDigest = attempt.exportDigest
+        }))
+    }
+
+    private func verify(_ client: CoreClient, attempt: Phi_Host_V1_MigrationAttempt, digest: Data,
+                        source: DataCoreLegacySource) -> Step {
+        let step = ask(client, .verifyTarget(.with {
+            $0.migration = attempt.migration
+            $0.exportDigest = attempt.exportDigest
+        }))
+        if case .done(let outcome) = step, outcome.isHopeless {
+            return .done(record(outcome, attempt: attempt.migration, digest: digest, source: source))
+        }
+        return step
+    }
+
+    /// `Retained`: the account's claim names the import, and the host's
+    /// sealed copy and export files go (the original legacy files stay).
+    private func finish(_ migration: Data) -> Step {
+        let claim = core.appendingPathComponent(DataCoreAdmission.claimFileName)
+        do {
+            try Data("{\"imported_migration\":\"\(hex(migration))\"}\n".utf8).write(to: claim, options: .atomic)
+        } catch {
+            return .done(.failed("claim: \(type(of: error))"))
+        }
+        try? fileManager.removeItem(at: attemptDirectory(migration))
+        if var marker = readMarker() {
+            marker.outcome = Outcome.activated.tag
+            writeMarker(marker)
+        }
+        return .done(.activated)
+    }
+
+    /// Submits one migration step and waits for its answer: the status after
+    /// it, or the outcome that ends the run.
+    private func ask(_ client: CoreClient, _ step: Phi_Host_V1_MigrationRequest.OneOf_Step) -> Step {
+        let ticket: UInt64
+        do {
+            ticket = try client.submit(.with { $0.migration = .with { $0.step = step } })
+        } catch {
+            return .done(.failed("submit: \(type(of: error))"))
+        }
+        while true {
+            let event: Phi_Host_V1_Event?
+            do { event = try client.poll(waitMs: 200) } catch { return .done(.failed("poll: \(type(of: error))")) }
+            guard let event else { continue }
+            guard case .completed(let completed)? = event.kind, completed.ticket == ticket else { continue }
+            guard case .migration(let answer)? = completed.result else {
+                return .done(.failed("the step was not taken"))
+            }
+            switch answer.outcome {
+            case .done:
+                return answer.hasStatus ? .status(answer.status) : .done(.failed("no status"))
+            case .targetNotMountable:
+                return .done(.waitsForSyncImport)
+            case .verificationFailed:
+                let names = answer.mismatches.map { "\($0.entity).\($0.property):\($0.count)" }
+                return .done(.failed("verification: \(names.joined(separator: ","))"))
+            case .invalidExport:
+                return .done(.failed("invalid export: \(answer.problem)"))
+            default:
+                return .done(.failed("\(answer.outcome)"))
+            }
+        }
+    }
+
+    private func waitForSession(_ client: CoreClient) -> Phi_Host_V1_MigrationStatus? {
+        while !isStopped() {
+            let polled: Phi_Host_V1_Event?
+            do { polled = try client.poll(waitMs: 200) } catch { return nil }
+            guard let event = polled else { continue }
+            switch event.kind {
+            case .migrationSession(let status)?: return status
+            case .mountUnavailable?: return nil
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// Closes the session; the journal keeps where the run stopped.
+    private func close(_ client: CoreClient) {
+        try? client.beginClose()
+        for _ in 0..<100 {
+            if (try? client.joinClose(waitMs: 100)) != nil { return }
+        }
+    }
+
+    // MARK: Host files
+
+    private func writeExport(_ export: DataCoreLegacyExport.Export, _ migration: Data) throws {
+        let directory = attemptDirectory(migration).appendingPathComponent("export", isDirectory: true)
+        try? fileManager.removeItem(at: directory)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (index, chunk) in export.chunks.enumerated() {
+            try chunk.write(to: directory.appendingPathComponent(String(format: "chunk-%05d.bin", index)),
+                            options: .atomic)
+        }
+        // The manifest last: its presence marks a complete export.
+        try export.manifest.write(to: directory.appendingPathComponent("manifest.bin"), options: .atomic)
+    }
+
+    private func readExport(_ migration: Data) throws -> DataCoreLegacyExport.Export? {
+        let directory = attemptDirectory(migration).appendingPathComponent("export", isDirectory: true)
+        guard let manifestBytes = try? Data(contentsOf: directory.appendingPathComponent("manifest.bin")) else {
+            return nil
+        }
+        let manifest = try Phi_Host_V1_LegacyExportManifest(serializedBytes: manifestBytes)
+        var chunks: [Data] = []
+        for (index, entry) in manifest.chunks.enumerated() {
+            let bytes = try Data(contentsOf: directory.appendingPathComponent(String(format: "chunk-%05d.bin", index)))
+            guard DataCoreLegacyExport.sha256(bytes) == entry.digest else { return nil }
+            chunks.append(bytes)
+        }
+        return DataCoreLegacyExport.Export(manifest: manifestBytes, digest: DataCoreLegacyExport.sha256(manifestBytes),
+                                           chunks: chunks, counts: [:])
+    }
+
+    /// The account's preference file as a dictionary; empty when it does not
+    /// exist (`AccountUserDefaults`: `defaults/account_defaults.plist`).
+    private func accountDefaults() throws -> [String: Any] {
+        let file = accountDirectory.appendingPathComponent("defaults", isDirectory: true)
+            .appendingPathComponent("account_defaults.plist")
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]) ?? [:]
+    }
+
+    private func readMarker() -> Marker? {
+        (try? Data(contentsOf: markerURL)).flatMap { try? JSONDecoder().decode(Marker.self, from: $0) }
+    }
+
+    private func writeMarker(_ marker: Marker) {
+        if let data = try? JSONEncoder().encode(marker) {
+            try? data.write(to: markerURL, options: .atomic)
+        }
+    }
+
+    private func record(_ outcome: Outcome, attempt: Data, digest: Data, source: DataCoreLegacySource) -> Outcome {
+        var marker = readMarker().flatMap { $0.migration == hex(attempt) ? $0 : nil }
+            ?? Marker(migration: hex(attempt), outcome: "", appBuild: appBuild, sourceDigest: hex(digest),
+                      foundFormat: nil, otherSyncEntries: source.otherSyncEntries)
+        marker.outcome = outcome.tag
+        marker.appBuild = appBuild
+        marker.sourceDigest = hex(digest)
+        writeMarker(marker)
+        return outcome
+    }
+
+    private func log(_ outcome: Outcome) -> Outcome {
+        note("[PhiDataCore] legacy import of account \(storageID): \(outcome)")
+        return outcome
+    }
+
+    private func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+}

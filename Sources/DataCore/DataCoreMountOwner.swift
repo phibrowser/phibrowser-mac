@@ -91,8 +91,8 @@ enum DataCoreAdmission {
     /// Why a store is not mounted.
     enum Refusal: Error, Equatable {
         /// Files of the legacy store or of the legacy sync engine exist, and
-        /// the directory was never claimed for the core. The core has no
-        /// import yet, so such a store does not use the core on this branch.
+        /// the directory was never claimed for the core: its data is imported
+        /// first (`DataCoreMigrationDriver`, M6-6).
         case legacyData
         /// The core's directory could not be prepared.
         case directory(String)
@@ -104,8 +104,9 @@ enum DataCoreAdmission {
     /// The control directory that the core is mounted on.
     static let storeDirectoryName = "store"
     static let dataFileName = "data.sqlite"
-    /// The app's durable record that its discovery found no legacy data when
-    /// it first gave this directory to the core.
+    /// The app's durable record of how this directory came to the core:
+    /// its discovery found no legacy data (`no_legacy_source`), or an import
+    /// of its legacy data activated (`imported_migration`, M6-6).
     static let claimFileName = "claim.json"
 
     /// What only the legacy store and the legacy sync engine write in an
@@ -142,10 +143,13 @@ enum DataCoreAdmission {
             throw Refusal.legacyData
         }
         var request = Phi_Host_V1_OpenRequest()
+        var imported = false
         do {
             try fileManager.createDirectory(at: store, withIntermediateDirectories: true)
             if !fileManager.fileExists(atPath: claim.path) {
                 try Data("{\"no_legacy_source\":true}\n".utf8).write(to: claim, options: .atomic)
+            } else {
+                imported = try importedClaim(claim)
             }
             request.controlDirectory = try CoreClient.resolvedPath(store)
         } catch {
@@ -154,8 +158,26 @@ enum DataCoreAdmission {
         request.backendIdentity = owner.backend
         request.accountStorageID = owner.storageID
         request.dataFile = dataFileName
-        // The claim is the durable form of the discovery result.
-        request.noLegacySource = true
+        // The claim is the durable form of the discovery result. A directory
+        // whose legacy data was imported never says that it had none: its
+        // control records the source, and its authority is the core's.
+        request.noLegacySource = !imported
         return request
+    }
+
+    /// Whether the claim names an import (`imported_migration`). A claim that
+    /// is not a JSON object is refused rather than read as either.
+    static func importedClaim(_ claim: URL) throws -> Bool {
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: claim)) as? [String: Any]
+        guard let object else { throw Refusal.directory("unreadable claim") }
+        return object["imported_migration"] is String
+    }
+
+    /// The directory of the legacy-format shell store that `Account.localStorage`
+    /// opens on this branch (M6-6): never the account's own `localDB` or its
+    /// older `LocalStore.sqlite`, which only the import reads, by byte copy.
+    static func legacyShellDirectory(in accountDirectory: URL) -> URL {
+        accountDirectory.appendingPathComponent(directoryName, isDirectory: true)
+            .appendingPathComponent("legacy-shell", isDirectory: true)
     }
 }

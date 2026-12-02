@@ -72,7 +72,7 @@ object of one user shares one mount.
 | Concern | Rule |
 | --- | --- |
 | Files | `users/<id>/core/store/` is the core's control directory, with `data.sqlite` in it. `users/<id>/core/claim.json` is the app's durable record that it found no legacy data when it first gave the account to the core |
-| Admission | Decided at the first `open` of a run. A claimed account is mounted. An account without a claim is claimed when its directory has no `localDB`, no `LocalStore.sqlite` and no `sync` entry; otherwise it does not use the core (`legacyData`), because the core has no import yet. The guest's store follows the same rule (see "The guest's store") |
+| Admission | Decided at the first `open` of a run. A claimed account is mounted. An account without a claim is claimed when its directory has no `localDB`, no `LocalStore.sqlite` and no `sync` entry; otherwise its legacy data is imported first (`legacyData`, "The import of legacy data", M6-6) and the claim then names the import. The guest's store follows the same rule (see "The guest's store") |
 | Backend | The store is bound to `KeyEnvelopeAPIClient.syncBackendIdentity`: `production` or `staging`. It names the environment of the build, not the host, so a store survives a change of the host name |
 | Open and close | `SpaceManager.bind(to:)` opens before it touches the legacy store and waits at most 500 ms for the first data ("The cold start: the bounded wait"). `unbind` and a bind to another user close. A new mount waits for the close before it, and a failed mount is tried again by the next `open` |
 | First rows | When the bound account, the owner of the default Space and the complete native Profile list are known, `SpaceManager` sends `InitializeAccount` with the app's current value of the ten synced settings (`DataCoreSettings.capture`). It runs with the legacy default-Space bootstrap and when the Profile list changes. The core accepts the rows only for a store without rows, so a repeated call changes nothing |
@@ -84,7 +84,7 @@ file are not read), and the two backend names.
 Limits of this step: the legacy store and the native sync engine still run and
 still read and write every family; nothing reads a snapshot of the core yet. A
 code path that creates the legacy store before the first bind makes a new account
-look like one with legacy data. The mount is not closed when the app terminates
+look like one with legacy data (since M6-6 the legacy store opens only in the core's shell, so this no longer happens; "The import of legacy data"). The mount is not closed when the app terminates
 or when the user clears the app's data (see "Closes" below); the core then
 verifies the store at the next mount. None of this was run.
 
@@ -1116,13 +1116,126 @@ binary that does not match `PackageCollection/PhiDataCore.pin.json` fails there.
 the phase (`** BUILD FAILED **`, "core_revision is 4006afb… in the binary and 0000… in the pin");
 with the pin restored byte for byte it succeeded.
 
+## The import of legacy data (M6-6, 2026-12-02)
+
+The import of an account directory's legacy data into the core, built on core `08ca406` (ABI
+1.56). The design is the implementer's; the coordinator's rulings of 2026-12-02 (not the owner's)
+are marked as such.
+
+**When.** `AccountDataCore.start` finds legacy data (`localDB`, `LocalStore.sqlite` or `sync`)
+and no claim (`DataCoreAdmission.Refusal.legacyData`). Instead of the refusal that stood until
+now, it sets the account's problem to `importing` and runs `DataCoreMigrationDriver` in a
+detached task off the main thread. An activation lifts the refusal and opens the mount as any
+other; every other outcome leaves the account unavailable with its problem. A superseded bind
+(`close`: sign-out, another account) cancels the task; it stops at its next step, closes its
+session, and the journal resumes at the next bind.
+
+**The driver.** It opens the core's migration session on `core/store` (`OpenRequest.migration`)
+and acts on the journal's status, one step at a time: no attempt (or an abandoned one) → begin
+with a fresh migration UUID and the source digest; `Quiescing` → seal, export to files, submit
+the manifest; `Sealed` → submit the chunks that the status does not list as staged, then build;
+`Building` → build (resume) and verify; `Verified` → activate; `CoreActive` → activate again to
+finish the retention; `Retained` → write the claim `{"imported_migration":"<UUID>"}` and remove
+the host's sealed copy and export files. A kill at any point resumes from the status. The
+export is written to files (`core/migration/<UUID>/export/`, the manifest last) before the
+manifest is submitted, so a resumed run resubmits the same bytes and never regenerates them.
+
+**The source and the seal.** The source digest is SHA-256 over each covered file's role, length
+and bytes: the store file (`localDB/LocalStore.sqlite`, or the older `LocalStore.sqlite` beside
+`localDB`; both present is refused), its `-wal` and `-shm`, and the listed `sync/` files. The
+files are byte-copied to `core/migration/<UUID>/sealed/` and the copy's digest must be the begun
+one; a source that changed since the begin, or while it was copied, aborts the attempt and
+begins again. The legacy store's pre-upgrade backups inside `localDB` (copies of the store) stay
+where they are: not copied, not digested, not exported. The compatibility record is copied only
+to read the store format that the copy had before its migration (logged and kept in the marker).
+
+**The export.** `DataCoreLegacyExport` opens the sealed copy, never the original, with the kept
+V14 models and the store's own migration plan (an older copy is migrated on the copy; the
+coordinator's ruling: 14 is declared, and a copy that the container cannot open, newer or
+damaged, is an outcome of its own). Every property of the five models is a typed member: nil,
+empty and absent apart, dates by their bits, URLs as `absoluteString` (witnessed equal to the
+stored column), nothing normalized. The listed `sync/` files travel in 1 MiB parts; other entries
+of `sync/` are counted and not exported. Defaults leave only by the core's closed lists: the
+account's from `defaults/account_defaults.plist`, the device's listed keys and the synced
+settings with their sidecars as evidence (the coordinator's ruling; the import does not read them
+until owner question 2); the parked device registration is never read. Handles are the entity's
+letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
+
+**Migration plan stages on a copy older than V14** (the Mac's own upgrade, run on the copy only):
+V1→V2 converts flags to the row type; V2→V3 backfills a default Profile and `profileId`; V6→V7
+backfills bookmarks' `spaceId` to `default-space`; V8→V9 sets `pinLineageId` to the GUID and
+inserts a missing settings row; V11→V12 mints a `syncId` for every rule without one (the
+coordinator's ruling: the Mac's own upgrade, no special case); the others are lightweight. A V13
+or V14 store runs no custom stage.
+
+**Hopeless attempts.** `core/migration/marker.json` keeps the attempt, its last outcome, the app
+build, the source digest, the found store format and the count of other `sync/` entries (no user
+content). An attempt that ended refused, waiting or failed is not repeated at the next bind while
+the build and the source digest are the same; when either changed, the driver aborts it and
+begins again (the coordinator's ruling), so a later build never activates a target that an older
+core built.
+
+**Outcomes** (the Sync pane's line and the window's notice, `DataCoreStoreProblem`):
+
+| Outcome | Problem | Wording |
+| --- | --- | --- |
+| Running | `importing` | "Importing this account’s data from an earlier version of Phi…" |
+| Refused build (classes and counts in the log) | `importNeedsRepair` | "…needs a repair that this version can’t make yet. Your data is unchanged." |
+| `TARGET_NOT_MOUNTABLE` | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
+| Verification failed, invalid export, unreadable copy, any failed step | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
+
+`TARGET_NOT_MOUNTABLE` is every account that has synced, and also a never-synced account with a
+URL rule: the legacy client mints a rule's `syncId` at its insertion, synced or not, and the
+core does not mount a rule identity without its state yet (the coordinator takes that as the next
+core piece). No abort is offered to the user: an abort only starts the same attempt again, and
+the driver aborts by itself when the build or the source changed; after the activation the core
+refuses an abort.
+
+**The door (a fixed hazard).** `Account.localStorage` opens an empty legacy-format shell at
+`core/legacy-shell/` for every account and never the account's `localDB` or older
+`LocalStore.sqlite` (the coordinator's ruling). Before it, a bind of an account with legacy data
+moved the older root file into `localDB`, wrote the compatibility record and ran the schema
+migration in place, before the admission refused the account. The shell keeps the write guard:
+a writer job that changes rows is refused once the core owns the directory, as the account's own
+store was. The omnibox's learning files live beside `localDB` and are unaffected; nothing else of
+`localDB` is user data. The removed limit "a code path that creates the legacy store before the
+first bind makes a new account look like one with legacy data" is gone with it.
+
+**The claim.** An imported directory's claim names the import, and its mount request sends
+`noLegacySource = false`: it never claims that it had no legacy source (the core's control records
+the source and its authority is the core's). An unreadable claim is refused.
+
+**Not there:** the import of the sync state (M6-4, owner question 1), the attribution of the
+device-wide settings (question 2), repairs (question 3), the guest's legacy store (question 7),
+Windows, backup and restore, and an old binary that writes after the import. Not carried: the
+pre-upgrade backups in `localDB`, entries of `sync/` outside the list, and defaults outside the
+closed lists.
+
+Witnesses (hostless, `LegacyImportTests`, with the real core through the binding): a never-synced
+store (the shape the released legacy client leaves: `localDB` with its sidecars and
+compatibility record, `defaults/account_defaults.plist`, no `sync/`) with Profiles, Spaces,
+bookmarks in folders, Pins with a split pair and a dormant one, the Pin scope and appearance
+defaults migrates and mounts with every row and the digest of every legacy file unchanged; the
+same store with one URL rule ends waiting, untouched; a store with a bookmark's sync identity
+ends waiting, is not repeated with the same build and begins again with another; a dangling
+split partner is refused; a stop after each of 1 to 10 steps ends, at the next run, in the same
+activated store; every stored property of the five models is exported (reflection over the
+schema); the stored URL column equals `absoluteString` for unusual URLs; records with NUL,
+non-ASCII and empty text are taken by a real migration session (the core's canonical-encoding
+check). A title with NUL is kept by SwiftData's save only up to the NUL (the recorded legacy loss),
+so the export carries what the store holds. Not run: the client, the device part (the
+coordinator's, in the virtual machine).
+
 ## The removal of the legacy layers (2026-11-22)
 
 The coordinator's ruling (2026-11-22, not the owner's; it applies the owner's decision of
 2026-11-13 that the core replaces the legacy store and sync engine outright): the legacy key,
 pairing and approval layer (`Sources/Sync/Keys`, the legacy Devices pane) and the legacy sync
-engine (`Sources/Sync/Phi`, `Sources/Sync/*.swift`) are neither an M6 import source (the M6
-importer is the core's and reads the legacy files itself) nor test references (the core's
+engine (`Sources/Sync/Phi`, `Sources/Sync/*.swift`) are neither an M6 import source (the
+legacy engine is not an import source; corrected in M6-6 to the ruling of the core's
+`docs/m6-plan.md` section 8: the Mac reads its SwiftData store through the kept schema models and
+hands the rows to the core in the export format, and the `sync/` files and the account's defaults
+travel as they are; see "The import of legacy data") nor test references (the core's
 reference recordings run against the reviewed Mac checkout). They are deleted. The legacy store,
 its schema and migrations, the legacy defaults and files as data stay. Built at core `edc5359`
 (ABI 1.49; the new reads of 1.47 to 1.49 are not adopted yet). Earlier in the day the live pieces
@@ -1284,7 +1397,7 @@ at another place (a test's, a migration's working copy) and the store of an acco
 did not claim write as before. Not covered: a write on the main context (the backup import's,
 refused by guard I1) and the container's own schema migration at the open. Witness:
 `retiredStore` of the harness `test-omnibox-local-store.sh`, which runs the shipped actor and
-writer queue on an in-memory store; the wiring in `LocalStore.init` is compiled only.
+writer queue on an in-memory store; the wiring in `LocalStore.init` is compiled only. Since M6-6 the account's store is the legacy-format shell in `core/legacy-shell/` ("The import of legacy data"), and the shell installs the same guard, so a legacy write path fails loudly instead of writing where nobody reads.
 
 ## The account deletion through the core (step D, 2026-11-22)
 

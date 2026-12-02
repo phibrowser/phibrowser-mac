@@ -167,9 +167,16 @@ struct CommandDispatcher {
             }
             return true
         case .IDC_SHOW_HISTORY:
-            windowController.browserState.openTab(
-                URLProcessor.processUserInput("phi://history")
-            )
+            let state = windowController.browserState
+            let historyURL = URLProcessor.processUserInput("phi://history")
+            // Incognito cannot show History: Chromium opens it in a regular window.
+            if state.isIncognito {
+                state.openTab(historyURL)
+            } else if let historyTab = state.tabs.first(where: { HistoryRoute.tab(for: $0.url) == .visits }) {
+                historyTab.makeSelfActive()
+            } else {
+                state.createTabAtNewTabPosition(historyURL)
+            }
             return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.

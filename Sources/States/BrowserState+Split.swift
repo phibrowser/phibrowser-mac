@@ -1278,7 +1278,7 @@ extension BrowserState {
             let activePane = tabs.first { group.contains(tabId: $0.guid) && $0.isActive }
             if let pinnedGuid = primaryGuidInDB ?? secondaryGuidInDB {
                 movePinnedTabOut(pinnedGuid: pinnedGuid,
-                                 to: normalTabs.count,
+                                 to: newTabPositionIndex,
                                  selectAfterMove: activePane?.isActive == true)
             } else {
                 splits[index].isPinned = false

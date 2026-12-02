@@ -694,7 +694,7 @@ extension SpaceSessionController: NSMenuItemValidation {
         guard let dbGuids = item.representedObject as? [String], dbGuids.count >= 2 else {
             return
         }
-        browserState.unpinClosedPinnedSplit(dbGuids: dbGuids)
+        browserState.unpinClosedPinnedSplit(dbGuids: dbGuids, insertionIndex: browserState.newTabPositionIndex)
     }
     
     

@@ -6323,9 +6323,7 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
-                        let stripIndex = targetState.scheduleSpaceTabMove(
-                            tabGuid: tabGuid, fromKiosk: sourceState.isKioskWindow
-                        )
+                        let stripIndex = targetState.scheduleSpaceTabMove(tabGuid: tabGuid)
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
                                                 at: stripIndex)
                         if sourceState.isKioskWindow {
@@ -6338,6 +6336,7 @@ final class SpaceManager: ObservableObject {
                             return
                         }
                         let targetWindowId = targetState.windowId.int64Value
+                        targetState.claimNextCreatedTabForNewTabPosition()
                         if Self.kioskURLHandoffNeedsRoutingBypass(url) {
                             bridge.openTabBypassingSpaceRouting(
                                 withUrl: url,
@@ -6379,7 +6378,7 @@ final class SpaceManager: ObservableObject {
                             }
                         }
                     } else {
-                        targetState.createTab(url, focusAfterCreate: true)
+                        targetState.createTabAtNewTabPosition(url ?? "")
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6540,8 +6539,7 @@ final class SpaceManager: ObservableObject {
                 }
 
                 if sameProfile {
-                    let baseNormalIndex = targetState.normalTabs.count
-                    let baseStripIndex = targetState.tabs.count
+                    let (baseNormalIndex, baseStripIndex) = targetState.newTabPositionSlot
                     var normalOffset = 0
                     var stripOffset = 0
                     for operation in moveOperations {
@@ -6562,6 +6560,7 @@ final class SpaceManager: ObservableObject {
                         }
                     }
                 } else {
+                    var createdTabCount = 0
                     for (offset, unit) in movingUnits.enumerated() {
                         if sourceState.travelBackAllowed,
                            let sidebar = unit.tabs.compactMap({ sourceState.carriedConversationSidebar(for: $0) }).first {
@@ -6576,7 +6575,10 @@ final class SpaceManager: ObservableObject {
                         }
                         switch unit {
                         case .tab(let tab):
-                            targetState.createTab(tab.url, focusAfterCreate: offset == movingUnits.count - 1)
+                            targetState.createTabAtNewTabPosition(tab.url ?? "",
+                                                                  focusAfterCreate: offset == movingUnits.count - 1,
+                                                                  offset: createdTabCount)
+                            createdTabCount += 1
                             unit.closeSourceTabsAfterCrossProfileMove()
                         case .split(let panes):
                             guard Self.reopenSplitPanesFromURLs(panes,
@@ -8036,6 +8038,8 @@ final class SpaceManager: ObservableObject {
                     BrowserState.reportOrdinaryTabOpenFailure()
                 }
             } else {
+                SpaceSessionControllersManager.shared.getBrowserState(for: Int(windowId))?
+                    .claimNextCreatedTabForNewTabPosition()
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString, windowId: windowId, activateWindow: activateWindow)
             }

@@ -9,8 +9,9 @@ import XCTest
 @testable import DataCoreAdapter
 
 /// The import of an account's legacy data (M6-6) with the real core: a
-/// synthetic legacy store written by the kept V14 models in a temporary
-/// account directory, as the released legacy client leaves an account that
+/// synthetic legacy store written by the kept models of store format 15 (or
+/// 14) in a temporary account directory, as the released legacy client
+/// leaves an account that
 /// never set up sync (`localDB/LocalStore.sqlite` with its sidecars and its
 /// compatibility record, no `sync/`), and the driver that exports it,
 /// builds, verifies and activates it. Nothing here touches the user's data:
@@ -48,21 +49,31 @@ final class LegacyImportTests: XCTestCase {
 
     private static func date(_ seconds: Double) -> Date { Date(timeIntervalSinceReferenceDate: 780_000_000 + seconds) }
 
-    /// Writes a legacy store with the kept models into `account`'s `localDB`.
+    /// Writes a legacy store of format 15 with the kept models into
+    /// `account`'s `localDB`, as the released legacy client (build 1038) does.
     private func writeStore(_ account: Account, _ fill: (ModelContext) throws -> Void) throws {
         let directory = account.directory.appendingPathComponent("localDB", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let container = try ModelContainer(
             for: TabDataModel.self, ProfileModel.self, SpaceModel.self, SpaceURLRule.self,
-            BrowserDataSettingsModel.self,
+            BrowserDataSettingsModel.self, TabArchiveModel.self, TabArchivePreferenceModel.self,
+            TabArchiveActivityModel.self,
             migrationPlan: TabDataModelMigrationPlan.self,
             configurations: ModelConfiguration(url: directory.appendingPathComponent("LocalStore.sqlite")))
         let context = ModelContext(container)
         try fill(context)
         try context.save()
-        try Data("{\"manifestVersion\":1,\"activeStoreFormatVersion\":14,\"backups\":[]}".utf8)
+        try compatibilityRecord(15, in: directory)
+    }
+
+    private func compatibilityRecord(_ format: Int, in directory: URL) throws {
+        try Data("{\"manifestVersion\":1,\"activeStoreFormatVersion\":\(format),\"backups\":[]}".utf8)
             .write(to: directory.appendingPathComponent("LocalStoreCompatibility.json"))
     }
+
+    /// The text that the synthetic tab archives carry: it must appear in no
+    /// host file and no log line.
+    private static let archivePayload = "ARCHIVED-TAB-PAYLOAD-NOT-EXPORTED"
 
     /// A never-synced account: the default Profile, the default Space and
     /// one more, a root folder for each with bookmarks in a folder, Pins
@@ -70,8 +81,23 @@ final class LegacyImportTests: XCTestCase {
     /// scope row and appearance defaults; text with NUL, non-ASCII and empty
     /// values; with `rule`, one URL rule as the earlier version writes it.
     private func neverSynced(_ account: Account, syncIdentity: Bool = false, dangling: Bool = false,
-                             rule: Bool = false) throws {
+                             rule: Bool = false, archives: Bool = false) throws {
         try writeStore(account) { context in
+            if archives {
+                // The development line's device-local tab archives (format 15).
+                for (index, space) in ["work", "default-space"].enumerated() {
+                    context.insert(TabArchiveModel(id: "archive-\(index)", profileId: "Default", spaceId: space,
+                                                   archivedAt: Self.date(50), reason: "autoArchived",
+                                                   payload: Data(Self.archivePayload.utf8), isPending: index == 1))
+                }
+                let preference = TabArchivePreferenceModel(profileId: "Default")
+                preference.idleMinutes = 720
+                preference.enabledAt = Self.date(51)
+                context.insert(preference)
+                for key in ["tab-a", "tab-b", "tab-c"] {
+                    context.insert(TabArchiveActivityModel(key: key, profileId: "Default", lastUsedAt: Self.date(52)))
+                }
+            }
             let profile = ProfileModel(guid: "profile-guid", profileId: "Default", displayName: "Person 1 · 工作")
             profile.createdDate = Self.date(1)
             context.insert(profile)
@@ -151,11 +177,33 @@ final class LegacyImportTests: XCTestCase {
         return out
     }
 
-    private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false })
-        -> DataCoreMigrationDriver {
+    private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
+                        note: @escaping (String) -> Void = { _ in }) -> DataCoreMigrationDriver {
         DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
                                 storageID: account.owner.storageID, appBuild: build, device: account.device,
-                                isStopped: isStopped)
+                                isStopped: isStopped, note: note)
+    }
+
+    /// The live preference file of the account.
+    private func liveDefaults(_ account: Account) -> URL {
+        account.directory.appendingPathComponent("defaults/account_defaults.plist")
+    }
+
+    /// The seals of the account's defaults in the host's migration directory.
+    private func defaultsSeals(_ account: Account) -> [String] {
+        let work = account.directory.appendingPathComponent("core/migration")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? [])
+            .filter { $0.hasPrefix("account-defaults-") }
+    }
+
+    /// Every file under `core/` that contains `text`.
+    private func coreFiles(of account: Account, containing text: String) -> [String] {
+        let core = account.directory.appendingPathComponent("core")
+        let needle = Data(text.utf8)
+        return ((try? FileManager.default.subpathsOfDirectory(atPath: core.path)) ?? []).filter { entry in
+            guard let data = try? Data(contentsOf: core.appendingPathComponent(entry)) else { return false }
+            return data.range(of: needle) != nil
+        }
     }
 
     private func mountedSnapshots(_ account: Account) async throws -> [Phi_Host_V1_Family: Phi_Host_V1_Snapshot] {
@@ -265,6 +313,161 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(Set(shapes).count, 1, "\(shapes)")
     }
 
+    /// Store format 15 (the released legacy client since Mac 52a6f6e2) with
+    /// tab archives: the five models migrate and mount with every row, the
+    /// archive rows are counted in the marker and the log and carried
+    /// nowhere (their content is in no host file and no log line), and the
+    /// legacy files are unchanged.
+    func testAFormat15StoreWithTabArchivesMigratesAndCountsTheArchivesWithoutCarryingThem() async throws {
+        let account = try account()
+        try neverSynced(account, archives: true)
+        let before = legacyDigests(account)
+        var notes: [String] = []
+        XCTAssertEqual(driver(account, note: { notes.append($0) }).run(), .activated)
+        XCTAssertEqual(legacyDigests(account), before, "the legacy files are only read")
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertEqual(snapshots[.profiles]?.profiles.profiles.map(\.id), ["Default"])
+        XCTAssertEqual(Set(snapshots[.spaces]?.spaces.spaces.map(\.id) ?? []), ["default-space", "work"])
+        let bookmarks = Set(snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+        XCTAssertTrue(bookmarks.isSuperset(of: ["folder", "bookmark", "empty-title"]), "\(bookmarks)")
+        XCTAssertEqual(Set(snapshots[.pins]?.pins.pins.map(\.id) ?? []).count, 2, "the two active Pins")
+        let work = snapshots[.spaces]?.spaces.spaces.first { $0.id == "work" }
+        XCTAssertEqual(work?.appearance.theme, "phi.theme.ocean", "the sealed appearance defaults are imported")
+        let marker = try marker(account)
+        XCTAssertEqual(marker.foundFormat, 15)
+        XCTAssertEqual(marker.outOfScopeRows,
+                       ["TabArchiveModel": 2, "TabArchivePreferenceModel": 1, "TabArchiveActivityModel": 3])
+        XCTAssertTrue(notes.contains { $0.contains("not carried") && $0.contains("TabArchiveModel 2")
+                          && $0.contains("TabArchiveActivityModel 3") && $0.contains("TabArchivePreferenceModel 1") },
+                      "\(notes)")
+        for text in [Self.archivePayload, "archive-0", "tab-a"] {
+            XCTAssertEqual(coreFiles(of: account, containing: text), [], text)
+            XCTAssertFalse(notes.contains { $0.contains(text) }, text)
+        }
+        XCTAssertEqual(legacyDigests(account), before)
+    }
+
+    /// A store of format 14, written by the V14 models as a client before
+    /// Mac 52a6f6e2 left it, still migrates: the V14 to V15 stage runs on the
+    /// sealed copy only.
+    func testAFormat14StoreMigratesThroughTheV15StageOnTheCopy() async throws {
+        let account = try account()
+        let directory = account.directory.appendingPathComponent("localDB", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let schema = Schema(versionedSchema: TabDataModelSchemaV14.self)
+        let container = try ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, url: directory.appendingPathComponent("LocalStore.sqlite")))
+        let context = ModelContext(container)
+        let profile = TabDataModelSchemaV14.ProfileModel(guid: "profile-guid", profileId: "Default", displayName: "P")
+        profile.createdDate = Self.date(1)
+        context.insert(profile)
+        context.insert(TabDataModelSchemaV14.SpaceModel(spaceId: "default-space", profileId: "Default", name: "Space",
+                                                        colorHex: "#808080", iconName: "default", sortOrder: 0,
+                                                        createdDate: Self.date(2), updatedDate: Self.date(3)))
+        let root = TabDataModelSchemaV14.TabDataModel(title: "Bookmarks", guid: "root", index: 0,
+                                                      url: URL(string: "https://example.com/")!, favicon: nil,
+                                                      createdDate: Self.date(4), updatedDate: Self.date(5))
+        root.type = 3
+        root.profileId = "Default"
+        root.spaceId = "default-space"
+        root.profile = profile
+        context.insert(root)
+        profile.bookmarkRoot = root
+        let bookmark = TabDataModelSchemaV14.TabDataModel(title: "Old", guid: "old-bookmark", index: 1,
+                                                          url: URL(string: "https://old.example/")!, favicon: nil,
+                                                          createdDate: Self.date(6), updatedDate: Self.date(7))
+        bookmark.type = 2
+        bookmark.profileId = "Default"
+        bookmark.spaceId = "default-space"
+        bookmark.profile = profile
+        bookmark.parent = root
+        context.insert(bookmark)
+        context.insert(TabDataModelSchemaV14.BrowserDataSettingsModel(pinnedTabScopeRawValue: "space"))
+        try context.save()
+        try compatibilityRecord(14, in: directory)
+        let before = legacyDigests(account)
+        XCTAssertEqual(driver(account).run(), .activated)
+        XCTAssertEqual(legacyDigests(account), before)
+        XCTAssertEqual(try marker(account).foundFormat, 14)
+        XCTAssertEqual(try marker(account).outOfScopeRows, ["TabArchiveModel": 0, "TabArchivePreferenceModel": 0,
+                                                            "TabArchiveActivityModel": 0])
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertTrue((snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? []).contains("old-bookmark"))
+    }
+
+    /// Correction 2: a failure is not hopeless. An export that fails (here an
+    /// unreadable seal of the account's defaults, which is removed) is
+    /// recorded as `failed`, and the next run with the same build goes on with
+    /// the same attempt instead of repeating the failure.
+    func testAFailedRunIsTriedAgainAtTheNextBindWithTheSameBuild() async throws {
+        let account = try account()
+        try neverSynced(account)
+        let before = legacyDigests(account)
+        XCTAssertEqual(driver(account, isStopped: { true }).run(), .stopped)
+        let seals = defaultsSeals(account)
+        XCTAssertEqual(seals.count, 1, "sealed before anything else")
+        let work = account.directory.appendingPathComponent("core/migration")
+        try Data("not a property list".utf8).write(to: work.appendingPathComponent(seals[0]))
+        guard case .failed = driver(account).run() else { return XCTFail("an unreadable seal fails the export") }
+        let failed = try marker(account)
+        XCTAssertEqual(failed.outcome, "failed")
+        XCTAssertEqual(defaultsSeals(account), [], "the unreadable seal is removed")
+        XCTAssertEqual(driver(account).run(), .activated, "the same build tries a failed attempt again")
+        XCTAssertEqual(try marker(account).migration, failed.migration, "the same attempt went on")
+        XCTAssertEqual(legacyDigests(account), before)
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertEqual(Set(snapshots[.spaces]?.spaces.spaces.map(\.id) ?? []), ["default-space", "work"])
+    }
+
+    /// Correction 1: the build identity in the marker is the linker's UUID of
+    /// the image that holds the driver (read here independently with
+    /// `dwarfdump`) and the core's ABI, not the bundle version, which every
+    /// test build shares; an attempt recorded by another build is begun again
+    /// (`testAStoreWithSyncIdentitiesWaitsForTheSyncImportAndIsNotRepeated`).
+    func testTheBuildIdentityIsTheImagesLinkerUUIDAndTheCoresABI() throws {
+        let identity = DataCoreMigrationDriver.buildIdentity
+        XCTAssertEqual(identity, DataCoreMigrationDriver.buildIdentity)
+        let info = try CoreClient.info()
+        XCTAssertTrue(identity.hasSuffix(" core-abi-\(info.abiMajor).\(info.abiMinor)"), identity)
+        let address = unsafeBitCast(DataCoreMigrationDriver.self as AnyClass, to: UnsafeRawPointer.self)
+        var image = Dl_info()
+        XCTAssertNotEqual(dladdr(address, &image), 0)
+        let path = String(cString: image.dli_fname)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["dwarfdump", "--uuid", path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        let uuid = String(identity.prefix { $0 != " " })
+        XCTAssertEqual(uuid.count, 36, identity)
+        XCTAssertTrue(output.contains("UUID: \(uuid) "), "\(output) / \(identity)")
+    }
+
+    /// Correction 3: the account's listed defaults are sealed before anything
+    /// else, and the export reads the seal: a later rewrite of the live file
+    /// (here every theme pruned and the default Space changed) does not reach
+    /// the import, and the live file is never written by the import.
+    func testTheExportReadsTheDefaultsSealedAtTheFirstDiscovery() async throws {
+        let account = try account()
+        try neverSynced(account)
+        XCTAssertEqual(driver(account, isStopped: { true }).run(), .stopped)
+        XCTAssertEqual(defaultsSeals(account).count, 1)
+        let rewritten: [String: Any] = ["spaceThemeIds": [String: String](), "defaultSpaceId": "work",
+                                        "lastKnownSidebarWidth": 300]
+        let live = try PropertyListSerialization.data(fromPropertyList: rewritten, format: .xml, options: 0)
+        try live.write(to: liveDefaults(account))
+        XCTAssertEqual(driver(account).run(), .activated)
+        XCTAssertEqual(try Data(contentsOf: liveDefaults(account)), live, "the import never writes the live file")
+        XCTAssertEqual(defaultsSeals(account), [], "the seal goes with the host's other files")
+        let snapshots = try await mountedSnapshots(account)
+        let work = snapshots[.spaces]?.spaces.spaces.first { $0.id == "work" }
+        XCTAssertEqual(work?.appearance.theme, "phi.theme.ocean", "the sealed theme, not the pruned live map")
+    }
+
     /// The reflection witness: every stored property of the five models is a
     /// member that the export sets, so a model change cannot drop a field.
     func testTheExportCarriesEveryStoredPropertyOfTheFiveModels() throws {
@@ -279,6 +482,24 @@ final class LegacyImportTests: XCTestCase {
         }
         XCTAssertEqual(missing, [])
         XCTAssertEqual(Set(schema.entities.map(\.name)), Set(DataCoreLegacyExport.exportedProperties.keys))
+        // Format 15: the five models and the entities out of the import's
+        // scope, with the properties that the core lists for them
+        // (`phi_core::legacy_export::MAC_OUT_OF_SCOPE`), are the whole schema.
+        let current = Schema(versionedSchema: TabDataModelSchemaV15.self)
+        XCTAssertEqual(Set(current.entities.map(\.name)),
+                       Set(DataCoreLegacyExport.exportedProperties.keys).union(DataCoreLegacyExport.outOfScopeEntities))
+        let outOfScope = Dictionary(uniqueKeysWithValues: current.entities
+            .filter { DataCoreLegacyExport.outOfScopeEntities.contains($0.name) }
+            .map { ($0.name, Set($0.properties.map(\.name))) })
+        XCTAssertEqual(outOfScope, [
+            "TabArchiveModel": ["archivedAt", "id", "isPending", "payload", "profileId", "reason", "spaceId"],
+            "TabArchivePreferenceModel": ["enabledAt", "idleMinutes", "profileId"],
+            "TabArchiveActivityModel": ["key", "lastUsedAt", "profileId"],
+        ])
+        for entity in current.entities where !DataCoreLegacyExport.outOfScopeEntities.contains(entity.name) {
+            XCTAssertEqual(Set(entity.properties.map(\.name)), DataCoreLegacyExport.exportedProperties[entity.name],
+                           entity.name)
+        }
     }
 
     /// The URL text: what the store holds is what `absoluteString` gives, for
@@ -351,7 +572,7 @@ final class LegacyImportTests: XCTestCase {
         let digest = Data(repeating: 1, count: 32)
         XCTAssertEqual(try answer(.begin(.with {
             $0.migration = migration
-            $0.source = .with { $0.digest = digest; $0.kind = .mac; $0.schemaVersion = 14 }
+            $0.source = .with { $0.digest = digest; $0.kind = .mac; $0.schemaVersion = DataCoreLegacyExport.sourceSchema }
         })).outcome, .done)
         var profile = Phi_Host_V1_LegacyMacProfile()
         profile.guid = "a\u{0}b 工作"

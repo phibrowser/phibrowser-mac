@@ -34,6 +34,19 @@ enum DataCoreDataGuards {
     /// therefore refused on this branch; the snapshots themselves stay.
     static let restoresTimeMachineBackups = false
 
+    /// Whether the deferred legacy guest import (the recovery of a pending
+    /// guest-migration journal that an earlier version left) may run for an
+    /// account whose `Account.localStorage` is at `localStoreDirectory`: never
+    /// when that is the account's legacy-format shell, which it always is on
+    /// this branch (M6-6). The import would write the guest's legacy rows into
+    /// the shell, where nothing reads them, and add the guest's themes to the
+    /// account's live defaults. The journal and the guest's legacy data stay
+    /// as they are; their import is the core's M6 owner question 7.
+    static func legacyGuestImportMayRun(localStoreDirectory: URL, accountDirectory: URL) -> Bool {
+        localStoreDirectory.standardizedFileURL
+            != DataCoreAdmission.legacyShellDirectory(in: accountDirectory).standardizedFileURL
+    }
+
     /// Whether the recovery of an older guest import journal may write the
     /// target account's legacy store: not when the core has claimed the
     /// account's directory (`core/claim.json`, `DataCoreAdmission`), since

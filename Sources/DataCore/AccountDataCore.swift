@@ -1000,7 +1000,7 @@ final class AccountDataCore: @unchecked Sendable {
         guard importing == nil else { return }
         storeProblem.set(.importing, attempt: attempt)
         let directory = accountDirectory
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        let build = DataCoreMigrationDriver.buildIdentity
         importing = Task.detached(priority: .utility) { [weak self] in
             let outcome = DataCoreMigrationDriver(
                 accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,

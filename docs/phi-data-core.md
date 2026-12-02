@@ -1150,30 +1150,72 @@ where they are: not copied, not digested, not exported. The compatibility record
 to read the store format that the copy had before its migration (logged and kept in the marker).
 
 **The export.** `DataCoreLegacyExport` opens the sealed copy, never the original, with the kept
-V14 models and the store's own migration plan (an older copy is migrated on the copy; the
-coordinator's ruling: 14 is declared, and a copy that the container cannot open, newer or
-damaged, is an outcome of its own). Every property of the five models is a typed member: nil,
+models of store format 15 and the store's own migration plan (an older copy is migrated on the
+copy; 15 is declared; a copy that the container cannot open, newer than 15 or damaged, is the
+outcome `unreadableSource`). Every property of the five models is a typed member: nil,
 empty and absent apart, dates by their bits, URLs as `absoluteString` (witnessed equal to the
 stored column), nothing normalized. The listed `sync/` files travel in 1 MiB parts; other entries
 of `sync/` are counted and not exported. Defaults leave only by the core's closed lists: the
-account's from `defaults/account_defaults.plist`, the device's listed keys and the synced
+account's from the seal of `defaults/account_defaults.plist` (below), the device's listed keys and the synced
 settings with their sidecars as evidence (the coordinator's ruling; the import does not read them
 until owner question 2); the parked device registration is never read. Handles are the entity's
 letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
+
+**Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
+(development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
+which the build of `f86f58a6` could not open (`unreadableSource`, a safe failure: the legacy
+files kept their hashes). This branch takes the development line's schema only:
+`TabDataModelSchemaV15.swift` unchanged, the type aliases, the lightweight stage V14→V15, the
+legacy-format shell's container and the format number 15; not the History or archive feature
+(the coordinator's ruling). The five models of V15 are those of V14 (the core's review,
+`compatibility/README.md` of `phi-data-core`, with `mac-v15.json`). The three new models
+(`TabArchiveModel`, `TabArchivePreferenceModel`, `TabArchiveActivityModel`: archived tabs with
+their payload, the per-Profile auto-archive setting, tabs' last-use times; device-local, never
+synced) are out of the import's scope (`DataCoreLegacyExport.outOfScopeEntities`, the core's
+`MAC_OUT_OF_SCOPE`): the export counts their rows for the log and the marker and never reads their
+content. An import therefore leaves them only in the retained legacy store; their home is owner
+question 8 of the core's M6 plan, and until it is answered "old stores migrate without loss" is
+open for them.
 
 **Migration plan stages on a copy older than V14** (the Mac's own upgrade, run on the copy only):
 V1→V2 converts flags to the row type; V2→V3 backfills a default Profile and `profileId`; V6→V7
 backfills bookmarks' `spaceId` to `default-space`; V8→V9 sets `pinLineageId` to the GUID and
 inserts a missing settings row; V11→V12 mints a `syncId` for every rule without one (the
-coordinator's ruling: the Mac's own upgrade, no special case); the others are lightweight. A V13
-or V14 store runs no custom stage.
+coordinator's ruling: the Mac's own upgrade, no special case); the others are lightweight. A V13,
+V14 or V15 store runs no custom stage.
 
-**Hopeless attempts.** `core/migration/marker.json` keeps the attempt, its last outcome, the app
-build, the source digest, the found store format and the count of other `sync/` entries (no user
-content). An attempt that ended refused, waiting or failed is not repeated at the next bind while
-the build and the source digest are the same; when either changed, the driver aborts it and
-begins again (the coordinator's ruling), so a later build never activates a target that an older
-core built.
+**The seal of the account's defaults.** The app keeps writing `defaults/account_defaults.plist`
+while an account is unavailable, so the driver seals the listed account keys (the core's
+`MAC_ACCOUNT_DEFAULTS`) into `core/migration/account-defaults-<source digest>.plist` before
+anything else (before the session opens) at the first discovery of a source, and the export reads
+only that seal (the coordinator's ruling). The live file is only read. A missing file seals no
+keys; an unreadable one seals nothing and the run fails (tried again at the next bind). A seal is
+kept across runs and attempts of one source; a changed source (a legacy client wrote the store
+since) is a new source and is sealed anew (the implementer's choice); an unreadable seal is removed
+and the run fails, so that the next bind seals again. The seal goes with the host's other files
+after the activation. What the branch does to the listed keys while an account is unavailable
+(checked 2026-12-02): no code calls the five appearance setters of `AccountUserDefaults` or writes
+`defaultSpaceId` or the `sync.*` keys (the legacy engine left the branch), so no key is rewritten
+or pruned by name; but every write of any other key (for example the sidebar width) rewrites the
+whole file from the copy loaded at the account's bind (as XML), which drops every listed key when
+that load failed (the coordinator's ruling: covered by the seal; a load failure before the
+driver's first run is the remaining window); and the deferred legacy guest import, which added
+the guest's theme keys to the live file, is now guarded off (below).
+
+**Hopeless attempts.** `core/migration/marker.json` keeps the attempt, its last outcome, the
+build identity, the source digest, the found store format, the count of other `sync/` entries and
+the rows of the entities out of scope by entity (no user content). The build identity is the
+linker's UUID of the Mach-O image that holds the driver (the app's executable, or its debug dylib
+in a Debug build) and the linked core's ABI (`DataCoreMigrationDriver.buildIdentity`): the core
+links statically into the same image, and the linker derives the UUID from the image's content,
+so any two builds of different app or core code differ, where the bundle version does not (every
+test build carries 999999). The core's revision is not available at run time (`CoreInfo` carries
+the crate version and the ABI), so it is not part of the identity. Only an outcome that the source
+determines is hopeless: refused (`needsRepair`), waiting (`waitsForSyncImport`) and unreadable
+(`unreadableSource`) are not repeated at the next bind while the build and the source digest are
+the same; a failure (a session that did not open, an I/O error, a failed step) is tried again at
+the next bind (the coordinator's rulings). When the build or the source changed, the driver aborts
+the attempt and begins again, so a later build never activates a target that an older core built.
 
 **Outcomes** (the Sync pane's line and the window's notice, `DataCoreStoreProblem`):
 
@@ -1182,7 +1224,7 @@ core built.
 | Running | `importing` | "Importing this account’s data from an earlier version of Phi…" |
 | Refused build (classes and counts in the log) | `importNeedsRepair` | "…needs a repair that this version can’t make yet. Your data is unchanged." |
 | `TARGET_NOT_MOUNTABLE` | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
-| Verification failed, invalid export, unreadable copy, any failed step | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
+| Verification failed, invalid export, unreadable copy, any failed step (tried again at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
 
 `TARGET_NOT_MOUNTABLE` is every account that has synced, and also a never-synced account with a
 URL rule: the legacy client mints a rule's `syncId` at its insertion, synced or not, and the
@@ -1208,8 +1250,12 @@ the source and its authority is the core's). An unreadable claim is refused.
 **Not there:** the import of the sync state (M6-4, owner question 1), the attribution of the
 device-wide settings (question 2), repairs (question 3), the guest's legacy store (question 7),
 Windows, backup and restore, and an old binary that writes after the import. Not carried: the
-pre-upgrade backups in `localDB`, entries of `sync/` outside the list, and defaults outside the
-closed lists.
+pre-upgrade backups in `localDB`, entries of `sync/` outside the list, defaults outside the
+closed lists, and the tab archives of format 15 (counted only). The deferred legacy guest import
+(`LoginController.retryPendingGuestDirectoryCleanupIfNeeded`) does nothing on this branch
+(`DataCoreDataGuards.legacyGuestImportMayRun` is false while `Account.localStorage` is the shell,
+which it always is; the coordinator's ruling of 2026-12-02): a pending legacy guest-migration
+journal and the guest's legacy data stay as they are, and their import stays with owner question 7.
 
 Witnesses (hostless, `LegacyImportTests`, with the real core through the binding): a never-synced
 store (the shape the released legacy client leaves: `localDB` with its sidecars and
@@ -1225,6 +1271,26 @@ non-ASCII and empty text are taken by a real migration session (the core's canon
 check). A title with NUL is kept by SwiftData's save only up to the NUL (the recorded legacy loss),
 so the export carries what the store holds. Not run: the client, the device part (the
 coordinator's, in the virtual machine).
+
+Witnesses of format 15 and the three corrections (2026-12-02, `LegacyImportTests`): every store
+above is now written at format 15; a format-15 store with tab archives (two archived tabs, one
+preference, three activity rows) migrates and mounts with every row of the five models and its
+sealed theme, the marker counts the archive rows and the log names them as not carried, their
+content is in no file under `core/` and no log line, and the legacy files are unchanged; a store
+written by the V14 models at format 14 migrates through the V14→V15 stage on the copy; a failed
+export (an unreadable seal) is recorded as `failed` and the next run with the same build goes on
+with the same attempt to the activation; the build identity is the image's UUID as `dwarfdump`
+reads it and the core's ABI; the export reads the sealed defaults after the live file was
+rewritten (every theme pruned), and the import never writes the live file; the reflection witness
+covers the V15 schema: the five models exported and the three out-of-scope entities with the
+properties that the core lists; the deferred legacy guest import's guard is false for the shell
+(`DataGuardsTests`). The canonical-encoding test now begins its session with the declared schema
+(15). Ran (core `4162fdf`): the call-site gate (650 files, 0 violations), the pin check, the
+hostless suite once (279 tests; 2 assertions failed in that canonical-encoding test, which still
+began with schema 14 against an export that declares 15; after the fix `LegacyImportTests` ran
+again, 13 tests, 0 failures) and the unsigned Canary Debug build, `** BUILD SUCCEEDED **`, 20
+`_phi_core_` symbols in `Phi Canary.debug.dylib`; never launched. Not run: the app-hosted tests,
+the client, the device part.
 
 ## The removal of the legacy layers (2026-11-22)
 

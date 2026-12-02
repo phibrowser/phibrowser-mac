@@ -98,7 +98,11 @@ Do not delete old backups as part of a schema change unless a separate retention
 policy is intentionally designed and tested. Older app builds may still need a
 lower-version backup to recover from a manual downgrade.
 
-The current store format is 14 (`TabDataModelSchemaV14`), which adds the
+The current store format is 15 (`TabDataModelSchemaV15`, taken from the development line's
+Mac `52a6f6e2` without its History and archive feature), which adds local-only tab archives,
+per-profile auto-archive preferences and tab idle timestamps. The three new entities do not
+participate in account sync. V14 to V15 is an additive lightweight migration. Format 14
+(`TabDataModelSchemaV14`) added the
 optional `TabDataModel.splitPaneGuids` and `splitExtraPanes` columns holding
 pinned and bookmarked splits of three or four panes. Neither is backfilled.
 

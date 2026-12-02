@@ -391,12 +391,12 @@ final class LocalStoreCompatibilityTests: XCTestCase {
     // CASE 2a.25: readableStoreFormatVersions lower and upper bounds.
     func testShippingReadableStoreFormatVersionBounds() throws {
         // Keep literal assertions for the production configuration; they anchor the entire chain.
-        XCTAssertEqual(LocalStore.compatibilityConfiguration.currentStoreFormatVersion, 14)
-        XCTAssertEqual(LocalStore.compatibilityConfiguration.readableStoreFormatVersions, 1...14)
+        XCTAssertEqual(LocalStore.compatibilityConfiguration.currentStoreFormatVersion, 15)
+        XCTAssertEqual(LocalStore.compatibilityConfiguration.readableStoreFormatVersions, 1...15)
 
         let controller = makeController(
-            currentStoreFormatVersion: 14,
-            readableStoreFormatVersions: 1...14
+            currentStoreFormatVersion: 15,
+            readableStoreFormatVersions: 1...15
         )
 
         // Derive the too-new case from current + 1 so future version bumps need no test change.
@@ -412,7 +412,7 @@ final class LocalStoreCompatibilityTests: XCTestCase {
             return XCTFail("Expected a store format above the readable range to require a newer app.")
         }
         XCTAssertEqual(issue.activeStoreFormatVersion, tooNewVersion)
-        XCTAssertEqual(issue.currentStoreFormatVersion, 14)
+        XCTAssertEqual(issue.currentStoreFormatVersion, 15)
 
         let oldestDirectory = try makeTemporaryStoreDirectory()
         try writeStoreFiles(in: oldestDirectory, contents: "v1")
@@ -439,8 +439,8 @@ final class LocalStoreCompatibilityTests: XCTestCase {
             LocalStoreCompatibilityManifest(activeStoreFormatVersion: 12, backups: []),
             to: directory
         )
-        // Derive the downgrade build from the production configuration, current - 1.
-        let olderBuildVersion = LocalStore.compatibilityConfiguration.currentStoreFormatVersion - 1
+        // This historical fixture specifically verifies the V12 -> V11 boundary.
+        let olderBuildVersion = 11
         let olderBuildController = makeController(
             currentStoreFormatVersion: olderBuildVersion,
             readableStoreFormatVersions: 1...olderBuildVersion,

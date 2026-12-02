@@ -1,5 +1,6 @@
 // Copyright 2026 Phinomenon Inc.
 import Foundation
+import MachO
 import PhiDataCore
 
 /// The import of an account directory's legacy data through the core's
@@ -10,7 +11,9 @@ import PhiDataCore
 /// next bind: begin, seal and export, the manifest and chunks, the build, the
 /// verification, the activation and its retention. The legacy files are only
 /// read (digested and byte-copied); every outcome but an activation leaves
-/// them and the account as they were.
+/// them and the account as they were. The account's listed defaults are
+/// sealed into the host's migration directory before anything else, because
+/// the app keeps writing the live file, and the export reads that seal.
 final class DataCoreMigrationDriver {
     /// How a run ended. Only `activated` lets the account mount.
     enum Outcome: Equatable {
@@ -43,11 +46,14 @@ final class DataCoreMigrationDriver {
             }
         }
 
-        /// An outcome that a run with the same build and source repeats.
+        /// An outcome that the source determines, so that a run with the same
+        /// build and source repeats it: it is not tried again until one of
+        /// them changes. A failure (a session that did not open, an I/O
+        /// error, a failed step) is tried again at the next bind.
         var isHopeless: Bool {
             switch self {
-            case .needsRepair, .waitsForSyncImport, .failed, .unreadableSource: return true
-            case .activated, .stopped: return false
+            case .needsRepair, .waitsForSyncImport, .unreadableSource: return true
+            case .activated, .failed, .stopped: return false
             }
         }
 
@@ -75,6 +81,37 @@ final class DataCoreMigrationDriver {
         var foundFormat: Int?
         /// Entries of `sync/` outside the format's list, not exported.
         var otherSyncEntries: Int
+        /// Rows of the store's entities that format 1 does not carry
+        /// (`DataCoreLegacyExport.outOfScopeEntities`), by entity: counts
+        /// only, never their content. Absent before the export read them.
+        var outOfScopeRows: [String: Int]?
+    }
+
+    /// This build's identity in the marker: the linker's UUID of the Mach-O
+    /// image that holds this code (the app's executable, or its debug dylib
+    /// in a Debug build) and the linked core's ABI. The core links statically
+    /// into the same image, and the linker derives the UUID from the image's
+    /// content, so two builds of different app or core code differ; the
+    /// bundle version does not (every test build carries 999999).
+    static let buildIdentity: String = {
+        let image = imageUUID(#dsohandle) ?? "no-image-uuid"
+        let abi = (try? CoreClient.info()).map { "\($0.abiMajor).\($0.abiMinor)" } ?? "unknown"
+        return "\(image) core-abi-\(abi)"
+    }()
+
+    /// The `LC_UUID` of the 64-bit Mach-O image whose header is at `header`.
+    static func imageUUID(_ header: UnsafeRawPointer) -> String? {
+        let mach = header.load(as: mach_header_64.self)
+        guard mach.magic == MH_MAGIC_64 else { return nil }
+        var command = header + MemoryLayout<mach_header_64>.size
+        for _ in 0..<mach.ncmds {
+            let load = command.load(as: load_command.self)
+            if load.cmd == UInt32(LC_UUID) {
+                return UUID(uuid: command.load(as: uuid_command.self).uuid).uuidString
+            }
+            command += Int(load.cmdsize)
+        }
+        return nil
     }
 
     let accountDirectory: URL
@@ -116,9 +153,15 @@ final class DataCoreMigrationDriver {
         } catch {
             return log(.unreadableSource("discovery: \(type(of: error))"))
         }
-        let client: CoreClient
+        // Before anything else: the account's listed defaults as they are now.
         do {
             try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
+            try sealAccountDefaults(digest: digest)
+        } catch {
+            return log(.failed("account defaults: \(type(of: error))"))
+        }
+        let client: CoreClient
+        do {
             let store = core.appendingPathComponent(DataCoreAdmission.storeDirectoryName, isDirectory: true)
             try fileManager.createDirectory(at: store, withIntermediateDirectories: true)
             var request = Phi_Host_V1_OpenRequest()
@@ -214,7 +257,6 @@ final class DataCoreMigrationDriver {
         switch tag {
         case "needsRepair": return .needsRepair([])
         case "waitsForSyncImport": return .waitsForSyncImport
-        case "failed": return .failed("an earlier run")
         case "unreadableSource": return .unreadableSource("an earlier run")
         default: return nil
         }
@@ -259,16 +301,21 @@ final class DataCoreMigrationDriver {
                     return .done(record(.unreadableSource("no store"), attempt: attempt.migration, digest: digest,
                                         source: source))
                 }
-                let stored: [Phi_Host_V1_LegacyExportRecord]
+                let stored: DataCoreLegacyExport.StoreRead
                 do {
                     stored = try DataCoreLegacyExport.storeRecords(sealedStore: store)
                 } catch {
                     return .done(record(.unreadableSource(String(describing: error)), attempt: attempt.migration,
                                         digest: digest, source: source))
                 }
+                marker.outOfScopeRows = stored.outOfScopeRows
+                writeMarker(marker)
+                let notCarried = stored.outOfScopeRows.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+                note("[PhiDataCore] legacy import: rows not carried (no home in the core yet): \(notCarried.joined(separator: ", "))")
                 let parts = try DataCoreLegacyExport.fileRecords(sealed)
-                let defaults = try DataCoreLegacyExport.defaultRecords(account: accountDefaults(), device: device)
-                export = try DataCoreLegacyExport.build(records: stored + parts.records + defaults.records,
+                let defaults = try DataCoreLegacyExport.defaultRecords(account: sealedAccountDefaults(digest: digest),
+                                                                       device: device)
+                export = try DataCoreLegacyExport.build(records: stored.records + parts.records + defaults.records,
                                                         files: parts.files, defaults: defaults.entries,
                                                         migration: attempt.migration,
                                                         sourceDigest: attempt.source.digest)
@@ -334,6 +381,7 @@ final class DataCoreMigrationDriver {
             return .done(.failed("claim: \(type(of: error))"))
         }
         try? fileManager.removeItem(at: attemptDirectory(migration))
+        removeDefaultsSeals()
         if var marker = readMarker() {
             marker.outcome = Outcome.activated.tag
             writeMarker(marker)
@@ -426,13 +474,62 @@ final class DataCoreMigrationDriver {
                                            chunks: chunks, counts: [:])
     }
 
-    /// The account's preference file as a dictionary; empty when it does not
-    /// exist (`AccountUserDefaults`: `defaults/account_defaults.plist`).
-    private func accountDefaults() throws -> [String: Any] {
+    // MARK: The seal of the account's defaults
+
+    /// The seal of the account's listed defaults for the source `digest`, in
+    /// the host's migration directory.
+    private func defaultsSealURL(_ digest: Data) -> URL {
+        work.appendingPathComponent("account-defaults-\(hex(digest)).plist")
+    }
+
+    /// Seals the account's defaults keys that format 1 carries, as the live
+    /// preference file (`AccountUserDefaults`: `defaults/account_defaults.plist`)
+    /// holds them now, unless a seal of this source exists: the first
+    /// discovery of a source fixes them, and nothing the app writes to the
+    /// live file afterwards reaches the export. A changed source (a legacy
+    /// client wrote the store since) is a new source and is sealed anew. A
+    /// missing file seals no keys; an unreadable one seals nothing and fails
+    /// the run, which the next bind tries again.
+    private func sealAccountDefaults(digest: Data) throws {
+        let seal = defaultsSealURL(digest)
+        if fileManager.fileExists(atPath: seal.path) { return }
+        removeDefaultsSeals()
         let file = accountDirectory.appendingPathComponent("defaults", isDirectory: true)
             .appendingPathComponent("account_defaults.plist")
-        guard let data = try? Data(contentsOf: file) else { return [:] }
-        return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]) ?? [:]
+        var listed: [String: Any] = [:]
+        if fileManager.fileExists(atPath: file.path) {
+            let data = try Data(contentsOf: file)
+            guard let all = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { throw DataCoreLegacyExport.Problem.unreadableDefault }
+            for key in DataCoreLegacyExport.accountDefaultsKeys {
+                if let value = all[key] { listed[key] = value }
+            }
+        }
+        try PropertyListSerialization.data(fromPropertyList: listed, format: .binary, options: 0)
+            .write(to: seal, options: .atomic)
+    }
+
+    /// The sealed defaults of the source `digest`. A seal that cannot be read
+    /// is removed, so that the next bind seals the live file again, and the
+    /// run fails.
+    private func sealedAccountDefaults(digest: Data) throws -> [String: Any] {
+        let seal = defaultsSealURL(digest)
+        do {
+            let data = try Data(contentsOf: seal)
+            guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { throw DataCoreLegacyExport.Problem.unreadableDefault }
+            return values
+        } catch {
+            try? fileManager.removeItem(at: seal)
+            throw error
+        }
+    }
+
+    private func removeDefaultsSeals() {
+        let names = (try? fileManager.contentsOfDirectory(atPath: work.path)) ?? []
+        for name in names where name.hasPrefix("account-defaults-") && name.hasSuffix(".plist") {
+            try? fileManager.removeItem(at: work.appendingPathComponent(name))
+        }
     }
 
     private func readMarker() -> Marker? {

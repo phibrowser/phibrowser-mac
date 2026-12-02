@@ -82,8 +82,8 @@ class LocalStore {
         Notification.Name("LocalStore.omniboxNativeDataWillChange")
     static let defaultProfileId = "Default"
     static let compatibilityConfiguration = LocalStoreCompatibilityConfiguration(
-        currentStoreFormatVersion: 14,
-        readableStoreFormatVersions: 1...14,
+        currentStoreFormatVersion: 15,
+        readableStoreFormatVersions: 1...15,
         storeFilename: "LocalStore.sqlite"
     )
 
@@ -187,6 +187,9 @@ class LocalStore {
                 SpaceModel.self,
                 SpaceURLRule.self,
                 BrowserDataSettingsModel.self,
+                TabArchiveModel.self,
+                TabArchivePreferenceModel.self,
+                TabArchiveActivityModel.self,
                 migrationPlan: TabDataModelMigrationPlan.self,
                 configurations: configuration
             )

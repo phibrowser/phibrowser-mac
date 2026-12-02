@@ -877,6 +877,15 @@ class LoginController {
               let targetAccount = AccountController.shared.account else {
             return
         }
+        // The account's legacy store is a shell on this branch (M6-6): the
+        // legacy guest import would write the guest's rows where nothing
+        // reads them and add to the account's live defaults. It does nothing;
+        // the pending journal and the guest's legacy data stay as they are
+        // (docs/phi-data-core.md, "The import of legacy data").
+        guard DataCoreDataGuards.legacyGuestImportMayRun(localStoreDirectory: targetAccount.localStorageDirectory,
+                                                         accountDirectory: targetAccount.userDataStorage) else {
+            return
+        }
 
         let journal: GuestDataMigrationJournal
         do {

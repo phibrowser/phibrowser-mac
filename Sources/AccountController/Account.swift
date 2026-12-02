@@ -69,6 +69,10 @@ class Account {
     let userInfo: User?
     // FileSystemUtils isolates the whole account directory for test launches,
     // keeping the database and account defaults (including restore IDs) together.
+    /// Where `localStorage` keeps its files: the legacy-format shell in the
+    /// core's directory (M6-6), never the account's `localDB`.
+    var localStorageDirectory: URL { DataCoreAdmission.legacyShellDirectory(in: userDataStorage) }
+
     lazy var localStorage: LocalStore = {
         // The legacy store's files are never opened on this branch (M6-6):
         // `LocalStore` opens an empty shell in the core's directory, and only
@@ -76,8 +80,7 @@ class Account {
         // `LocalStore.sqlite`, by byte copy. Before this, a bind of an account
         // with legacy data moved the older root file, wrote the
         // compatibility record and ran the schema migration in place.
-        let store = LocalStore(account: self,
-                               storeDirectoryURL: DataCoreAdmission.legacyShellDirectory(in: userDataStorage))
+        let store = LocalStore(account: self, storeDirectoryURL: localStorageDirectory)
         // The omnibox reads the core's bookmarks and Pins ("The Bookmarks
         // family", "The Pins family").
         store.omniboxBookmarks = self.dataCore.omniboxBookmarks

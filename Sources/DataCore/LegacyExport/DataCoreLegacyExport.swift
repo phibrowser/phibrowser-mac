@@ -118,8 +118,15 @@ struct DataCoreLegacySource: Equatable {
 /// SHA-256.
 enum DataCoreLegacyExport {
     static let format: UInt32 = 1
-    /// The schema the records are read through: the kept V14 models.
-    static let sourceSchema: UInt32 = 14
+    /// The schema the records are read through: the kept models of store
+    /// format 15, whose five models are those of format 14.
+    static let sourceSchema: UInt32 = 15
+    /// The store's entities that format 1 does not carry
+    /// (`phi_core::legacy_export::MAC_OUT_OF_SCOPE`): the development line's
+    /// device-local tab archives, whose home in the core is undecided. The
+    /// export counts their rows and never reads their content; an import
+    /// leaves them only in the retained legacy store.
+    static let outOfScopeEntities = ["TabArchiveModel", "TabArchivePreferenceModel", "TabArchiveActivityModel"]
     static let maxChunkRecords = 4096
     static let maxChunkBytes = 8 << 20
     static let filePart = 1 << 20
@@ -159,6 +166,13 @@ enum DataCoreLegacyExport {
         case unreadableDefault
     }
 
+    /// The records of a sealed store and the row counts of the entities
+    /// that the export does not carry.
+    struct StoreRead {
+        let records: [Phi_Host_V1_LegacyExportRecord]
+        let outOfScopeRows: [String: Int]
+    }
+
     /// One export: the manifest's bytes and digest and the chunks' bytes.
     struct Export {
         let manifest: Data
@@ -171,7 +185,7 @@ enum DataCoreLegacyExport {
     static func sha256(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
 
     /// The properties that `records(in:)` sets, by entity: every stored
-    /// property of the kept V14 models. The reflection witness
+    /// property of the five models (as at format 14). The reflection witness
     /// (`LegacyImportTests`) compares it with the models' schema, so a model
     /// change fails a test by the property's name instead of dropping it.
     static let exportedProperties: [String: Set<String>] = [
@@ -192,15 +206,18 @@ enum DataCoreLegacyExport {
 
     // MARK: Records of the store
 
-    /// Opens the sealed copy with the kept V14 models and the store's own
-    /// migration plan (an older copy is migrated on the copy; the original is
-    /// never opened) and reads every row into records.
-    static func storeRecords(sealedStore: URL) throws -> [Phi_Host_V1_LegacyExportRecord] {
+    /// Opens the sealed copy with the kept models of format 15 and the
+    /// store's own migration plan (an older copy is migrated on the copy; the
+    /// original is never opened; a newer one is unreadable), reads every row
+    /// of the five models into records and counts the rows of the entities
+    /// that the export does not carry.
+    static func storeRecords(sealedStore: URL) throws -> StoreRead {
         let container: ModelContainer
         do {
             container = try ModelContainer(
                 for: TabDataModel.self, ProfileModel.self, SpaceModel.self, SpaceURLRule.self,
-                BrowserDataSettingsModel.self,
+                BrowserDataSettingsModel.self, TabArchiveModel.self, TabArchivePreferenceModel.self,
+                TabArchiveActivityModel.self,
                 migrationPlan: TabDataModelMigrationPlan.self,
                 configurations: ModelConfiguration(url: sealedStore))
         } catch {
@@ -209,7 +226,12 @@ enum DataCoreLegacyExport {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         do {
-            return try records(in: context)
+            let counts = [
+                "TabArchiveModel": try context.fetchCount(FetchDescriptor<TabArchiveModel>()),
+                "TabArchivePreferenceModel": try context.fetchCount(FetchDescriptor<TabArchivePreferenceModel>()),
+                "TabArchiveActivityModel": try context.fetchCount(FetchDescriptor<TabArchiveActivityModel>()),
+            ]
+            return StoreRead(records: try records(in: context), outOfScopeRows: counts)
         } catch {
             throw Problem.unreadableStore(String(describing: type(of: error)))
         }

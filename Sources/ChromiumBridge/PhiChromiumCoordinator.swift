@@ -331,7 +331,14 @@ import SwiftUI
         let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
         let markerStore = FilePhiSyncMarkerStore(
             fileURL: syncDirectory.appendingPathComponent("marker.json"))
-        let sharedDevice = Self.makeSharedDevicePublisher(account: account, markerStore: markerStore)
+        // The item's `setup_complete` goes by what sync itself goes by (`SyncKeyController
+        // .requiresReconfiguration`): the journal on disk, and this coordinator's runtime state,
+        // which outlives a rebuilt controller and its new marker store. That is an engine paused
+        // in memory and a confirmed cleanup that is not finished, whose first journal write may
+        // have failed with the enrollment still in place.
+        let sharedDevice = Self.makeSharedDevicePublisher(
+            account: account, markerStore: markerStore,
+            runtimeRequiresReconfiguration: { [weak self] in self?.nativeSyncRequiresReconfiguration == true })
         // The engine pausing on `not_my_birthday`, a journaled reset and the confirmed cleanup all
         // change marker.json without changing the enrollment, so they publish from here: Athena
         // must stop counting on this Mac's sync state when Phi Browser does. The engine writes
@@ -612,10 +619,12 @@ import SwiftUI
 
     /// The shared device item for `account` (docs/sync.md, "Shared device item"), written from the
     /// same state sync itself reads: the device key item, `sync.pairingEnrollment`, the parked
-    /// registration, `marker.json` and the epoch in the account defaults.
+    /// registration, `marker.json` with the coordinator's runtime pause, and the epoch in the
+    /// account defaults.
     @MainActor
-    private static func makeSharedDevicePublisher(account: Account,
-                                                  markerStore: FilePhiSyncMarkerStore) -> SharedDeviceItemPublisher {
+    private static func makeSharedDevicePublisher(
+        account: Account, markerStore: FilePhiSyncMarkerStore,
+        runtimeRequiresReconfiguration: @escaping () -> Bool) -> SharedDeviceItemPublisher {
         let deviceKeys = DeviceKeyStore(accountId: account.userID)
         let parkedRegistrations = DefaultsPendingDeviceRegistrationStore()
         return SharedDeviceItemPublisher(
@@ -624,7 +633,7 @@ import SwiftUI
             privateKey: { try deviceKeys.loadOrCreatePrivateKey().rawRepresentation },
             enrollmentRecord: { account.userDefaults.object(forKey: ProfilePairingGate.enrollmentDefaultsKey) as? Data },
             isRegistrationParked: { parkedRegistrations.load(deviceKeyId: $0) != nil },
-            requiresReconfiguration: { markerStore.blocksSetup },
+            requiresReconfiguration: { markerStore.load().blocksSetup || runtimeRequiresReconfiguration() },
             readEpoch: { account.userDefaults.object(forKey: SharedDeviceEpoch.defaultsKey) as? Data },
             writeEpoch: { account.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) },
             isCurrentAccount: { AccountController.shared.account === account })

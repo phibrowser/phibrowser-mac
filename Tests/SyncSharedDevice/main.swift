@@ -88,6 +88,10 @@ final class Harness {
     var record: SyncPairingRecord? = SyncPairingRecord(version: 1, deviceKeyID: "kid-1", paired: true)
     var parked: Set<String> = []
     var reconfig = false
+    /// The coordinator's two sources for `setup_complete`, when a test sets them: the journal
+    /// on disk, and the runtime pause that outlives a rebuilt controller.
+    var marker: FilePhiSyncMarkerStore?
+    var runtimePause = false
     var epochData: Data?
     var epochWriteFails = false
     var current = true
@@ -124,7 +128,9 @@ final class Harness {
             },
             enrollmentRecord: { [unowned self] in self.record.flatMap { try? JSONEncoder().encode($0) } },
             isRegistrationParked: { [unowned self] in self.parked.contains($0) },
-            requiresReconfiguration: { [unowned self] in self.reconfig },
+            requiresReconfiguration: { [unowned self] in
+                self.reconfig || self.marker?.load().blocksSetup == true || self.runtimePause
+            },
             readEpoch: { [unowned self] in self.epochData },
             writeEpoch: { [unowned self] in
                 if self.epochWriteFails { return false }
@@ -377,9 +383,9 @@ func markerBlockTests() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = FilePhiSyncMarkerStore(fileURL: directory.appendingPathComponent("sync/marker.json"))
     var changes: [Bool] = []
-    store.onSetupBlockChange = { changes.append(store.blocksSetup) }
+    store.onSetupBlockChange = { changes.append(store.load().blocksSetup) }
 
-    expect(store.update { $0.marker = Data([1]) } && changes.isEmpty && !store.blocksSetup, "a round's write is not a change")
+    expect(store.update { $0.marker = Data([1]) } && changes.isEmpty && !store.load().blocksSetup, "a round's write is not a change")
     expect(store.update { $0.requiresReconfiguration = true } && changes == [true], "not_my_birthday: told at once")
     expect(store.update { $0.marker = Data([2]) } && store.update { $0.resetOperationId = UUID() } && changes == [true],
            "still blocked: nothing more to tell")
@@ -388,20 +394,75 @@ func markerBlockTests() throws {
     expect(store.update { $0.resetOperationId = UUID() } && changes == [true, false, true],
            "a reset is told when it is journaled, before its request goes out")
     store.deleteFile()
-    expect(changes == [true, false, true, false] && !store.blocksSetup, "the confirmed cleanup deletes the file")
+    expect(changes == [true, false, true, false] && !store.load().blocksSetup, "the confirmed cleanup deletes the file")
     var whole = PhiSyncMarkerFile()
     whole.requiresReconfiguration = true
-    expect(store.save(whole) && changes.count == 5 && store.blocksSetup, "a whole-file save counts too")
+    expect(store.save(whole) && changes.count == 5 && store.load().blocksSetup, "a whole-file save counts too")
 
-    // A requirement that cannot be saved still pauses the engine that asked, so it still counts.
+    // A requirement that cannot be saved is told, because the engine that asked is paused in
+    // memory all the same; the store itself keeps nothing about it.
     try Data().write(to: directory.appendingPathComponent("file"))
     let unsaved = FilePhiSyncMarkerStore(fileURL: directory.appendingPathComponent("file/sync/marker.json"))
     var unsavedChanges = 0
     unsaved.onSetupBlockChange = { unsavedChanges += 1 }
-    expect(!unsaved.update { $0.requiresReconfiguration = true } && unsavedChanges == 1 && unsaved.blocksSetup,
-           "an unsaved requirement is told and counts")
-    expect(!unsaved.update { $0.marker = Data([3]) } && unsavedChanges == 1 && unsaved.blocksSetup, "and stays")
+    expect(!unsaved.update { $0.requiresReconfiguration = true } && unsavedChanges == 1 && !unsaved.load().blocksSetup,
+           "an unsaved requirement is told, and the file does not block")
+    expect(!unsaved.update { $0.marker = Data([3]) } && unsavedChanges == 1, "an unsaved round's write is not")
     print("PASS marker block: told when it changes, by update, save and delete, and when it could not be saved")
+}
+
+/// `setup_complete` goes by what Phi Browser itself goes by: the journal on disk and the
+/// coordinator's runtime pause (review of 2026-12-02). A write that failed is not a pause by
+/// itself, and a pause held in memory outlives a rebuilt controller with its new marker store.
+@MainActor
+func setupBlockSourceTests() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("phi-shared-device-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data().write(to: directory.appendingPathComponent("file"))
+    let unwritable = directory.appendingPathComponent("file/sync/marker.json")
+    let h = Harness()
+    var told = 0
+    func wire(_ store: FilePhiSyncMarkerStore) {
+        h.marker = store
+        store.onSetupBlockChange = {
+            MainActor.assumeIsolated {
+                told += 1
+                h.setKey("kid-1")
+                h.publisher.publish()
+            }
+        }
+    }
+    wire(FilePhiSyncMarkerStore(fileURL: unwritable))
+    h.publisher.publish()
+    let ready = try expectItem(h)
+    expect(ready.setupComplete, "ready before")
+
+    // The reset's journal cannot be saved: the controller throws before its request, sync keeps
+    // running, and so the item stays as it was, under the same epoch.
+    expect(!h.marker!.update { $0.resetOperationId = UUID() } && told == 1, "the failed journal write is told")
+    expect(try expectItem(h) == ready, "a reset that was not started pauses nothing")
+
+    // The engine paused in memory on `not_my_birthday` and could not save it: published at once.
+    h.runtimePause = true
+    expect(!h.marker!.update { $0.requiresReconfiguration = true } && told == 2, "the failed pause write is told")
+    let paused = try expectItem(h)
+    expect(!paused.setupComplete && paused.epoch > ready.epoch, "paused in memory counts, and spends the epoch")
+
+    // A confirmed cleanup whose journal write failed: the controller is rebuilt with a new store
+    // and a new publisher, the enrollment is still in place, and the coordinator still holds the
+    // cleanup. The new publisher must not show the item ready.
+    wire(FilePhiSyncMarkerStore(fileURL: unwritable))
+    h.relaunch()
+    h.setKey("kid-1")
+    h.publisher.publish()
+    expect(try !expectItem(h).setupComplete, "the pending cleanup outlives the rebuilt controller")
+    h.runtimePause = false
+    h.setKey("kid-1")
+    h.publisher.publish()
+    let again = try expectItem(h)
+    expect(again.setupComplete && again.epoch > ready.epoch, "ready again once it is over, under a new epoch")
+    print("PASS setup block source: a failed reset journal pauses nothing, a pause in memory counts and outlives a rebuilt controller")
 }
 
 @MainActor
@@ -497,6 +558,7 @@ struct SharedDeviceTests {
         try publishTests()
         try epochAfterFailedRaiseTests()
         try markerBlockTests()
+        try setupBlockSourceTests()
         try failureIsolationTests()
         try deleteAndNamesTests()
     }

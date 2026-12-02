@@ -78,23 +78,16 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
     /// both the controller and the engine today; a per-URL lock keeps `update` atomic even if a second
     /// instance for the same file appears later.
     private let lock: NSLock
-    /// Called after a write changed `blocksSetup`: on the writer's thread (the engine actor or the
-    /// main actor), after the file's lock is released. Set once, before the engine exists. The
-    /// shared device item is written from here, so another app stops counting on this Mac's sync
-    /// state as soon as the engine pauses or a reset is journaled, not at the next unrelated
-    /// publish.
+    /// Called after a write that changed `blocksSetup` on disk, and after one that asked for it
+    /// and could not be saved: on the writer's thread (the engine actor or the main actor), after
+    /// the file's lock is released. Set once, before the engine exists. The shared device item is
+    /// written from here, so another app stops counting on this Mac's sync state as soon as the
+    /// engine pauses or a reset is journaled, not at the next unrelated publish. The store keeps
+    /// no state of its own about a failed write: the listener reads the file and the writer's
+    /// runtime state again, which is what Phi Browser itself goes by. An engine that could not
+    /// save its pause is still paused in memory, while a reset whose journal could not be saved
+    /// is not started at all.
     var onSetupBlockChange: (() -> Void)?
-    /// A write that would have raised `blocksSetup` and could not be saved. The engine that asked
-    /// is paused in memory all the same, so the requirement counts until a write succeeds. Under
-    /// `lock`.
-    private var unsavedBlock = false
-
-    /// `blocksSetup` of the file, or of a write that asked for it and failed.
-    var blocksSetup: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return loadLocked().blocksSetup || unsavedBlock
-    }
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -132,9 +125,10 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
         lock.lock()
         let blockedOnDisk = loadLocked().blocksSetup
         let saved = saveLocked(file)
-        let changed = blockChangedLocked(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved)
         lock.unlock()
-        if changed { onSetupBlockChange?() }
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved) {
+            onSetupBlockChange?()
+        }
         return saved
     }
 
@@ -145,18 +139,17 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
         let blockedOnDisk = file.blocksSetup
         mutate(&file)
         let saved = saveLocked(file)
-        let changed = blockChangedLocked(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved)
         lock.unlock()
-        if changed { onSetupBlockChange?() }
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved) {
+            onSetupBlockChange?()
+        }
         return saved
     }
 
-    /// Under `lock`, after a write: settles `unsavedBlock` and says whether `blocksSetup` changed.
-    private func blockChangedLocked(onDiskBefore: Bool, wanted: Bool, saved: Bool) -> Bool {
-        let before = onDiskBefore || unsavedBlock
-        unsavedBlock = saved ? false : (unsavedBlock || wanted)
-        let after = (saved ? wanted : onDiskBefore) || unsavedBlock
-        return before != after
+    /// A saved write changed the file's `blocksSetup`, or a write that would have raised it failed.
+    /// A failed write that would have lowered it changes nothing anyone goes by.
+    private static func setupBlockMayHaveChanged(onDiskBefore: Bool, wanted: Bool, saved: Bool) -> Bool {
+        saved ? onDiskBefore != wanted : (wanted && !onDiskBefore)
     }
 
     private func loadLocked() -> PhiSyncMarkerFile {
@@ -196,9 +189,10 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
                 AppLogWarn("[phi-sync] marker delete failed (\(PhiSyncLog.describe(error)))")
             }
         }
-        let changed = blockChangedLocked(onDiskBefore: blockedOnDisk, wanted: false, saved: deleted)
         lock.unlock()
-        if changed { onSetupBlockChange?() }
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: false, saved: deleted) {
+            onSetupBlockChange?()
+        }
     }
 }
 

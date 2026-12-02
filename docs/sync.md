@@ -804,7 +804,7 @@ The value is one UTF-8 JSON object:
 | --- | --- |
 | `device_key_id`, `x25519_private_key` | `DeviceKeyStore.deviceKeyId()` and a copy of the device key item, standard base64 |
 | `enrolled` | `sync.pairingEnrollment` is complete for this key (`SyncPairingEligibility.isPaired`) and no registration for this key is parked (`phi.sync.pendingDeviceRegistration.<id>`). There is no persisted "registered" flag; completion persists the identity verified after registration, so this is the closest. A device that verified and chose Finish later reads as not enrolled |
-| `setup_complete` | the same complete enrollment, and `marker.json` does not require setting sync up again (`requiresReconfiguration`, or a journaled `resetOperationId`) |
+| `setup_complete` | the same complete enrollment, and sync does not have to be set up again by the rule sync itself goes by (`SyncKeyController.requiresReconfiguration`): `marker.json` on disk (`requiresReconfiguration`, or a journaled `resetOperationId`), or the coordinator's runtime state (`nativeSyncRequiresReconfiguration`: an engine paused in memory, or a confirmed cleanup that has not finished) |
 | `epoch` | `sync.sharedDeviceEpoch` in the account defaults (below) |
 
 `SharedDeviceItem.mirroring` (`Sources/Sync/Keys/SharedDeviceItemPublisher.swift`)
@@ -834,10 +834,22 @@ account is the signed-in one:
   change from the write that made it, and the coordinator publishes on the main
   actor. This is how the item follows an engine round that pauses on
   `not_my_birthday`, which changes no enrollment, and how a reset shows as not
-  set up once its operation is journaled, before its request goes out. A
-  requirement the file could not save counts too, as it does for the engine
-  that asked. Added 2026-12-01 after review: without it Athena went on reading
-  `setup_complete` true, and kept its key, while Phi Browser was paused.
+  set up once its operation is journaled, before its request goes out. Added
+  2026-12-01 after review: without it Athena went on reading `setup_complete`
+  true, and kept its key, while Phi Browser was paused.
+
+  A write that asked for the requirement and could not be saved is reported
+  too, but the store keeps nothing about it: the publisher reads the file and
+  the coordinator's runtime state again. So an engine that paused on
+  `not_my_birthday` and could not save it shows as not set up at once (it is
+  paused in memory), a reset whose journal could not be saved changes nothing
+  (the controller throws before its request and sync keeps running), and a
+  cleanup whose first journal write failed stays not set up through a rebuilt
+  controller and its new marker store, because the coordinator keeps
+  `pendingNativeCleanup` until the cleanup completes. Changed 2026-12-02 after
+  a second review: the store used to remember a failed write as a pause of its
+  own, which stopped Athena for a reset that never started, and a rebuilt
+  controller forgot it while the engine it built was paused.
 
 **The epoch** changes after every operation that leaves local sync state no
 longer valid. Its truth is `sync.sharedDeviceEpoch` in the account defaults, a

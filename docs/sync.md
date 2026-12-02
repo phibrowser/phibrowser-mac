@@ -518,11 +518,14 @@ store, which only the setup window's model receives from the gate.
    (`KeyLayerViewModel.startOverExecutionConfirmed`): the window showed the
    waiting page while the date was still ahead (the page names the date and
    offers **Cancel request**), or the window was opened by **Continue** on the
-   Settings row **Ready to start over**. **Cancel request** pressed in the
-   window takes that agreement back, whatever its answer, and the waiting page
-   does not give it again: a cancel that could not reach the server keeps the
-   request and the poll, and a request then found pending at its date is not
-   executed. Without the agreement the window shows `.resetReady`: the Settings row's title and text ("The waiting period is
+   Settings row **Ready to start over**. **Cancel request**, in the window or
+   in Settings → Sync, takes that agreement back, whatever its answer, and no
+   waiting page gives it again: the attempt is journaled before the cancel is
+   sent (`cancelAttempted`), so it holds for this window and for every later
+   one. A cancel that could not reach the server keeps the request and the
+   poll, and a request then found pending at its date is not executed until
+   **Continue** (on the ready page or the Settings row). Without the agreement
+   the window shows `.resetReady`: the Settings row's title and text ("The waiting period is
    over. Continue to delete the old sync data and set up sync on this Mac.")
    with **Cancel request** and **Continue**. Continue reads the status again and
    executes; it is never the default button. This is where the ordinary **Set up
@@ -538,7 +541,9 @@ store, which only the setup window's model receives from the gate.
 holds `operationId`, `deviceKeyID`, `createdAtMs`, and, once the server has
 answered, `executeAfterMs` and `joinRequestId`, so the waiting page and the
 Settings row show the date without a network call and an approval opens the right
-join row. Cancel and execute send the journaled `deviceKeyID`. It is cleared on
+join row. The optional `cancelAttempted` (absent reads as false) is set before a
+Cancel request is sent; it goes with the journal when the cancel succeeds, so it
+is only read after a cancel that did not reach the server (step 5). Cancel and execute send the journaled `deviceKeyID`. It is cleared on
 every terminal answer below and on a definitive refusal; it is kept on transport
 and server errors; sign-out keeps it (the request lives on the server
 regardless), and another account never reads it. A Mac that unlocks with its own
@@ -573,7 +578,7 @@ envelope drops a leftover journal and withdraws the request best effort.
 | execute | 409 `not_pending` | The status is read again and handled as above |
 | execute | other | Fixed copy; journal kept; Try again asks again |
 | cancel | 200, 409 `not_pending`, 404, 403 `not_requester` | Journal cleared; join method |
-| cancel | transport | Inline error; journal and page kept; the window no longer executes the request without **Continue** on the ready page (step 5) |
+| cancel | transport | Inline error; journal and page kept, with `cancelAttempted` set: neither this window nor a later one executes the request without **Continue** (step 5) |
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a
 **Start over pending** row with the date (from the journal) and **Cancel

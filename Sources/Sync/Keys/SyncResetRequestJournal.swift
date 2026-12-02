@@ -13,6 +13,12 @@ import Foundation
 /// `executeAfter` and `joinRequestId` are nil until the server has answered the request: the
 /// waiting page and the Settings row show the date from here without a network call, and an
 /// approval opens the join request named here.
+///
+/// `cancelAttempted` records that the user pressed **Cancel request** for this operation, in
+/// the setup window or in Settings. It is written before the cancel is sent and goes with the
+/// journal when the cancel succeeds, so it is only ever read after a cancel that did not reach
+/// the server. Such a request is still on the server and may come due, but no window executes
+/// it on its own any more: only **Continue** does (`KeyLayerViewModel.apply`).
 struct SyncResetRequestJournal: Codable, Equatable {
     static let currentVersion = 1
 
@@ -24,6 +30,8 @@ struct SyncResetRequestJournal: Codable, Equatable {
     let createdAtMs: Int64
     var executeAfterMs: Int64?
     var joinRequestId: String?
+    /// Absent in journals written before the field existed, which reads as false.
+    var cancelAttempted: Bool?
 
     init(operationId: UUID, deviceKeyID: String, createdAt: Date,
          executeAfter: Date? = nil, joinRequestId: String? = nil) {
@@ -43,6 +51,13 @@ struct SyncResetRequestJournal: Codable, Equatable {
         var copy = self
         copy.executeAfterMs = Self.milliseconds(executeAfter)
         copy.joinRequestId = joinRequestId
+        return copy
+    }
+
+    /// The same request with the user's Cancel request recorded.
+    func withCancelAttempted() -> SyncResetRequestJournal {
+        var copy = self
+        copy.cancelAttempted = true
         return copy
     }
 
@@ -86,6 +101,15 @@ struct SyncResetRequestJournalStore {
         guard writeData(try JSONEncoder().encode(journal)) else {
             throw SyncResetRequestJournalError.writeFailed
         }
+    }
+
+    /// Records the user's Cancel request on the stored journal, before the cancel is sent.
+    /// Returns false when there is no journal or the write failed.
+    @discardableResult
+    func markCancelAttempted() -> Bool {
+        guard let journal = load() else { return false }
+        guard journal.cancelAttempted != true else { return true }
+        return (try? save(journal.withCancelAttempted())) != nil
     }
 
     /// Removes the journal whatever it holds. Idempotent. Returns false when the removal could not

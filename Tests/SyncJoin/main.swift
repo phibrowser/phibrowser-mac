@@ -439,8 +439,20 @@ actor JoinAPI: KeyEnvelopeAPI {
         let kept2 = await api.resets[unwanted]?.status
         try require(vm.phase == .resetReady && kept2 == "pending" && journal.data != nil,
                     "A request the user tried to cancel is not executed at its date")
-        await vm.cancelResetRequest()
-        try require(vm.phase == .chooseJoinMethod && journal.data == nil, "Cancel request from the ready page withdraws it")
+        // A window opened later, before the date and left open, does not execute it either.
+        vm.cancelFlow()
+        await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(3600))
+        let afterCancel = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+                                         reauthenticate: { .signedIn }, cancelReauthentication: {})
+        await afterCancel.beginSetup()
+        guard case .waitingForReset = afterCancel.phase else { throw NSError(domain: "The afterCancel window waits", code: 1) }
+        await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(-1))
+        await afterCancel.pollResetOnce()
+        let kept3 = await api.resets[unwanted]?.status
+        try require(afterCancel.phase == .resetReady && kept3 == "pending",
+                    "A later window remembers the cancel attempt and asks at the date")
+        await afterCancel.cancelResetRequest()
+        try require(afterCancel.phase == .chooseJoinMethod && journal.data == nil, "Cancel request from the ready page withdraws it")
 
         // A transport failure keeps the journal; Retry replays the same operation.
         (api, provider, manager, journal, vm) = await fixture()
@@ -471,6 +483,6 @@ actor JoinAPI: KeyEnvelopeAPI {
         let puts = await api.resets.count
         try require(puts == 0, "Nothing is requested without the fresh sign-in")
         _ = provider
-        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, a late window asks before executing, a failed cancel stops the execution, transport retry keeps the operation, cancel, cancelled sign-in")
+        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, a late window asks before executing, a failed cancel stops the execution in this and later windows, transport retry keeps the operation, cancel, cancelled sign-in")
     }
 }

@@ -454,9 +454,14 @@ final class SyncKeyController {
 
     /// Settings → Sync's **Cancel request**: withdraws the journaled reset request and drops
     /// the journal. Answers that leave nothing to withdraw count as done
-    /// (`AccountKeyManager.cancelSyncReset`); a transport failure throws and keeps the journal.
+    /// (`AccountKeyManager.cancelSyncReset`); a transport failure throws and keeps the journal,
+    /// with the attempt recorded in it: a setup window opened later does not execute this
+    /// request on its own (`SyncResetRequestJournal.cancelAttempted`).
     func cancelResetRequest() async throws {
         guard let resetRequestJournal, let journal = resetRequestJournal.load() else { return }
+        if !resetRequestJournal.markCancelAttempted() {
+            AppLogWarn("[phi-sync] reset request \(journal.operationId.uuidString.lowercased()): cancel attempt not journaled")
+        }
         try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
         resetRequestJournal.clear()
         AppLogInfo("[phi-sync] reset request \(journal.operationId.uuidString.lowercased()) cancelled from Settings")

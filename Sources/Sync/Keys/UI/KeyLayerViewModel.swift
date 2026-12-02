@@ -466,16 +466,18 @@ final class KeyLayerViewModel: ObservableObject {
     private var accountExistsWithoutEnvelope = false
     /// Whether a request found pending at or after its date may be executed. Executing deletes
     /// the account's sync data, so it needs one of: this window showed the waiting page while
-    /// the date was still ahead (the page names the date and offers **Cancel request**), the
-    /// user pressed **Continue** on the Settings row **Ready to start over**, or on the
-    /// `.resetReady` page. Any other way of reaching a request past its date (the ordinary
+    /// the date was still ahead (the page names the date and offers **Cancel request**) and
+    /// the user never pressed Cancel request for this operation, the user pressed **Continue**
+    /// on the Settings row **Ready to start over**, or on the `.resetReady` page. Any other way of reaching a request past its date (the ordinary
     /// **Set up sync on this device** entry, Try again after a lost answer) lands on
     /// `.resetReady` first. A new window starts a new model, so this never outlives the window.
     private var startOverExecutionConfirmed = false
     /// Set by **Cancel request** in this window, whatever its answer. The user asked for the
     /// request to end, so a cancel that could not reach the server takes the confirmation
     /// above back, and the waiting page no longer gives it: a request still pending at its
-    /// date lands on `.resetReady`, and only **Continue** there executes it.
+    /// date lands on `.resetReady`, and only **Continue** executes it. The attempt is also
+    /// journaled (`SyncResetRequestJournal.cancelAttempted`), which is what a later window
+    /// and a cancel from Settings go by; this copy covers a journal write that failed.
     private var startOverCancelAttempted = false
 
     /// Whether the join-method page offers **Start over without the old data**.
@@ -599,6 +601,9 @@ final class KeyLayerViewModel: ObservableObject {
                                                   deviceKeyID: try manager.currentDeviceKeyId(),
                                                   createdAt: Date())
                 try store.save(journal)
+                // A new operation: what this window agreed to, or tried to cancel, was another.
+                startOverExecutionConfirmed = false
+                startOverCancelAttempted = false
             }
         } catch {
             AppLogWarn("[phi-sync] reset request: journal write failed: \(PhiSyncLog.describe(error))")
@@ -734,8 +739,13 @@ final class KeyLayerViewModel: ObservableObject {
         inputError = nil
         switch request.status {
         case "pending":
-            let confirmed = journal.confirmed(executeAfter: request.executeAfter,
+            var confirmed = journal.confirmed(executeAfter: request.executeAfter,
                                               joinRequestId: request.joinRequestId)
+            // `journal` was read before the request went out: a cancel attempt journaled since
+            // (Settings → Sync) must not be written over.
+            if let stored = store.load(), stored.operationId == journal.operationId, stored.cancelAttempted == true {
+                confirmed = confirmed.withCancelAttempted()
+            }
             if confirmed != journal {
                 do { try store.save(confirmed) }
                 catch { AppLogWarn("[phi-sync] reset request \(operation): journal update failed: \(PhiSyncLog.describe(error))") }
@@ -752,8 +762,11 @@ final class KeyLayerViewModel: ObservableObject {
                 }
             } else {
                 // The waiting page names the date and offers Cancel request: a window left
-                // open on it executes at the date, unless Cancel request was pressed here.
-                if !startOverCancelAttempted { startOverExecutionConfirmed = true }
+                // open on it executes at the date, unless Cancel request was ever pressed for
+                // this operation (here, in an earlier window or in Settings).
+                if !startOverCancelAttempted, confirmed.cancelAttempted != true {
+                    startOverExecutionConfirmed = true
+                }
                 if phase != .waitingForReset(executeAfter: request.executeAfter) {
                     phase = .waitingForReset(executeAfter: request.executeAfter)
                 }
@@ -914,9 +927,10 @@ final class KeyLayerViewModel: ObservableObject {
 
     /// **Cancel request** on the waiting and ready pages. Answers that leave nothing to
     /// withdraw count as done (`AccountKeyManager.cancelSyncReset`); a transport failure keeps
-    /// the request, the journal and the page, and takes back this window's confirmation to
-    /// execute (`startOverCancelAttempted`): the poll goes on, but a request it finds pending
-    /// at its date is not executed without **Continue** on the ready page.
+    /// the request, the journal and the page, and takes back the confirmation to execute, for
+    /// this window (`startOverCancelAttempted`) and, through the journal, for later ones: the
+    /// poll goes on, but a request found pending at its date is not executed without
+    /// **Continue**.
     func cancelResetRequest() async {
         guard !workingOperation else { return }
         guard let store = resetJournal, let journal = store.load() else {
@@ -932,6 +946,9 @@ final class KeyLayerViewModel: ObservableObject {
         startOverCancelAttempted = true
         startOverExecutionConfirmed = false
         let operation = journal.operationId.uuidString.lowercased()
+        if !store.markCancelAttempted() {
+            AppLogWarn("[phi-sync] reset request \(operation): cancel attempt not journaled")
+        }
         do {
             try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
             store.clear()

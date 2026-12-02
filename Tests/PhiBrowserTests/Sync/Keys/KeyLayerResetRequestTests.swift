@@ -102,8 +102,16 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertEqual(loaded.executeAfter!.timeIntervalSince1970, after.timeIntervalSince1970, accuracy: 0.001)
         XCTAssertEqual(loaded.createdAt.timeIntervalSince1970, created.timeIntervalSince1970, accuracy: 0.001)
 
+        // A pressed Cancel request is recorded and survives the server's later answers.
+        XCTAssertNil(loaded.cancelAttempted, "a journal written before the field reads as not attempted")
+        XCTAssertTrue(store.markCancelAttempted())
+        XCTAssertEqual(store.load()?.cancelAttempted, true)
+        XCTAssertEqual(store.load()?.confirmed(executeAfter: after, joinRequestId: "jr-2").cancelAttempted, true)
+        XCTAssertEqual(store.load()?.operationId, operation)
+
         memory.data = Data("not json".utf8)
         XCTAssertNil(store.load(), "a malformed journal reads as none")
+        XCTAssertFalse(store.markCancelAttempted(), "nothing to mark")
         memory.data = Data(#"{"v":2,"operationId":"\#(operation.uuidString)","deviceKeyID":"d","createdAtMs":1}"#.utf8)
         XCTAssertNil(store.load(), "an unknown version reads as none")
         XCTAssertTrue(store.clear())
@@ -688,6 +696,85 @@ final class KeyLayerResetRequestTests: XCTestCase {
         await h.model.pollResetOnce()
         XCTAssertEqual(h.model.phase, .resetReady)
         XCTAssertTrue(h.api.resetRequestExecutes.isEmpty)
+    }
+
+    /// Codex review of `6b05d803`: after the failed cancel the user closed the window and
+    /// opened setup again before the date. The new window showed the waiting page with the
+    /// date ahead, took that as agreement and executed at the date. The cancel attempt is
+    /// journaled, so no later window executes the request without Continue.
+    func testAFailedCancelIsRememberedByALaterWindow() async throws {
+        let ahead = Date().addingTimeInterval(3600)
+        let past = Date().addingTimeInterval(-1)
+        let (f, operation) = try await journaled(executeAfter: ahead)
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead))]
+        await f.model.beginSetup()
+        f.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.journal.store.load()?.cancelAttempted, true)
+        f.model.cancelFlow()  // Close
+
+        // Back online, the ordinary setup entry before the date, the window left open.
+        let g = try await makeFixture(journal: f.journal, api: f.api, provider: f.provider)
+        g.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
+                                        .success(pending(operation, executeAfter: past))]
+        await g.model.beginSetup()
+        XCTAssertEqual(g.model.phase, .waitingForReset(executeAfter: ahead))
+        XCTAssertEqual(g.journal.store.load()?.cancelAttempted, true, "the server's answer keeps the mark")
+        await g.model.pollResetOnce()
+        XCTAssertEqual(g.model.phase, .resetReady)
+        XCTAssertTrue(g.api.resetRequestExecutes.isEmpty, "a request the user tried to cancel is not executed")
+        g.model.cancelFlow()
+
+        // The same for a window opened after the date, and Continue there executes.
+        let h = try await makeFixture(journal: f.journal, api: f.api, provider: f.provider)
+        h.api.resetRequestGetResults = [.success(pending(operation, executeAfter: past)),
+                                        .success(pending(operation, executeAfter: past))]
+        await h.model.beginSetup()
+        XCTAssertEqual(h.model.phase, .resetReady)
+        XCTAssertTrue(h.api.resetRequestExecutes.isEmpty)
+        await h.model.continueReadyStartOver()
+        XCTAssertEqual(h.api.resetRequestExecutes.map(\.operationId), [operation])
+        XCTAssertNil(h.journal.data)
+
+        // Continue on the Settings row is explicit and executes whatever the mark says.
+        let (s, op2) = try await journaled(executeAfter: past)
+        XCTAssertTrue(s.journal.store.markCancelAttempted())
+        s.api.resetRequestGetResults = [.success(pending(op2, executeAfter: past))]
+        await s.model.beginSetup(startOverConfirmed: true)
+        XCTAssertEqual(s.api.resetRequestExecutes.map(\.operationId), [op2])
+    }
+
+    /// A cancel from Settings → Sync that fails offline is remembered the same way.
+    func testAFailedCancelFromSettingsIsRememberedBySetup() async throws {
+        let ahead = Date().addingTimeInterval(3600)
+        let past = Date().addingTimeInterval(-1)
+        let (f, operation) = try await journaled(executeAfter: ahead)
+        let controller = SyncKeyController(
+            manager: f.manager,
+            approvals: DeviceApprovalService(api: f.api, keyManager: f.manager, deviceKeyProvider: f.provider),
+            profileKeys: ProfileKeyManager(api: f.api, keyManager: f.manager,
+                                           mappingStore: ProfileKeyManagerTests.MemoryMappingStore()),
+            localProfilesProvider: { [] }, notifyChromium: {},
+            resetRequestJournal: f.journal.store)
+        f.api.resetRequestCancelError = KeyAPIError.transport(URLError(.notConnectedToInternet))
+        do {
+            try await controller.cancelResetRequest()
+            XCTFail("an offline cancel throws")
+        } catch {}
+        XCTAssertEqual(f.journal.store.load()?.cancelAttempted, true)
+        XCTAssertEqual(f.journal.store.load()?.operationId, operation)
+
+        f.api.resetRequestGetResults = [.success(pending(operation, executeAfter: ahead)),
+                                        .success(pending(operation, executeAfter: past))]
+        await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: ahead))
+        await f.model.pollResetOnce()
+        XCTAssertEqual(f.model.phase, .resetReady)
+        XCTAssertTrue(f.api.resetRequestExecutes.isEmpty)
+
+        f.api.resetRequestCancelError = nil
+        try await controller.cancelResetRequest()
+        XCTAssertNil(f.journal.data, "an online cancel drops the journal")
     }
 
     func testClosingTheWindowKeepsTheRequest() async throws {

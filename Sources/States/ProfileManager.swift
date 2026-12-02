@@ -113,8 +113,10 @@ final class ProfileManager: ObservableObject {
         Self.userAssignableProfiles(in: profiles)
     }
 
-    static func userAssignableProfiles(in profiles: [PhiBrowserProfile]) -> [PhiBrowserProfile] {
-        let agentOnly = PhiPreferences.AgentSpaces.agentOnlyProfileIds
+    static func userAssignableProfiles(
+        in profiles: [PhiBrowserProfile],
+        agentOnly: Set<String> = PhiPreferences.AgentSpaces.agentOnlyProfileIds
+    ) -> [PhiBrowserProfile] {
         let reservedName = PhiPreferences.AgentSpaces.agentFallbackProfileName
         return profiles.filter {
             $0.displayName != reservedName && !agentOnly.contains($0.profileId)

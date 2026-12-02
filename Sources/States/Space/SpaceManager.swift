@@ -486,8 +486,11 @@ final class SpaceManager: ObservableObject {
     /// The first-run store is empty until its default Space has been seeded.
     var hasStoredSpacesForAnalytics: Bool { !lastStoreSpaces.isEmpty }
 
-    /// Count ordinary Spaces across windows. The synchronous bind seed can
-    /// still contain sync-hidden rows before the first publisher delivery.
+    /// Count ordinary Spaces across windows. The hidden set is applied here
+    /// as well as in `handleSpacesUpdate` because the synchronous bind seed
+    /// is published unfiltered. At launch that set is still empty: the sync
+    /// state names its hidden Spaces only after the login refresh, so a count
+    /// taken before then includes them.
     var userSpaceCountForAnalytics: Int {
         Self.userSpaceCountForAnalytics(in: spaces)
     }

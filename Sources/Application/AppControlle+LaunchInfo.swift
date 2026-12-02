@@ -121,6 +121,44 @@ final class ApplicationVersionEventTracker {
     }
 }
 
+/// One reading of a local store's user-facing Profile and Space counts, as
+/// reported by `profile_space_snapshot`. The store identity scopes
+/// deduplication across account changes; only the two counts are sent to
+/// PostHog.
+struct ProfileSpaceSnapshot: Equatable {
+    let storeID: UUID
+    let profiles: Int
+    let spaces: Int
+
+    /// How long a reading must stand before it is reported. Bulk changes (an
+    /// import, a Migration run, a first sync download) then report where they
+    /// end instead of every step, and a launch reading taken before the sync
+    /// state has named its hidden Spaces is usually replaced before it leaves.
+    static let settleInterval: DispatchQueue.SchedulerTimeType.Stride = .seconds(2)
+
+    /// Reduces raw readings to the ones worth reporting. A nil reading means
+    /// the lists are not ready (no bound store, or a first-run store whose
+    /// default Space is not seeded yet). The scheduler is injected so tests
+    /// drive time by hand.
+    static func reportable<Readings: Publisher, Context: Scheduler>(
+        from readings: Readings,
+        settlingFor interval: Context.SchedulerTimeType.Stride,
+        on scheduler: Context,
+        isCurrentStore: @escaping (UUID) -> Bool
+    ) -> AnyPublisher<ProfileSpaceSnapshot, Never>
+    where Readings.Output == ProfileSpaceSnapshot?, Readings.Failure == Never {
+        readings
+            .compactMap { $0 }
+            .debounce(for: interval, scheduler: scheduler)
+            // The account can change while a reading settles.
+            .filter { isCurrentStore($0.storeID) }
+            // After the settle, so a burst that ends on the reported counts
+            // is not a change.
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+}
+
 extension AppController {
     /// Public read-only launch context exposed to the rest of the app.
     struct LaunchContext {
@@ -335,23 +373,18 @@ extension AppController {
         captureApplicationOpened(fromBackground: true)
     }
 
-    /// The store identity scopes deduplication across account changes. Only
-    /// the two counts are sent to PostHog.
-    private struct ProfileSpaceSnapshot: Equatable {
-        let storeID: UUID
-        let profiles: Int
-        let spaces: Int
-    }
-
+    /// Reports the user-facing Profile and Space counts once they settle,
+    /// starting with the launch reading. Installed only once PostHog is
+    /// configured.
     func observeProfileSpaceCountsForAnalytics() {
         guard profileSpaceSnapshotObservation == nil else { return }
         let profiles = ProfileManager.shared
         let spaces = SpaceManager.shared
         profiles.refreshIfChanged()
-        profileSpaceSnapshotObservation = profiles.$profiles.combineLatest(spaces.$spaces)
-            // @Published delivers before assignment. Count the incoming lists
-            // now so a quick create followed by a delete preserves both changes.
-            .compactMap { profileList, spaceList -> ProfileSpaceSnapshot? in
+        // @Published delivers before assignment, so count the incoming lists
+        // instead of reading them back from the managers.
+        let readings = profiles.$profiles.combineLatest(spaces.$spaces)
+            .map { profileList, spaceList -> ProfileSpaceSnapshot? in
                 guard let store = AccountController.shared.localDataAccount?.localStorage,
                       spaces.acceptsStoreAction(from: store.identifier),
                       spaces.hasStoredSpacesForAnalytics else { return nil }
@@ -363,12 +396,16 @@ extension AppController {
                     spaces: SpaceManager.userSpaceCountForAnalytics(in: spaceList)
                 )
             }
-            .receive(on: DispatchQueue.main)
-            .filter { snapshot in
-                AccountController.shared.localDataAccount?.localStorage.identifier == snapshot.storeID
-                    && spaces.acceptsStoreAction(from: snapshot.storeID)
-            }
-            .removeDuplicates()
+        profileSpaceSnapshotObservation = ProfileSpaceSnapshot
+            .reportable(
+                from: readings,
+                settlingFor: ProfileSpaceSnapshot.settleInterval,
+                on: DispatchQueue.main,
+                isCurrentStore: { storeID in
+                    AccountController.shared.localDataAccount?.localStorage.identifier == storeID
+                        && spaces.acceptsStoreAction(from: storeID)
+                }
+            )
             .sink { snapshot in
                 PostHogSDK.shared.capture("profile_space_snapshot", properties: [
                     "total_profiles": snapshot.profiles,

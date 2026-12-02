@@ -1713,7 +1713,7 @@ extension AppController {
               !state.isIncognito else {
             return
         }
-        state.openTab(URLProcessor.processUserInput("phi://bookmarks"))
+        state.createTabAtNewTabPosition(URLProcessor.processUserInput("phi://bookmarks"))
     }
 
     @objc func openBookmarkMenuItem(_ sender: Any?) {

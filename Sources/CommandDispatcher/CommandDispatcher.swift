@@ -77,6 +77,11 @@ struct CommandDispatcher {
         return map
     }
     
+    private static func isDownloadsURL(_ urlString: String?) -> Bool {
+        guard let urlString, let components = URLComponents(string: urlString) else { return false }
+        return components.scheme?.lowercased() == "chrome" && components.host?.lowercased() == "downloads"
+    }
+
     @MainActor
     static func dispatchCommand(_ sender: Any, window: NSWindow) -> Bool {
         guard let command = CommandWrapper(rawValue: (sender as AnyObject).tag) else {
@@ -177,6 +182,19 @@ struct CommandDispatcher {
             } else {
                 state.createTabAtNewTabPosition(historyURL)
             }
+            return true
+        case .IDC_SHOW_DOWNLOADS:
+            let state = windowController.browserState
+            if let downloadsTab = state.tabs.first(where: { isDownloadsURL($0.url) }) {
+                downloadsTab.makeSelfActive()
+                return true
+            }
+            // Chromium shows Downloads in place over a new tab or blank page.
+            if let tab = state.focusingTab,
+               SpaceManager.isStrandedNewTab(tab) || tab.url == "about:blank" {
+                return false
+            }
+            state.createTabAtNewTabPosition(URLProcessor.processUserInput("phi://downloads"))
             return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.
@@ -345,7 +363,7 @@ struct CommandDispatcher {
             return true
         case .IDC_SHOW_BOOKMARK_MANAGER:
             guard !windowController.browserState.isIncognito else { return true }
-            windowController.browserState.openTab(
+            windowController.browserState.createTabAtNewTabPosition(
                 URLProcessor.processUserInput("phi://bookmarks")
             )
             return true

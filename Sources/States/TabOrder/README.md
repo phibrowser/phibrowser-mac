@@ -273,9 +273,10 @@ Tabs the user opens in, or brings into, a Space follow the same placement
 through the `BrowserState` new-tab position helpers: a Peek opened as a tab,
 unpinned tabs and splits, live tabs moved in from another Space or a Kiosk,
 pages recreated there by URL (cross-profile moves, Kiosk handoffs, URL-rule
-routing) and Show History. Live tabs use `placeAtNewTabPosition` or
-`newTabPositionSlot`; client-created tabs claim their `bridgeCreate` arrival
-with `claimNextCreatedTabForNewTabPosition` (or `createTabAtNewTabPosition`).
+routing) and Show History, Bookmarks or Downloads. Live tabs use
+`placeAtNewTabPosition` or `newTabPositionSlot`; client-created tabs claim
+their `bridgeCreate` arrival with `claimNextCreatedTabForNewTabPosition` (or
+`createTabAtNewTabPosition`).
 
 Only ordinary typed creation is eligible. Pending explicit/group insertion,
 persisted custom IDs, existing group/split membership, and synchronous restore

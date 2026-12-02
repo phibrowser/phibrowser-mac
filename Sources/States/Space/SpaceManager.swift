@@ -8233,7 +8233,9 @@ final class SpaceManager: ObservableObject {
                 return false
             }
             didOpen = true
-            for urlString in urlStrings {
+            for (offset, urlString) in urlStrings.enumerated() {
+                controller.browserState
+                    .claimNextCreatedTabForNewTabPosition(offset: offset)
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString,
                     windowId: Int64(controller.windowId),

@@ -123,8 +123,18 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
 
-    /// Reads the account's devices again (step A7b): when the pane opens and
-    /// after a cleanup.
+    /// Whether the list of devices holds no answer of the service: it is
+    /// worth reading again when the mount's sync becomes ready.
+    private var devicesNeedReading: Bool {
+        switch devices {
+        case .unavailable, .busy: true
+        case .loading, .listed, .notSignedIn: false
+        }
+    }
+
+    /// Reads the account's devices again (step A7b): when the pane opens,
+    /// after a cleanup, when a store that was not in use is mounted, and when
+    /// the mount's sync becomes ready while the list holds no answer.
     func refreshDevices() async {
         guard let core = boundCore else { return }
         devices = .loading
@@ -212,12 +222,26 @@ final class DataCoreSyncPaneModel: ObservableObject {
         Task { await refreshDevices() }
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.state = state }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let becameReady = state == .ready && self.state != .ready
+                    self.state = state
+                    // A list that could not be read before this Mac's sync was
+                    // ready (the store was not in use, or the unlock ran) is
+                    // read again.
+                    if becameReady, self.devicesNeedReading { Task { await self.refreshDevices() } }
+                }
             }
         }
         storeObservation = signedIn.dataCore.storeProblem.observe { [weak self] problem in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.storeProblem = problem }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let cleared = self.storeProblem != nil && problem == nil
+                    self.storeProblem = problem
+                    // The list was asked for while the store was not in use.
+                    if cleared { Task { await self.refreshDevices() } }
+                }
             }
         }
         reportObservation = signedIn.dataCore.syncReport.observe { [weak self] report in

@@ -133402,8 +133402,20 @@
         }
       }
     },
+    "theme.editor.opacity" : {
+      "comment" : "Theme editor - opacity of the browser window background, from fully transparent to opaque",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opacity"
+          }
+        }
+      }
+    },
     "theme.editor.nextColors" : {
-      "comment" : "Theme editor - show the next group of seven color swatches",
+      "comment" : "Theme editor - show the next group of color swatches",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -133523,7 +133535,7 @@
       }
     },
     "theme.editor.previousColors" : {
-      "comment" : "Theme editor - show the previous group of seven color swatches",
+      "comment" : "Theme editor - show the previous group of color swatches",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -133763,7 +133775,7 @@
       }
     },
     "theme.editor.threeColors" : {
-      "comment" : "Theme editor - select three linked split complementary colors",
+      "comment" : "Theme editor - select three linked colors",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -135963,6 +135975,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "網址"
+          }
+        }
+      }
+    },
+    "theme.editor.intensity" : {
+      "comment" : "Theme editor - strength of the theme color over the translucent window background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensity"
+          }
+        }
+      }
+    },
+    "theme.editor.customize" : {
+      "comment" : "Theme editor - opens the advanced color, intensity, and noise controls",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customize colors"
+          }
+        }
+      }
+    },
+    "theme.editor.collapse" : {
+      "comment" : "Theme editor - collapses the advanced editor to the preset color grid",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show color presets"
+          }
+        }
+      }
+    },
+    "theme.editor.noise" : {
+      "comment" : "Theme editor - amount of grain in the Space background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noise"
           }
         }
       }

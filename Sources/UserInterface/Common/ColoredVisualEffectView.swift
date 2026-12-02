@@ -6,10 +6,145 @@
 import Cocoa
 import Combine
 
+/// Paints a primary color with up to two accents fading in from the top and bottom.
+/// Group opacity applies to the composed fill, so accents don't increase window opacity.
+final class NavigationPaletteLayer: CALayer {
+    struct Fill {
+        let primary: CGColor
+        var upperAccent: CGColor? = nil
+        var lowerAccent: CGColor? = nil
+        var noiseOpacity: Float = 0
+    }
+
+    private let upperAccent = CAGradientLayer()
+    private let lowerAccent = CAGradientLayer()
+    private let noiseLayer = NavigationPaletteNoiseLayer()
+
+    override init() {
+        super.init()
+        allowsGroupOpacity = true
+        upperAccent.startPoint = CGPoint(x: 0.5, y: 0.48)
+        upperAccent.endPoint = CGPoint(x: 0.5, y: 1)
+        lowerAccent.startPoint = CGPoint(x: 0.5, y: 0.62)
+        lowerAccent.endPoint = CGPoint(x: 0.5, y: 0)
+        for accent in [upperAccent, lowerAccent] {
+            accent.contentsFormat = .RGBA16Float
+            accent.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            addSublayer(accent)
+        }
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setColors(_ colors: [NSColor]) {
+        guard let primary = colors.first else { return }
+        let base = primary.cgColor
+        backgroundColor = base.copy(alpha: 1)
+        opacity = Float(base.alpha)
+        let upper = colors.count > 1 ? colors[1].cgColor : base
+        let lower = colors.count > 2 ? colors[2].cgColor : base
+        func weight(_ color: CGColor) -> CGFloat {
+            base.alpha > 0 ? min(color.alpha / base.alpha, 1) : 0
+        }
+        upperAccent.colors = Self.fade(upper, strength: colors.count > 1 ? 0.72 * weight(upper) : 0)
+        lowerAccent.colors = Self.fade(lower, strength: colors.count > 2 ? 0.56 * weight(lower) : 0)
+    }
+
+    func setNoise(_ strength: Double) {
+        if noiseLayer.superlayer == nil {
+            guard strength > 0 else { return }
+            noiseLayer.contentsScale = 2
+            noiseLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            noiseLayer.needsDisplayOnBoundsChange = true
+            noiseLayer.frame = bounds
+            addSublayer(noiseLayer)
+            noiseLayer.setNeedsDisplay()
+        }
+        noiseLayer.opacity = Float(strength) * 0.28
+    }
+
+    private static func fade(_ color: CGColor, strength: CGFloat) -> [CGColor] {
+        [color.copy(alpha: 0) ?? color, color.copy(alpha: strength) ?? color]
+    }
+
+    var presentedFill: Fill? {
+        let layer = presentation() ?? self
+        guard let primary = layer.backgroundColor?.copy(alpha: CGFloat(layer.opacity)) else { return nil }
+        return Fill(primary: primary,
+                    upperAccent: ((upperAccent.presentation() ?? upperAccent).colors as? [CGColor])?.last,
+                    lowerAccent: ((lowerAccent.presentation() ?? lowerAccent).colors as? [CGColor])?.last,
+                    noiseOpacity: noiseLayer.superlayer == nil ? 0 : (noiseLayer.presentation() ?? noiseLayer).opacity)
+    }
+
+    func animate(from fill: Fill, duration: TimeInterval, startTime: CFTimeInterval,
+                 timing: CAMediaTimingFunction, key: String) {
+        func ramp(_ layer: CALayer, _ path: String, from: Any?, to: Any?, key: String) {
+            let animation = CABasicAnimation(keyPath: path)
+            animation.fromValue = from
+            animation.toValue = to
+            animation.duration = duration
+            animation.beginTime = layer.convertTime(startTime, from: nil)
+            animation.timingFunction = timing
+            layer.add(animation, forKey: key)
+        }
+        ramp(self, "backgroundColor", from: fill.primary.copy(alpha: 1), to: backgroundColor, key: key)
+        ramp(self, "opacity", from: Float(fill.primary.alpha), to: opacity, key: key + ".opacity")
+        if fill.noiseOpacity != noiseLayer.opacity {
+            ramp(noiseLayer, "opacity", from: fill.noiseOpacity, to: noiseLayer.opacity, key: key)
+        }
+        for (layer, previous) in [(upperAccent, fill.upperAccent), (lowerAccent, fill.lowerAccent)] {
+            // A flat fill starts with transparent accents in the destination hues.
+            let destination = layer.colors as? [CGColor]
+            guard let color = previous ?? destination?.last else { continue }
+            let fade = Self.fade(color, strength: previous?.alpha ?? 0)
+            ramp(layer, "colors", from: fade, to: destination, key: key)
+        }
+    }
+
+    func removeFillAnimation(forKey key: String) {
+        removeAnimation(forKey: key)
+        removeAnimation(forKey: key + ".opacity")
+        upperAccent.removeAnimation(forKey: key)
+        lowerAccent.removeAnimation(forKey: key)
+        noiseLayer.removeAnimation(forKey: key)
+    }
+}
+
+/// Reuses one stationary tile while tint and grain strength change.
+private final class NavigationPaletteNoiseLayer: CALayer {
+    private static let tile: CGImage? = {
+        let side = 128
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(side * side * 2)
+        var seed: UInt32 = 1
+        for _ in 0..<(side * side) {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let alpha = UInt8(seed >> 24)
+            pixels.append(seed & 0x0080_0000 == 0 ? 0 : alpha)
+            pixels.append(alpha)
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: side * 2,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )
+    }()
+
+    override func draw(in context: CGContext) {
+        guard let tile = Self.tile else { return }
+        context.interpolationQuality = .none
+        context.draw(tile, in: CGRect(x: 0, y: 0, width: CGFloat(tile.width) / contentsScale,
+                                      height: CGFloat(tile.height) / contentsScale), byTiling: true)
+    }
+}
+
 class ColoredVisualEffectView: NSVisualEffectView {
     // Dedicated backing view that carries the resolved color fill.
     private let colorView = NSView()
-    private let paletteLayer = CAGradientLayer()
+    private let paletteLayer = NavigationPaletteLayer()
     private var themeSubscription: AnyCancellable?
     private weak var subscribedProvider: ThemeStateProvider?
     private var renderedAppearance: Appearance?
@@ -35,13 +170,14 @@ class ColoredVisualEffectView: NSVisualEffectView {
     }
     
     private var staticPaletteColors: [NSColor]?
+    private var staticPaletteNoise: Double = 0
 
     /// Static fill for backdrops that render an explicit theme rather than
-    /// their window's: `paletteColors` paints the navigation gradient, nil
-    /// paints `color` flat. Both land in one color update, so an appearance
-    /// ramp never starts from a half-applied fill.
-    func setStaticFill(_ color: NSColor, paletteColors: [NSColor]?) {
+    /// their window's. The gradient and grain land in the same update as the
+    /// base color so appearance ramps start with the full fill.
+    func setStaticFill(_ color: NSColor, paletteColors: [NSColor]?, noise: Double = 0) {
         staticPaletteColors = paletteColors
+        staticPaletteNoise = noise
         // Assigned last: its observer runs the single color update.
         backgroundColor = color
     }
@@ -101,9 +237,6 @@ class ColoredVisualEffectView: NSVisualEffectView {
         colorView.wantsLayer = true
         colorView.layer?.masksToBounds = true
         colorView.layer?.backgroundColor = makeBackgroundColor().cgColor
-        paletteLayer.startPoint = CGPoint(x: 0.5, y: 1)
-        paletteLayer.endPoint = CGPoint(x: 0.5, y: 0)
-        paletteLayer.contentsFormat = .RGBA16Float
         paletteLayer.isHidden = true
         colorView.layer?.addSublayer(paletteLayer)
         
@@ -152,131 +285,33 @@ class ColoredVisualEffectView: NSVisualEffectView {
         let appearance = provider.currentAppearance
         let changesAppearance = renderedAppearance.map { $0 != appearance } ?? false
         renderedAppearance = appearance
-        let previousFill = colorView.layer?.presentation()?.backgroundColor ?? colorView.layer?.backgroundColor
-        let previousColors = paletteLayer.presentation()?.colors ?? paletteLayer.colors
-        let wasGradient = !paletteLayer.isHidden
-        // A navigation backdrop paints every theme through the gradient
-        // layer, a flat one as its color at every stop, so a Space switch
-        // ramps it between any two Spaces' looks with one `colors`
-        // animation (`animateFill`), gradient or not on either side.
-        let navigationColors = usesThemePalette && themedBackgroundColor != nil
+        let previousFill = changesAppearance ? presentedFill : nil
+        // Keep a layered fill on navigation backdrops even for a solid theme,
+        // so Space switches can fade accents in and out on the same clock.
+        let resolvesThemePalette = usesThemePalette && themedBackgroundColor != nil
+        let noise = resolvesThemePalette ? provider.currentTheme.navigationNoise : staticPaletteNoise
+        let navigationColors = resolvesThemePalette
             ? provider.currentTheme.navigationColors(for: appearance) ?? [makeBackgroundColor()]
-            : staticPaletteColors
+            : staticPaletteColors ?? (noise > 0 ? [makeBackgroundColor()] : nil)
         if let navigationColors {
             colorView.layer?.backgroundColor = nil
-            paletteLayer.startPoint = CGPoint(x: 0.5, y: 1)
-            paletteLayer.endPoint = CGPoint(x: 0.5, y: 0)
-            paletteLayer.locations = nil
             let colors = navigationColors.map {
                 $0.withAlphaComponent(colorAlphaComponent ?? $0.alphaComponent)
             }
             if colors != renderedPaletteColors {
-                paletteLayer.colors = Self.gradientColors(colors)
+                paletteLayer.setColors(colors)
                 renderedPaletteColors = colors
             }
+            paletteLayer.setNoise(noise)
             paletteLayer.isHidden = false
         } else {
             paletteLayer.isHidden = true
-            paletteLayer.colors = nil
             renderedPaletteColors = nil
-            paletteLayer.locations = nil
-        }
-        if paletteLayer.isHidden {
             colorView.layer?.backgroundColor = makeBackgroundColor().cgColor
         }
-        guard changesAppearance, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let ramp: CABasicAnimation
-        let targetLayer: CALayer
-        if !paletteLayer.isHidden, wasGradient,
-           let previousColors, previousColors.count == paletteLayer.colors?.count {
-            ramp = CABasicAnimation(keyPath: "colors")
-            ramp.fromValue = previousColors
-            ramp.toValue = paletteLayer.colors
-            targetLayer = paletteLayer
-        } else if paletteLayer.isHidden, !wasGradient, let previousFill, let layer = colorView.layer {
-            ramp = CABasicAnimation(keyPath: "backgroundColor")
-            ramp.fromValue = previousFill
-            ramp.toValue = layer.backgroundColor
-            targetLayer = layer
-        } else {
-            return
-        }
-        ramp.duration = 0.3
-        ramp.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-        targetLayer.add(ramp, forKey: "phi.appearanceRamp")
-    }
-
-    /// Sample one continuous blend in Oklab to avoid RGB brightness dips and
-    /// the slope changes of separately joined color segments.
-    static func gradientColors(_ colors: [NSColor]) -> [CGColor] {
-        // Saturated endpoints need finer samples through the sRGB transfer curve.
-        let intervals = 512
-        // A flat fill keeps the sample count, so it ramps against a gradient.
-        if colors.count == 1 {
-            return Array(repeating: colors[0].cgColor, count: intervals + 1)
-        }
-        let components = colors.map { oklabComponents($0) }
-        return (0...intervals).map { index in
-            if index == 0 { return colors[0].cgColor }
-            if index == intervals { return colors[colors.count - 1].cgColor }
-            let position = Double(index) / Double(intervals)
-            let value: SIMD4<Double>
-            if colors.count == 3 {
-                // Squared progress keeps the primary dominant in the upper
-                // half, with both supporting colors overlapping below it.
-                let t = position * position
-                let remaining = 1 - t
-                value = components[0] * (remaining * remaining)
-                    + components[1] * (2 * remaining * t)
-                    + components[2] * (t * t)
-            } else {
-                value = components[0] * (1 - position) + components[1] * position
-            }
-            return colorFromOklab(value)
-        }
-    }
-
-    private static func oklabComponents(_ color: NSColor) -> SIMD4<Double> {
-        let color = color.usingColorSpace(.sRGB) ?? color
-        func linear(_ value: CGFloat) -> Double {
-            let value = Double(value)
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        let r = linear(color.redComponent)
-        let g = linear(color.greenComponent)
-        let b = linear(color.blueComponent)
-        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-        return SIMD4(
-            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
-            Double(color.alphaComponent)
-        )
-    }
-
-    private static let gradientColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-
-    private static func colorFromOklab(_ value: SIMD4<Double>) -> CGColor {
-        let lRoot = value.x + 0.3963377774 * value.y + 0.2158037573 * value.z
-        let mRoot = value.x - 0.1055613458 * value.y - 0.0638541728 * value.z
-        let sRoot = value.x - 0.0894841775 * value.y - 1.2914855480 * value.z
-        let l = lRoot * lRoot * lRoot
-        let m = mRoot * mRoot * mRoot
-        let s = sRoot * sRoot * sRoot
-        func encoded(_ value: Double) -> CGFloat {
-            let value = min(max(value, 0), 1)
-            return CGFloat(value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055)
-        }
-        // Build sRGB samples directly. NSColor.cgColor repeats ColorSync
-        // profile resolution for every sample on every pointer update.
-        return CGColor(colorSpace: gradientColorSpace, components: [
-            encoded(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-            encoded(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-            encoded(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
-            CGFloat(value.w)
-        ])!
+        guard changesAppearance, let previousFill, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        animateFill(from: previousFill, duration: 0.3, startTime: CACurrentMediaTime(),
+                    timing: CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1), key: "phi.appearanceRamp")
     }
 
     override func layout() {
@@ -289,50 +324,34 @@ class ColoredVisualEffectView: NSVisualEffectView {
         CATransaction.commit()
     }
 
-    /// The fill as it shows right now: mid-animation, the presentation
-    /// value; otherwise the model. Every gradient sample for a navigation
-    /// backdrop, the one flat color otherwise.
-    var presentedFill: [CGColor]? {
-        if !paletteLayer.isHidden {
-            return (paletteLayer.presentation()?.colors ?? paletteLayer.colors) as? [CGColor]
-        }
+    /// The fill as it shows right now, including any running layer animation.
+    var presentedFill: NavigationPaletteLayer.Fill? {
+        if !paletteLayer.isHidden { return paletteLayer.presentedFill }
         guard let layer = colorView.layer,
               let color = layer.presentation()?.backgroundColor ?? layer.backgroundColor else { return nil }
-        return [color]
+        return NavigationPaletteLayer.Fill(primary: color)
     }
 
-    /// The first stop of `presentedFill`: a gradient's primary color.
-    var presentedFillColor: CGColor? { presentedFill?.first }
+    var presentedFillColor: CGColor? { presentedFill?.primary }
 
-    /// Ramps the fill from `from` (a `presentedFill`) to the current fill as
-    /// a Core Animation animation on the caller's clock (`startTime` in
-    /// `CACurrentMediaTime` terms), so it plays in step with other animations
-    /// on that clock and through main-thread stalls. The model already holds
-    /// the destination.
-    func animateFill(from: [CGColor], duration: TimeInterval, startTime: CFTimeInterval) {
-        guard duration > 0, let fromFirst = from.first else { return }
-        let ramp: CABasicAnimation
-        let layer: CALayer
-        if !paletteLayer.isHidden, let to = paletteLayer.colors as? [CGColor] {
-            ramp = CABasicAnimation(keyPath: "colors")
-            // A flat `from` starts the ramp as that color at every stop.
-            ramp.fromValue = from.count == to.count ? from : Array(repeating: fromFirst, count: to.count)
-            ramp.toValue = to
-            layer = paletteLayer
-        } else if let colorLayer = colorView.layer {
-            ramp = CABasicAnimation(keyPath: "backgroundColor")
-            ramp.fromValue = fromFirst
-            ramp.toValue = colorLayer.backgroundColor
-            layer = colorLayer
-        } else {
-            return
+    /// Core Animation keeps the fill ramp in step with the caller's clock.
+    func animateFill(from: NavigationPaletteLayer.Fill, duration: TimeInterval, startTime: CFTimeInterval,
+                     timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut),
+                     key: String = "phi.fillRamp") {
+        guard duration > 0 else { return }
+        if !paletteLayer.isHidden {
+            paletteLayer.animate(from: from, duration: duration, startTime: startTime, timing: timing, key: key)
+        } else if let layer = colorView.layer {
+            let ramp = CABasicAnimation(keyPath: "backgroundColor")
+            ramp.fromValue = from.primary
+            ramp.toValue = layer.backgroundColor
+            ramp.duration = duration
+            ramp.timingFunction = timing
+            ramp.beginTime = layer.convertTime(startTime, from: nil)
+            layer.add(ramp, forKey: key)
         }
-        ramp.duration = duration
-        ramp.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ramp.beginTime = layer.convertTime(startTime, from: nil)
-        layer.add(ramp, forKey: "phi.fillRamp")
     }
-    
+
     private func makeBackgroundColor() -> NSColor {
         // Prefer the theme-driven color when present.
         if let themedColor = themedBackgroundColor {

@@ -4,7 +4,6 @@
 // found in the LICENSE file.
 
 import AppKit
-import CoreImage
 import SwiftUI
 
 private struct SpaceThemeEditorGlassBackground: NSViewRepresentable {
@@ -28,24 +27,27 @@ private struct ThemeEditorControlBoundsKey: PreferenceKey {
     }
 }
 
-/// Uses resolved colors as a guide, then softens the field for presentation.
-/// Handles retain exact colors; the field favors gentle, continuous transitions.
+/// Transparent dot grid matching the Zen picker; handles carry the colors.
 enum ThemeEditorPaletteRenderer {
-    static func image(brightness: Double, appearance: Appearance, pixelSize: Int = 512) -> CGImage? {
+    static func image(appearance: Appearance, pixelSize: Int = 512) -> CGImage? {
         guard pixelSize > 0 else { return nil }
-        let palette = ThemePalette(hue: 0, saturation: 0, brightness: brightness)
-        var pixels = [UInt16](repeating: .max, count: pixelSize * pixelSize * 4)
+        // Match Zen's transparent six-point grid. Only dots are painted;
+        // the editor's existing glass supplies the material underneath.
+        var pixels = [UInt16](repeating: 0, count: pixelSize * pixelSize * 4)
+        let scale = Double(pixelSize) / Double(SpaceThemeEditorView.colorFieldSize)
+        let spacing = 6 * scale
+        let radius = scale
         for y in 0..<pixelSize {
             for x in 0..<pixelSize {
-                let point = CGPoint(
-                    x: (Double(x) + 0.5) / Double(pixelSize),
-                    y: (Double(y) + 0.5) / Double(pixelSize)
-                )
-                guard let color = palette.color(at: point, appearance: appearance).usingColorSpace(.sRGB) else { return nil }
+                let dx = (Double(x) + 0.5).truncatingRemainder(dividingBy: spacing) - spacing / 2
+                let dy = (Double(y) + 0.5).truncatingRemainder(dividingBy: spacing) - spacing / 2
+                let coverage = min(max(radius + 0.5 - hypot(dx, dy), 0), 1)
+                let alpha = UInt16((coverage * (appearance.isDark ? 0.05 : 0.10) * 65535).rounded())
                 let offset = (y * pixelSize + x) * 4
-                pixels[offset] = UInt16((color.redComponent * 65535).rounded())
-                pixels[offset + 1] = UInt16((color.greenComponent * 65535).rounded())
-                pixels[offset + 2] = UInt16((color.blueComponent * 65535).rounded())
+                pixels[offset] = appearance.isDark ? alpha : 0
+                pixels[offset + 1] = appearance.isDark ? alpha : 0
+                pixels[offset + 2] = appearance.isDark ? alpha : 0
+                pixels[offset + 3] = alpha
             }
         }
         let data = pixels.withUnsafeBytes { Data($0) }
@@ -59,50 +61,38 @@ enum ThemeEditorPaletteRenderer {
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         ) else { return nil }
 
-        // Work in linear light at half-float precision. Clamp before blurring
-        // so the cropped field remains opaque all the way to its corners.
-        let source = CIImage(cgImage: image)
-        let softened = source.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: Double(pixelSize) * 0.07])
-            .cropped(to: source.extent)
-            .applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: 0.84,
-                kCIInputContrastKey: 0.96
-            ])
-        let context = CIContext(options: [.workingFormat: CIFormat.RGBAh])
-        return context.createCGImage(softened, from: source.extent, format: .RGBA16, colorSpace: colorSpace)
+        return image
     }
 
-    /// The field depends on brightness and appearance only, so a few entries
+    /// The grid depends on appearance only, so two entries
     /// cover every Space. NSCache drops them under memory pressure.
     private static let renderedFields: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 4
+        cache.countLimit = 2
         return cache
     }()
     @MainActor private static var waitingFieldHandlers: [NSString: [(CGImage) -> Void]] = [:]
 
-    private static func fieldKey(brightness: Double, appearance: Appearance) -> NSString {
-        "\(appearance.rawValue):\(brightness)" as NSString
+    private static func fieldKey(appearance: Appearance) -> NSString {
+        "\(appearance.rawValue)" as NSString
     }
 
     /// Renders the fields a palette opens with, so the first editor does not
     /// wait for them.
     @MainActor static func prewarmFields() {
         for appearance in [Appearance.light, .dark] {
-            field(brightness: 1, appearance: appearance, qos: .utility) { _ in }
+            field(appearance: appearance, qos: .utility) { _ in }
         }
     }
 
     /// Delivers a cached field synchronously. Otherwise renders it once off
     /// the main thread and delivers it to every caller waiting for that key.
     @MainActor static func field(
-        brightness: Double,
         appearance: Appearance,
         qos: DispatchQoS.QoSClass = .userInitiated,
         completion: @escaping (CGImage) -> Void
     ) {
-        let key = fieldKey(brightness: brightness, appearance: appearance)
+        let key = fieldKey(appearance: appearance)
         if let image = renderedFields.object(forKey: key) {
             completion(image)
             return
@@ -113,7 +103,7 @@ enum ThemeEditorPaletteRenderer {
         }
         waitingFieldHandlers[key] = [completion]
         DispatchQueue.global(qos: qos).async {
-            let rendered = Self.image(brightness: brightness, appearance: appearance)
+            let rendered = Self.image(appearance: appearance)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let handlers = waitingFieldHandlers.removeValue(forKey: key) ?? []
@@ -127,7 +117,6 @@ enum ThemeEditorPaletteRenderer {
 }
 
 private struct ThemeEditorPaletteField: NSViewRepresentable {
-    let brightness: Double
     let appearance: Appearance
 
     func makeNSView(context: Context) -> FieldView {
@@ -139,34 +128,32 @@ private struct ThemeEditorPaletteField: NSViewRepresentable {
     }
 
     func updateNSView(_ view: FieldView, context: Context) {
-        // Hue, saturation and harmony edits only move handles; the field stays
-        // cached. Legacy brightness changes are the only reason to regenerate it.
-        guard view.requestedBrightness != brightness || view.requestedAppearance != appearance else { return }
-        view.requestedBrightness = brightness
+        // The transparent grid stays cached while palette controls change.
+        guard view.requestedAppearance != appearance else { return }
         view.requestedAppearance = appearance
-        ThemeEditorPaletteRenderer.field(brightness: brightness, appearance: appearance) { [weak view] image in
-            guard let view, view.requestedBrightness == brightness, view.requestedAppearance == appearance else { return }
-            view.image = NSImage(cgImage: image, size: NSSize(width: 244, height: 244))
+        ThemeEditorPaletteRenderer.field(appearance: appearance) { [weak view] image in
+            guard let view, view.requestedAppearance == appearance else { return }
+            let size = SpaceThemeEditorView.colorFieldSize
+            view.image = NSImage(cgImage: image, size: NSSize(width: size, height: size))
         }
     }
 
     final class FieldView: NSImageView {
-        var requestedBrightness: Double?
         var requestedAppearance: Appearance?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
-/// Both appearances share the same softening and crossfade between cached fields.
+/// Crossfades between the cached appearance grids.
 private struct ThemeEditorPaletteBackground: View {
     @Environment(\.phiAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let brightness: Double
 
     var body: some View {
         ZStack {
-            ThemeEditorPaletteField(brightness: brightness, appearance: .light)
-            ThemeEditorPaletteField(brightness: brightness, appearance: .dark)
+            ThemeEditorPaletteField(appearance: .light)
+                .opacity(appearance.isDark ? 0 : 1)
+            ThemeEditorPaletteField(appearance: .dark)
                 .opacity(appearance.isDark ? 1 : 0)
         }
         .allowsHitTesting(false)
@@ -175,18 +162,38 @@ private struct ThemeEditorPaletteBackground: View {
     }
 }
 
-/// Equatable so the Oklab gradient is only rebuilt when the preset or
-/// appearance changes, not on every drag frame of the color field.
-private struct PresetSwatchFill: View, Equatable {
-    let preset: ThemePalette
-    let appearance: Appearance
+/// The settings indicator and preset swatches share the window's gradient layer.
+struct NavigationPaletteSwatch: View, Equatable {
+    let colors: [NSColor]
 
     var body: some View {
-        let colors = preset.colors(for: appearance).map { $0.withAlphaComponent(1) }
-        let gradientColors = colors.count > 1
-            ? ColoredVisualEffectView.gradientColors(colors).map { Color(cgColor: $0) }
-            : colors.map { Color(nsColor: $0) }
-        Circle().fill(LinearGradient(colors: gradientColors, startPoint: .top, endPoint: .bottom))
+        if colors.count > 1 {
+            LayerView(colors: colors).clipShape(Circle())
+        } else {
+            Circle().fill(colors.first.map { Color(nsColor: $0) } ?? .clear)
+        }
+    }
+
+    private struct LayerView: NSViewRepresentable {
+        let colors: [NSColor]
+
+        func makeNSView(context: Context) -> SwatchView {
+            let view = SwatchView()
+            view.wantsLayer = true
+            return view
+        }
+
+        func updateNSView(_ view: SwatchView, context: Context) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            (view.layer as? NavigationPaletteLayer)?.setColors(colors)
+            CATransaction.commit()
+        }
+
+        final class SwatchView: NSView {
+            override func makeBackingLayer() -> CALayer { NavigationPaletteLayer() }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        }
     }
 }
 
@@ -284,12 +291,112 @@ private final class ThemeEditorPreviewThrottle: NSObject {
     }
 }
 
+private struct ThemeEditorEffectSlider: View {
+    private let height: CGFloat = 36
+    private let thumbDiameter: CGFloat = 28
+
+    let value: Double
+    let asset: String
+    let label: String
+    let identifier: String
+    let tickCount: Int
+    let onChange: (Double, Bool) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isDragging = false
+    @State private var lastTick: Int?
+    @State private var lastFeedbackTime: ContinuousClock.Instant?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let inset = height / 2
+            let travel = geometry.size.width - inset * 2
+            let thumbX = inset + value * travel
+            let centerY = geometry.size.height / 2
+            let position = { (x: CGFloat) in min(max(Double((x - inset) / travel), 0), 1) }
+
+            ZStack(alignment: .topLeading) {
+                Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                ForEach(0..<tickCount, id: \.self) { tick in
+                    let x = inset + travel * CGFloat(tick) / CGFloat(tickCount - 1)
+                    let distance = abs(x - thumbX)
+                    let proximity = min(max((44 - distance) / 30, 0), 1)
+                    let scale = 1 + 0.55 * proximity * proximity * (3 - 2 * proximity)
+                    Image("theme-editor-slider-dot")
+                        .scaleEffect(isDragging && !reduceMotion ? scale : 1)
+                        .opacity(min(max((distance - thumbDiameter / 2) / 4, 0), 1))
+                        .position(x: x, y: centerY)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isDragging)
+                }
+                Image(asset)
+                    .frame(width: thumbDiameter, height: thumbDiameter)
+                    .background {
+                        if asset == "theme-editor-intensity" {
+                            Circle().fill(Color.primary.opacity(0.06))
+                        }
+                    }
+                    .position(x: thumbX, y: centerY)
+            }
+            .contentShape(Capsule())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($isDragging) { _, dragging, _ in dragging = true }
+                .onChanged { drag in
+                    let value = position(drag.location.x)
+                    emitFeedback(from: position(drag.startLocation.x), to: value)
+                    onChange(value, true)
+                }
+                .onEnded { onChange(position($0.location.x), false) })
+        }
+        .frame(height: height)
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging {
+                lastTick = nil
+                lastFeedbackTime = nil
+            }
+        }
+        .focusable()
+        .onKeyPress(.leftArrow) { adjust(by: -0.05); return .handled }
+        .onKeyPress(.rightArrow) { adjust(by: 0.05); return .handled }
+        .help(label)
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: { onChange($0, false) }), in: 0...1, step: 0.05) {
+                Text(verbatim: label)
+            }
+            .accessibilityIdentifier(identifier)
+            .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
+        }
+        .anchorPreference(key: ThemeEditorControlBoundsKey.self, value: .bounds) { [$0] }
+    }
+
+    private func adjust(by delta: Double) {
+        onChange(value + delta, false)
+    }
+
+    private func emitFeedback(from start: Double, to value: Double) {
+        let intervals = Double(tickCount - 1)
+        let tick = Int((value * intervals).rounded())
+        let previous = lastTick ?? Int((start * intervals).rounded())
+        guard tick != previous else { return }
+        lastTick = tick
+        let now = ContinuousClock.now
+        if let lastFeedbackTime, lastFeedbackTime.duration(to: now) < .milliseconds(45) { return }
+        lastFeedbackTime = now
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .drawCompleted)
+    }
+}
+
 /// The existing Space theme editor, with a linked palette and live window updates.
 struct SpaceThemeEditorView: View {
-    static let contentSize = NSSize(width: 260, height: 328)
+    static let contentSize = NSSize(width: 298, height: 240)
+    static let advancedContentSize = NSSize(width: 300, height: 393)
+    nonisolated static let colorFieldSize: CGFloat = 284
+    private static let handleHitRadius: CGFloat = 20
+    private static let fieldTopPadding: CGFloat = 8
+    private static let fieldBottomPadding: CGFloat = 12
 
     let spaceId: String?
     let allowsWindowDragging: Bool
+    let onResize: (NSSize) -> Void
     let onDismiss: () -> Void
 
     @ObservedObject private var spaceManager = SpaceManager.shared
@@ -297,6 +404,11 @@ struct SpaceThemeEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var palette: ThemePalette
     @State private var draggedHandle: Int?
+    @State private var dragOrigin: CGPoint?
+    @State private var isAdjustingEffect = false
+    @State private var showsAdvancedEditor = false
+    @State private var isHoveringCollapse = false
+    @FocusState private var isDisclosureFocused: Bool
     @State private var hoveredHarmony: ThemePalette.Harmony?
     @State private var previewThrottle = ThemeEditorPreviewThrottle()
     @AppStorage(PhiPreferences.ThemeSettings.savedPalettes.rawValue) private var savedPaletteData = Data()
@@ -309,10 +421,12 @@ struct SpaceThemeEditorView: View {
     /// New Spaces edit the form's draft until creation commits it.
     private let draftPalette: Binding<ThemePalette>?
 
-    init(spaceId: String, allowsWindowDragging: Bool = false, onDismiss: @escaping () -> Void) {
+    init(spaceId: String, allowsWindowDragging: Bool = false, onResize: @escaping (NSSize) -> Void = { _ in },
+         onDismiss: @escaping () -> Void) {
         self.spaceId = spaceId
         draftPalette = nil
         self.allowsWindowDragging = allowsWindowDragging
+        self.onResize = onResize
         self.onDismiss = onDismiss
         let manager = SpaceManager.shared
         storeIdentifier = manager.storeIdentifier
@@ -327,6 +441,7 @@ struct SpaceThemeEditorView: View {
     init(palette: Binding<ThemePalette>, onDismiss: @escaping () -> Void) {
         spaceId = nil
         allowsWindowDragging = false
+        onResize = { _ in }
         self.onDismiss = onDismiss
         storeIdentifier = nil
         draftPalette = palette
@@ -335,17 +450,15 @@ struct SpaceThemeEditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            toolbar
-            VStack(spacing: 8) {
-                colorField
-                presetStrip
+        let size = showsAdvancedEditor ? Self.advancedContentSize : Self.contentSize
+        Group {
+            if showsAdvancedEditor {
+                advancedEditor
+            } else {
+                compactEditor
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .frame(width: Self.contentSize.width, height: Self.contentSize.height)
+        .frame(width: size.width, height: size.height)
         .background { SpaceThemeEditorGlassBackground() }
         // Standalone panels use AppKit's system window mask, shared with the
         // browser. Embedded editors still need a continuous content mask.
@@ -365,7 +478,7 @@ struct SpaceThemeEditorView: View {
             focusSelectedPreset()
         }
         .onDisappear {
-            if draggedHandle != nil { update(palette) }
+            if draggedHandle != nil || isAdjustingEffect { update(palette) }
             previewThrottle.cancel()
         }
         .onReceive(NotificationCenter.default.publisher(for: .spaceThemeDidChange)) { notification in
@@ -380,57 +493,159 @@ struct SpaceThemeEditorView: View {
             if let spaceId, !ids.contains(spaceId) { onDismiss() }
         }
         .onChange(of: draftPalette?.wrappedValue) { _, _ in syncControls() }
+        .onChange(of: savedPaletteData) { _, data in
+            savedPalettes = Self.decodeSavedPalettes(data)
+            presetPage = min(presetPage, pageCount - 1)
+            hoveredPreset = nil
+            deletablePreset = nil
+        }
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                appearanceButton(.light, asset: "sun", label: NSLocalizedString(
-                    "themes.appearance.lightOption", value: "Light", comment: "Appearance choice: always light mode"
-                ))
-                appearanceButton(.dark, asset: "moon", label: NSLocalizedString(
-                    "themes.appearance.darkOption", value: "Dark", comment: "Appearance choice: always dark mode"
-                ))
-            }
-            .padding(1)
-            .overlay {
-                Capsule().strokeBorder(Color.primary.opacity(appearance.isDark ? 0.2 : 0.06), lineWidth: 1)
-            }
-            Spacer().frame(width: 29)
-            HStack(spacing: 0) {
-                ForEach(ThemePalette.Harmony.allCases, id: \.self) { harmony in
-                    harmonyButton(harmony)
-                }
-            }
-            .padding(1)
-            .overlay {
-                Capsule().strokeBorder(Color.primary.opacity(appearance.isDark ? 0.2 : 0.06), lineWidth: 1)
-            }
-            Spacer(minLength: 0)
-        }
-        .overlay(alignment: .trailing) {
-            if uneditedPalette != nil {
-                HStack(spacing: 2) {
-                    editorButton(asset: "reset", label: NSLocalizedString(
-                        "theme.editor.reset", value: "Reset",
-                        comment: "Theme editor - restore the palette before manual adjustments"
-                    ), identifier: "theme.editor.reset") {
-                        guard let original = uneditedPalette else { return }
-                        uneditedPalette = nil
-                        update(original, animated: true)
+    private var compactEditor: some View {
+        let availablePresets = presets
+        let builtInCount = Self.recommendedPalettes.count
+        let savedIndices = Array((builtInCount..<availablePresets.count).reversed())
+        let builtInIndices = Array(0..<builtInCount)
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if !savedIndices.isEmpty {
+                        presetGrid(availablePresets, indices: savedIndices)
+                        separator
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 4)
+                            .accessibilityHidden(true)
                     }
-                    editorButton(asset: "save", label: NSLocalizedString(
-                        "theme.editor.save", value: "Save color",
-                        comment: "Theme editor - save the current solid or gradient palette as a custom swatch"
-                    ), identifier: "theme.editor.save", action: savePalette)
+                    presetGrid(availablePresets, indices: builtInIndices)
                 }
             }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, 13)
+            .anchorPreference(key: ThemeEditorControlBoundsKey.self, value: .bounds) { [$0] }
+
+            panelDisclosure(expanded: false)
         }
-        .frame(height: 24)
+        .padding(.top, 13)
+    }
+
+    private var advancedEditor: some View {
+        VStack(spacing: 0) {
+            presetStrip
+            panelDisclosure(expanded: true)
+            colorField
+                .overlay(alignment: .top) { appearanceControls.padding(.top, Self.fieldTopPadding) }
+                .overlay(alignment: .bottom) { harmonyControls.padding(.bottom, Self.fieldBottomPadding) }
+                .overlay(alignment: .topTrailing) { editActions.padding(Self.fieldTopPadding) }
+            effectControls
+                .padding(.top, 10)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func panelDisclosure(expanded: Bool) -> some View {
+        let showsArrow = !expanded || isHoveringCollapse || isDisclosureFocused
+        return Button {
+            setAdvancedEditor(!expanded)
+        } label: {
+            Image("theme-editor-expand")
+                .rotationEffect(.degrees(expanded ? 90 : -90))
+                .opacity(showsArrow ? 1 : 0)
+                .frame(width: 36, height: expanded ? 21 : 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isDisclosureFocused)
+        .accessibilityLabel(expanded ? NSLocalizedString(
+            "theme.editor.collapse", value: "Show color presets",
+            comment: "Theme editor - collapses the advanced editor to the preset color grid"
+        ) : NSLocalizedString(
+            "theme.editor.customize", value: "Customize colors",
+            comment: "Theme editor - opens the advanced color, intensity, and noise controls"
+        ))
+        .accessibilityIdentifier(expanded ? "theme.editor.collapse" : "theme.editor.customize")
+        .anchorPreference(key: ThemeEditorControlBoundsKey.self, value: .bounds) { [$0] }
+        .frame(maxWidth: .infinity)
+        .background {
+            HStack(spacing: showsArrow ? 36 : 0) {
+                separator
+                separator
+            }
+            .padding(.horizontal, expanded ? 0 : 16)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onHover { if expanded { isHoveringCollapse = $0 } }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsArrow)
+    }
+
+    private func setAdvancedEditor(_ expanded: Bool) {
+        if draggedHandle != nil || isAdjustingEffect { update(palette) }
+        draggedHandle = nil
+        dragOrigin = nil
+        isAdjustingEffect = false
+        hoveredPreset = nil
+        deletablePreset = nil
+        hoveredHarmony = nil
+        isHoveringCollapse = false
+        if expanded { focusSelectedPreset() }
+        showsAdvancedEditor = expanded
+        onResize(expanded ? Self.advancedContentSize : Self.contentSize)
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.1))
+            .frame(height: 1)
+    }
+
+    private var appearanceControls: some View {
+        HStack(spacing: 0) {
+            appearanceButton(.light, asset: "sun", label: NSLocalizedString(
+                "themes.appearance.lightOption", value: "Light", comment: "Appearance choice: always light mode"
+            ))
+            appearanceButton(.dark, asset: "moon", label: NSLocalizedString(
+                "themes.appearance.darkOption", value: "Dark", comment: "Appearance choice: always dark mode"
+            ))
+        }
+        .padding(1)
+    }
+
+    private var harmonyControls: some View {
+        HStack(spacing: 0) {
+            ForEach(ThemePalette.Harmony.allCases.filter { $0 != .splitComplementary }, id: \.self) { harmony in
+                harmonyButton(harmony)
+            }
+        }
+        .padding(1)
+    }
+
+    @ViewBuilder
+    private var editActions: some View {
+        if uneditedPalette != nil {
+            HStack(spacing: 2) {
+                editorButton(asset: "reset", label: NSLocalizedString(
+                    "theme.editor.reset", value: "Reset",
+                    comment: "Theme editor - restore the palette before manual adjustments"
+                ), identifier: "theme.editor.reset") {
+                    guard let original = uneditedPalette else { return }
+                    uneditedPalette = nil
+                    update(original, animated: true)
+                }
+                editorButton(asset: "save", label: NSLocalizedString(
+                    "theme.editor.save", value: "Save color",
+                    comment: "Theme editor - save the current solid or gradient palette as a custom swatch"
+                ), identifier: "theme.editor.save", action: savePalette)
+            }
+        }
     }
 
     private func harmonyButton(_ harmony: ThemePalette.Harmony) -> some View {
         let selected = palette.harmony == harmony
+            || (harmony == .analogousThree && palette.harmony == .splitComplementary)
         let mode = appearance.isDark ? "dark" : "light"
         let label: String
         let assetName: String
@@ -453,18 +668,20 @@ struct SpaceThemeEditorView: View {
                 comment: "Theme editor - select two linked complementary colors"
             )
             assetName = "theme-editor-count-two-" + mode
-        case .splitComplementary:
+        case .splitComplementary, .analogousThree:
             label = NSLocalizedString(
                 "theme.editor.threeColors", value: "Three colors",
-                comment: "Theme editor - select three linked split complementary colors"
+                comment: "Theme editor - select three linked colors"
             )
-            assetName = "theme-editor-count-three-" + mode
+            assetName = "theme-editor-count-three"
         }
         return Button {
-            edit(palette.settingHarmony(harmony))
+            if palette.harmony != harmony { edit(palette.settingHarmony(harmony)) }
         } label: {
             ZStack {
                 Image(assetName)
+                    .renderingMode(harmony.colorCount == 3 ? .template : .original)
+                    .foregroundStyle(appearance.isDark ? Color.white : .black)
                 if harmony == .single {
                     Image("theme-editor-one-dot")
                         .renderingMode(.template)
@@ -511,19 +728,26 @@ struct SpaceThemeEditorView: View {
 
     private var colorField: some View {
         GeometryReader { geometry in
-            let colors = palette.colors(for: appearance)
+            let colors = palette.selectionColors(for: appearance)
+            // Map the full normalized palette into the gap between the control
+            // rows. Match the larger margin on both ends to keep the center fixed.
+            let verticalInset = Self.fieldBottomPadding + 24 + Self.handleHitRadius + 4
+            let travel = geometry.frame(in: .local).insetBy(dx: Self.handleHitRadius, dy: verticalInset)
+            let displayPoint = { (point: CGPoint) in
+                CGPoint(x: travel.minX + point.x * travel.width, y: travel.minY + point.y * travel.height)
+            }
             ZStack {
-                ThemeEditorPaletteBackground(brightness: palette.brightness)
+                ThemeEditorPaletteBackground()
                     .frame(width: geometry.size.width, height: geometry.size.height)
                 ForEach(0..<palette.colorCount, id: \.self) { index in
-                    let point = palette.handlePosition(at: index)
+                    let point = displayPoint(palette.handlePosition(at: index))
                     let diameter: CGFloat = index == 0 ? 38 : (index == 1 ? 28 : 14)
                     Circle()
                         .fill(Color(nsColor: colors[index].withAlphaComponent(1)))
                         .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
                         .animation(reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.3), value: appearance)
                         .frame(width: diameter, height: diameter)
-                        .frame(width: 40, height: 40)
+                        .frame(width: Self.handleHitRadius * 2, height: Self.handleHitRadius * 2)
                         .contentShape(Circle())
                         .focusable()
                         .focusEffectDisabled()
@@ -538,38 +762,70 @@ struct SpaceThemeEditorView: View {
                         .accessibilityAdjustableAction { direction in
                             edit(palette.rotatingHue(by: direction == .increment ? 1 / 360 : -1 / 360))
                         }
-                        .position(x: point.x * geometry.size.width, y: point.y * geometry.size.height)
+                        .position(point)
                 }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 if draggedHandle == nil {
+                    guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
                     let handles = (0..<palette.colorCount).map { index in
-                        let point = palette.handlePosition(at: index)
+                        let point = displayPoint(palette.handlePosition(at: index))
                         return (index: index, distance: hypot(
-                            point.x * geometry.size.width - value.startLocation.x,
-                            point.y * geometry.size.height - value.startLocation.y
+                            point.x - value.startLocation.x,
+                            point.y - value.startLocation.y
                         ))
                     }
-                    draggedHandle = handles.filter { $0.distance <= 20 }
-                        .min { $0.distance < $1.distance }?.index ?? 0
+                    guard let handle = handles.filter({ $0.distance <= Self.handleHitRadius })
+                        .min(by: { $0.distance < $1.distance }) else { return }
+                    draggedHandle = handle.index
+                    dragOrigin = palette.handlePosition(at: handle.index)
                 }
-                guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
-                edit(palette.movingHandle(at: draggedHandle ?? 0, to: CGPoint(
-                    x: value.location.x / geometry.size.width, y: value.location.y / geometry.size.height
-                ), snappingToCenter: true), preview: true)
+                moveDraggedHandle(by: value.translation, in: travel.size, preview: true)
             }.onEnded { value in
-                let isClick = hypot(value.translation.width, value.translation.height) < 3
-                edit(palette.movingHandle(at: isClick ? 0 : (draggedHandle ?? 0), to: CGPoint(
-                    x: value.location.x / geometry.size.width, y: value.location.y / geometry.size.height
-                ), snappingToCenter: true), animated: isClick)
+                if draggedHandle != nil {
+                    moveDraggedHandle(by: value.translation, in: travel.size, preview: false)
+                } else if hypot(value.translation.width, value.translation.height) < 3 {
+                    let point = CGPoint(x: (value.location.x - travel.minX) / travel.width,
+                                        y: (value.location.y - travel.minY) / travel.height)
+                    edit(palette.movingHandle(at: 0, to: point, snappingToCenter: true), animated: true)
+                }
                 draggedHandle = nil
+                dragOrigin = nil
             })
         }
-        .frame(width: 244, height: 244)
+        .frame(width: Self.colorFieldSize, height: Self.colorFieldSize)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .anchorPreference(key: ThemeEditorControlBoundsKey.self, value: .bounds) { [$0] }
         .accessibilityIdentifier("theme.editor.palette")
+    }
+
+    private func moveDraggedHandle(by translation: CGSize, in field: CGSize, preview: Bool) {
+        guard let index = draggedHandle, let origin = dragOrigin else { return }
+        let point = CGPoint(x: origin.x + translation.width / field.width,
+                            y: origin.y + translation.height / field.height)
+        edit(palette.movingHandle(at: index, to: point, snappingToCenter: true), preview: preview)
+    }
+
+    private var effectControls: some View {
+        HStack(spacing: 6) {
+            ThemeEditorEffectSlider(value: palette.opacity, asset: "theme-editor-intensity", label: NSLocalizedString(
+                "theme.editor.intensity", value: "Intensity",
+                comment: "Theme editor - strength of the theme color over the translucent window background"
+            ), identifier: "theme.editor.intensity", tickCount: 20) { value, preview in
+                isAdjustingEffect = preview
+                edit(palette.settingOpacity(value), preview: preview)
+            }
+            .frame(width: 172)
+
+            ThemeEditorEffectSlider(value: palette.noise, asset: "theme-editor-noise", label: NSLocalizedString(
+                "theme.editor.noise", value: "Noise",
+                comment: "Theme editor - amount of grain in the Space background"
+            ), identifier: "theme.editor.noise", tickCount: 9) { value, preview in
+                isAdjustingEffect = preview
+                edit(palette.settingNoise(value), preview: preview)
+            }
+        }
     }
 
     private static func loadSavedPalettes() -> [ThemePalette] {
@@ -581,80 +837,76 @@ struct SpaceThemeEditorView: View {
     }
 
     private var presets: [ThemePalette] { Self.recommendedPalettes + savedPalettes }
-    private var pageCount: Int { (presets.count + 6) / 7 }
+    private var pageCount: Int { Self.pageCount(for: presets.count) }
 
-    // Dusty solids, tonal pairs and balanced accents. These stay inside the
-    // dark field's neutral-center branch, avoiding its highly saturated ring.
-    private static let recommendedPalettes: [ThemePalette] = [
-        ThemePalette(hue: 0.595, saturation: 0.25, brightness: 0.86), // Mist blue
-        ThemePalette(hue: 0.375, saturation: 0.23, brightness: 0.80), // Sage
-        ThemePalette(hue: 0.105, saturation: 0.22, brightness: 0.90), // Champagne
-        ThemePalette(hue: 0.735, saturation: 0.24, brightness: 0.86), // Heather
-        ThemePalette(hue: 0.960, saturation: 0.23, brightness: 0.82), // Dusty rose
-        ThemePalette(hue: 0.055, saturation: 0.25, brightness: 0.88), // Apricot
-        ThemePalette(hue: 0.490, saturation: 0.20, brightness: 0.92), // Sea glass
-        ThemePalette(hue: 0.540, saturation: 0.27, brightness: 0.86, harmony: .analogous), // Coast
-        ThemePalette(hue: 0.085, saturation: 0.24, brightness: 0.86, harmony: .analogous), // Meadow
-        ThemePalette(hue: 0.815, saturation: 0.26, brightness: 0.82, harmony: .analogous), // Orchid
-        ThemePalette(hue: 0.360, saturation: 0.25, brightness: 0.80, harmony: .analogous), // Eucalyptus
-        ThemePalette(hue: 0.660, saturation: 0.28, brightness: 0.82, harmony: .analogous), // Twilight
-        ThemePalette(hue: 0.965, saturation: 0.25, brightness: 0.88, harmony: .analogous), // Peach blossom
-        ThemePalette(hue: 0.215, saturation: 0.22, brightness: 0.84, harmony: .analogous), // Olive grove
-        ThemePalette(hue: 0.600, saturation: 0.28, brightness: 0.80, harmony: .complementary), // Blue and clay
-        ThemePalette(hue: 0.920, saturation: 0.25, brightness: 0.84, harmony: .complementary), // Rose and mint
-        ThemePalette(hue: 0.290, saturation: 0.23, brightness: 0.82, harmony: .complementary), // Fern and mauve
-        ThemePalette(hue: 0.075, saturation: 0.27, brightness: 0.86, harmony: .splitComplementary), // Dawn
-        ThemePalette(hue: 0.720, saturation: 0.26, brightness: 0.80, harmony: .splitComplementary), // Iris garden
-        ThemePalette(hue: 0.460, saturation: 0.24, brightness: 0.84, harmony: .splitComplementary), // Tidal pool
-        ThemePalette(hue: 0.000, saturation: 0.22, brightness: 0.88, harmony: .splitComplementary) // Porcelain
-    ]
+    private static let swatchesPerPage = 7
+    private static let swatchSlotWidth: CGFloat = 24
+
+    private static func pageCount(for swatchCount: Int) -> Int {
+        (swatchCount + swatchesPerPage - 1) / swatchesPerPage
+    }
+
+    private static let recommendedPalettes: [ThemePalette] = {
+        // Brand, pastel, muted, and grayscale colors, followed by gradients.
+        let solids = [
+            0xF2EAE4, 0xF29BBB, 0xA6729D, 0xF25E6B, 0xFF3C19, 0xF8D558, 0x34E895, 0x6CBAD9, 0x666789,
+            0xFEFBFA, 0xFFE9F3, 0xF1D1EC, 0xFFCBD1, 0xFFE0D3, 0xFFF9E5, 0xDEFDEB, 0xDCF3FC, 0xC5C6E5,
+            0x4E3A5A, 0x693558, 0x8F4042, 0xB16D40, 0xD7B35D, 0xCDCCA4, 0x7AA982, 0x226149, 0x26456B,
+            0xFFFFFF, 0xE6E6E6, 0xCCCCCC, 0xB2B2B2, 0x808080, 0x666666, 0x333333, 0x1A1A1A, 0x000000
+        ].map { makePreset($0, harmony: .single) }
+        let gradients = [
+            makePreset(0xD58B78, harmony: .analogous),
+            makePreset(0x65A9AF, harmony: .analogous),
+            makePreset(0x8795C9, harmony: .analogous),
+            makePreset(0x86AE79, harmony: .analogous),
+            makePreset(0xC98FA4, harmony: .analogous),
+            makePreset(0x8993A9, harmony: .analogous),
+            makePreset(0xC59762, harmony: .analogousThree),
+            makePreset(0x6AA38E, harmony: .analogousThree),
+            makePreset(0x7779A9, harmony: .analogousThree)
+        ]
+        return solids + gradients
+    }()
+
+    private static func makePreset(_ hex: Int, harmony: ThemePalette.Harmony) -> ThemePalette {
+        let red = CGFloat((hex >> 16) & 0xFF) / 255
+        let green = CGFloat((hex >> 8) & 0xFF) / 255
+        let blue = CGFloat(hex & 0xFF) / 255
+        return ThemePalette(presetColor: NSColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+            .settingHarmony(harmony)
+    }
 
     private var presetStrip: some View {
         HStack(spacing: 0) {
             editorButton(asset: "previous", label: NSLocalizedString(
                 "theme.editor.previousColors", value: "Previous colors",
-                comment: "Theme editor - show the previous group of seven color swatches"
+                comment: "Theme editor - show the previous group of color swatches"
             ), identifier: "theme.editor.previousColors", isEnabled: presetPage > 0) { changePage(by: -1) }
             presetPages
             editorButton(asset: "next", label: NSLocalizedString(
                 "theme.editor.nextColors", value: "Next colors",
-                comment: "Theme editor - show the next group of seven color swatches"
+                comment: "Theme editor - show the next group of color swatches"
             ), identifier: "theme.editor.nextColors", isEnabled: presetPage < pageCount - 1) { changePage(by: 1) }
         }
         .frame(height: 24)
         .anchorPreference(key: ThemeEditorControlBoundsKey.self, value: .bounds) { [$0] }
-        .onChange(of: savedPaletteData) { _, data in
-            savedPalettes = Self.decodeSavedPalettes(data)
-            presetPage = min(presetPage, pageCount - 1)
-            hoveredPreset = nil
-            deletablePreset = nil
-        }
     }
 
     /// All pages sit side by side and slide under the clip; offscreen pages
     /// stay out of hit testing, keyboard focus and accessibility.
     private var presetPages: some View {
         let availablePresets = presets
+        let indices = Array(availablePresets.indices)
         return GeometryReader { geometry in
             let pageWidth = geometry.size.width
             HStack(spacing: 0) {
                 ForEach(0..<pageCount, id: \.self) { page in
-                    HStack(spacing: 0) {
-                        ForEach(0..<7, id: \.self) { slot in
-                            Spacer(minLength: 0)
-                            let index = page * 7 + slot
-                            if availablePresets.indices.contains(index) {
-                                presetButton(availablePresets[index], at: index)
-                            } else {
-                                Color.clear.frame(width: 24, height: 24)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(width: pageWidth)
-                    .disabled(page != presetPage)
-                    .allowsHitTesting(page == presetPage)
-                    .accessibilityHidden(page != presetPage)
+                    presetRow(availablePresets, indices: Self.swatchIndices(in: indices, page: page))
+                        .padding(.horizontal, 10)
+                        .frame(width: pageWidth)
+                        .disabled(page != presetPage)
+                        .allowsHitTesting(page == presetPage)
+                        .accessibilityHidden(page != presetPage)
                 }
             }
             .offset(x: -CGFloat(presetPage) * pageWidth)
@@ -663,8 +915,42 @@ struct SpaceThemeEditorView: View {
         .clipped()
     }
 
+    private func presetGrid(_ availablePresets: [ThemePalette], indices: [Int]) -> some View {
+        let rows = (0..<Self.pageCount(for: indices.count)).map { Self.swatchIndices(in: indices, page: $0) }
+        return ForEach(rows, id: \.first) { row in
+            presetRow(availablePresets, indices: row)
+        }
+    }
+
+    private static func swatchIndices(in indices: [Int], page: Int) -> ArraySlice<Int> {
+        indices.dropFirst(page * swatchesPerPage).prefix(swatchesPerPage)
+    }
+
+    private func presetRow(_ availablePresets: [ThemePalette], indices: ArraySlice<Int>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(0..<Self.swatchesPerPage, id: \.self) { slot in
+                if slot > 0 { Spacer(minLength: 0) }
+                if let index = indices.dropFirst(slot).first {
+                    presetButton(availablePresets[index], at: index)
+                } else {
+                    Color.clear.frame(width: Self.swatchSlotWidth, height: 24)
+                }
+            }
+        }
+    }
+
+    private func applyingCurrentEffects(to preset: ThemePalette) -> ThemePalette {
+        preset.settingOpacity(palette.opacity).settingNoise(palette.noise)
+    }
+
     private func presetButton(_ preset: ThemePalette, at index: Int) -> some View {
-        let selected = preset == palette
+        let isBuiltIn = index < Self.recommendedPalettes.count
+        let hoverWidth = Self.swatchSlotWidth + (isBuiltIn ? 0 : 7)
+        let appliedPreset = isBuiltIn ? applyingCurrentEffects(to: preset) : preset
+        let selected = appliedPreset == palette
+        let swatchColors = preset.colorCount > 1
+            ? appliedPreset.colors(for: appearance).map { $0.withAlphaComponent(1) }
+            : preset.selectionColors(for: appearance)
         let borderColor = appearance.isDark ? Color.white : Color.black
         let label = String(format: NSLocalizedString(
             "theme.editor.presetColor", value: "Color palette %d",
@@ -674,13 +960,13 @@ struct SpaceThemeEditorView: View {
             "theme.editor.deleteColor", value: "Delete saved color",
             comment: "Theme editor - remove a user-created palette from the saved swatches"
         )
-        return ZStack(alignment: .bottomTrailing) {
+        return ZStack(alignment: .leading) {
             Button {
                 uneditedPalette = nil
-                update(preset, animated: true)
+                update(appliedPreset, animated: true)
             } label: {
                 ZStack(alignment: .center) {
-                    PresetSwatchFill(preset: preset, appearance: appearance)
+                    NavigationPaletteSwatch(colors: swatchColors)
                         .equatable()
                         .overlay {
                             Circle().strokeBorder(borderColor.opacity(appearance.isDark ? 0.3 : 0.1), lineWidth: 1)
@@ -688,9 +974,9 @@ struct SpaceThemeEditorView: View {
                         .frame(width: 18, height: 18)
                     Circle()
                         .strokeBorder(borderColor.opacity(selected ? (appearance.isDark ? 0.3 : 0.18) : 0), lineWidth: 1)
-                        .frame(width: 24, height: 24)
+                        .frame(width: Self.swatchSlotWidth, height: 24)
                 }
-                .frame(width: 24, height: 24, alignment: .center)
+                .frame(width: Self.swatchSlotWidth, height: 24, alignment: .center)
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -699,33 +985,33 @@ struct SpaceThemeEditorView: View {
             .accessibilityIdentifier("theme.editor.preset.\(index)")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
-                if index >= Self.recommendedPalettes.count {
+                if !isBuiltIn {
                     Button(deleteLabel) { deletePalette(at: index) }
                 }
             }
-            if index >= Self.recommendedPalettes.count {
+            if !isBuiltIn {
                 Button {
                     deletePalette(at: index)
                 } label: {
                     Image("theme-editor-remove")
                         .renderingMode(.original)
                         .environment(\.colorScheme, appearance.isDark ? .dark : .light)
-                        .frame(width: 10, height: 10)
-                        .contentShape(Circle())
+                        .frame(width: 18, height: 18, alignment: .bottom)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                // Keep the hit area at the badge's size, outside the swatch
-                // center. It only accepts clicks after a deliberate hover.
+                // Keep the swatch center available for selection and extend
+                // the delete target into the space to its right.
+                .frame(width: hoverWidth, height: 24, alignment: .bottomTrailing)
                 .opacity(hoveredPreset == index ? 1 : 0)
                 .allowsHitTesting(hoveredPreset == index && deletablePreset == index)
-                .offset(x: -0.25, y: 1)
                 .help(deleteLabel)
                 .accessibilityLabel(deleteLabel)
                 .accessibilityIdentifier("theme.editor.deletePreset.\(index)")
             }
         }
-        .frame(width: 24, height: 24)
-        .contentShape(Rectangle().inset(by: -1))
+        .frame(width: hoverWidth, height: 24, alignment: .leading)
+        .contentShape(Rectangle())
         .onHover { isHovered in
             if isHovered {
                 deletablePreset = nil
@@ -736,11 +1022,12 @@ struct SpaceThemeEditorView: View {
             }
         }
         .task(id: hoveredPreset == index) {
-            guard hoveredPreset == index, index >= Self.recommendedPalettes.count else { return }
+            guard hoveredPreset == index, !isBuiltIn else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             guard !Task.isCancelled, hoveredPreset == index else { return }
             deletablePreset = index
         }
+        .frame(width: Self.swatchSlotWidth, height: 24, alignment: .leading)
     }
 
     private func editorButton(asset: String, label: String, identifier: String, isEnabled: Bool = true,
@@ -769,7 +1056,8 @@ struct SpaceThemeEditorView: View {
     }
 
     private func focusSelectedPreset() {
-        if let index = presets.firstIndex(of: palette) { presetPage = index / 7 }
+        let builtInIndex = Self.recommendedPalettes.firstIndex { applyingCurrentEffects(to: $0) == palette }
+        if let index = builtInIndex ?? presets.firstIndex(of: palette) { presetPage = index / Self.swatchesPerPage }
     }
 
     private func savePalette() {
@@ -778,7 +1066,7 @@ struct SpaceThemeEditorView: View {
         savedPalettes = saved
         savedPaletteData = data
         uneditedPalette = nil
-        presetPage = (Self.recommendedPalettes.count + saved.count - 1) / 7
+        presetPage = (Self.recommendedPalettes.count + saved.count - 1) / Self.swatchesPerPage
         hoveredPreset = nil
         deletablePreset = nil
     }
@@ -791,7 +1079,7 @@ struct SpaceThemeEditorView: View {
         guard let data = try? JSONEncoder().encode(saved) else { return }
         savedPalettes = saved
         savedPaletteData = data
-        presetPage = min(presetPage, (Self.recommendedPalettes.count + saved.count - 1) / 7)
+        presetPage = min(presetPage, (Self.recommendedPalettes.count + saved.count - 1) / Self.swatchesPerPage)
         hoveredPreset = nil
         deletablePreset = nil
     }
@@ -838,12 +1126,12 @@ struct SpaceThemeEditorView: View {
         if let draftPalette {
             // Throttled previews reach the draft up to a frame late; keep the
             // handle on the pointer until the drag ends.
-            guard draggedHandle == nil else { return }
+            guard draggedHandle == nil, !isAdjustingEffect else { return }
             palette = draftPalette.wrappedValue
             return
         }
         guard let spaceId, spaceManager.acceptsStoreAction(from: storeIdentifier) else { onDismiss(); return }
-        guard draggedHandle == nil else { return }
+        guard draggedHandle == nil, !isAdjustingEffect else { return }
         palette = spaceManager.themePalette(forSpaceId: spaceId) ?? ThemePalette(
             color: spaceManager.resolvedTheme(forSpaceId: spaceId).color(for: .windowOverlayBackground, appearance: appearance),
             appearance: appearance

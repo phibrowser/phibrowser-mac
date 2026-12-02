@@ -122,7 +122,15 @@ private final class SpaceThemeEditorPanelPresenter {
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
         let hostingController = ThemedHostingController(
-            rootView: SpaceThemeEditorView(spaceId: spaceId, allowsWindowDragging: true) { [weak self] in
+            rootView: SpaceThemeEditorView(spaceId: spaceId, allowsWindowDragging: true, onResize: { [weak panel] size in
+                guard let panel else { return }
+                var origin = NSPoint(x: panel.frame.midX - size.width / 2, y: panel.frame.maxY - size.height)
+                if let visibleFrame = panel.screen?.visibleFrame {
+                    origin.x = max(visibleFrame.minX, min(origin.x, visibleFrame.maxX - size.width))
+                    origin.y = max(visibleFrame.minY, min(origin.y, visibleFrame.maxY - size.height))
+                }
+                panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            }) { [weak self] in
                 self?.dismiss()
             }.ignoresSafeArea(),
             themeSource: themeSource

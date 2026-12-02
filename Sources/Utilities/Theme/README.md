@@ -7,19 +7,50 @@ A theme framework for macOS that supports runtime theme switching and system lig
 ## Design Summary
 
 The Space theme editor stores a local `ThemePalette` in account preferences.
-`SpaceManager.resolvedTheme` gives it precedence over legacy saturation/brightness
-adjustments; choosing a preset clears this override. The palette contains one
-anchor hue, shared saturation/brightness and a selected harmony. Analogous mode
-links two neighboring colors 45 degrees apart. Complementary mode links two
-opposite colors (180 degrees); three use split complementary
-colors at 150 and 210 degrees from the primary hue. The secondary colors sit
-30 degrees to either side of the primary's opposite hue. Saved three-color
-palettes retain their primary hue and resolve their neighbors with the current rule.
-Moving any handle updates the anchor, preserving the harmony across hue wrap.
+`SpaceManager.resolvedTheme` gives it precedence over legacy saturation and
+brightness adjustments. The palette stores an anchor hue, a radial position,
+intensity, and the selected harmony.
+Color resolution follows the locally inspected Arc 1.173.1 SpaceStyleEditor:
+angle maps directly to hue, radius maps linearly to HSL lightness, and HSL
+saturation is preserved independently in `colorSaturation`. Explicit light
+appearance uses 0.575–0.97 lightness; dark uses 0.02–0.425. The pad reaches
+99% of its half-width. Presets use their own range in both appearances: the
+seed lightness minus and plus 0.25, limited to 0.01 and 0.97. Dragging preserves
+that range and the preset's saturation. Swatches start at their catalog color,
+including white and black at the endpoints. The editor groups the built-in
+swatches into four solid pages and one gradient page, with nine swatches each.
+Built-in presets retain the current intensity and noise. Gradient presets use neighboring
+hues. The three-color presets select hues 40 degrees on either side of the primary.
+Legacy brightness remains stored for compatibility.
+The Intensity slider stores a normalized 0–1 position. Arc's color-layer alpha
+is `a = 0.2 + 0.55 * intensity`; the neutral underlay alpha is `min(a, 0.5)`
+in light appearance and `0.35 * min(a, 0.5)` in dark appearance. Phi flattens
+these into its existing backdrop using `a + underlayAlpha * (1 - a)` and
+unpremultiplied RGB over white or black. This replaces the Zen composite and
+the previous 40%/70% minimum opacity mapping. No 8-bit rounding is applied.
+Version 6 adds independent HSL saturation; older palettes default to full
+saturation and retain their radial position, hue, harmony and intensity position.
+Version 7 stores the preset lightness separately from the handle position.
+Existing palettes without a seed keep their appearance-based ranges.
+Noise is an optional normalized palette value and defaults to zero for existing
+palettes. Navigation backdrops composite a stationary grain texture over the
+solid or gradient fill before applying its opacity.
+The editor retains Phi's handle geometry over a transparent six-point dot grid;
+handles show the selected HSL colors before backdrop compositing. Analogous mode
+links two neighboring colors 40 degrees apart. Complementary mode links two
+opposite colors (180 degrees). The three-color control and three-color presets
+use analogous harmony with an accent 40 degrees on each side of the primary hue.
+Previously stored split-complementary palettes retain their stored harmony
+until the user selects the three-color control again.
+Clicking the field places the primary handle. Clicking or dragging updates the
+hue anchor and radial position while preserving the harmony across hue wrap.
 `Theme.navigationPalette` travels with window-scoped theme copies. Navigation
 backdrops opt into its gradient through `ColoredVisualEffectView.usesThemePalette`;
-backdrops painting an explicit theme, such as Library Space cards, pass its stops
-through `setStaticFill(_:paletteColors:)`. Other semantic surfaces retain solid colors. Native headers above New Tab,
+the renderer holds a solid primary color and fades supporting colors in
+vertically from the top and bottom. It applies window opacity to the composed fill and
+shares the same layers with the preset and settings previews. Backdrops
+painting an explicit theme, such as Library Space cards, pass its colors
+through `setStaticFill(_:paletteColors:noise:)`. Other semantic surfaces retain solid colors. Native headers above New Tab,
 internal pages and empty states use `Theme.extensionSurfaceBackground(for:)`:
 white in light appearance, or the primary navigation color under a black scrim
 in dark appearance. `Theme.extensionSurfaceScrimOpacity` is the shared strength

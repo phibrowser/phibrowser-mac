@@ -539,7 +539,17 @@ argument, defaulting to the flag).
    the join route's deny would end as `denied`.
 4. `.waitingForReset(executeAfter)`: "You can finish starting over on this Mac
    from <date>. Nothing is deleted until you do…", with **Cancel request** and
-   **Close**. Close keeps the request. The page polls
+   **Close**. Below the text, the verification code of this Mac's own key, under
+   "A Mac set up for sync will ask whether this was you and show this code. Let this
+   Mac join there only if the codes are the same." (`KeyLayerViewModel.startOverCode`,
+   `StartOverCodeView`, drawn like the ordinary join's code by `VerificationCodeText`).
+   The ready page (`.resetReady`) and the Settings row, pending and ready, show it
+   too; the ended-request cards do not. It is computed from this Mac's device public
+   key, the key the `PUT` sent (`AccountKeyManager.startOverVerificationCode`), only
+   while the current device key id equals the journal's `deviceKeyID`; otherwise no
+   code is shown. The Settings view model gets it through
+   `SyncKeyController.startOverVerificationCode()`. The Mac set up for sync shows the
+   same code before it lets this Mac join (next section). Close keeps the request. The page polls
    `GET /keys/v1/reset-requests/{operation}` every 60 seconds while open, and the
    window, when reopened, lands on this page and polls at once while the journal
    holds an operation.
@@ -749,11 +759,33 @@ comes up it first checks that the request is still the pending one. Buttons:
 
 | Button | Effect |
 | --- | --- |
-| **Yes, let that Mac join** | `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver, after the cross-check below. No verification code (ruled, design §8 e). Success: "That Mac can now set up sync. Nothing was deleted." |
+| **Yes, let that Mac join** | The code step below first; only after the user confirms the codes are the same, `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver, after the cross-check below. Success: "That Mac can now set up sync. Nothing was deleted." |
 | **No, it wasn't me** | `POST /reset-requests/{operation}/deny` with this Mac's `device_key_id`, then "Someone may have access to your account." with **Open Account Page** (`SyncHelpLinks.accountPageURL`, the account host of this build) |
 | **Not Now**, Escape | Decides nothing. The alert is not shown again this launch; the banner below carries the request |
 
-**Approval safeguards** (security review, within the no-code ruling):
+**The code step after Yes** (ruled 2026-12-02; this supersedes the design's §8 e, "no code
+on Yes", for this step). Without a code this Mac would seal the account key to whatever
+public key the server names. The code is the short fingerprint of the requesting Mac's
+public key (`PhiKeyCrypto.verificationCode(forPublicKey:)`, the ordinary join's code),
+computed locally on both Macs: this Mac from `request.requestingPublicKey`
+(`DeviceApprovalService.verificationCode(for:)`, the same bytes `approveResetRequest`
+compares and seals to), the requesting Mac from its own device key. Equal codes show that
+the key this Mac got is the key the requesting Mac made. They also stop a mistaken **Yes** on
+a request the user did not make: no Mac in front of them shows that code.
+
+After **Yes** (in the alert or the banner's **Approve**; one path,
+`SyncResetApprovalCenter.answer(.approve, to:)`) and before anything is sent, the presenter
+shows a second app-modal alert, "Check the code": the code alone (large, monospaced), with
+"“<name>” shows this code on its start-over page or in Settings → Sync. Let it join only if it
+shows the same code. If the codes are different, cancel, then decline the request in Settings
+→ Sync." Buttons: **Same code, let it join** (no key equivalent; Return presses nothing) and
+**Cancel** (Escape). It is scheduled like the first alert (run-loop callout, `.default` mode
+only, never stacked) and first checks that the request is still the pending one; if not, it
+shows nothing and confirms nothing. **Cancel** decides nothing, exactly like **Not Now**:
+nothing is sent, the request stays pending and the banner keeps offering it. Without a
+presenter nothing is approved.
+
+**Approval safeguards** (security review, kept with the code step):
 
 1. *Cross-check before the ARK leaves.* `approveResetRequest` reads
    `GET /reset-requests/pending` again and refuses unless it is the same operation with the
@@ -771,11 +803,12 @@ comes up it first checks that the request is still the pending one. Buttons:
    says "Approve only if you asked for this on that Mac: that Mac then gets access to your
    synced data."
 
-**Residual.** Without a code the enrolled Mac trusts the requesting public key the server
-presents: the cross-check compares two server answers with each other and with what was shown,
-so it catches a request that changed under the user, but this path does not detect a server
-that substitutes that key consistently. The ordinary join keeps its verification code and is
-unchanged.
+The code step closes the gap the security review named: without it this Mac trusted the
+requesting public key the server presents, and the cross-check, which compares server answers
+with each other and with what was shown, could not detect a server that substitutes that key
+consistently. A substituted key now shows a code the requesting Mac does not show. What is
+left is the code's length (the ordinary join's code, same strength) and a user who confirms
+without comparing.
 
 A failed answer shows the pane's approval error copy (no account key: "This device
 isn’t unlocked yet."; `not_pending`, a missing join row or a request no longer pending: "That request
@@ -786,8 +819,8 @@ any answer the center reads the pending request again with a fresh GET.
 banner above the device list shows the same facts with **Approve** and **Decline**,
 which run the same answers and show the same outcome alerts. The request's own join
 row stays in the waiting-for-approval list with its real expiry (`expires_at`) and
-"Asked to start sync over. Answer above." in place of a verification code (the
-requesting Mac shows none) and without buttons. Once the request resolves (answered here or in
+"Asked to start sync over. Answer above." in place of a verification code (the banner's
+**Approve** shows it in the code step) and without buttons. Once the request resolves (answered here or in
 the alert, withdrawn, expired) its join row leaves the list together with the
 banner and stays out while a pending-list load still returns it, so it never
 shows as an ordinary join with a code and **Approve** (staging, package 1102).

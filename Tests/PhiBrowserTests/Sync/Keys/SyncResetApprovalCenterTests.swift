@@ -21,6 +21,17 @@ final class SyncResetApprovalCenterTests: XCTestCase {
             if isCurrent() { answer(choice) }
         }
         func presentOutcome(_ outcome: SyncResetAnswerOutcome) { outcomes.append(outcome) }
+        /// The code step: `sameCode` is the user's comparison; `beforeConfirm` runs first.
+        var sameCode = true
+        var codes: [String] = []
+        var beforeConfirm: (() -> Void)?
+        func presentCodeConfirmation(_ request: PendingResetRequestDTO, code: String,
+                                     isCurrent: @escaping @MainActor () -> Bool,
+                                     confirm: @escaping @MainActor (Bool) -> Void) {
+            codes.append(code)
+            beforeConfirm?()
+            confirm(isCurrent() && sameCode)
+        }
     }
 
     private var api: FakeAPI!
@@ -178,12 +189,101 @@ final class SyncResetApprovalCenterTests: XCTestCase {
             requestingPublicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation,
             requestingName: shown.requestingName, requestingPlatform: shown.requestingPlatform,
             createdAt: shown.createdAt, executeAfter: shown.executeAfter, joinRequestId: shown.joinRequestId)
+        // The banner showed `shown` (the code step answers only for the request that is pending).
+        api.pendingResetResults = [.success(shown)]
+        await center.check(.settings)
         DeviceApprovalServiceTests.serve(shown, on: api, pending: .some(swapped))
         api.pendingResetResults = [.success(swapped), .success(swapped)]
         let outcome = await center.answer(.approve, to: shown)
         XCTAssertEqual(outcome, .failed(ResetApprovalStrings.requestFailedError))
         XCTAssertTrue(api.approveCalls.isEmpty)
         XCTAssertEqual(center.pending, swapped, "The pending state is what the server reports")
+    }
+
+    // MARK: The code step (ruled 2026-12-02: Yes compares the verification code)
+
+    /// The requesting Mac's code for its own key equals the code the enrolled Mac shows, and the
+    /// key that code fingerprints is the one the approval seals the account key to.
+    func testTheCodeShownIsTheCodeOfTheKeyTheApprovalSealsTo() async throws {
+        let requester = FakeDeviceKeyProvider()
+        let requesterManager = AccountKeyManager(api: FakeAPI(), deviceKeyProvider: requester)
+        let requesterKey = try requester.loadOrCreatePrivateKey()
+        let requesterCode = try XCTUnwrap(requesterManager.startOverVerificationCode(
+            journaledDeviceKeyID: try requester.deviceKeyId()))
+        XCTAssertNil(requesterManager.startOverVerificationCode(journaledDeviceKeyID: "another-device-key"),
+                     "no code for a request made under another device key")
+
+        let center = try await makeCenter()
+        let arkBytes = manager.currentARK!.withUnsafeBytes { Data($0) }
+        let pending = DeviceApprovalServiceTests.resetRequest(publicKey: requesterKey.publicKey.rawRepresentation)
+        XCTAssertEqual(DeviceApprovalService.verificationCode(for: pending), requesterCode)
+        presenter.choice = .approve
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(pending)]
+        await center.check(.unlock)
+        try await waitFor { !self.presenter.outcomes.isEmpty }
+        XCTAssertEqual(presenter.codes, [requesterCode], "the step showed the requesting Mac's code")
+        XCTAssertEqual(presenter.outcomes, [.approved])
+        XCTAssertEqual(try PhiKeyCrypto.openWithPrivateKey(api.approveCalls[0].envelope, privateKey: requesterKey), arkBytes,
+                       "sealed to the key whose code was shown")
+    }
+
+    /// Cancel in the code step decides nothing: nothing is sent, the request stays pending for the
+    /// banner, and the banner's Approve takes the same step again.
+    func testCancelInTheCodeStepDecidesNothingAndTheBannerAsksAgain() async throws {
+        let center = try await makeCenter()
+        let pending = request()
+        presenter.choice = .approve
+        presenter.sameCode = false
+        api.pendingResetResults = [.success(pending)]
+        await center.check(.unlock)
+        try await waitFor { self.presenter.codes.count == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(api.approveCalls.isEmpty && api.resetRequestDenies.isEmpty, "nothing sent")
+        XCTAssertEqual(api.pendingResetGets, 1, "no re-read: the approval never started")
+        XCTAssertTrue(presenter.outcomes.isEmpty)
+        XCTAssertEqual(center.pending, pending, "the banner keeps the request")
+
+        // The banner's Approve: the same code step, then the approval.
+        presenter.sameCode = true
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(nil)]
+        let outcome = await center.answer(.approve, to: pending)
+        XCTAssertEqual(presenter.codes.count, 2, "the banner went through the code step")
+        XCTAssertEqual(outcome, .approved)
+        XCTAssertEqual(api.approveCalls.map(\.id), [pending.joinRequestId])
+    }
+
+    /// No presenter (unwired construction): Yes never approves without the code step.
+    func testNoApprovalWithoutTheCodeStep() async throws {
+        let center = try await makeCenter()
+        center.presenter = nil
+        let pending = request()
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        let outcome = await center.answer(.approve, to: pending)
+        XCTAssertNil(outcome)
+        XCTAssertTrue(api.approveCalls.isEmpty)
+    }
+
+    /// A request that changed between the first alert and the confirmation is refused by the
+    /// pre-approval checks after the user confirmed the code shown for the first key.
+    func testARequestChangedDuringTheCodeStepIsRefused() async throws {
+        let center = try await makeCenter()
+        let shown = request()
+        api.pendingResetResults = [.success(shown)]
+        await center.check(.settings)
+        let swapped = PendingResetRequestDTO(operationId: shown.operationId, deviceKeyId: shown.deviceKeyId,
+            requestingPublicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation,
+            requestingName: shown.requestingName, requestingPlatform: shown.requestingPlatform,
+            createdAt: shown.createdAt, executeAfter: shown.executeAfter, joinRequestId: shown.joinRequestId)
+        presenter.beforeConfirm = { [api] in
+            DeviceApprovalServiceTests.serve(shown, on: api!, pending: .some(swapped))
+            api!.pendingResetResults = [.success(swapped), .success(swapped)]
+        }
+        let outcome = await center.answer(.approve, to: shown)
+        XCTAssertEqual(presenter.codes, [DeviceApprovalService.verificationCode(for: shown)])
+        XCTAssertEqual(outcome, .failed(ResetApprovalStrings.requestFailedError))
+        XCTAssertTrue(api.approveCalls.isEmpty)
     }
 
     func testRetiredCenterAsksAndAnswersNothing() async throws {
@@ -235,6 +335,25 @@ final class SyncResetApprovalAlertPresenterTests: XCTestCase {
         XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertSecondButtonReturn), .decline)
         XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertThirdButtonReturn), .dismiss)
         XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .abort), .dismiss)
+    }
+
+    func testCodeStepIsScheduledShowsOnlyTheCodeAndKeepsReturnOffTheConfirmation() {
+        var scheduled: [() -> Void] = []
+        let presenter = SyncResetApprovalAlertPresenter(scheduler: { scheduled.append($0) }, openAccountPage: {})
+        var confirms: [Bool] = []
+        presenter.presentCodeConfirmation(pending, code: "K7QP-3M2A", isCurrent: { false }, confirm: { confirms.append($0) })
+        XCTAssertEqual(scheduled.count, 1, "the modal session is scheduled, not entered on the caller's stack")
+        XCTAssertTrue(confirms.isEmpty)
+        scheduled[0]()
+        XCTAssertEqual(confirms, [false], "a request that went away meanwhile confirms nothing")
+
+        let alert = SyncResetApprovalAlertPresenter.codeAlert(for: pending, code: "K7QP-3M2A")
+        XCTAssertEqual(alert.messageText, ResetApprovalStrings.codeTitle)
+        XCTAssertEqual(alert.informativeText, ResetApprovalStrings.codeMessage(name: "New Mac"))
+        XCTAssertEqual((alert.accessoryView as? NSTextField)?.stringValue, "K7QP-3M2A")
+        XCTAssertEqual(alert.buttons.map(\.title), [ResetApprovalStrings.codeConfirm, ResetApprovalStrings.codeCancel])
+        XCTAssertEqual(alert.buttons[0].keyEquivalent, "", "Return must not confirm")
+        XCTAssertEqual(alert.buttons[1].keyEquivalent, "\u{1b}", "Escape cancels")
     }
 
     func testOutcomeAlerts() {

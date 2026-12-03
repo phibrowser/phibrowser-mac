@@ -541,6 +541,14 @@ final class SyncKeyController {
         return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: outcome)
     }
 
+    /// The verification code of the journaled start-over request, for the Settings row
+    /// (`AccountKeyManager.startOverVerificationCode`): nil when nothing is journaled or the
+    /// request was made under another device key.
+    func startOverVerificationCode() -> String? {
+        guard let journal = resetRequestJournal?.load() else { return nil }
+        return manager.startOverVerificationCode(journaledDeviceKeyID: journal.deviceKeyID)
+    }
+
     /// The row's **Dismiss** after the status read reported a declined, refused or expired
     /// request: drops the journal for that operation only, in the account's exchange turn. A
     /// terminal request never becomes pending again, so this cannot strand a live one.

@@ -37,6 +37,27 @@ enum ResetApprovalStrings {
         value: "Not Now",
         comment: "Alert button that closes the start over alert without answering; the request stays in Settings → Sync")
 
+    // MARK: Code step after Yes
+
+    static let codeTitle = NSLocalizedString("sync.resetApproval.code.title",
+        value: "Check the code",
+        comment: "Title of the step after Yes on another Mac's request to start sync over: compare the verification code with the one that Mac shows")
+
+    static func codeMessage(name: String) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.code.message",
+            value: "“%@” shows this code on its start-over page or in Settings → Sync. Let it join only if it shows the same code. If the codes are different, cancel, then decline the request in Settings → Sync.",
+            comment: "Text of the code step after Yes on another Mac's request to start sync over; %@ is the requesting Mac's name; the code is shown below the text"),
+            name)
+    }
+
+    static let codeConfirm = NSLocalizedString("sync.resetApproval.code.confirm",
+        value: "Same code, let it join",
+        comment: "Button of the code step: the requesting Mac shows the same code; lets that Mac join sync")
+
+    static let codeCancel = NSLocalizedString("sync.resetApproval.code.cancel",
+        value: "Cancel",
+        comment: "Button of the code step that closes it without answering; the request stays in Settings → Sync")
+
     // MARK: Outcomes
 
     static let approvedMessage = NSLocalizedString("sync.resetApproval.approved",

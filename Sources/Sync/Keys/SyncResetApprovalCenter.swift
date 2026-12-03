@@ -28,6 +28,13 @@ protocol SyncResetApprovalPresenting: AnyObject {
     /// then nothing is shown). `answer` is called at most once with the user's choice.
     func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
                        answer: @escaping @MainActor (SyncResetPromptChoice) -> Void)
+    /// Schedules the code step that follows **Yes** (the alert's or the banner's): the
+    /// verification code of the requesting Mac's key, to compare with the code that Mac shows.
+    /// When it comes up and `isCurrent` is false, nothing is shown and `confirm(false)` is called.
+    /// `confirm` is called exactly once: true only when the user said the codes are the same.
+    func presentCodeConfirmation(_ request: PendingResetRequestDTO, code: String,
+                                 isCurrent: @escaping @MainActor () -> Bool,
+                                 confirm: @escaping @MainActor (Bool) -> Void)
     /// Schedules the message for an answer's outcome.
     func presentOutcome(_ outcome: SyncResetAnswerOutcome)
 }
@@ -177,6 +184,14 @@ final class SyncResetApprovalCenter {
         let outcome: SyncResetAnswerOutcome
         switch choice {
         case .approve:
+            // The code step: nothing is sent unless the user confirms that the requesting Mac
+            // shows the code of the key the approval seals to. Cancel decides nothing, like
+            // Not Now: the request stays pending and the banner keeps offering it.
+            guard await confirmCode(request), !isRetired else {
+                answering.remove(operationId)
+                AppLogInfo("[phi-sync] reset request code step closed without an answer op=\(operationId)")
+                return nil
+            }
             do {
                 try await approvals.approveResetRequest(request)
                 AppLogInfo("[phi-sync] reset request approved op=\(operationId)")
@@ -205,6 +220,20 @@ final class SyncResetApprovalCenter {
         presenter?.presentOutcome(outcome)
         await check(.answer, fresh: true)
         return outcome
+    }
+
+    /// Shows the code of `request.requestingPublicKey` and waits for the user's comparison.
+    /// False without a presenter (unwired construction): nothing is approved without the step.
+    private func confirmCode(_ request: PendingResetRequestDTO) async -> Bool {
+        guard let presenter else { return false }
+        let operationId = request.operationId
+        let code = DeviceApprovalService.verificationCode(for: request)
+        return await withCheckedContinuation { continuation in
+            presenter.presentCodeConfirmation(request, code: code, isCurrent: { [weak self] in
+                guard let self, !self.isRetired, self.requestsAvailable, self.isEnrolled() else { return false }
+                return self.pending?.operationId == operationId
+            }, confirm: { continuation.resume(returning: $0) })
+        }
     }
 
     /// The Settings pane's approval error copy, by the same rules: no account key, a request that

@@ -44,6 +44,38 @@ final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
         }
     }
 
+    func presentCodeConfirmation(_ request: PendingResetRequestDTO, code: String,
+                                 isCurrent: @escaping @MainActor () -> Bool,
+                                 confirm: @escaping @MainActor (Bool) -> Void) {
+        scheduler {
+            MainActor.assumeIsolated {
+                guard isCurrent() else { confirm(false); return }
+                let alert = Self.codeAlert(for: request, code: code)
+                confirm(alert.runModal() == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    /// The code step after **Yes**: only the code, the requesting Mac's name, where that Mac
+    /// shows its code, and what to do when they differ. The confirming button hands over the
+    /// account key, so Return does not press it; Escape is **Cancel**, which decides nothing.
+    static func codeAlert(for request: PendingResetRequestDTO, code: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = ResetApprovalStrings.codeTitle
+        alert.informativeText = ResetApprovalStrings.codeMessage(name: request.requestingName)
+        let label = NSTextField(labelWithString: code)
+        label.font = .monospacedSystemFont(ofSize: 22, weight: .regular)
+        label.alignment = .center
+        label.frame = NSRect(x: 0, y: 0, width: 260, height: 32)
+        alert.accessoryView = label
+        let confirm = alert.addButton(withTitle: ResetApprovalStrings.codeConfirm)
+        confirm.keyEquivalent = ""
+        let cancel = alert.addButton(withTitle: ResetApprovalStrings.codeCancel)
+        cancel.keyEquivalent = "\u{1b}"
+        return alert
+    }
+
     func presentOutcome(_ outcome: SyncResetAnswerOutcome) {
         let openAccountPage = self.openAccountPage
         scheduler {

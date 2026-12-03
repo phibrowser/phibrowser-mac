@@ -68,10 +68,19 @@ final class DeviceApprovalService {
         try await api.getPendingResetRequest()
     }
 
+    /// The verification code the user compares before **Yes** goes through: the fingerprint of
+    /// `request.requestingPublicKey`, the bytes `approveResetRequest(request)` checks and seals
+    /// to. The requesting Mac shows the code of its own key (`AccountKeyManager
+    /// .startOverVerificationCode`); equal codes mean the key the server named is that Mac's.
+    static func verificationCode(for request: PendingResetRequestDTO) -> String {
+        PhiKeyCrypto.verificationCode(forPublicKey: request.requestingPublicKey)
+    }
+
     /// **Yes, let that Mac join**: approves the request's join row exactly as an ordinary join
-    /// approval does, sealing the in-memory ARK to the requester's public key. No verification
-    /// code is compared (ruled; the name, platform and dates are what the user judges by). The
-    /// server marks the reset request approved in the same transaction.
+    /// approval does, sealing the in-memory ARK to the requester's public key. The caller has
+    /// had the user compare `verificationCode(for: request)` with the code the requesting Mac
+    /// shows (`SyncResetApprovalCenter`). The server marks the reset request approved in the
+    /// same transaction.
     ///
     /// Before the ARK is sealed, the key the user judged must still be the key that gets the
     /// envelope: the pending request is read again and must be the same operation, device key id,
@@ -94,7 +103,8 @@ final class DeviceApprovalService {
             throw ResetApprovalCheckError.mismatch
         }
         try await approve(PendingApproval(id: request.joinRequestId, name: request.requestingName,
-            platform: request.requestingPlatform, verificationCode: "", deadline: request.executeAfter,
+            platform: request.requestingPlatform, verificationCode: Self.verificationCode(for: request),
+            deadline: request.executeAfter,
             requestingPublicKey: request.requestingPublicKey))
     }
 

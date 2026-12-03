@@ -539,6 +539,17 @@ actor JoinAPI: KeyEnvelopeAPI {
                 answer(choice)
             }
             func presentOutcome(_ outcome: SyncResetAnswerOutcome) { outcomes.append(outcome) }
+            /// The code step: `sameCode` is the user's comparison; `beforeConfirm` runs first.
+            var sameCode = true
+            var codes: [String] = []
+            var beforeConfirm: (() -> Void)?
+            func presentCodeConfirmation(_ request: PendingResetRequestDTO, code: String,
+                                         isCurrent: @escaping @MainActor () -> Bool,
+                                         confirm: @escaping @MainActor (Bool) -> Void) {
+                codes.append(code)
+                beforeConfirm?()
+                confirm(isCurrent() && sameCode)
+            }
         }
         func waitFor(_ what: String, _ condition: () async -> Bool) async throws {
             for _ in 0..<200 {
@@ -594,6 +605,10 @@ actor JoinAPI: KeyEnvelopeAPI {
                     "The prompt carries the requester's identity and both dates")
         let presenterYes = macs.presenter
         try await waitFor("the approval outcome") { !presenterYes.outcomes.isEmpty }
+        // The code A asked the user to compare is the code B shows on its waiting page.
+        try require(macs.vmB.startOverCode != nil && macs.presenter.codes == [macs.vmB.startOverCode!]
+                    && macs.vmB.startOverCode == PhiKeyCrypto.verificationCode(forPublicKey: macs.keyB.key.publicKey.rawRepresentation),
+                    "A's code step shows the code B shows for its own key")
         try require(macs.presenter.outcomes == [.approved], "Yes reports that nothing was deleted")
         let approvals = await macs.api.approvals
         try require(approvals.count == 1 && approvals[0].id == prompted.joinRequestId
@@ -637,6 +652,14 @@ actor JoinAPI: KeyEnvelopeAPI {
                     "A closed alert is not shown again and reports nothing")
         let stillPending = await macs.api.resets.values.first?.status
         try require(stillPending == "pending" && macs.center.pending != nil, "Closing leaves the request pending")
+        // Cancel in the code step (the codes differ) sends nothing and keeps the request pending.
+        macs.presenter.sameCode = false
+        let differing = await macs.center.answer(.approve, to: macs.center.pending!)
+        let afterCancel = await macs.api.resets.values.first?.status
+        let codeCancelSent = await macs.api.approvals.isEmpty
+        try require(differing == nil && codeCancelSent && afterCancel == "pending" && macs.center.pending != nil,
+                    "Cancel in the code step decides nothing")
+        macs.presenter.sameCode = true
         // A failed answer keeps it pending.
         await macs.api.failApprovals(true)
         let failed = await macs.center.answer(.approve, to: macs.center.pending!)
@@ -672,6 +695,6 @@ actor JoinAPI: KeyEnvelopeAPI {
         own.presenter = macs.presenter
         try require(await own.check(.unlock) == nil && macs.presenter.prompts.isEmpty, "Its own request is never answered")
         macs.vmB.stopPolling()
-        print("PASS reset approval: Yes seals the account key to the requester on its join row and B joins; No denies as this Mac and B shows the decline; close prompts once per launch; failures keep the request; withdrawn requests are not shown; no key, no GET")
+        print("PASS reset approval: B shows the code A compares; Yes seals the account key to the requester on its join row and B joins; No denies as this Mac and B shows the decline; close and a cancelled code step decide nothing; failures keep the request; withdrawn requests are not shown; no key, no GET")
     }
 }

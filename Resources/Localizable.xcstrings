@@ -135086,6 +135086,50 @@
         }
       }
     },
+    "sync.resetApproval.code.cancel" : {
+      "comment" : "Button of the code step that closes it without answering; the request stays in Settings → Sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.confirm" : {
+      "comment" : "Button of the code step: the requesting Mac shows the same code; lets that Mac join sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Same code, let it join"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.message" : {
+      "comment" : "Text of the code step after Yes on another Mac's request to start sync over; %@ is the requesting Mac's name; the code is shown below the text",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” shows this code on its start-over page or in Settings → Sync. Let it join only if it shows the same code. If the codes are different, cancel, then decline the request in Settings → Sync."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.title" : {
+      "comment" : "Title of the step after Yes on another Mac's request to start sync over: compare the verification code with the one that Mac shows",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the code"
+          }
+        }
+      }
+    },
     "sync.resetApproval.compromise.message" : {
       "comment" : "Text under the warning shown after the user declined a request to start sync over that they did not make",
       "localizations" : {
@@ -135654,6 +135698,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in with the account you’re setting up sync for."
+          }
+        }
+      }
+    },
+    "sync.resetRequest.verificationCode.hint" : {
+      "comment" : "Shown above the verification code of this Mac's pending request to start sync over, on the setup waiting and ready pages and in Settings → Sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Mac set up for sync will ask whether this was you and show this code. Let this Mac join there only if the codes are the same."
           }
         }
       }

@@ -85,6 +85,20 @@ final class KeyLayerResetRequestTests: XCTestCase {
 
     // MARK: Journal
 
+    /// The waiting page shows the verification code of this Mac's own key, the code the Mac set
+    /// up for sync shows before it lets this one join; pages that are not pending show none.
+    func testThePendingPagesShowThisMacsVerificationCode() async throws {
+        let f = try await makeFixture()
+        await requestStartOver(f)
+        guard case .waitingForReset = f.model.phase else { return XCTFail("the waiting page") }
+        let own = try f.provider.loadOrCreatePrivateKey().publicKey.rawRepresentation
+        XCTAssertEqual(f.model.startOverCode, PhiKeyCrypto.verificationCode(forPublicKey: own))
+        XCTAssertEqual(f.api.resetRequestPuts.last?.publicKey, own, "the code is of the key the request sent")
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.model.phase, .chooseJoinMethod)
+        XCTAssertNil(f.model.startOverCode)
+    }
+
     func testJournalRoundTripConfirmationAndClear() throws {
         let memory = MemoryJournal()
         let store = memory.store

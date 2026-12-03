@@ -415,6 +415,23 @@ final class DevicesSettingViewModelTests: XCTestCase {
         XCTAssertNil(vm.startOverOutcome)
     }
 
+    /// The pending and ready row show the code the controller computed for the journaled request;
+    /// an ended request's card and a Mac without a journal show none.
+    func testTheRowShowsTheRequestsVerificationCode() async throws {
+        let (vm, journal, _) = statusReadModel(.pending)
+        var current: SyncResetRequestJournal? = journal
+        vm.resetRequestJournal = { current }
+        vm.startOverVerificationCode = { current == nil ? nil : "K7QP-3M2A" }
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertTrue(vm.startOverReadyShown)
+        XCTAssertEqual(vm.startOverCode, "K7QP-3M2A")
+        current = nil
+        await vm.loadAll()
+        XCTAssertNil(vm.startOverCode)
+        await vm.stopPolling()
+    }
+
     func testNothingJournaledAsksNothing() async throws {
         let (vm, _, reads) = statusReadModel(.denied)
         vm.resetRequestJournal = { nil }

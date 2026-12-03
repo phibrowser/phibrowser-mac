@@ -222,6 +222,12 @@ enum ResetRequestStrings {
         value: "Dismiss",
         comment: "Settings → Sync - button that removes the row of a request to start sync over that ended on the server (declined, ran out or refused)")
 
+    /// Beside the verification code of this Mac's pending request (waiting and ready pages,
+    /// Settings row): the Mac set up for sync shows the same code before it lets this Mac join.
+    static let verificationCodeHint = NSLocalizedString("sync.resetRequest.verificationCode.hint",
+        value: "A Mac set up for sync will ask whether this was you and show this code. Let this Mac join there only if the codes are the same.",
+        comment: "Shown above the verification code of this Mac's pending request to start sync over, on the setup waiting and ready pages and in Settings → Sync")
+
     // MARK: Dates
 
     /// How long after `execute_after` a request nobody finished expires (`PendingExpiry`, fixed

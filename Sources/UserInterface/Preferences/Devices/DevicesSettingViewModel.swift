@@ -35,6 +35,7 @@ final class DevicesSettingViewModel: ObservableObject {
     /// **Ready to start over** once its date has passed.
     @Published private(set) var startOverPending: StartOverPending?
     struct StartOverPending: Equatable {
+        let operationId: UUID
         /// Nil until the server has confirmed the request.
         let executeAfter: Date?
         /// The waiting period is over (`now >= execute_after`, the rule the waiting page
@@ -45,6 +46,7 @@ final class DevicesSettingViewModel: ObservableObject {
         /// The row for `journal` at `now`; nil when nothing is journaled.
         init?(journal: SyncResetRequestJournal?, now: Date) {
             guard let journal else { return nil }
+            operationId = journal.operationId
             executeAfter = journal.executeAfter
             isReady = journal.executeAfter.map { now >= $0 } ?? false
         }
@@ -71,6 +73,10 @@ final class DevicesSettingViewModel: ObservableObject {
     }
     /// `SyncKeyController.readResetRequestStatus(isCurrent:)`: one `GET` in the exchange turn.
     var readResetRequestStatus: @MainActor (_ isCurrent: @escaping @MainActor () -> Bool) async -> SyncResetRequestRowStatus? = { _ in nil }
+    /// `SyncKeyController.startOverVerificationCode()`: the code of this Mac's own journaled
+    /// request, shown on the pending and ready row. Read with the journal on every load.
+    var startOverVerificationCode: () -> String? = { nil }
+    @Published private(set) var startOverCode: String?
     /// `SyncKeyController.dismissResetRequest(operation:)`.
     var dismissResetRequestAction: @MainActor (UUID) async -> Void = { _ in }
     /// The status read of the current load, kept so tests can wait for it.
@@ -404,6 +410,10 @@ final class DevicesSettingViewModel: ObservableObject {
         let current = now()
         let journal = resetRequestJournal()
         let pending = StartOverPending(journal: journal, now: current)
+        // Read only when the journaled request changes (it reads the device key).
+        if journal?.operationId != startOverPending?.operationId || (journal != nil && startOverCode == nil) {
+            startOverCode = journal == nil ? nil : startOverVerificationCode()
+        }
         startOverPending = pending
         // An outcome describes one operation; another journal (or none) drops it.
         if let outcome = startOverOutcome, journal?.operationId != outcome.operationId { startOverOutcome = nil }

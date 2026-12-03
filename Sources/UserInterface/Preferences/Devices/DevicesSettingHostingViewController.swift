@@ -175,6 +175,10 @@ final class DevicesSettingHostingViewController: NSViewController {
                   let controller = self?.syncKeyController else { return nil }
             return await controller.readResetRequestStatus(isCurrent: isCurrent)
         }
+        viewModel.startOverVerificationCode = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID else { return nil }
+            return self?.syncKeyController?.startOverVerificationCode()
+        }
         viewModel.dismissResetRequestAction = { [weak self] operation in
             guard AccountController.shared.account?.userID == accountID,
                   let controller = self?.syncKeyController else { return }

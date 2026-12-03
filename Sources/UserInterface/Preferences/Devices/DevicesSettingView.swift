@@ -262,6 +262,11 @@ struct DevicesSettingView: View {
                 hintText(pending.isReady
                     ? ResetRequestStrings.settingsReadyDetail
                     : ResetRequestStrings.settingsPendingDetail(executeAfter: pending.executeAfter))
+                if let code = viewModel.startOverCode {
+                    hintText(ResetRequestStrings.verificationCodeHint)
+                    VerificationCodeText(code: code, compact: true)
+                        .frame(maxWidth: 220)
+                }
                 if let error = viewModel.startOverError {
                     errorText(error)
                 }

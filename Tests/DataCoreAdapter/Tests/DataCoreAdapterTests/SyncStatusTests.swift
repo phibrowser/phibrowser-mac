@@ -77,4 +77,35 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(DataCoreSyncState(store.session.syncStatus), .notStarted)
         await store.close()
     }
+
+    /// The pane's offer of the cleanup actions (the coordinator's rulings of
+    /// 2026-12-03 for imported accounts): Remove and Reset while sync is on
+    /// and while sync is off on a Mac that the account's list shows as this
+    /// Mac and active; not at a missing key or at "needs join" (the core's
+    /// reset does not finish there for an imported record); Set Up Again
+    /// only while sync is on. The missing key's detail promises nothing more.
+    func testTheCleanupActionsAreOfferedWhereTheCoreFinishesThem() {
+        func device(this: Bool, _ status: Phi_Host_V1_AccountDeviceStatus) -> Phi_Host_V1_AccountDevice {
+            var device = Phi_Host_V1_AccountDevice()
+            device.thisDevice = this
+            device.status = status
+            return device
+        }
+        let registered = [device(this: false, .active), device(this: true, .active)]
+        for state in DataCoreSyncState.allCases {
+            let offered = DataCoreCleanupOffer.removeAndReset(state: state, devices: nil)
+            XCTAssertEqual(offered, state == .ready, "\(state)")
+            XCTAssertEqual(DataCoreCleanupOffer.removeAndReset(state: state, devices: registered),
+                           [.ready, .notStarted].contains(state), "\(state)")
+            XCTAssertEqual(DataCoreCleanupOffer.setUpAgain(state: state), state == .ready, "\(state)")
+        }
+        XCTAssertTrue(DataCoreCleanupOffer.removeAndReset(state: .notStarted, devices: registered))
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: .notStarted, devices: []))
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: .notStarted,
+                                                           devices: [device(this: true, .revoked)]))
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: .notStarted,
+                                                           devices: [device(this: false, .active)]))
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: .waiting, devices: registered))
+        XCTAssertEqual(DataCoreSyncState.deviceKeyMissing.detail, "Nothing is synced until this Mac is set up again.")
+    }
 }

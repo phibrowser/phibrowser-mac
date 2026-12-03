@@ -180,9 +180,10 @@ enum DataCoreStoreProblem: Equatable, Sendable {
     /// The import of the account's earlier data needs a repair that this
     /// version cannot make; the data is unchanged.
     case importNeedsRepair
-    /// The account's earlier data holds items with sync identities (synced
-    /// ones, or URL rules, which the earlier version identified at creation)
-    /// that a later version imports; the data is unchanged.
+    /// The core answered that the store imported from the account's earlier
+    /// data would not mount (`TARGET_NOT_MOUNTABLE`); since core M6-4 an
+    /// account that synced is imported with its sync state and does not end
+    /// here. The data is unchanged.
     case importWaitsForSync
     /// The account's earlier data could not be imported; it is unchanged.
     case importFailed

@@ -20,6 +20,12 @@ struct DataCoreLegacySource: Equatable {
     let syncFiles: [URL]
     /// The other entries of `sync/`: never exported, only counted.
     let otherSyncEntries: Int
+    /// The seal of the device's listed defaults (M6-4, the coordinator's
+    /// ruling R8(a)): a binary property list in the host's migration
+    /// directory, or its copy in a sealed source. Discovery leaves it nil; the
+    /// driver adds it after the seal, and from then on it is part of the
+    /// digest.
+    var deviceDefaults: URL? = nil
 
     enum Problem: Error, Equatable {
         /// The store exists at both places.
@@ -27,6 +33,8 @@ struct DataCoreLegacySource: Equatable {
     }
 
     static let storeFileName = "LocalStore.sqlite"
+    /// The role, and the name in a sealed copy, of the device defaults' seal.
+    static let deviceDefaultsName = "device-defaults.plist"
     static let compatibilityRecordName = "LocalStoreCompatibility.json"
     /// The files of `sync/` that format 1 carries
     /// (`phi_core::legacy_export::MAC_SYNC_FILES`).
@@ -54,9 +62,18 @@ struct DataCoreLegacySource: Equatable {
                                     otherSyncEntries: entries.filter { !syncFileNames.contains($0) }.count)
     }
 
-    /// Every file that the source digest covers, in a fixed order.
+    /// Every file that the source digest covers, in a fixed order: the
+    /// store with its sidecars, the listed `sync/` files and, once sealed,
+    /// the device's listed defaults.
     var digestedFiles: [URL] {
-        ([storeFile].compactMap { $0 } + sidecars + syncFiles)
+        ([storeFile].compactMap { $0 } + sidecars + syncFiles + [deviceDefaults].compactMap { $0 })
+    }
+
+    /// This source with the seal of the device's defaults.
+    func including(deviceDefaults seal: URL) -> DataCoreLegacySource {
+        var source = self
+        source.deviceDefaults = seal
+        return source
     }
 
     /// The source's digest: SHA-256 over each covered file's role, length
@@ -75,9 +92,10 @@ struct DataCoreLegacySource: Equatable {
     }
 
     /// A file's role in the digest and in the sealed copy: the store's own
-    /// name with its suffix, or `sync/<name>`.
+    /// name with its suffix, `sync/<name>`, or the device defaults' seal.
     func role(of file: URL) -> String {
-        syncFiles.contains(file) ? "sync/" + file.lastPathComponent : file.lastPathComponent
+        if file == deviceDefaults { return Self.deviceDefaultsName }
+        return syncFiles.contains(file) ? "sync/" + file.lastPathComponent : file.lastPathComponent
     }
 
     /// Copies every covered file byte for byte, and the compatibility record,
@@ -96,7 +114,8 @@ struct DataCoreLegacySource: Equatable {
                                     sidecars: sidecars.compactMap { copied[$0] },
                                     compatibilityRecord: compatibilityRecord.flatMap { copied[$0] },
                                     syncFiles: syncFiles.compactMap { copied[$0] },
-                                    otherSyncEntries: otherSyncEntries)
+                                    otherSyncEntries: otherSyncEntries,
+                                    deviceDefaults: deviceDefaults.flatMap { copied[$0] })
     }
 
     /// The store format that the legacy store's compatibility record names,
@@ -139,8 +158,12 @@ enum DataCoreLegacyExport {
         "sync.phiSpaces", "sync.profileDeletionIntents", "sync.profileGlobalUuids", "sync.spaceGlobalUuids",
     ]
     /// The device's defaults keys that format 1 carries beside the settings
-    /// (`MAC_DEVICE_DEFAULTS`), carried as evidence; the import does not read
-    /// them yet.
+    /// (`MAC_DEVICE_DEFAULTS`). The core applies the settings when
+    /// `phi.sync.cursorAccount` proves the account and keeps them as evidence
+    /// otherwise (M6-4, the coordinator's ruling R9). The core lists no key of
+    /// the parked device registration (`phi.sync.pendingDeviceRegistration.*`,
+    /// secret material, `SECRET_KEY_PREFIXES`) and no presence flag for it, so
+    /// nothing of it is read or exported (ruling R8(c)).
     static let deviceDefaultsKeys = [
         "phi.sync.cursorAccount", "phi.sync.entityId", "phi.sync.hasAdopted", "phi.sync.hlcMax",
         "phi.sync.lastEntity", "phi.sync.tombstoneRounds", "phi.sync.unreadableSettings", "phi.sync.version",
@@ -395,16 +418,33 @@ enum DataCoreLegacyExport {
         return (records, files)
     }
 
-    /// The listed defaults entries that exist: the account's from its
-    /// preference file's dictionary, the device's from `device`. Each value
-    /// travels as a binary property list of that one value.
-    static func defaultRecords(account: [String: Any], device: UserDefaults) throws
+    /// The device's listed defaults that its persistent domain holds (the
+    /// coordinator's ruling R8(b)): never a registered default, an argument
+    /// or the global domain, which `UserDefaults.object(forKey:)` would also
+    /// answer, so a setting that the user never set is absent. Keys off the
+    /// closed list are left out.
+    static func listedDeviceDefaults(persistentDomain: [String: Any]?) -> [String: Any] {
+        guard let persistentDomain else { return [:] }
+        var listed: [String: Any] = [:]
+        for key in deviceKeys {
+            if let value = persistentDomain[key] { listed[key] = value }
+        }
+        return listed
+    }
+
+    /// The listed defaults entries that exist: the account's and the
+    /// device's, each from its seal. Each value travels as a binary property
+    /// list of that one value. Only listed keys leave: a real account's file
+    /// also holds keys that the core does not list (`activeSpaceId`,
+    /// `cachedProfile`, `sync.lastCoordinatedSuccess` and others), which are
+    /// left out here and so never refused by the core.
+    static func defaultRecords(account: [String: Any], device: [String: Any]) throws
         -> (records: [Phi_Host_V1_LegacyExportRecord], entries: [Phi_Host_V1_LegacyExportDefault]) {
         var records: [Phi_Host_V1_LegacyExportRecord] = []
         var entries: [Phi_Host_V1_LegacyExportDefault] = []
         let all: [(Phi_Host_V1_LegacyExportDefaultsDomain, UInt8, String, Any?)] =
             accountDefaultsKeys.map { (.account, 1, $0, account[$0]) }
-            + deviceKeys.map { (.device, 2, $0, device.object(forKey: $0)) }
+            + deviceKeys.map { (.device, 2, $0, device[$0]) }
         for (domain, code, key, value) in all {
             guard let value else { continue }
             let bytes: Data

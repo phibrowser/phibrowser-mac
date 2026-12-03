@@ -100,6 +100,36 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
     }
 }
 
+/// Which of the cleanup actions on this Mac the Sync pane offers (step A7b;
+/// widened for the import of a synced legacy account, M6-4, the coordinator's
+/// rulings of 2026-12-03). The core decides whether a work is admitted and its
+/// answers keep their messages; this only decides what the pane shows.
+enum DataCoreCleanupOffer {
+    /// "Remove This Mac…" and "Reset…": while sync is on, and while sync is
+    /// off on a Mac that the account's device list (the one the pane already
+    /// reads, `listDevices`) shows as this Mac and active, such as an
+    /// imported first device whose recovery code was not confirmed, for which
+    /// the reset is the way out without the code. Without a listed answer
+    /// that case offers nothing. Not at a missing key or at "needs join":
+    /// for an imported record the core's reset deletes the account's sync
+    /// data at the service and then does not finish on this Mac (an open
+    /// core defect, docs/phi-data-core.md), so the pane must not reach it
+    /// there until the core completes those flows.
+    static func removeAndReset(state: DataCoreSyncState, devices: [Phi_Host_V1_AccountDevice]?) -> Bool {
+        switch state {
+        case .ready:
+            return true
+        case .notStarted:
+            return devices?.contains { $0.thisDevice && $0.status == .active } ?? false
+        case .unlocking, .resolving, .waiting, .needsJoin, .notSignedIn, .deviceKeyMissing, .stopped:
+            return false
+        }
+    }
+
+    /// "Set Up Again…": only while sync is on, as before.
+    static func setUpAgain(state: DataCoreSyncState) -> Bool { state == .ready }
+}
+
 /// The latest sync state of one account's mounts, for the Sync pane. A mount
 /// that closes takes its state with it: a later mount starts at `notStarted`,
 /// and a status of an earlier mount that comes late is not taken. Any thread.

@@ -646,7 +646,7 @@ this Mac (`DataCoreDevicesCard`, `DataCoreSyncPaneView.swift`).
 | --- | --- |
 | The list | `AccountDataCore.listDevices` (`listDevices()`): name, platform, status, the time it was added and, for a removed one, removed; "(This Mac)" from `thisDevice`. Read when the pane binds, after every cleanup, when a setup paired this Mac and when the setup sheet closes (`setupPaired`, `closeSetup`; before 2026-11-25 the list did not show this Mac after a setup until the pane was opened again); `listed`, `notSignedIn`, `unavailable` and `busy` each show as a state. No approving, denying or removing of another device |
 | The cleanup's note | The message of the last cleanup stays under the list until a setup pairs this Mac again; `setupPaired` clears it (before 2026-11-25 "This Mac was removed…" stayed beside the three actions of a Mac that syncs again) |
-| The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready, each after the app's own alert. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
+| The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready (since 2026-12-03 Remove and Reset also at "Sync is off" on a Mac that the account's list shows active: "The sync state of a synced account (M6-4, Mac half)"), each after the app's own alert. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
 | Pending | A `pending` (or `otherPending`) answer keeps its mode in the app's record (`core/sync-cleanup.json`, `DataCoreCleanupRecord.pending`). The same work is sent again at every mount (`AccountDataCore.install` → `resumePendingCleanup`) and by the pane's "Try again"; while it is pending the pane offers nothing else (no actions, no setup) |
 | The barrier (`quiesceSync`) | `DataCoreCleanupEffects` records `{reference, epoch}` in the record first, then drops the Chromium passphrases (`chromiumKeys.dropAll()`, which tells Chromium) and closes the invalidation stream of the mount. While the record holds a barrier — also after a relaunch, and also when the record cannot be read — `refreshChromiumKeys` and `requestSync` do nothing, so no passphrase is held and the app asks for no round. The barrier ends when a new enrollment's unlock reaches `ready`. The core asks the barrier again after a restart; a repeat only rewrites it. A record that cannot be written answers "not quiesced", which ends the work as `pending` |
 | Artifacts (`syncArtifacts`) | Lookup answers which listed artifacts are absent, whether the barrier of the same reference and epoch holds, and whether the app's receipt exists. Removal needs that barrier, removes this branch's instances, then writes the receipt in the record |
@@ -1161,8 +1161,9 @@ empty and absent apart, dates by their bits, URLs as `absoluteString` (witnessed
 stored column), nothing normalized. The listed `sync/` files travel in 1 MiB parts; other entries
 of `sync/` are counted and not exported. Defaults leave only by the core's closed lists: the
 account's from the seal of `defaults/account_defaults.plist` (below), the device's listed keys and the synced
-settings with their sidecars as evidence (the coordinator's ruling; the import does not read them
-until owner question 2); the parked device registration is never read. Handles are the entity's
+settings with their sidecars from the seal of the device's defaults (since M6-4, below: the core applies
+them for a proven account and keeps them as evidence otherwise); the parked device registration is never
+read. Handles are the entity's
 letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
 
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
@@ -1227,7 +1228,7 @@ the attempt and begins again, so a later build never activates a target that an 
 | --- | --- | --- |
 | Running | `importing` | "Importing this account’s data from an earlier version of Phi…" |
 | Refused build (classes and counts in the log) | `importNeedsRepair` | "…needs a repair that this version can’t make yet. Your data is unchanged." |
-| `TARGET_NOT_MOUNTABLE` | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
+| `TARGET_NOT_MOUNTABLE` (since M6-4 no longer every synced account; below) | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
 | Verification failed, invalid export, unreadable copy, any failed step (tried again at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
 
 After the import, a round that cannot send an item of this Mac for want of its local state
@@ -1235,8 +1236,9 @@ After the import, a round that cannot send an item of this Mac for want of its l
 "Some items on this Mac can’t be sent yet", and the round log names it (`localStateMissing`); such a
 round is counted as failed, never as a success.
 
-`TARGET_NOT_MOUNTABLE` is every account that has synced: an item of a family whose legacy sync
-state the export carries (a `sync/` cursor file, a sync identity) needs the sync state (M6-4).
+Until core M6-4, `TARGET_NOT_MOUNTABLE` was every account that had synced; since M6-4 (below) such
+an account is imported with its sync state, and the outcome stays only for a target that the core
+still answers that way.
 A never-synced account migrates with every item, URL rules included: the core gives each
 never-published item the state of its own create (core M6-4a, 2026-12-02; the rule's minted
 `syncId` is kept), so that it is published once after the join. No abort is offered to the user: an abort only starts the same attempt again, and
@@ -1257,8 +1259,8 @@ first bind makes a new account look like one with legacy data" is gone with it.
 `noLegacySource = false`: it never claims that it had no legacy source (the core's control records
 the source and its authority is the core's). An unreadable claim is refused.
 
-**Not there:** the import of the sync state (M6-4, owner question 1), the attribution of the
-device-wide settings (question 2), repairs (question 3), the guest's legacy store (question 7),
+**Not there:** the attribution of the device-wide settings of an account that
+`phi.sync.cursorAccount` does not prove (question 2; kept as evidence), repairs (question 3), the guest's legacy store (question 7),
 Windows, backup and restore, and an old binary that writes after the import. Not carried: the
 pre-upgrade backups in `localDB`, entries of `sync/` outside the list, defaults outside the
 closed lists, and the tab archives of format 15 (counted only). The deferred legacy guest import
@@ -1315,6 +1317,117 @@ digest), so such an account stays `importFailed`; reported to the core. Ran: the
 (281 tests, 0 failures; an earlier whole run failed 2 assertions of the new cleanup test, which
 first changed the source and so met that limit), the unsigned Canary Debug build, `** BUILD
 SUCCEEDED **`, 20 `_phi_core_` symbols; never launched.
+
+### The sync state of a synced account (M6-4, Mac half, 2026-12-03)
+
+Core M6-4 (`m6` at `1250ca5`, ABI 1.58; the core's `docs/migration-design.md`, "The sync state of a
+synced store") imports a synced legacy account with its sync state, so that it goes on syncing after
+the import without a new setup. The Mac half below follows the coordinator's rulings of 2026-12-02
+(R8 and the rulings on the forms; not the owner's); the choices inside are the implementer's.
+
+**The device's defaults (ruling R8).** (a) At the first discovery of a source the driver seals the
+device's listed defaults (the core's `MAC_DEVICE_DEFAULTS` and the thirteen settings keys with their
+`.phiSyncTs` / `.phiSyncVal` sidecars) into `core/migration/device-defaults-<files digest>.plist`,
+beside the seal of the account's defaults, and the export reads only that seal. The seal is part of
+the source: the source digest is SHA-256 over the store's files, the listed `sync/` files and the seal
+(role `device-defaults.plist`), and the sealed copy carries it too. Both seals are named by the digest
+of the files alone, so a later change of the device's defaults (the app keeps writing the settings'
+cache) does not change the source; a changed legacy file is a new source with new seals. An attempt
+begun by an earlier build has another digest and is aborted and begun again, as any attempt of
+another build is; an activated account is never attempted again, because the claim
+(`imported_migration`) admits it before the driver could run. (b) The values come from the
+persistent domain only (`UserDefaults.standard.persistentDomain(forName:)` of the bundle identifier,
+`DataCoreMigrationDriver.appDeviceDomain`), never from `object(forKey:)`, which also answers the
+registered defaults, the arguments and the global domain: a setting that the user never set is absent
+from the export. (c) The core's lists hold no key of the parked device registration
+(`phi.sync.pendingDeviceRegistration.<device>`, secret material, the core's `SECRET_KEY_PREFIXES`) and
+no presence flag for it, so nothing of it is read, sealed or exported.
+
+**The closed lists.** The exporter carries listed keys only. A real device's account defaults also
+hold `activeSpaceId`, `cachedProfile`, `cachedUserName`, `loginPhase`, `profileCardStyle`,
+`slotsRestoreSnapshot` and `sync.lastCoordinatedSuccess`; the seal leaves them out by its rule (they
+are not in `MAC_ACCOUNT_DEFAULTS`), so they never reach the core's decoder, which refuses an unlisted
+key. The listed ones (`defaultSpaceId`, `spaceOverlayOpacities`, `spaceThemeIds`,
+`sync.pairingEnrollment`, `sync.phiSpaces`, `sync.profileGlobalUuids`, `sync.spaceGlobalUuids` among
+them) travel as a binary property list of the one value, the codable ones as their data object.
+
+**The driver.** A synced account goes through to the activation. `waitsForSyncImport` stays only for
+`TARGET_NOT_MOUNTABLE`, which the core can still answer; the refusal classes of the sync state, 10
+`PinIdentityDivergent` and 11 `SyncStateUnsupported` (classes 8 and 9 exist in ABI 1.58 and are not
+raised by the core's build), are `needsRepair` with the source untouched and are not repeated by the
+same build, as every refusal. A refusal is permanent for that account on this build until a repair
+exists (the core's accepted limit).
+
+**The first unlock of an imported account.** No new wire, ABI or presentation. The app answers
+`ReadDeviceKey` from the same Keychain item as the legacy client (`DeviceKeyStore(accountId:
+account.userID)`, `device-x25519-v1:<account>`, read with `loadPrivateKey`, which reads the pre-M3-2
+item without copying it); the core never asks `CreateDeviceKey` for the imported enrollment. What the
+user sees today in Settings → Sync and in the window:
+
+| State after the import | Core | Sync pane (status — detail) | Offered |
+| --- | --- | --- | --- |
+| Active, the Keychain key is the record's | Unlock → ready | "Sync is on" — "Changes are sent and received automatically." | Sync Now; Remove This Mac…, Reset…, Set Up Again… |
+| Active, no key in the Keychain | `DEVICE_KEY_MISSING`; the data is shown | "This Mac’s sync key is missing" — "Nothing is synced until this Mac is set up again." (the report's problem line: "This Mac’s sync key is missing") | Nothing (open finding below): no setup row (the core does not admit a join over the active record) and no Remove or Reset |
+| Active, a key of another ID | `NEEDS_JOIN`, nothing minted, the item untouched | "This Mac isn’t set up for sync" — "Nothing is synced until this Mac is set up again." | "Set up sync on this Mac" (the existing rule, right for a native record): the pre-release notice and the code page, but the core does not admit the join over the active imported record and the flow comes back to the notice without a message; no Remove or Reset (open finding below) |
+| Form A (no enrollment, a cleanup journal, a local reset) | Unlock `NOT_ENROLLED`, no key asked | "Sync is off on this Mac" — "Nothing is synced from or to this Mac." | "Set up sync on this Mac": the introduction, then (the account has keys) the notice and the join by recovery code, admitted; Remove and Reset only when the account's list shows this Mac active |
+| State 5 (the inactive record) | Unlock `NOT_ENROLLED`, no key asked; Reset and Remove admitted by the core | As form A | As form A, and the join is admitted; the account's list shows this Mac active, so "Remove This Mac…" and "Reset…" are offered (the reset, which finishes with a new key, is the way out without the recovery code) |
+
+A refused or failed import keeps the account's problem line and the window's alert of "The import
+of legacy data" above.
+
+**The cleanup actions (the coordinator's rulings of 2026-12-03).** Before this, the pane offered
+Remove This Mac… and Reset… only at "Sync is on", so a state-5 account whose user lost the recovery
+code had no entry point. Now `DataCoreCleanupOffer.removeAndReset` (`DataCoreSyncStatus.swift`, the
+one place of the rule) offers both at "Sync is on" and at "Sync is off" when the account's device
+list that the pane already reads (`listDevices`, the row with `thisDevice` and status active) shows
+this Mac as a registered device; without a listed answer that case offers nothing. Not at a missing
+key and not at "needs join" (the open finding below). Set Up Again… stays at "Sync is on" only. The
+confirmations, warnings and the messages of the core's answers are unchanged. The pane's rule is
+witnessed hostless (`SyncStatusTests.testTheCleanupActionsAreOfferedWhereTheCoreFinishesThem`); the
+pane itself is not, and is looked at on the device.
+
+**Open finding (core defect against rulings R2 and P2, reported 2026-12-03, core `1250ca5`).** In
+plain words: with an imported record whose sync was active, a Keychain key that is missing, or a
+key of another ID, leaves the account's data shown and sync stopped, with no working way out on
+this build. The reset is not offered there, because it would delete the account's sync data at the
+service and then not finish on this Mac. Observed hostless (the real core, the app's cleanup
+effects, keys in memory, the synthetic key service). With a missing key, `resetAccountSyncData`
+sends the service's reset and then answers `pending` at every retry. With a key of another ID, it
+sends the service's reset and then fails with `RECOVERY_REQUIRED`, and the status ends `stopped`. A
+removal answers "last active device" in both cases. The join by recovery code is not admitted with
+a key of another ID, and the setup row, which the host cannot tell from a native record's, leads
+into that silent loop. Nothing local is lost. State 5 (the inactive record with the record's key)
+resets to its end. The core's change is given to a core implementer; when it lands, the rule above
+widens to these two states.
+
+Witnesses (hostless, `LegacySyncImportTests`, the real core through the binding, the synthetic key
+service of `SyncSetupTests`, keys in memory; the legacy account and its device registration are
+made at that service by a first device). A synced legacy store (Profile, default Space with its
+cursor, a published bookmark with its cursor, an unpublished bookmark; `sync/` files and the
+account's defaults with exactly the fourteen key names of a real device; the device's defaults with
+`phi.sync.cursorAccount` naming the account, a setting with its sidecars and one without, the parked
+registration) is exported, imported active, verified and activated with the legacy files unchanged
+by digest. It mounts with every row, the proven settings and the sealed theme, and unlocks to
+ready, reading the device key without creating one and without a new registration or new keys at
+the service. A second launch mounts by the claim, also after the device's defaults changed. The
+device seal holds the listed persistent keys only (a registered default that `object(forKey:)`
+answers is absent; the parked registration is absent), comes before the session, is part of the
+digest, and is not taken again after a change. Form A (no enrollment) and state 5 unlock to
+"not enrolled" with no key asked, and both join by recovery code; state 5 also resets to its end
+with a new key, and its device list shows this Mac active. A key of another ID ends at "needs
+join" with the item untouched, and its join is not admitted. A missing key ends at "the sync key
+is missing", read once and never created, with the data shown. A bookmark's sync identity without
+its cursor (class 11) and a Pin cursor of an unknown owner (class 10) need a repair, are not
+repeated by the same build and leave the source untouched. Two earlier witnesses changed with the
+core: a store with `sync/urlrules-cursors.json` and no enrollment is now imported in form A and
+mounts with its rule (it waited before); and the "changed source" case of the cleanup test now
+writes a marker in the legacy client's shape, because the core reads `marker.json` since M6-4 (the
+earlier `{}` is refused as class 11). A never-synced store with a bookmark's sync identity and no
+sync state still ends `waitsForSyncImport` (`TARGET_NOT_MOUNTABLE`), unchanged. Ran (core
+`1250ca5`, ABI 1.58): the call-site gate (650 files, 0 violations), the pin check's negative
+controls (20 refused) and the pin check, and the hostless suite whole (290 tests, 0 failures).
+The unsigned Canary Debug build: `** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched. Not run: the app-hosted tests, the pane on screen, the client, the device part (the
+coordinator's, in the virtual machine).
 
 ## The removal of the legacy layers (2026-11-22)
 

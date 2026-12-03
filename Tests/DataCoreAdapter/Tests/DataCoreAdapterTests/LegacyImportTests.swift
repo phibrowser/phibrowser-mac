@@ -32,6 +32,8 @@ final class LegacyImportTests: XCTestCase {
     private struct Account {
         let directory: URL
         let device: UserDefaults
+        /// The name of `device`'s persistent domain.
+        let suite: String
         let owner: DataCoreMountOwner
     }
 
@@ -43,7 +45,7 @@ final class LegacyImportTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let suite = "data-core-legacy-import-\(UUID().uuidString)"
         suites.append(suite)
-        return Account(directory: directory, device: UserDefaults(suiteName: suite)!,
+        return Account(directory: directory, device: UserDefaults(suiteName: suite)!, suite: suite,
                        owner: DataCoreMountOwner(accountID: "legacy-account", accountBackend: "staging"))
     }
 
@@ -180,7 +182,8 @@ final class LegacyImportTests: XCTestCase {
     private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
                         note: @escaping (String) -> Void = { _ in }) -> DataCoreMigrationDriver {
         DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
-                                storageID: account.owner.storageID, appBuild: build, device: account.device,
+                                storageID: account.owner.storageID, appBuild: build,
+                                deviceDomain: { [suite = account.suite] in UserDefaults().persistentDomain(forName: suite) },
                                 isStopped: isStopped, note: note)
     }
 
@@ -261,9 +264,10 @@ final class LegacyImportTests: XCTestCase {
     }
 
     /// With the legacy engine's rule cursors (`sync/urlrules-cursors.json`)
-    /// the rules may have been published: they need the sync state (M6-4),
-    /// and the account waits with its files untouched.
-    func testAStoreWithARuleAndTheRuleCursorFileWaits() throws {
+    /// and no enrollment record, the store carries legacy sync state without
+    /// an active setup: since core M6-4 it is imported in form A (until then
+    /// it waited) and mounts with the rule, its files untouched.
+    func testAStoreWithARuleAndTheRuleCursorFileIsImportedWithoutAnActiveSetup() async throws {
         let account = try account()
         try neverSynced(account, rule: true)
         let sync = account.directory.appendingPathComponent("sync", isDirectory: true)
@@ -271,9 +275,10 @@ final class LegacyImportTests: XCTestCase {
         try Data("{\"formatVersion\":1,\"cursors\":{}}".utf8)
             .write(to: sync.appendingPathComponent("urlrules-cursors.json"))
         let before = legacyDigests(account)
-        XCTAssertEqual(driver(account).run(), .waitsForSyncImport)
+        XCTAssertEqual(driver(account).run(), .activated)
         XCTAssertEqual(legacyDigests(account), before)
-        XCTAssertThrowsError(try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory))
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertEqual(snapshots[.rules]?.rules.rules.map(\.host), ["rule.example"])
     }
 
     /// The host's files: an abort removes the aborted attempt's sealed copy
@@ -306,12 +311,15 @@ final class LegacyImportTests: XCTestCase {
         if byBuild {
             XCTAssertEqual(driver(account, build: "2").run(), .activated)
         } else {
-            // The source changed (a legacy client wrote its progress marker):
+            // The source changed (a legacy client wrote its progress marker,
+            // in the legacy client's shape: since core M6-4 the marker is
+            // read, and the store is imported without an active setup):
             // the attempt is aborted and begun again with the same build, and
             // the core's control follows the new attempt's source.
             let sync = account.directory.appendingPathComponent("sync", isDirectory: true)
             try FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
-            try Data("{}".utf8).write(to: sync.appendingPathComponent("marker.json"))
+            try Data("{\"formatVersion\":1,\"storeBirthday\":\"\"}".utf8)
+                .write(to: sync.appendingPathComponent("marker.json"))
             XCTAssertEqual(driver(account).run(), .activated)
         }
         XCTAssertNotEqual(try marker(account).migration, first)

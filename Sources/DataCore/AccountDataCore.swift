@@ -1004,7 +1004,8 @@ final class AccountDataCore: @unchecked Sendable {
         importing = Task.detached(priority: .utility) { [weak self] in
             let outcome = DataCoreMigrationDriver(
                 accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,
-                appBuild: build, device: .standard, note: { AppLogInfo($0) }).run()
+                appBuild: build, deviceDomain: DataCoreMigrationDriver.appDeviceDomain,
+                note: { AppLogInfo($0) }).run()
             guard let self else { return }
             let activated: Bool = self.lock.withLock {
                 self.importing = nil

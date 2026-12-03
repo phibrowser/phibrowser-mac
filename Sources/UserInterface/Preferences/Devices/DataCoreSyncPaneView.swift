@@ -45,6 +45,12 @@ final class DataCoreSyncPaneModel: ObservableObject {
     }
 
     @Published private(set) var devices: Devices = .loading
+
+    /// The account's devices when the list was read, else nil.
+    var listedDevices: [Phi_Host_V1_AccountDevice]? {
+        if case .listed(let list) = devices { return list }
+        return nil
+    }
     /// The cleanup that waits for the user's confirmation.
     @Published var confirming: Phi_Host_V1_SyncCleanupMode?
     @Published private(set) var cleanupRunning = false
@@ -411,17 +417,21 @@ struct DataCoreDevicesCard: View {
                         action(NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button")) {
                             Task { await model.retryPendingCleanup() }
                         }
-                    } else if model.state == .ready {
-                        action(NSLocalizedString("sync.core.cleanup.remove.action", value: "Remove This Mac…",
-                                                 comment: "Sync settings - button that removes this Mac from the account's sync")) {
-                            model.confirming = .removeThisDevice
+                    } else {
+                        if DataCoreCleanupOffer.removeAndReset(state: model.state, devices: model.listedDevices) {
+                            action(NSLocalizedString("sync.core.cleanup.remove.action", value: "Remove This Mac…",
+                                                     comment: "Sync settings - button that removes this Mac from the account's sync")) {
+                                model.confirming = .removeThisDevice
+                            }
+                            action(NSLocalizedString("sync.removal.resetRowAction", value: "Reset…", comment: "Sync settings - reset button")) {
+                                model.confirming = .resetAccountSyncData
+                            }
                         }
-                        action(NSLocalizedString("sync.removal.resetRowAction", value: "Reset…", comment: "Sync settings - reset button")) {
-                            model.confirming = .resetAccountSyncData
-                        }
-                        action(NSLocalizedString("sync.core.cleanup.reconfigure.action", value: "Set Up Again…",
-                                                 comment: "Sync settings - button that clears this Mac's sync setup")) {
-                            model.confirming = .reconfigure
+                        if DataCoreCleanupOffer.setUpAgain(state: model.state) {
+                            action(NSLocalizedString("sync.core.cleanup.reconfigure.action", value: "Set Up Again…",
+                                                     comment: "Sync settings - button that clears this Mac's sync setup")) {
+                                model.confirming = .reconfigure
+                            }
                         }
                     }
                     if model.cleanupRunning { ProgressView().controlSize(.small) }

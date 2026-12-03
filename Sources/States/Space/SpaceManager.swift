@@ -488,10 +488,10 @@ final class SpaceManager: ObservableObject {
 
     /// Count ordinary Spaces across windows. The hidden set is applied here
     /// as well as in `handleSpacesUpdate` because the synchronous bind seed
-    /// is published unfiltered. At launch the list is also still unfiltered,
-    /// because the sync state loads its hidden set only after the login
-    /// refresh; `hiddenSpaceIdsForCounting` answers from the stored set until
-    /// then, so those Spaces are left out from the first count on.
+    /// is published unfiltered. The list is also unfiltered while the sync
+    /// state has not loaded the account's hidden set (at launch, until the
+    /// login refresh); `hiddenSpaceIdsForCounting` answers from the stored
+    /// set then, so those Spaces are left out from the first count on.
     var userSpaceCountForAnalytics: Int {
         Self.userSpaceCountForAnalytics(in: spaces)
     }

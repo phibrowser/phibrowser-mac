@@ -582,31 +582,81 @@ final class PhiSpaceSyncStateTests: XCTestCase {
     }
 
     /// A Space count is taken at launch, before the sync wiring loads the cache. The account
-    /// assignment of every launch resets the cache with no wiring; that is not a load either.
+    /// assignment of every launch resets the cache with no wiring; that is not a load.
     @MainActor
-    func testACountUsesTheStoredHiddenSetUntilTheFirstLoad() {
-        let state = PhiSpaceSyncState()
-        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [], "No reader is installed yet")
-        state.storedHiddenSpaceIds = { ["STORED"] }
-        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED"])
-        state.refreshCaches(from: PhiSpaceSyncTable())
-        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED"])
+    func testACountUsesTheStoredHiddenSetUntilTheAccountsTableIsLoaded() {
+        let (state, data) = makeCountingState()
+        data.accountID = "A"
+        data.stored = ["A": ["STORED-A"]]
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-A"])
+        state.resetCaches(leavingSync: false)
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-A"])
 
-        state.directStore = FakeStore()
+        state.loadCaches(from: hiding("sync-a"), for: "A")
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["LOCAL-A"])
+    }
+
+    /// The wiring of the next account is built only when its login completes, which a data
+    /// migration or an alert can hold back; its count must not use the emptied cache meanwhile.
+    @MainActor
+    func testACountReadsTheNextAccountsStoredHiddenSetAfterASwitch() {
+        let (state, data) = makeCountingState()
+        data.accountID = "A"
+        data.stored = ["A": ["STORED-A"], "B": ["STORED-B"]]
+        state.loadCaches(from: hiding("sync-a"), for: "A")
+
+        // B's data is in use before A's wiring is dropped, then after.
+        data.accountID = "B"
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-B"])
+        state.resetCaches(leavingSync: false)
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-B"])
+
+        // Signing back in to A is a switch too: its cache was emptied, not loaded.
+        data.accountID = "A"
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-A"])
+    }
+
+    /// This Mac leaves sync: the wiring is dropped and the Space list shows the hidden Spaces
+    /// again. The count follows the list, not the stores still being cleaned up.
+    @MainActor
+    func testACountFollowsTheEmptiedCacheWhenThisMacLeavesSync() {
+        let (state, data) = makeCountingState()
+        data.accountID = "A"
+        data.stored = ["A": ["STORED-A"], "B": ["STORED-B"]]
+        state.loadCaches(from: hiding("sync-a"), for: "A")
+
+        state.resetCaches(leavingSync: true)
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [])
+
+        // An account switch while the cleanup still runs.
+        data.accountID = "B"
+        state.resetCaches(leavingSync: true)
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED-B"])
+    }
+
+    private final class DataAccount {
+        var accountID: String?
+        var stored: [String: Set<String>] = [:]
+    }
+
+    @MainActor
+    private func makeCountingState() -> (PhiSpaceSyncState, DataAccount) {
+        let state = PhiSpaceSyncState()
+        let data = DataAccount()
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [], "No reader is installed yet")
+        state.dataAccountID = { data.accountID }
+        state.storedHiddenSpaceIds = { data.accountID.flatMap { data.stored[$0] } ?? [] }
         state.localSpaceIdLookup = { $0 == "sync-a" ? "LOCAL-A" : nil }
+        return (state, data)
+    }
+
+    private func hiding(_ uuid: String) -> PhiSpaceSyncTable {
         var table = PhiSpaceSyncTable()
         var cursor = PhiSpaceCursor()
         cursor.hidden = true
         cursor.deletedAtMs = 1
-        table.cursors["sync-a"] = cursor
-        state.refreshCaches(from: table)
-        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["LOCAL-A"])
-
-        // This Mac leaves sync: the wiring is dropped and the cache reset, and the Space list
-        // shows those Spaces again. The count follows the list, not the store being cleaned up.
-        state.directStore = nil
-        state.refreshCaches(from: PhiSpaceSyncTable())
-        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [])
+        table.cursors[uuid] = cursor
+        return table
     }
 
     @MainActor

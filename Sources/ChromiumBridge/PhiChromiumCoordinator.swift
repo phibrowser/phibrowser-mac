@@ -502,7 +502,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.localSpaceProfileIds = {
             account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) }
         }
-        PhiSpaceSyncState.shared.refreshCaches(from: spaceStateStore.load())
+        PhiSpaceSyncState.shared.loadCaches(from: spaceStateStore.load(), for: account.userID)
         ProfilePairingGate.shared.modalHost = AppModalPairingHost()
         ProfilePairingGate.shared.start(controller: syncKeyController)
         // Re-resolve when the profile list changes (keyed by profile ids so a
@@ -1566,7 +1566,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.syncUuidLookup = nil
         SpaceManager.shared.ruleTieBreakKeyResolver = { _ in nil }
         PhiSpaceSyncState.shared.localSpaceProfileIds = nil
-        PhiSpaceSyncState.shared.refreshCaches(from: PhiSpaceSyncTable())
+        PhiSpaceSyncState.shared.resetCaches(leavingSync: nativeSyncCleanupInProgress)
         ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?()
     }
 
@@ -3487,6 +3487,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
         // count is taken at launch, before the login refresh lets the sync wiring be built.
         MainActor.assumeIsolated {
+            PhiSpaceSyncState.shared.dataAccountID = { AccountController.shared.localDataAccount?.userID }
             PhiSpaceSyncState.shared.storedHiddenSpaceIds = {
                 guard let account = AccountController.shared.localDataAccount else { return [] }
                 return SpaceSyncMappingManager.hiddenSpaceIds(storedIn: account.userDefaults)

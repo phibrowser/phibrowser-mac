@@ -20,6 +20,8 @@ import PostHog
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
     
+    @MainActor lazy var tabArchiveCoordinator = TabArchiveCoordinator()
+
     var settingsWindowController: SettingsWindowController?
     private var allDownloadsWindowController: AllDownloadsWindowController?
     /// The application the settings window took the foreground from, so
@@ -145,6 +147,7 @@ import PostHog
         
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
+        MainActor.assumeIsolated { tabArchiveCoordinator.start() }
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {
@@ -159,7 +162,7 @@ import PostHog
         
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
-        #if !PHI_OSS_BUILD
+        #if !PHI_OSS_BUILD && !DEBUG
         setupSparkle()
         #endif
         setupKinfisherCache()
@@ -369,6 +372,7 @@ import PostHog
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { tabArchiveCoordinator.stop() }
         crashFeedbackCoordinator?.stop()
         coldOpenURLForwardWorkItem?.cancel()
         coldOpenURLForwardWorkItem = nil
@@ -1293,6 +1297,7 @@ import PostHog
     @MainActor
     @objc func phiWillTryToTerminateApplicationNotification(_ notification: Notification) {
         crashFeedbackCoordinator?.suspendForTermination()
+        tabArchiveCoordinator.stop()
         // Posted (synchronously, main thread) by phi_app_controller_mac.mm's
         // -tryToTerminateApplication once the quit is past the confirm sheet and
         // the in-progress-downloads prompt, BEFORE chrome::CloseAllBrowsers()
@@ -1317,6 +1322,7 @@ import PostHog
         // pending and lands with the next write.
         SpaceManager.shared.clearTerminating()
         crashFeedbackCoordinator?.resumeAfterCancelledTermination()
+        tabArchiveCoordinator.start()
     }
 
     /// Re-applies `SaveForLaterService.featureEnabled` once it may have

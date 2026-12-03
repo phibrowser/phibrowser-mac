@@ -55,6 +55,10 @@ class SidebarBottomBarState: ObservableObject {
     /// Whether the chat button is hidden.
     @Published var isChatHidden: Bool = false
 
+    /// Whether the bar keeps room for the chat button while it is hidden for
+    /// the current tab, so switching tabs never collapses the bar.
+    @Published var isChatSlotReserved: Bool = false
+
     /// Whether the AI memory button is hidden (mirrors the global Phi AI toggle).
     @Published var isMemoryHidden: Bool = false
 
@@ -83,6 +87,15 @@ struct SidebarBottomBarSwiftUI: View {
     private var showsMemory = PhiPreferences.GeneralSettings.sidebarBottomBarShowsMemory.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.rawValue)
     private var showsFeedback = PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarPositionKey)
+    private var sidebarPosition = SidebarPosition.left.rawValue
+
+    /// The right-sidebar layout mirrors the row, so the edge buttons stay at
+    /// the window's edge and Chat stays beside the page.
+    private var isMirrored: Bool {
+        sidebarPosition == SidebarPosition.right.rawValue
+            && !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -124,32 +137,61 @@ struct SidebarBottomBarSwiftUI: View {
         let spacing = min(4, max(0, (availableWidth - controlsWidth
             - 2 * WebContentConstant.edgesSpacing) / CGFloat(gapCount)))
         return HStack(spacing: spacing) {
-            if showsProfile {
-                ProfileButton(surface: .sidebar)
-                    .frame(width: 24, height: 24)
-            }
-
-            if showsDownloads {
-                downloadButton
-            }
-
-            memoryButton
-
-            cardEntryButton
-
-            Spacer(minLength: 0)
-
-            if showsFeedbackButton {
-                FeedbackButtonSwiftUI(action: onFeedbackTap)
-                    .layoutPriority(1)
-            }
-
-            if !state.isChatHidden {
-                ChatButton(action: onChatTap)
-                    .layoutPriority(2)
+            if isMirrored {
+                pageSideButtons(showsFeedbackButton: showsFeedbackButton, mirrored: true)
+                Spacer(minLength: 0)
+                edgeButtons(mirrored: true)
+            } else {
+                edgeButtons(mirrored: false)
+                Spacer(minLength: 0)
+                pageSideButtons(showsFeedbackButton: showsFeedbackButton, mirrored: false)
             }
         }
         .padding(.horizontal, WebContentConstant.edgesSpacing)
+    }
+
+    @ViewBuilder
+    private func edgeButtons(mirrored: Bool) -> some View {
+        if mirrored {
+            cardEntryButton
+            memoryButton
+            if showsDownloads { downloadButton }
+            if showsProfile { profileButton }
+        } else {
+            if showsProfile { profileButton }
+            if showsDownloads { downloadButton }
+            memoryButton
+            cardEntryButton
+        }
+    }
+
+    @ViewBuilder
+    private func pageSideButtons(showsFeedbackButton: Bool, mirrored: Bool) -> some View {
+        if mirrored {
+            chatButton
+            if showsFeedbackButton { feedbackButton }
+        } else {
+            if showsFeedbackButton { feedbackButton }
+            chatButton
+        }
+    }
+
+    private var profileButton: some View {
+        ProfileButton(surface: .sidebar)
+            .frame(width: 24, height: 24)
+    }
+
+    private var feedbackButton: some View {
+        FeedbackButtonSwiftUI(action: onFeedbackTap)
+            .layoutPriority(1)
+    }
+
+    @ViewBuilder
+    private var chatButton: some View {
+        if !state.isChatHidden {
+            ChatButton(action: onChatTap)
+                .layoutPriority(2)
+        }
     }
 
     @ViewBuilder
@@ -552,6 +594,31 @@ class SidebarBottomBarSwiftUIView: NSView {
                 self?.state.isFeedbackHidden = ApplicationState.shared.isGuest
             }
             .store(in: &cancellables)
+
+        // An empty bar leaves the sidebar's stack, so the rows above it reach the bottom.
+        typealias Setting = PhiPreferences.GeneralSettings
+        let preferences = Setting.sidebarBottomBarShowsProfile.sharedValuePublisher
+            .combineLatest(Setting.sidebarBottomBarShowsDownloads.sharedValuePublisher,
+                           Setting.sidebarBottomBarShowsMemory.sharedValuePublisher,
+                           Setting.sidebarBottomBarShowsFeedback.sharedValuePublisher)
+        let availability = state.$isChatSlotReserved
+            .combineLatest(state.$isMemoryHidden, state.$isFeedbackHidden,
+                           NotificationCardManager.shared.$latestCard.map { $0 != nil })
+        preferences.combineLatest(availability)
+            .map { preferences, availability in
+                let (showsProfile, showsDownloads, showsMemory, showsFeedback) = preferences
+                let (isChatSlotReserved, isMemoryHidden, isFeedbackHidden, hasCardEntry) = availability
+                return showsProfile || showsDownloads
+                    || (showsMemory && !isMemoryHidden)
+                    || (showsFeedback && !isFeedbackHidden)
+                    || isChatSlotReserved || hasCardEntry
+            }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] hasControls in
+                self?.isHidden = !hasControls
+            }
+            .store(in: &cancellables)
     }
     
     /// Hides or shows the chat button, for example in private mode.
@@ -561,6 +628,11 @@ class SidebarBottomBarSwiftUIView: NSView {
     func setChatHidden(_ hidden: Bool) {
         guard state.isChatHidden != hidden else { return }
         state.isChatHidden = hidden
+    }
+
+    func setChatSlotReserved(_ reserved: Bool) {
+        guard state.isChatSlotReserved != reserved else { return }
+        state.isChatSlotReserved = reserved
     }
 
     /// Hides or shows the AI memory button. Should be hidden when Phi AI is disabled.

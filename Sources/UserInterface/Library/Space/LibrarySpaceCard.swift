@@ -156,6 +156,6 @@ struct LibrarySpaceBackdrop: NSViewRepresentable {
     }
     func updateNSView(_ view: ColoredVisualEffectView, context: Context) {
         view.setStaticFill(ThemedColor.windowOverlayBackground.resolve(theme: theme, appearance: appearance),
-                           paletteColors: theme.navigationColors(for: appearance))
+                           paletteColors: theme.navigationColors(for: appearance), noise: theme.navigationNoise)
     }
 }

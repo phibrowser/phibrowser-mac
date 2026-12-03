@@ -24,6 +24,21 @@ private final class NewTabPlacementBridgeStub: NSObject {
         requests.append((Int(tabId), Int(anchorTabId)))
         onPlacement?(Int(tabId), Int(anchorTabId))
     }
+
+    var moves: [String] = []
+
+    @objc(moveTabWithWindowId:tabId:beforeTabId:)
+    func moveTab(windowId: Int64, tabId: Int64, beforeTabId: Int64) {
+        moves.append("\(tabId) before \(beforeTabId)")
+    }
+
+    @objc(moveTabWithWindowId:tabId:afterTabId:)
+    func moveTab(windowId: Int64, tabId: Int64, afterTabId: Int64) {
+        moves.append("\(tabId) after \(afterTabId)")
+    }
+
+    @objc(clearPendingSplitPartnerWithTabId:windowId:)
+    func clearPendingSplitPartner(tabId: Int64, windowId: Int64) {}
 }
 
 @MainActor
@@ -119,6 +134,102 @@ final class BrowserStateNewTabPlacementTests: XCTestCase {
         arrival(destination)
         XCTAssertEqual(destination.normalTabs.map(\.guid), [1, 2, 3, 4, 10])
         XCTAssertTrue(bridge.requests.isEmpty)
+    }
+
+    func testLiveSpaceMoveUsesDestinationPlacementInSidebarAndChromium() throws {
+        for (layout, top, expectFirst) in [
+            (LayoutMode.performance, true, true),
+            (.performance, false, false),
+            (.comfortable, true, false)
+        ] {
+            let state = try makeState()
+            state.layoutMode = layout
+            UserDefaults.standard.set(top, forKey: PhiPreferences.GeneralSettings.newTabsAtTop.rawValue)
+            state.tabs[0].isPinned = true
+            state.updateNormalTabs()
+
+            let index = state.scheduleSpaceTabMove(tabGuid: 10)
+            XCTAssertEqual(index, expectFirst ? 1 : 4)
+            let tab = Tab(guid: 10, url: "https://example.test/kiosk", isActive: true, index: index)
+            state.handleNewTabFromChromium(tab, context: NativeTabCreationContext(creationKind: .moveFromOtherWindow))
+            XCTAssertEqual(state.normalTabs.map(\.guid), expectFirst ? [10, 2, 3, 4] : [2, 3, 4, 10])
+        }
+    }
+
+    func testClaimedClientCreationUsesNewTabPosition() throws {
+        for top in [true, false] {
+            UserDefaults.standard.set(top, forKey: PhiPreferences.GeneralSettings.newTabsAtTop.rawValue)
+            let state = try makeState()
+            let bridge = try installBridge()
+            state.claimNextCreatedTabForNewTabPosition()
+            state.handleNewTabFromChromium(
+                Tab(guid: 10, url: "about:blank", isActive: false, index: 4),
+                context: NativeTabCreationContext(creationKind: .bridgeCreate, insertAfterTabId: 4))
+            XCTAssertEqual(state.normalTabs.map(\.guid), top ? [10, 1, 2, 3, 4] : [1, 2, 3, 4, 10])
+            XCTAssertEqual(bridge.requests.map(\.tab), top ? [10] : [])
+        }
+    }
+
+    func testClaimedBatchKeepsItsOrderAtTop() throws {
+        let state = try makeState()
+        _ = try installBridge()
+        for (offset, id) in [10, 11].enumerated() {
+            state.claimNextCreatedTabForNewTabPosition(offset: offset)
+            state.handleNewTabFromChromium(
+                Tab(guid: id, url: "about:blank", isActive: false, index: state.tabs.count),
+                context: NativeTabCreationContext(creationKind: .bridgeCreate, insertAfterTabId: 4))
+        }
+        XCTAssertEqual(state.normalTabs.map(\.guid), [10, 11, 1, 2, 3, 4])
+    }
+
+    func testClaimOnlyAppliesToClientCreation() throws {
+        let state = try makeState()
+        let bridge = try installBridge()
+        state.claimNextCreatedTabForNewTabPosition()
+        state.handleNewTabFromChromium(
+            Tab(guid: 10, url: "about:blank", isActive: false, index: 2),
+            context: NativeTabCreationContext(creationKind: .unknown, insertAfterTabId: 2))
+        state.handleNewTabFromChromium(
+            Tab(guid: 11, url: "about:blank", isActive: false, index: 6),
+            context: NativeTabCreationContext(creationKind: .bridgeCreate, insertAfterTabId: 4))
+        XCTAssertEqual(state.normalTabs.map(\.guid), [11, 1, 2, 10, 3, 4])
+        XCTAssertEqual(bridge.requests.map(\.tab), [11])
+    }
+
+    func testUnclaimedClientCreationKeepsChromiumPlacement() throws {
+        let state = try makeState()
+        let bridge = try installBridge()
+        state.handleNewTabFromChromium(
+            Tab(guid: 10, url: "about:blank", isActive: false, index: 4),
+            context: NativeTabCreationContext(creationKind: .bridgeCreate, insertAfterTabId: 4))
+        XCTAssertEqual(state.normalTabs.map(\.guid), [1, 2, 3, 4, 10])
+        XCTAssertTrue(bridge.requests.isEmpty)
+    }
+
+    func testLiveTabJoinsNormalListAtNewTabPosition() throws {
+        for top in [true, false] {
+            UserDefaults.standard.set(top, forKey: PhiPreferences.GeneralSettings.newTabsAtTop.rawValue)
+            let state = try makeState()
+            let bridge = try installBridge()
+            let tab = Tab(guid: 10, url: "https://example.test/unpinned", isActive: false, index: 4)
+            state.tabs.append(tab)
+            state.placeAtNewTabPosition(tab)
+            XCTAssertEqual(state.normalTabs.map(\.guid), top ? [10, 1, 2, 3, 4] : [1, 2, 3, 4, 10])
+            XCTAssertEqual(bridge.moves, [top ? "10 before 1" : "10 after 4"])
+        }
+    }
+
+    func testPeekOpenedAsTabUsesNewTabPosition() throws {
+        for top in [true, false] {
+            UserDefaults.standard.set(top, forKey: PhiPreferences.GeneralSettings.newTabsAtTop.rawValue)
+            let state = try makeState()
+            let bridge = try installBridge()
+            let peek = Tab(guid: 10, url: "https://example.test/peek", isActive: false, index: 4)
+            state.peekState.present(peek, openerTabId: 2)
+            state.expandPeekIntoTab(peekTabId: peek.guid)
+            XCTAssertEqual(state.normalTabs.map(\.guid), top ? [10, 1, 2, 3, 4] : [1, 2, 3, 4, 10])
+            XCTAssertEqual(bridge.moves, [top ? "10 before 1" : "10 after 4"])
+        }
     }
 
     func testUnsetPreferencePreservesBottomDefault() throws {

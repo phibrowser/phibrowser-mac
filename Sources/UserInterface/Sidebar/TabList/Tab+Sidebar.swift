@@ -520,6 +520,11 @@ extension Tab: ContextMenuRepresentable {
         RunLoop.main.perform(inModes: [.default]) { [weak self, weak targetView, weak popover] in
             guard self?.pinnedIconPopover === popover,
                   let targetView, let popover else { return }
+            // Keeps the window under the picker from reacting to hover; see
+            // `HoverShield`.
+            if let window = targetView.window {
+                HoverShield.cover(window, until: popover)
+            }
             popover.show(relativeTo: rect, of: targetView, preferredEdge: .maxY)
         }
     }
@@ -784,8 +789,13 @@ extension Tab: ContextMenuRepresentable {
 
     @MainActor
     @objc private func duplicateTab() {
+        guard let state = contextMenuState else { return }
+        if state.normalTabs.contains(where: { $0.guid == guid }) {
+            state.duplicateTabs([self])
+            return
+        }
         guard let tabURL = url, !tabURL.isEmpty else { return }
-        contextMenuState?.createTab(tabURL, focusAfterCreate: true)
+        state.createTab(tabURL, focusAfterCreate: true)
     }
 
     /// Builds the tab-group block of the right-click menu. Branches on
@@ -1104,11 +1114,18 @@ extension Tab: ContextMenuRepresentable {
         }
     }
 
-    /// Re-opens a split as a fresh split.
+    /// Duplicates a normal split like Duplicate Tabs; re-opens a pinned or
+    /// bookmark split from its URLs.
     @MainActor
     @objc private func duplicateSplitTab() {
         guard let state = contextMenuState,
               let membership = state.splitMembership(forCellTab: self) else {
+            return
+        }
+        let normalTabIds = Set(state.normalTabs.map(\.guid))
+        if !membership.isPinned, membership.liveGroup != nil,
+           membership.panes.allSatisfy({ normalTabIds.contains($0.guid) }) {
+            state.duplicateTabs(membership.panes)
             return
         }
         let urls = membership.panes.compactMap { pane in pane.url.flatMap { $0.isEmpty ? nil : $0 } }

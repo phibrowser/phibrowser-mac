@@ -103,15 +103,26 @@ final class ProfileManager: ObservableObject {
     private var archiveInFlight = false
     private var nextArchiveAttempt: TimeInterval = 0
 
-    /// Profiles a user picker should offer: every profile except the agent's
-    /// auto-created fallback, which belongs to the agent (see
-    /// `AgentSpaceManager.ensureAgentFallbackProfile`). The one list every
-    /// user-facing profile picker draws from.
+    /// Profiles a user picker should offer: every profile except those that
+    /// belong to agents — the dedicated agent profile
+    /// (`AgentSpaceManager.ensureAgentProfile`) and agent-only profiles an
+    /// agent created (`PhiPreferences.AgentSpaces.agentOnlyProfileIds`). The
+    /// one list every user-facing profile list, picker, and sync draws from;
+    /// `profiles` itself is for agents and internal bookkeeping.
     var userAssignableProfiles: [PhiBrowserProfile] {
-        profiles.filter {
-            !PhiPreferences.AgentSpaces.isAgentFallbackProfile(
-                profileId: $0.profileId, displayName: $0.displayName)
+        let agentOnly = PhiPreferences.AgentSpaces.agentOnlyProfileIds
+        let reservedName = PhiPreferences.AgentSpaces.agentFallbackProfileName
+        return profiles.filter {
+            $0.displayName != reservedName && !agentOnly.contains($0.profileId)
         }
+    }
+
+    /// The profiles `userAssignableProfiles` leaves out: the dedicated agent
+    /// profile and agent-only profiles. Only for surfaces that reveal them on
+    /// the user's request (Settings ▸ Profiles ▸ "Show agent profiles").
+    var agentProfiles: [PhiBrowserProfile] {
+        let userIds = Set(userAssignableProfiles.map(\.profileId))
+        return profiles.filter { !userIds.contains($0.profileId) }
     }
 
     private init() {
@@ -173,16 +184,28 @@ final class ProfileManager: ObservableObject {
         profiles.first(where: { $0.profileId == profileId })
     }
 
-    /// True when some existing profile already uses `name` (compared
-    /// case-insensitively, after trimming). Pass `excluding` while renaming so
-    /// a profile isn't flagged as a duplicate of itself. Chromium itself allows
+    /// True when some user-visible profile already uses `name` (compared
+    /// case-insensitively, after trimming), or — for a user name — `name` is
+    /// the dedicated agent profile's reserved name. Pass `excluding` while renaming so a profile
+    /// isn't flagged as a duplicate of itself. Chromium itself allows
     /// duplicate profile names; this is a Phi-side guard so the create / rename
     /// prompts can keep display names unique — two identically named profiles
-    /// are indistinguishable in menus and pickers.
-    func displayNameExists(_ name: String, excluding profileId: String? = nil) -> Bool {
+    /// are indistinguishable in menus and pickers. Agent profiles are hidden
+    /// from the user, so they never make a user's name a duplicate;
+    /// `includingAgentProfiles` is for an agent creating its own profile.
+    func displayNameExists(_ name: String, excluding profileId: String? = nil,
+                           includingAgentProfiles: Bool = false) -> Bool {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return false }
-        return profiles.contains {
+        // A user profile must not take the dedicated agent profile's reserved
+        // name (it would be hidden as that profile). Agent creates may: that is
+        // how `AgentSpaceManager.ensureAgentProfile` creates it.
+        if !includingAgentProfiles,
+           target.caseInsensitiveCompare(PhiPreferences.AgentSpaces.agentFallbackProfileName) == .orderedSame {
+            return true
+        }
+        let candidates = includingAgentProfiles ? profiles : userAssignableProfiles
+        return candidates.contains {
             $0.profileId != profileId &&
             $0.displayName.caseInsensitiveCompare(target) == .orderedSame
         }
@@ -214,7 +237,13 @@ final class ProfileManager: ObservableObject {
     /// (`uniqueDisplayName`) is best-effort disambiguation, not a uniqueness
     /// guarantee; guaranteeing it would need a pending-name reservation here or
     /// Chromium-side enforcement.
+    ///
+    /// `agentOnly: true` creates a profile that belongs to agents: it is
+    /// recorded in `PhiPreferences.AgentSpaces.agentOnlyProfileIds` before
+    /// completion fires, so it never appears in a user-facing list, and its
+    /// name must be unique among agent profiles too.
     func createProfile(displayName: String,
+                       agentOnly: Bool = false,
                        completion: @escaping (String?) -> Void) {
         refresh()
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -222,7 +251,8 @@ final class ProfileManager: ObservableObject {
         // `LocalProfileCreating` witness below is `@MainActor` (it witnesses a
         // `@MainActor` requirement), so a bare `displayNameExists(trimmed)` binds
         // to that overload instead and this nonisolated method stops compiling.
-        guard !trimmed.isEmpty, !displayNameExists(trimmed, excluding: nil) else {
+        guard !trimmed.isEmpty,
+              !displayNameExists(trimmed, excluding: nil, includingAgentProfiles: agentOnly) else {
             completion(nil)
             return
         }
@@ -232,11 +262,16 @@ final class ProfileManager: ObservableObject {
         }
         bridge.createProfile(withDisplayName: trimmed) { [weak self] newId in
             DispatchQueue.main.async {
+                // Marked before the refresh publishes the new list, so no
+                // observer ever sees an agent profile as a user one.
+                if agentOnly, let newId {
+                    PhiPreferences.AgentSpaces.markAgentOnlyProfile(newId)
+                }
                 self?.refresh()
-                // The agent's auto-created fallback profile is not a user
-                // action — keep it out of the usage metric.
+                // An agent's profile is not a user action — keep it out of the
+                // usage metric.
                 if let self, let newId,
-                   !PhiPreferences.AgentSpaces.isAgentFallbackProfile(
+                   !PhiPreferences.AgentSpaces.isAgentProfile(
                        profileId: newId, displayName: trimmed) {
                     PostHogSDK.shared.capture("profile_created", properties: [
                         "total_profiles": self.userAssignableProfiles.count,
@@ -355,7 +390,18 @@ final class ProfileManager: ObservableObject {
                     do { try journal.finish(pending.operationId, deleted: success) }
                     catch { AppLogError("[ProfileChatArchive] could not persist deletion result") }
                 }
+                if success { PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId) }
                 self?.refresh()
+                if success, let account {
+                    Task {
+                        do {
+                            try await account.localStorage.performBackgroundWriteAndWaitThrowing { context in
+                                try LocalStore.deleteTabArchiveData(profileId: profileId, in: context)
+                            }
+                            NotificationCenter.default.post(name: LocalStore.tabArchiveChanged, object: account.localStorage)
+                        } catch { AppLogWarn("[TabArchive] profile deletion cleanup failed") }
+                    }
+                }
                 if success, sync != .none, AccountController.shared.localDataAccount !== account {
                     AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the sync record for the original account to reconcile")
                     // Otherwise the original account would read the deletion as still in flight
@@ -502,7 +548,12 @@ final class ProfileManager: ObservableObject {
                        completion: @escaping (Bool, String?) -> Void) {
         refresh()
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !displayNameExists(trimmed, excluding: profileId) else {
+        // An agent profile's name must stay unique among agent profiles too,
+        // the same rule `createProfile(agentOnly:)` applies.
+        let isAgentOnly = PhiPreferences.AgentSpaces.agentOnlyProfileIds.contains(profileId)
+        guard !trimmed.isEmpty,
+              !displayNameExists(trimmed, excluding: profileId,
+                                 includingAgentProfiles: isAgentOnly) else {
             completion(false, nil)
             return
         }
@@ -677,7 +728,7 @@ final class ProfileManager: ObservableObject {
 /// Chromium profiles for account profiles that have no counterpart on this Mac,
 /// and reaches the bridge only through these three members.
 extension ProfileManager: LocalProfileCreating {
-    /// Never the whole `profiles` list: the agent fallback profile is in that one
+    /// Never the whole `profiles` list: agent profiles are in that one
     /// and must never be handed to the account. Refreshed on every read for the
     /// same reason as the key layer's `localProfilesProvider`: the cache fills
     /// only through `refresh()`, and the twin search in §3.6 must not run against

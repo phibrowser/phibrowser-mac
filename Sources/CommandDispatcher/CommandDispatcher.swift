@@ -21,6 +21,7 @@ struct CommandDispatcher {
 
     /// PHI-only commands intercepted in `handleKeyEquivalent` before Chromium sees them.
     private static let phiInterceptedCommands: [CommandWrapper] = [
+        .IDC_SHOW_HISTORY,
         .PHI_TAB_SWITCHER_FORWARD,
         .PHI_TAB_SWITCHER_BACKWARD,
         .PHI_SELECT_NEXT_SPACE,
@@ -76,6 +77,11 @@ struct CommandDispatcher {
         return map
     }
     
+    private static func isDownloadsURL(_ urlString: String?) -> Bool {
+        guard let urlString, let components = URLComponents(string: urlString) else { return false }
+        return components.scheme?.lowercased() == "chrome" && components.host?.lowercased() == "downloads"
+    }
+
     @MainActor
     static func dispatchCommand(_ sender: Any, window: NSWindow) -> Bool {
         guard let command = CommandWrapper(rawValue: (sender as AnyObject).tag) else {
@@ -164,6 +170,31 @@ struct CommandDispatcher {
             if let tab = state.focusingTab {
                 state.closeTabs(state.directionalTabCloseCandidates(anchoredAt: [tab.guid], direction: .after))
             }
+            return true
+        case .IDC_SHOW_HISTORY:
+            let state = windowController.browserState
+            let historyURL = URLProcessor.processUserInput("phi://history")
+            // Incognito cannot show History: Chromium opens it in a regular window.
+            if state.isIncognito {
+                state.openTab(historyURL)
+            } else if let historyTab = state.tabs.first(where: { HistoryRoute.tab(for: $0.url) == .visits }) {
+                historyTab.makeSelfActive()
+            } else {
+                state.createTabAtNewTabPosition(historyURL)
+            }
+            return true
+        case .IDC_SHOW_DOWNLOADS:
+            let state = windowController.browserState
+            if let downloadsTab = state.tabs.first(where: { isDownloadsURL($0.url) }) {
+                downloadsTab.makeSelfActive()
+                return true
+            }
+            // Chromium shows Downloads in place over a new tab or blank page.
+            if let tab = state.focusingTab,
+               SpaceManager.isStrandedNewTab(tab) || tab.url == "about:blank" {
+                return false
+            }
+            state.createTabAtNewTabPosition(URLProcessor.processUserInput("phi://downloads"))
             return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.
@@ -332,7 +363,7 @@ struct CommandDispatcher {
             return true
         case .IDC_SHOW_BOOKMARK_MANAGER:
             guard !windowController.browserState.isIncognito else { return true }
-            windowController.browserState.openTab(
+            windowController.browserState.createTabAtNewTabPosition(
                 URLProcessor.processUserInput("phi://bookmarks")
             )
             return true

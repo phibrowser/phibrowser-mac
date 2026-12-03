@@ -65,9 +65,6 @@ struct KioskWindowPresentationRequest: Equatable {
 }
 
 enum KioskWindowPresentationGeometry {
-    static let initialScale: CGFloat = 0.18
-    static let minimumInitialSize = NSSize(width: 120, height: 84)
-
     static func finalFrame(
         size: NSSize,
         centeredAt anchor: NSPoint,
@@ -98,28 +95,6 @@ enum KioskWindowPresentationGeometry {
             origin.y = visibleFrame.minY
         }
         return NSRect(origin: origin, size: size)
-    }
-
-    static func initialFrame(
-        growingTo finalFrame: NSRect,
-        from anchor: NSPoint
-    ) -> NSRect {
-        let size = NSSize(
-            width: min(
-                finalFrame.width,
-                max(minimumInitialSize.width, finalFrame.width * initialScale)
-            ),
-            height: min(
-                finalFrame.height,
-                max(minimumInitialSize.height, finalFrame.height * initialScale)
-            )
-        )
-        return NSRect(
-            x: anchor.x - size.width / 2,
-            y: anchor.y - size.height / 2,
-            width: size.width,
-            height: size.height
-        )
     }
 
     /// Keeps a restored frame whose center is already on the target screen;
@@ -197,10 +172,12 @@ final class KioskBrowserWindowController: SpaceSessionController {
     private var profileReplacementSourceFullscreenObserver: NSObjectProtocol?
     private var profileReplacementTargetCloseObserver: NSObjectProtocol?
     private var trafficLightPositioner: TrafficLightPositioner?
-    private var presentationTargetFrame: NSRect?
-    private var presentationOriginalMinSize: NSSize?
-    private var presentationOriginalIgnoresMouseEvents: Bool?
     private var shouldCaptureKioskOpened = true
+
+    /// Either side of a Profile switch: the closing source or its replacement.
+    var isReplacingProfile: Bool {
+        pendingProfileId != nil || profileReplacementSourceWindowId != nil
+    }
 
     /// The application whose link opened this Kiosk, brought back when the
     /// Kiosk closes. Cleared once focus leaves the Kiosk, so closing returns
@@ -776,10 +753,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
         positioner.start()
 
         if let presentationRequest {
-            prepareCursorPresentation(
-                of: window,
-                request: presentationRequest
-            )
+            placeAtCursor(window, request: presentationRequest)
         } else {
             placeOnPresentationScreen(window)
         }
@@ -855,8 +829,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
         } ?? NSScreen.main
     }
 
-    private func prepareCursorPresentation(
-        of window: NSWindow,
+    private func placeAtCursor(
+        _ window: NSWindow,
         request: KioskWindowPresentationRequest
     ) {
         let screen = NSScreen.screens.first {
@@ -869,74 +843,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
             constrainedTo: visibleFrame
         )
 
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            window.setFrame(targetFrame, display: false)
-            KioskWindowFramePersistence.saveFrameAndEnableAutosave(for: window)
-            return
-        }
-
-        presentationTargetFrame = targetFrame
-        presentationOriginalMinSize = window.minSize
-        presentationOriginalIgnoresMouseEvents = window.ignoresMouseEvents
-        window.minSize = .zero
-        window.ignoresMouseEvents = true
-        window.alphaValue = 0
-        window.setFrame(
-            KioskWindowPresentationGeometry.initialFrame(
-                growingTo: targetFrame,
-                from: request.anchorInScreen
-            ),
-            display: false
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(kioskWindowDidBecomeKey),
-            name: NSWindow.didBecomeKeyNotification,
-            object: window
-        )
-    }
-
-    @objc private func kioskWindowDidBecomeKey(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              window === self.window,
-              let targetFrame = presentationTargetFrame else { return }
-        NotificationCenter.default.removeObserver(
-            self,
-            name: NSWindow.didBecomeKeyNotification,
-            object: window
-        )
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(
-                controlPoints: 0.2,
-                0,
-                0,
-                1
-            )
-            window.animator().setFrame(targetFrame, display: true)
-            window.animator().alphaValue = 1
-        } completionHandler: { [weak self, weak window] in
-            guard let self, let window else { return }
-            self.finishCursorPresentation(of: window)
-        }
-    }
-
-    private func finishCursorPresentation(of window: NSWindow) {
-        if let presentationOriginalMinSize {
-            window.minSize = presentationOriginalMinSize
-        }
-        if let presentationOriginalIgnoresMouseEvents {
-            window.ignoresMouseEvents = presentationOriginalIgnoresMouseEvents
-        }
-        if let presentationTargetFrame {
-            window.setFrame(presentationTargetFrame, display: true)
-        }
-        window.alphaValue = 1
+        window.setFrame(targetFrame, display: false)
         KioskWindowFramePersistence.saveFrameAndEnableAutosave(for: window)
-        presentationTargetFrame = nil
-        presentationOriginalMinSize = nil
-        presentationOriginalIgnoresMouseEvents = nil
     }
 
     /// Chromium adds the first tab after creating this controller, carrying

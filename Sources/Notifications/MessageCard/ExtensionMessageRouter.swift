@@ -444,6 +444,10 @@ final class ExtensionMessageRouter {
             AgentSpaceRouter.handleProfilesRename(context: context)
             return nil  // async reply via ExtensionMessaging
         }
+        registerUserSpaceManaged(type: "agentSpace.profiles.delete") { context in
+            AgentSpaceRouter.handleProfilesDelete(context: context)
+            return nil  // async reply via ExtensionMessaging
+        }
         registerUserSpaceManaged(type: "agentSpace.urlRules.list") { context in
             return AgentSpaceRouter.handleUrlRulesList(context: context)
         }

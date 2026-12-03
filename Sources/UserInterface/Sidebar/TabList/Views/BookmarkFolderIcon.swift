@@ -91,6 +91,7 @@ final class BookmarkFolderIconView: NSView {
     private var animationView: Lottie.LottieAnimationView?
     private var fallbackView: NSImageView?
     private var renderedKey: String?
+    private var renderedAccent: ColorPair?
     private var icon = BookmarkFolderIcon.standard
     /// Latest requested state; a stroke already playing finishes first.
     private var requestedExpanded = false
@@ -114,20 +115,31 @@ final class BookmarkFolderIconView: NSView {
                 usesStaticSnapshotIcon: Bool,
                 theme: Theme?,
                 appearance: Appearance) {
-        let key = "\(icon.rawValue)-\(theme?.id ?? "")-\(appearance.description)"
+        let key = "\(icon.rawValue)-\(appearance.description)"
+        // Palette edits keep the theme id, so the accent decides recoloring.
+        let accent = theme?.colorPair(for: .themeColor)
         if key != renderedKey || snapsToNextState {
             renderedKey = key
+            renderedAccent = accent
             snapsToNextState = false
             self.icon = icon
             requestedExpanded = isExpanded
             rebuild(theme: theme, appearance: appearance)
-        } else if isExpanded != requestedExpanded {
-            requestedExpanded = isExpanded
-            // A toggle that arrives mid-stroke (e.g. a double-click) lets the
-            // running stroke reach its end, then plays back to the latest
-            // state, so the icon opens and closes like the rows do.
-            if strokeTarget == nil, !usesStaticSnapshotIcon {
-                playStroke(toExpanded: isExpanded)
+        } else {
+            if accent != renderedAccent {
+                renderedAccent = accent
+                if let theme, let animationView {
+                    applyPalette(BookmarkFolderIconPalette(theme: theme, appearance: appearance), to: animationView)
+                }
+            }
+            if isExpanded != requestedExpanded {
+                requestedExpanded = isExpanded
+                // A toggle that arrives mid-stroke (e.g. a double-click) lets the
+                // running stroke reach its end, then plays back to the latest
+                // state, so the icon opens and closes like the rows do.
+                if strokeTarget == nil, !usesStaticSnapshotIcon {
+                    playStroke(toExpanded: isExpanded)
+                }
             }
         }
         if usesStaticSnapshotIcon != self.usesStaticSnapshotIcon {

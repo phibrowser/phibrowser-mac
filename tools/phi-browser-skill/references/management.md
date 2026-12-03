@@ -41,8 +41,14 @@ Space.
   and URL rules. It is refused for the default Space. DESTRUCTIVE — call it
   only on the user's explicit ask, never as cleanup. `removeBookmark` on a
   folder deletes the whole subtree — same rule.
-- Profiles can be created and renamed, not deleted (deliberate — profile
-  deletion stays a user-driven UI flow).
+- Profiles can be created and renamed. Only AGENT-ONLY profiles can be
+  deleted (`deleteProfile`); a user profile is refused
+  (`profile_not_agent_only`) — deleting those stays a user-driven UI flow. `createProfile(name)` makes a USER
+  profile, listed in the user's Settings and pickers — only on the user's
+  ask. For an isolated environment the task itself needs, use
+  `createProfile(name, {agentOnly: true})`: hidden from the user and never
+  synced (see `references/lifecycle.md` ▸ "Agent-only profiles").
+  `createSpace` refuses an agent-only profile (`profile_agent_only`).
 - URL rules: `host` matches exact (`"github.com"`), subdomain wildcard
   (`"*.figma.com"`), or contains (`"*git*"`); optional `pathPrefix` narrows to
   a path subtree; `{ask: true}` prompts instead of auto-routing; `space` may

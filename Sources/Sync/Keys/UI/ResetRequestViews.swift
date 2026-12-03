@@ -75,7 +75,8 @@ struct ResetSigningInView: View {
     }
 }
 
-/// The waiting page: the request is pending until `executeAfter`. **Close** keeps it.
+/// The waiting page: the request is pending until `executeAfter`, from when the user can finish
+/// it. Nothing is deleted at the date by itself. **Close** keeps the request.
 struct WaitingForResetView: View {
     @ObservedObject var viewModel: KeyLayerViewModel
     let executeAfter: Date
@@ -113,9 +114,9 @@ struct WaitingForResetView: View {
     }
 }
 
-/// The request was found past its date by a window that had not shown the date ahead (the
-/// ordinary setup entry, a reopened window, Try again after a lost answer). Nothing is deleted
-/// until **Continue**; it is never the default button. Closing the window keeps the request.
+/// The request is pending past its date. Nothing is deleted until **Continue**, on this page
+/// or on the Settings row with the same title; it is never the default button. Closing the
+/// window keeps the request.
 struct ResetReadyView: View {
     @ObservedObject var viewModel: KeyLayerViewModel
 

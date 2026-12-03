@@ -395,7 +395,8 @@ actor JoinAPI: KeyEnvelopeAPI {
                     "Approval continues through the approved join and clears the journal")
         reopened.stopPolling()
 
-        // The date passes with nobody answering: execute, then first-device setup.
+        // The date passes with nobody answering and the waiting page still open: the window
+        // asks, and Continue executes, then first-device setup.
         (api, provider, manager, journal, vm) = await fixture()
         await vm.beginSetup()
         vm.showStartOver()
@@ -403,6 +404,10 @@ actor JoinAPI: KeyEnvelopeAPI {
         let op = journal.store.load()!.operationId
         await api.resetStatus(op, "pending", executeAfter: Date().addingTimeInterval(-1))
         await vm.pollResetOnce()
+        let waitingForContinue = await api.resets[op]?.status
+        try require(vm.phase == .resetReady && waitingForContinue == "pending" && journal.data != nil,
+                    "Nothing is executed at the date without Continue")
+        await vm.continueReadyStartOver()
         try require(vm.phase == .introduction && journal.data == nil && !vm.canStartOver,
                     "An executed request clears the journal and routes to first-device setup")
 
@@ -450,7 +455,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         await afterCancel.pollResetOnce()
         let kept3 = await api.resets[unwanted]?.status
         try require(afterCancel.phase == .resetReady && kept3 == "pending",
-                    "A later window did not make the request and asks at the date")
+                    "A later window asks at the date too")
         await afterCancel.cancelResetRequest()
         try require(afterCancel.phase == .chooseJoinMethod && journal.data == nil, "Cancel request from the ready page withdraws it")
 

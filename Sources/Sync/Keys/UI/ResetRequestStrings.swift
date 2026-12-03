@@ -34,8 +34,8 @@ enum ResetRequestStrings {
             value: "You’ll sign in again to confirm it’s you.",
             comment: "Sync setup - start over explanation, third statement: a fresh sign-in is required"),
         NSLocalizedString("sync.resetRequest.explanation.delay",
-            value: "The data is deleted 48 hours after you ask.",
-            comment: "Sync setup - start over explanation, fourth statement: the waiting period before deletion"),
+            value: "Nothing is deleted for 48 hours after you ask. After that, you finish starting over on this Mac.",
+            comment: "Sync setup - start over explanation, fourth statement: the waiting period before deletion, and that the user comes back to this Mac to finish"),
         NSLocalizedString("sync.resetRequest.explanation.otherMacsAsked",
             value: "If a Mac set up for sync comes online before then, it’s asked whether this was you.",
             comment: "Sync setup - start over explanation, fifth statement: other Macs are asked first"),
@@ -85,11 +85,12 @@ enum ResetRequestStrings {
         value: "Start over requested",
         comment: "Sync setup - title of the page shown while a request to start sync over waits for its date")
 
-    /// "Sync will start over on <date>. ..."
+    /// "You can finish starting over on this Mac from <date>. ..." Nothing is deleted at the
+    /// date by itself: the user comes back and presses Continue.
     static func waitingMessage(executeAfter: Date) -> String {
         String(format: NSLocalizedString("sync.resetRequest.waiting.message",
-            value: "Sync will start over on %@. You can keep using this Mac. Any Mac set up for sync that comes online before then is asked whether this was you.",
-            comment: "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time the account's sync data will be deleted"),
+            value: "You can finish starting over on this Mac from %@. Nothing is deleted until you do. Any Mac set up for sync that comes online before then is asked whether this was you.",
+            comment: "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time from which the user can come back and confirm deleting the account's sync data"),
             formatted(executeAfter))
     }
 
@@ -182,12 +183,12 @@ enum ResetRequestStrings {
     static func settingsPendingDetail(executeAfter: Date?) -> String {
         guard let executeAfter else {
             return NSLocalizedString("sync.resetRequest.settings.pendingDetailNoDate",
-                value: "Open sync setup to see when sync starts over.",
+                value: "Open sync setup to see when you can finish starting over.",
                 comment: "Settings → Sync - detail of the start over pending row when the date is not known yet")
         }
         return String(format: NSLocalizedString("sync.resetRequest.settings.pendingDetail",
-            value: "Sync will start over on %@.",
-            comment: "Settings → Sync - detail of the start over pending row; %@ is the date and time the account's sync data will be deleted"),
+            value: "You can finish starting over from %@.",
+            comment: "Settings → Sync - detail of the start over pending row; %@ is the date and time from which the user can confirm deleting the account's sync data"),
             formatted(executeAfter))
     }
 

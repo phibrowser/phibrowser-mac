@@ -453,13 +453,17 @@ final class SyncKeyController {
     // MARK: - Starting over from a Mac that is not set up for sync (docs/sync.md)
 
     /// Settings → Sync's **Cancel request**: withdraws the journaled reset request and drops
-    /// the journal. Answers that leave nothing to withdraw count as done
+    /// the journal, as one exchange (`SyncResetRequestExchangeGate`): it starts after an
+    /// exchange a closed setup window left running, and reads the journal that one left.
+    /// Answers that leave nothing to withdraw count as done
     /// (`AccountKeyManager.cancelSyncReset`); a transport failure throws and keeps the journal.
-    /// A setup window opened later never executes a request it did not make itself without
-    /// **Continue** (`KeyLayerViewModel.startOverExecutionConfirmed`), so a cancel that failed
-    /// here cannot end in a deletion nobody confirmed.
+    /// A request that could not be cancelled is still never executed without **Continue**
+    /// (`KeyLayerViewModel.pollResetOnce`).
     func cancelResetRequest() async throws {
-        guard let resetRequestJournal, let journal = resetRequestJournal.load() else { return }
+        guard let resetRequestJournal else { return }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        guard let journal = resetRequestJournal.load() else { return }
         try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
         resetRequestJournal.clear(operation: journal.operationId)
         AppLogInfo("[phi-sync] reset request \(journal.operationId.uuidString.lowercased()) cancelled from Settings")

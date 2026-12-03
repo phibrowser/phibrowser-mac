@@ -462,9 +462,9 @@ store, which only the setup window's model receives from the gate.
 
 1. `.resetExplanation` states, in order: the account's data on the sync server is
    deleted and cannot be recovered; every Mac set up for sync must have been
-   unused for 30 days; the user signs in again; the deletion happens 48 hours
-   after the request; a Mac set up for sync that comes online before then is
-   asked first. **Learn more** opens
+   unused for 30 days; the user signs in again; nothing is deleted for 48 hours
+   after the request, and the user then finishes on this Mac; a Mac set up for
+   sync that comes online before then is asked first. **Learn more** opens
    `https://phibrowser.com/help/[<locale>/]sync/#start-over-without-the-old-data`
    (`SyncHelpLinks.startOverURL`, anchor `startOverAnchor`, provisional), with the
    same locale and browser-target rules as the recovery-code article.
@@ -508,37 +508,33 @@ store, which only the setup window's model receives from the gate.
    operation again withdraws nothing: the earlier attempt already did, and the
    pending ticket for this key may by then be the request's own join row, which
    the join route's deny would end as `denied`.
-4. `.waitingForReset(executeAfter)`: "Sync will start over on <date>…", with
-   **Cancel request** and **Close**. Close keeps the request. The page polls
+4. `.waitingForReset(executeAfter)`: "You can finish starting over on this Mac
+   from <date>. Nothing is deleted until you do…", with **Cancel request** and
+   **Close**. Close keeps the request. The page polls
    `GET /keys/v1/reset-requests/{operation}` every 60 seconds while open, and the
    window, when reopened, lands on this page and polls at once while the journal
    holds an operation.
-5. When a poll finds the request still pending at or after `execute_after`,
-   `POST …/execute` runs only if the deletion was agreed to in this window
-   (`KeyLayerViewModel.startOverExecutionConfirmed`). There are three ways:
-   - the window made the request itself (Continue on the explanation page and
-     the fresh sign-in happened in it) and showed its waiting page while the
-     date was still ahead: the page names the date and offers **Cancel
-     request**, and a window left open on it executes at the date;
-   - the window was opened by **Continue** on the Settings row **Ready to
-     start over**;
-   - **Continue** on the `.resetReady` page.
+5. Nothing is deleted at the date by itself. `POST …/execute` has one caller: the
+   status read that **Continue** started, when it finds the request still pending
+   at or after `execute_after` (`KeyLayerViewModel.pollResetOnce(continuePressed:)`).
+   Continue is pressed on the `.resetReady` page or on the Settings row **Ready
+   to start over**, which opens the window with that one read confirmed
+   (`beginSetup(startOverConfirmed:)`). The press is an argument of that read and
+   is kept nowhere: not in the model, not in the journal. So no earlier page, no
+   earlier window and no failed write can stand in for it, and a read that could
+   not reach the server, or an execute the server refused as `too_early`, leaves
+   nothing that executes later.
 
-   Nothing persisted gives the agreement, so no earlier window and no failed
-   write can leave one behind. **Cancel request** pressed in the window takes
-   it back, whatever the answer: a cancel that could not reach the server
-   keeps the request and the poll, and the request is not executed until
-   Continue. Without the agreement the window shows `.resetReady`: the
-   Settings row's title and text ("The waiting period is over. Continue to
-   delete the old sync data and set up sync on this Mac.") with **Cancel
-   request** and **Continue**. Continue reads the status again and executes; it
-   is never the default button. This is where every request the window only
-   found lands at its date (the ordinary **Set up sync on this device** entry,
-   a reopened window whether it opened before or after the date, Try again
-   after a lost answer, a request whose cancel failed in an earlier window or
-   in Settings → Sync), and the window's own request after a failed Cancel
-   request: the user may have found the recovery code since, and Cancel
-   request returns to the join choices. Closing the window keeps the request.
+   Every other status read that finds the request pending at or after its date
+   shows `.resetReady`: the Settings row's title and text ("The waiting period is
+   over. Continue to delete the old sync data and set up sync on this Mac.") with
+   **Cancel request** and **Continue**; Continue is never the default button.
+   That covers a waiting page left open across the date (in the window that made
+   the request too), the ordinary **Set up sync on this device** entry, a
+   reopened window, Try again on an error page, and a request whose cancel
+   failed. The user may have found the recovery code or another Mac since
+   asking; Cancel request returns to the join choices. Closing the window keeps
+   the request.
 
 **Journal.** `sync.resetRequest` in account defaults, beside
 `sync.pairingEnrollment` (`SyncResetRequestJournalStore`, wired by
@@ -546,26 +542,59 @@ store, which only the setup window's model receives from the gate.
 holds `operationId`, `deviceKeyID`, `createdAtMs`, and, once the server has
 answered, `executeAfterMs` and `joinRequestId`, so the waiting page and the
 Settings row show the date without a network call and an approval opens the right
-join row. Cancel and execute send the journaled `deviceKeyID`. It is cleared on
-every terminal answer below and on a definitive refusal, and only while it still
-holds the operation the answer is about (`clear(operation:)`): an answer that
-arrives after its window closed must not clear a request journaled since. A
-`PUT` answered `pending` after its window closed is journaled with its date, even
-if the journal was dropped meanwhile (`restore(_:)`, unless another operation is
-journaled): the request is on the server and needs its row. It is kept on
-transport
-and server errors; sign-out keeps it (the request lives on the server
-regardless), and another account never reads it. A Mac that unlocks with its own
-envelope drops a leftover journal and withdraws the request best effort.
+join row. Cancel and execute send the journaled `deviceKeyID`. Sign-out keeps the
+journal (the request lives on the server regardless), and another account never
+reads it. A Mac that unlocks with its own envelope drops a leftover journal and
+withdraws the request best effort.
+
+A request on the server that the journal no longer names cannot be seen or
+cancelled from this Mac, while a journal that names a request the server does
+not have is corrected by the next status read (404). So the journal is removed
+only when the request is known to be over or absent, and these rules decide it:
+
+- **One exchange at a time.** A status read, the request, a cancel and an
+  execute, each with the journal change its answer causes, take turns per
+  account (`SyncResetRequestExchangeGate`, `store.exchanges`). An exchange
+  keeps running after its window closes; the next window and Settings → Sync
+  start theirs only after it has ended, read the journal it left, and get an
+  answer the server gave later. Answers are therefore handled in the order the
+  questions were asked. A turn lasts one exchange (bounded by the 45-second
+  request timeout) and is never held across the fresh sign-in or the account
+  probe.
+- **After its window closed, an exchange records only what its own request
+  did.** A `PUT` answered `pending` is journaled with its date (`restore(_:)`),
+  a cancel or execute that succeeded clears the journal, a refused `PUT` of a
+  new operation drops it. An answer to a question (`GET`) changes nothing: the
+  next window asks again.
+- **A removal names its operation** (`clear(operation:)`), and a 404 from a
+  status read removes the journal only if the journal is still what the read
+  was started for. Both matter only across two stores for the same account
+  (after a sign-out and sign-in), which do not share turns.
+- **A refused `PUT` drops only an operation it alone sent.** An operation an
+  earlier attempt sent stays journaled through `stale_authentication`,
+  `devices_active`, `reset_request_exists`, `device_known` and
+  `reset_request_conflict`: that attempt may still create it. A later status
+  read drops it on 404. `account_not_found` drops it at once: an empty account
+  holds no request.
+- Transport and server errors keep the journal.
+
+What is left: a `PUT` that the server commits only after the client has stopped
+waiting for it (the request timed out, or Phi quit), when a status read answered
+404 before that commit and the user did not press Try again in between (Try again
+sends the same operation, which finds or creates the request). The request is
+then on the server without a journal. Nothing can execute it; an enrolled Mac
+can answer it, and it expires 7 days after its date. Closing this needs the
+server: `reset_request_exists` would have to name the operation when the
+pending request is this device key's own.
 
 | Where | Answer | Client |
 | --- | --- | --- |
 | `PUT` | 200 `pending` | Journal gets the date and join row; waiting page |
-| `PUT` | 409 `devices_active` | "A Mac set up for sync was used on <last_active_at>…"; Back to join method; journal cleared |
-| `PUT` | 409 `reset_request_exists` | "Another Mac already asked… from <execute_after>; … ask again from <execute_after + 7 days>"; journal cleared |
+| `PUT` | 409 `devices_active` | "A Mac set up for sync was used on <last_active_at>…"; Back to join method; journal cleared for an operation sent only now, kept for one sent before |
+| `PUT` | 409 `reset_request_exists` | "Another Mac already asked… from <execute_after>; … ask again from <execute_after + 7 days>"; journal as for `devices_active` |
 | `PUT` | 403 `stale_authentication` | The fresh sign-in runs once more; a second refusal shows fixed copy. An operation journaled by this attempt is cleared (nothing was created) and the second attempt is a new operation. An operation journaled by an earlier attempt is kept: that attempt may still create it after the question answered 404, so the second sign-in asks about it again (`GET`), and if that sign-in is abandoned the journal stays for the next window, Try again or the Settings row |
 | `PUT` | 404 `account_not_found` | Journal cleared; `.introduction` (first-device setup) |
-| `PUT` | 400 `device_known`, 400 | Fixed copy; journal cleared (the server holds nothing for the operation); Try again starts from the explanation |
+| `PUT` | 400 `device_known`, 400 | Fixed copy; journal as for `devices_active`; with nothing journaled Try again starts from the explanation |
 | `PUT` | 409 `reset_request_conflict` | Fixed copy; journal kept: the operation exists on the server with other input (it appeared after the question, and this Mac was renamed since); Try again reads its status |
 | `PUT` | transport, 5xx | Fixed copy; journal kept; Try again asks about the operation (`GET`) and sends it again only on 404 |
 | `GET` before a repeated `PUT` | any status | Handled as the `GET` rows below; nothing is sent |
@@ -573,33 +602,35 @@ envelope drops a leftover journal and withdraws the request best effort.
 | `GET` before a repeated `PUT` | 403 `not_requester` | Journal cleared; join method |
 | `GET` before a repeated `PUT` | transport | Fixed copy; journal kept; Try again asks again |
 | `GET` | `pending`, before `execute_after` | Keep waiting |
-| `GET` | `pending`, at or after `execute_after` | Execute when agreed to in this window (step 5: the window made the request, or Continue); otherwise the ready page |
+| `GET` | `pending`, at or after `execute_after` | The ready page; execute only in the read that **Continue** started (step 5) |
 | `GET` | `approved` | Open the approved join row (`AccountKeyManager.pollJoin`), register, `verified()`, then pairing; journal cleared; nothing deleted |
 | `GET` | `denied` | "Another Mac declined this request."; Back to join method; journal cleared |
 | `GET` | `blocked` | The `devices_active` copy without a date; journal cleared |
 | `GET` | `expired` | "This request ran out…"; **Start over again** returns to the explanation; journal cleared |
 | `GET` | `cancelled` | Join method; journal cleared |
-| `GET` | 404 | Journal cleared; the account probe runs again |
-| `GET` | transport | The journal's date stays on the waiting page with an inline error |
+| `GET` | 404 | Journal cleared; the account probe runs again. In a window that has closed: nothing |
+| `GET` | transport | The journal's date stays on the waiting page with an inline error; after **Continue**, the ready page with the error |
 | execute | 200, 404 `reset_request_not_found` | Journal cleared; the account probe runs again, finds no account, and routes to `.introduction`. The requester never had sync state, so nothing local is cleaned |
-| execute | 409 `too_early` | Keep waiting; the server's `execute_after` is shown and journaled |
+| execute | 409 `too_early` | Keep waiting; the server's `execute_after` is shown and journaled; at that date the ready page again |
 | execute | 409 `devices_active` | As for the `PUT`; journal cleared |
 | execute | 409 `not_pending` | The status is read again and handled as above |
-| execute | other | Fixed copy; journal kept; Try again asks again |
+| execute | other | Fixed copy; journal kept; Try again reads the status and shows the ready page if the request is still pending |
 | cancel | 200, 409 `not_pending`, 404, 403 `not_requester` | Journal cleared; join method |
-| cancel | transport | Inline error; journal and page kept; neither this window nor a later one executes the request without **Continue** (step 5) |
+| cancel | transport | Inline error; journal and page kept; the request is still not executed without **Continue** (step 5) |
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a
 **Start over pending** row with the date (from the journal) and **Cancel
-request** (`SyncKeyController.cancelResetRequest()`, the same cancel rules). Once
+request** (`SyncKeyController.cancelResetRequest()`, the same cancel rules and
+the same turn-taking). The row says "You can finish starting over from <date>."
+Once
 the journaled `executeAfterMs` has passed (`now >= execute_after`,
 `DevicesSettingViewModel.StartOverPending`), the row reads **Ready to start
 over**, says the waiting period is over and that continuing deletes the old sync
 data and sets up sync on this Mac, and offers **Continue** beside **Cancel
-request**. Continue opens the setup window with the deletion agreed to
+request**. Continue opens the setup window with its first status read confirmed
 (`ProfilePairingGate.requestPresentation(controller:startOverConfirmed:)`), so
-it polls at once and executes as above; nothing executes and no window opens
-without that click. While the row is ready the pane hides the ordinary **Set up
+it reads the status at once and executes as in step 5; nothing executes and no
+window opens without that click. While the row is ready the pane hides the ordinary **Set up
 sync on this device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`), so the only buttons are the two that say what they
 do; Cancel request brings the card back. That card can still open setup on a
 request past its date when the row cannot be ready (the journal holds no date

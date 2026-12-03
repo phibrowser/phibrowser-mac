@@ -1149,8 +1149,10 @@ struct SpaceThemeEditorView: View {
             return
         }
         // Land the pending preview first so windows see the same sequence as
-        // an unthrottled drag before the commit.
+        // an unthrottled drag before the commit. Ending the link here keeps one
+        // that stopped firing from holding back the next drag's previews.
         previewThrottle.flush()
+        previewThrottle.cancel()
         withAnimation(animated && !reduceMotion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.3) : nil) {
             palette = newPalette
             publish(newPalette, preview: false)

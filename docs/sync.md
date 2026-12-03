@@ -1572,7 +1572,12 @@ data: {"namespace":"chromium:phi","data_types":[2000],"source_client_id":"produc
 
 `ready` schedules catch-up for native sync and, through the optional bridge, all
 eligible Chromium Profiles. `chromium:phi` with type 2000 requests a native pull;
-`chromium:<profile-uuid>` forwards the type list to that Profile's engine. The service
+`chromium:<profile-uuid>` forwards the type list to that Profile's engine. A hint
+for any other namespace is well formed and ignored: the service sends every hint to
+every device of the account, and the account's other products sync under segments of
+their own (Athena's Folio under `chromium:folio`), so only a segment that is a UUID
+is read as a Profile (since 2026-12-01; before that such a hint was forwarded to
+Chromium and could start a mapping repair pass). The service
 sends no hint for a Profile registration, but the new account Profile's first Chromium
 commit does: a Profile hint whose UUID has no persisted mapping here and is not known to be
 undecryptable runs one `runMappingRepairPass()` through the pause's reconciler

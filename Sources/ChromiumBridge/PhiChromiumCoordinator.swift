@@ -1806,8 +1806,8 @@ import SwiftUI
         var pause = SyncProfileMappingPause.notPaused
         if prerequisitesMet, enumerated, let controller {
             let syncable = profiles.filter {
-                !PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0.profileId,
-                                                                    displayName: $0.displayName)
+                !PhiPreferences.AgentSpaces.isAgentProfile(profileId: $0.profileId,
+                                                            displayName: $0.displayName)
             }.map(\.profileId)
             pause = SyncProfileMappingPause.evaluate(
                 syncableProfileIds: syncable,

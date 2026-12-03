@@ -93463,6 +93463,30 @@
         }
       }
     },
+    "settings.profiles.agentSectionHint" : {
+      "comment" : "Profiles settings - explanation under the Agent Profiles section header",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Used by agents for their own browsing. Hidden from your profile lists."
+          }
+        }
+      }
+    },
+    "settings.profiles.agentSectionTitle" : {
+      "comment" : "Profiles settings - header of the list section with the profiles agents use, shown after the user's own profiles",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Agent Profiles"
+          }
+        }
+      }
+    },
     "settings.profiles.boundSpaceCount" : {
       "comment" : "Profiles settings - Number of Spaces bound to a profile; %d is the number of Spaces",
       "localizations" : {
@@ -95322,6 +95346,18 @@
         }
       }
     },
+    "settings.profiles.hideAgentProfilesTooltip" : {
+      "comment" : "Profiles settings - tooltip of the toolbar button that hides the agent profiles section",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide agent profiles"
+          }
+        }
+      }
+    },
     "settings.profiles.listTitle" : {
       "comment" : "Profiles settings - list header",
       "extractionState" : "extracted_with_value",
@@ -95798,6 +95834,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法使用"
+          }
+        }
+      }
+    },
+    "settings.profiles.showAgentProfilesTooltip" : {
+      "comment" : "Profiles settings - tooltip of the toolbar button that shows the profiles agents created for their own work",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show agent profiles"
           }
         }
       }

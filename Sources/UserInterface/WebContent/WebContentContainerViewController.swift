@@ -357,6 +357,7 @@ class WebContentContainerViewController: NSViewController {
                 self.addPanePreviewController?.setSplitInsertionPreview(slot: nil)
             }
             self.addPanePreviewController = slot == nil ? nil : current
+            self.addPanePreviewSlot = slot
             current?.setSplitInsertionPreview(slot: slot)
         }
         view.onAddPaneCommitted = { [weak self] slot in
@@ -385,6 +386,13 @@ class WebContentContainerViewController: NSViewController {
 
     /// The controller whose split is showing the add-a-pane preview.
     private weak var addPanePreviewController: WebContentViewController?
+
+    /// The slot a tab dragged over the focused split would join at, while the
+    /// drag is on an add-a-pane zone. Kept here, like `splitCreationPreview`,
+    /// so the preview follows a focus change made during the drag: the drag
+    /// hands focus back to the split and asks for the space in the same turn,
+    /// before the split's controller is the current one (PHI-2304).
+    private var addPanePreviewSlot: Int?
 
     /// The pair a tab dragged over the page would create, while the page
     /// previews it. Kept here so the preview follows a focus change made
@@ -2474,6 +2482,13 @@ class WebContentContainerViewController: NSViewController {
         // self.view) returns a stale rect, and the path gets drawn at the
         // previous size until the next viewDidLayout corrects it.
         view.layoutSubtreeIfNeeded()
+        if let slot = addPanePreviewSlot, addPanePreviewController !== controller {
+            // After the sweep: the panes are pinned at the size they have
+            // now. Without the slide, as above.
+            addPanePreviewController?.setSplitInsertionPreview(slot: nil)
+            addPanePreviewController = controller
+            controller.setSplitInsertionPreview(slot: slot, animated: false)
+        }
         updateContentOuterBorder()
         if let pending = pendingPageMount, pending.tabId == controller.associatedTab?.guid {
             pendingPageMount = nil

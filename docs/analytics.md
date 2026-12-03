@@ -121,7 +121,7 @@ are out of scope.
 | `browser_migration_finished` | A Migration run (the one-click wizard) reaches its end, however much of the plan landed; includes `source_browser` (`arc` / `zen`), `profiles_created` and `spaces_created` — counts only, never Profile or Space names or source paths | `Sources/States/BrowserMigrationRunner.swift` |
 | `first_time_action` | An eligible product action first succeeds on this installation; `action` is one of `space_created`, `ai_sidebar_opened`, `import_finished`, `memory_opened`, `agent_task`, `connector_connected`, or `phi_link_paired`, with `seconds_since_install` | `Sources/Utilities/FirstTimeActionTracker.swift` |
 | `space_created` | A user-created Space succeeds; includes `total_spaces`, whether it uses a non-default profile, and `surface` (`sidebar`, `standalone_window`, or `library`) | `Sources/UserInterface/Sidebar/Spaces/CreateSpacePanel.swift` |
-| `profile_created` | A non-fallback profile is successfully created; includes `total_profiles` | `Sources/States/ProfileManager.swift` |
+| `profile_created` | A user profile is successfully created (never an agent profile); includes `total_profiles` (user profiles only) | `Sources/States/ProfileManager.swift` |
 | `space_profile_changed` | A validated Space profile change begins; includes `total_profiles` | `Sources/States/Space/SpaceManager.swift` |
 | `space_switched` | A user-initiated switch activates a different Space; includes `total_spaces` | `Sources/States/Space/SpaceManager.swift` |
 | `space_deleted` | The user confirms deletion of a non-default Space from the sidebar or Settings | `Sources/UserInterface/Sidebar/Spaces/SpacesStripView.swift`, `Sources/UserInterface/Preferences/Spaces/SpacesSettingsView.swift` |

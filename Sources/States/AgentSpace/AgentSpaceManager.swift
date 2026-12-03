@@ -561,13 +561,14 @@ final class AgentSpaceManager: ObservableObject {
         ProfileManager.shared.refresh()
         let profiles = ProfileManager.shared.profiles
         if profileName.isEmpty {
-            if let allowed = profiles.first(where: {
+            // The default is the user's own profile, never an agent-only one.
+            if let allowed = ProfileManager.shared.userAssignableProfiles.first(where: {
                 PhiPreferences.AgentSpaces.isProfileAgentSpaceAllowed($0.profileId)
             }) {
                 return .allowed(allowed)
             }
             // Nothing the agent may use — neither refuse nor fail; a dedicated
-            // agent profile is created on demand (ensureAgentFallbackProfile).
+            // agent profile is created on demand (ensureAgentProfile).
             return .needsTemporary
         }
         let byId = profiles.first(where: { $0.profileId == profileName })
@@ -581,25 +582,27 @@ final class AgentSpaceManager: ObservableObject {
         return .blocked
     }
 
-    /// Resolves the agent's fallback profile for a `.needsTemporary` create,
-    /// yielding its profileId. Reuses the existing fallback (matched by its
-    /// reserved name or recorded id, so it isn't recreated each time),
-    /// otherwise creates it under the reserved name. Deliberately not gated by
-    /// the per-profile permission: this profile exists precisely because the
-    /// user left the agent none it could otherwise use.
+    /// Resolves the agents' dedicated profile, yielding its profileId: for an
+    /// explicit `agentProfile: true` create, and for a `.needsTemporary` one.
+    /// Reuses the existing profile (matched by its reserved name or recorded
+    /// agent-only id, so it isn't recreated each time), otherwise creates it
+    /// under the reserved name as an agent-only profile. Agent-only, so it never
+    /// appears in a user-facing profile list. Deliberately not gated by the
+    /// per-profile permission: the user cannot see this profile to block it,
+    /// and it holds none of the user's own browsing state.
     @MainActor
-    func ensureAgentFallbackProfile(completion: @escaping (String?) -> Void) {
+    func ensureAgentProfile(completion: @escaping (String?) -> Void) {
         ProfileManager.shared.refresh()
         let reservedName = PhiPreferences.AgentSpaces.agentFallbackProfileName
-        if let existing = ProfileManager.shared.profiles.first(where: {
-            PhiPreferences.AgentSpaces.isAgentFallbackProfile(
-                profileId: $0.profileId, displayName: $0.displayName)
-        }) {
+        let recordedId = PhiPreferences.AgentSpaces.agentFallbackProfileId
+        let profiles = ProfileManager.shared.profiles
+        if let existing = profiles.first(where: { $0.profileId == recordedId })
+            ?? profiles.first(where: { $0.displayName == reservedName }) {
             PhiPreferences.AgentSpaces.agentFallbackProfileId = existing.profileId
             completion(existing.profileId)
             return
         }
-        ProfileManager.shared.createProfile(displayName: reservedName) { newId in
+        ProfileManager.shared.createProfile(displayName: reservedName, agentOnly: true) { newId in
             if let newId {
                 PhiPreferences.AgentSpaces.agentFallbackProfileId = newId
             }

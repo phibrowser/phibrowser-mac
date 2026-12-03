@@ -93463,6 +93463,30 @@
         }
       }
     },
+    "settings.profiles.agentSectionHint" : {
+      "comment" : "Profiles settings - explanation under the Agent Profiles section header",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Used by agents for their own browsing. Hidden from your profile lists."
+          }
+        }
+      }
+    },
+    "settings.profiles.agentSectionTitle" : {
+      "comment" : "Profiles settings - header of the list section with the profiles agents use, shown after the user's own profiles",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Agent Profiles"
+          }
+        }
+      }
+    },
     "settings.profiles.boundSpaceCount" : {
       "comment" : "Profiles settings - Number of Spaces bound to a profile; %d is the number of Spaces",
       "localizations" : {
@@ -95322,6 +95346,18 @@
         }
       }
     },
+    "settings.profiles.hideAgentProfilesTooltip" : {
+      "comment" : "Profiles settings - tooltip of the toolbar button that hides the agent profiles section",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide agent profiles"
+          }
+        }
+      }
+    },
     "settings.profiles.listTitle" : {
       "comment" : "Profiles settings - list header",
       "extractionState" : "extracted_with_value",
@@ -95798,6 +95834,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法使用"
+          }
+        }
+      }
+    },
+    "settings.profiles.showAgentProfilesTooltip" : {
+      "comment" : "Profiles settings - tooltip of the toolbar button that shows the profiles agents created for their own work",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show agent profiles"
           }
         }
       }
@@ -135006,12 +135054,12 @@
       }
     },
     "sync.resetApproval.banner.detail" : {
-      "comment" : "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted",
+      "comment" : "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data."
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. That Mac can delete it from %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data."
           }
         }
       }
@@ -135116,12 +135164,12 @@
       }
     },
     "sync.resetApproval.prompt.message" : {
-      "comment" : "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted",
+      "comment" : "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. That Mac can delete it from %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
           }
         }
       }
@@ -135336,12 +135384,12 @@
       }
     },
     "sync.resetRequest.explanation.delay" : {
-      "comment" : "Sync setup - start over explanation, fourth statement: the waiting period before deletion",
+      "comment" : "Sync setup - start over explanation, fourth statement: the waiting period before deletion, and that the user comes back to this Mac to finish",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The data is deleted 48 hours after you ask."
+            "value" : "Nothing is deleted for 48 hours after you ask. After that, you finish starting over on this Mac."
           }
         }
       }
@@ -135457,12 +135505,12 @@
       }
     },
     "sync.resetRequest.settings.pendingDetail" : {
-      "comment" : "Settings → Sync - detail of the start over pending row; %@ is the date and time the account's sync data will be deleted",
+      "comment" : "Settings → Sync - detail of the start over pending row; %@ is the date and time from which the user can confirm deleting the account's sync data",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sync will start over on %@."
+            "value" : "You can finish starting over from %@."
           }
         }
       }
@@ -135473,7 +135521,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open sync setup to see when sync starts over."
+            "value" : "Open sync setup to see when you can finish starting over."
           }
         }
       }
@@ -135578,12 +135626,12 @@
       }
     },
     "sync.resetRequest.waiting.message" : {
-      "comment" : "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time the account's sync data will be deleted",
+      "comment" : "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time from which the user can come back and confirm deleting the account's sync data",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sync will start over on %@. You can keep using this Mac. Any Mac set up for sync that comes online before then is asked whether this was you."
+            "value" : "You can finish starting over on this Mac from %@. Nothing is deleted until you do. Any Mac set up for sync that comes online before then is asked whether this was you."
           }
         }
       }

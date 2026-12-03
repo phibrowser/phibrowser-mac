@@ -56,7 +56,7 @@ final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
     }
 
     /// "Was that you?" with the requesting Mac's name and platform, the request date and the
-    /// planned deletion date. **Yes** hands that Mac the account key, so Return does not press it;
+    /// date from which that Mac can delete the data. **Yes** hands that Mac the account key, so Return does not press it;
     /// Escape is **Not Now**, which decides nothing.
     static func promptAlert(for request: PendingResetRequestDTO) -> NSAlert {
         let alert = NSAlert()

@@ -75,7 +75,8 @@ struct ResetSigningInView: View {
     }
 }
 
-/// The waiting page: the request is pending until `executeAfter`. **Close** keeps it.
+/// The waiting page: the request is pending until `executeAfter`, from when the user can finish
+/// it. Nothing is deleted at the date by itself. **Close** keeps the request.
 struct WaitingForResetView: View {
     @ObservedObject var viewModel: KeyLayerViewModel
     let executeAfter: Date
@@ -106,6 +107,45 @@ struct WaitingForResetView: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(viewModel.workingOperation)
+            }
+        }
+        .padding(32)
+        .frame(minWidth: 360)
+    }
+}
+
+/// The request is pending past its date. Nothing is deleted until **Continue**, on this page
+/// or on the Settings row with the same title; it is never the default button. Closing the
+/// window keeps the request.
+struct ResetReadyView: View {
+    @ObservedObject var viewModel: KeyLayerViewModel
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(ResetRequestStrings.settingsReadyTitle)
+                .font(.title2.bold())
+                .themedForeground(.textPrimaryStrong)
+            Text(ResetRequestStrings.settingsReadyDetail)
+                .font(.body)
+                .themedForeground(.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let error = viewModel.inputError {
+                Text(error).font(.callout).foregroundColor(.red)
+            }
+
+            HStack(spacing: 12) {
+                Button(ResetRequestStrings.cancelRequest) {
+                    Task { await viewModel.cancelResetRequest() }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.workingOperation)
+                Button(ResetRequestStrings.settingsContinue) {
+                    Task { await viewModel.continueReadyStartOver() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.workingOperation)
             }
         }
         .padding(32)

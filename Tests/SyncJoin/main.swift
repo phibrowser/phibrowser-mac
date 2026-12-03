@@ -153,11 +153,13 @@ actor JoinAPI: KeyEnvelopeAPI {
     }
     var resetPutError: Error?
     var resetExecuteError: Error?
+    var resetCancelError: Error?
     var journalAtPut: Data??
     var observeJournal: (() -> Data?)?
     func setObserver(_ observe: @escaping () -> Data?) { observeJournal = observe }
     func failResetPut(_ error: Error?) { resetPutError = error }
     func failResetExecute(_ error: Error?) { resetExecuteError = error }
+    func failResetCancel(_ error: Error?) { resetCancelError = error }
     func resetStatus(_ operation: UUID, _ status: String, executeAfter: Date? = nil) {
         guard let old = resets[operation] else { return }
         resets[operation] = ResetRequestDTO(operationId: old.operationId, status: status, createdAt: old.createdAt,
@@ -183,6 +185,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         return row
     }
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+        if let resetCancelError { throw resetCancelError }
         guard let row = resets[operationId] else { throw ResetRequestError.notFound }
         guard row.status == "pending" else { throw ResetRequestError.notPending(status: row.status) }
         resetStatus(operationId, "cancelled")
@@ -382,7 +385,7 @@ actor JoinAPI: KeyEnvelopeAPI {
             _ = try? await api.putAccount(salt: Data(count: 16), kdfVersion: "v1", kdfParams: Data("{}".utf8),
                                           recoveryEnvelope: Data())
             let manager = AccountKeyManager(api: api, deviceKeyProvider: provider, pendingRegistrations: MemoryRegistration())
-            let vm = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+            let vm = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                        reauthenticate: { signIn }, cancelReauthentication: {})
             await api.setObserver { journal.data }
             return (api, provider, manager, journal, vm)
@@ -407,7 +410,7 @@ actor JoinAPI: KeyEnvelopeAPI {
                     && saved.joinRequestId != nil, "The answered request records its date and join row")
         // Close and reopen: the window lands on the waiting page from the journal.
         vm.cancelFlow()
-        let reopened = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+        let reopened = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                          reauthenticate: { .signedIn }, cancelReauthentication: {})
         await reopened.beginSetup()
         guard case .waitingForReset(let shown) = reopened.phase, abs(shown.timeIntervalSince(saved.executeAfter!)) < 0.01 else {
@@ -422,7 +425,8 @@ actor JoinAPI: KeyEnvelopeAPI {
                     "Approval continues through the approved join and clears the journal")
         reopened.stopPolling()
 
-        // The date passes with nobody answering: execute, then first-device setup.
+        // The date passes with nobody answering and the waiting page still open: the window
+        // asks, and Continue executes, then first-device setup.
         (api, provider, manager, journal, vm) = await fixture()
         await vm.beginSetup()
         vm.showStartOver()
@@ -430,8 +434,60 @@ actor JoinAPI: KeyEnvelopeAPI {
         let op = journal.store.load()!.operationId
         await api.resetStatus(op, "pending", executeAfter: Date().addingTimeInterval(-1))
         await vm.pollResetOnce()
+        let waitingForContinue = await api.resets[op]?.status
+        try require(vm.phase == .resetReady && waitingForContinue == "pending" && journal.data != nil,
+                    "Nothing is executed at the date without Continue")
+        await vm.continueReadyStartOver()
         try require(vm.phase == .introduction && journal.data == nil && !vm.canStartOver,
                     "An executed request clears the journal and routes to first-device setup")
+
+        // A window opened after the date asks first: nothing is deleted until Continue.
+        (api, provider, manager, journal, vm) = await fixture()
+        await vm.beginSetup()
+        vm.showStartOver()
+        await vm.continueStartOver()
+        let due = journal.store.load()!.operationId
+        vm.cancelFlow()
+        await api.resetStatus(due, "pending", executeAfter: Date().addingTimeInterval(-1))
+        let late = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
+                                     reauthenticate: { .signedIn }, cancelReauthentication: {})
+        await late.beginSetup()
+        let untouched = await api.resets[due]?.status
+        try require(late.phase == .resetReady && untouched == "pending" && journal.data != nil,
+                    "A request found past its date waits for Continue")
+        await late.continueReadyStartOver()
+        try require(late.phase == .introduction && journal.data == nil, "Continue executes the request")
+
+        // Cancel request fails offline on the waiting page; back online after the date the
+        // window asks instead of executing.
+        (api, provider, manager, journal, vm) = await fixture()
+        await vm.beginSetup()
+        vm.showStartOver()
+        await vm.continueStartOver()
+        let unwanted = journal.store.load()!.operationId
+        await api.failResetCancel(URLError(.notConnectedToInternet))
+        await vm.cancelResetRequest()
+        guard case .waitingForReset = vm.phase else { throw NSError(domain: "A failed cancel stays on the waiting page", code: 1) }
+        await api.failResetCancel(nil)
+        await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(-1))
+        await vm.pollResetOnce()
+        let kept2 = await api.resets[unwanted]?.status
+        try require(vm.phase == .resetReady && kept2 == "pending" && journal.data != nil,
+                    "A request the user tried to cancel is not executed at its date")
+        // A window opened later, before the date and left open, does not execute it either.
+        vm.cancelFlow()
+        await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(3600))
+        let afterCancel = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
+                                         reauthenticate: { .signedIn }, cancelReauthentication: {})
+        await afterCancel.beginSetup()
+        guard case .waitingForReset = afterCancel.phase else { throw NSError(domain: "The afterCancel window waits", code: 1) }
+        await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(-1))
+        await afterCancel.pollResetOnce()
+        let kept3 = await api.resets[unwanted]?.status
+        try require(afterCancel.phase == .resetReady && kept3 == "pending",
+                    "A later window asks at the date too")
+        await afterCancel.cancelResetRequest()
+        try require(afterCancel.phase == .chooseJoinMethod && journal.data == nil, "Cancel request from the ready page withdraws it")
 
         // A transport failure keeps the journal; Retry replays the same operation.
         (api, provider, manager, journal, vm) = await fixture()
@@ -462,7 +518,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         let puts = await api.resets.count
         try require(puts == 0, "Nothing is requested without the fresh sign-in")
         _ = provider
-        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, transport retry keeps the operation, cancel, cancelled sign-in")
+        print("PASS reset request: third choice gating, journal before PUT, reopen lands on waiting, approval joins, execution routes to first-device setup, a late window asks before executing, a failed cancel stops the execution in this and later windows, transport retry keeps the operation, cancel, cancelled sign-in")
     }
 
     /// Answering a request to start over on a Mac that is set up for sync (docs/sync.md): the
@@ -511,6 +567,7 @@ actor JoinAPI: KeyEnvelopeAPI {
             let journal = MemoryJournal()
             let managerB = AccountKeyManager(api: api, deviceKeyProvider: keyB, pendingRegistrations: MemoryRegistration())
             let vmB = KeyLayerViewModel(manager: managerB, beginEnrollment: {}, resetJournal: journal.store,
+                                        startOverOffered: true,
                                         reauthenticate: { .signedIn }, cancelReauthentication: {})
             await vmB.beginSetup()
             vmB.showStartOver()

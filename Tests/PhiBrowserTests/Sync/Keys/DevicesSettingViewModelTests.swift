@@ -262,7 +262,15 @@ final class DevicesSettingViewModelTests: XCTestCase {
         vm.now = { Date(timeIntervalSince1970: 1_800_000_000 + 60) }
         await vm.loadAll()
         XCTAssertEqual(vm.startOverPending?.isReady, true)
+        XCTAssertFalse(vm.showsOrdinarySetupEntry,
+                       "a ready request leaves only Continue and Cancel request: the ordinary entry would open the same request")
         await vm.stopPolling()
+
+        let (waiting, _) = startOverModel(executeAfter: Date().addingTimeInterval(3600))
+        await waiting.loadAll()
+        XCTAssertEqual(waiting.startOverPending?.isReady, false)
+        XCTAssertTrue(waiting.showsOrdinarySetupEntry, "before the date the ordinary entry opens the waiting page")
+        await waiting.stopPolling()
     }
 
     /// While the pane is shown the row flips at `execute_after` without a reload; once the

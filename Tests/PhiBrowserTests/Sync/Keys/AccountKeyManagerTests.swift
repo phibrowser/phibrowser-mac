@@ -63,6 +63,8 @@ final class AccountKeyManagerTests: XCTestCase {
             var listedDevices: [AccountDeviceDTO] = []
             var listDevicesCalls = 0
             var beforeListDevicesOnce: (() async -> Void)?
+            var beforeResetRequestGetOnce: (() async -> Void)?
+            var beforeResetRequestPutAnswerOnce: (() async -> Void)?
         }
 
         private let lock = NSLock()
@@ -407,6 +409,18 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.resetRequestExecuteErrors = newValue } }
         }
         /// Runs at the start of each `PUT`, before its answer (to observe the journal).
+        /// The next `getResetRequest` awaits this after it is recorded, so a test can hold the
+        /// status read in flight.
+        var beforeResetRequestGetOnce: (() async -> Void)? {
+            get { locked { $0.beforeResetRequestGetOnce } }
+            set { locked { $0.beforeResetRequestGetOnce = newValue } }
+        }
+        /// The next `putResetRequest` awaits this after it is recorded, so a test can hold the
+        /// request in flight.
+        var beforeResetRequestPutAnswerOnce: (() async -> Void)? {
+            get { locked { $0.beforeResetRequestPutAnswerOnce } }
+            set { locked { $0.beforeResetRequestPutAnswerOnce = newValue } }
+        }
         var beforeResetRequestPut: (() -> Void)? {
             get { locked { $0.beforeResetRequestPut } }
             set { locked { $0.beforeResetRequestPut = newValue } }
@@ -423,6 +437,12 @@ final class AccountKeyManagerTests: XCTestCase {
                 return s.beforeResetRequestPut
             }
             hook?()
+            let hold = locked { s -> (() async -> Void)? in
+                let hold = s.beforeResetRequestPutAnswerOnce
+                s.beforeResetRequestPutAnswerOnce = nil
+                return hold
+            }
+            await hold?()
             return try locked { s in
                 guard !s.resetRequestPutResults.isEmpty else {
                     return ResetRequestDTO(operationId: operationId.uuidString.lowercased(), status: "pending",
@@ -433,8 +453,14 @@ final class AccountKeyManagerTests: XCTestCase {
             }
         }
         func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO {
-            try locked { s in
+            let hook = locked { s -> (() async -> Void)? in
                 s.resetRequestGets.append(operationId)
+                let hook = s.beforeResetRequestGetOnce
+                s.beforeResetRequestGetOnce = nil
+                return hook
+            }
+            await hook?()
+            return try locked { s in
                 guard !s.resetRequestGetResults.isEmpty else { throw ResetRequestError.notFound }
                 return try s.resetRequestGetResults.removeFirst().get()
             }

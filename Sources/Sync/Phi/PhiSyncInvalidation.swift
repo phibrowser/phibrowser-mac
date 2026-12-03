@@ -12,9 +12,14 @@ struct PhiSyncInvalidation: Codable, Equatable, Sendable {
         case sourceClientID = "source_client_id"
     }
 
+    /// The Profile this hint is for, or nil when its namespace is not a Profile's. Every
+    /// device of the account receives the hints of every namespace, and the account's other
+    /// products sync under segments of their own (`chromium:folio`), so only a segment that
+    /// is a UUID names a Profile. Any other hint is ignored (docs/sync.md).
     var profileUUID: String? {
-        guard namespace.hasPrefix("chromium:"), namespace != "chromium:phi" else { return nil }
-        return String(namespace.dropFirst("chromium:".count))
+        guard namespace.hasPrefix("chromium:") else { return nil }
+        let segment = String(namespace.dropFirst("chromium:".count))
+        return UUID(uuidString: segment) == nil ? nil : segment
     }
 
     var isValid: Bool {

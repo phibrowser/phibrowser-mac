@@ -16,11 +16,12 @@ enum ResetApprovalStrings {
         value: "Was that you?",
         comment: "Alert title on a Mac set up for sync when another Mac has asked to delete the account's sync data and start sync over")
 
-    /// The alert's text: who asked, when, and when the deletion is planned.
+    /// The alert's text: who asked, when, and from when that Mac can delete the data (nothing is
+    /// deleted at that date by itself: the requesting Mac must press Continue then).
     static func promptMessage(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
         String(format: NSLocalizedString("sync.resetApproval.prompt.message",
-            value: "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. The deletion is planned for %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No.",
-            comment: "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
+            value: "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. That Mac can delete it from %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No.",
+            comment: "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data"),
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
     }
 
@@ -85,8 +86,8 @@ enum ResetApprovalStrings {
 
     static func bannerDetail(name: String, platform: String, requestedAt: Date, deletesAt: Date) -> String {
         String(format: NSLocalizedString("sync.resetApproval.banner.detail",
-            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. The deletion is planned for %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data.",
-            comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time the account's sync data would be deleted"),
+            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. That Mac can delete it from %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data.",
+            comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data"),
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
     }
 

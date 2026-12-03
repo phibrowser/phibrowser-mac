@@ -91,9 +91,9 @@ struct AllDownloadsListView: View {
         .padding(.horizontal, 80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear(perform: refresh)
-        .onChange(of: profileManager.profiles) { _, _ in
+        .onChange(of: profileManager.userAssignableProfiles) { _, _ in
             if let selectedProfileId,
-               !profileManager.profiles.contains(where: { $0.profileId == selectedProfileId }) {
+               !profileManager.userAssignableProfiles.contains(where: { $0.profileId == selectedProfileId }) {
                 self.selectedProfileId = nil
             }
             if downloadsManager.profileIds != filteredProfileIds {
@@ -147,7 +147,7 @@ struct AllDownloadsListView: View {
                 Text(allProfilesTitle)
                     .tag(nil as String?)
                 Divider()
-                ForEach(profileManager.profiles) { profile in
+                ForEach(profileManager.userAssignableProfiles) { profile in
                     Text(verbatim: profile.displayName)
                         .tag(Optional(profile.profileId))
                 }
@@ -175,7 +175,7 @@ struct AllDownloadsListView: View {
     }
 
     private var filteredProfileIds: [String] {
-        profileManager.profiles.map(\.profileId)
+        profileManager.userAssignableProfiles.map(\.profileId)
             .filter { selectedProfileId == nil || selectedProfileId == $0 }
     }
 

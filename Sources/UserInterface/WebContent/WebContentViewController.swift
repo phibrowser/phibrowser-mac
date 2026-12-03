@@ -2702,9 +2702,9 @@ class WebContentViewController: NSViewController {
         splitPreviewHost = nil
     }
 
-    /// See `SplitPaneHostView.setInsertionPreview(slot:)`.
-    func setSplitInsertionPreview(slot: Int?) {
-        currentSplitHost?.setInsertionPreview(slot: slot)
+    /// See `SplitPaneHostView.setInsertionPreview(slot:animated:)`.
+    func setSplitInsertionPreview(slot: Int?, animated: Bool = true) {
+        currentSplitHost?.setInsertionPreview(slot: slot, animated: animated)
     }
 
     /// See `SplitPaneHostView.holdInsertionPreview(slot:)`.

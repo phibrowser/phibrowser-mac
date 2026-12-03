@@ -291,7 +291,7 @@ extension Bookmark: ContextMenuRepresentable {
                 ), bookmark.title),
                 message: NSLocalizedString(
                     "common.bookmarkDeletion.nonEmptyFolderMessage",
-                    value: "The folder and its contents will be deleted. This action cannot be undone.",
+                    value: "The folder and its contents will be deleted.",
                     comment: "Bookmark folder deletion - Confirmation message when deleting a single folder containing items"
                 ),
                 style: .critical,
@@ -435,6 +435,7 @@ extension Bookmark: ContextMenuRepresentable {
     @MainActor
     @objc private func renameBookmarkFolderModal() {
         guard isFolder else { return }
+        contextMenuState?.bookmarkManager.endInlineFolderNaming()
         edit()
     }
     

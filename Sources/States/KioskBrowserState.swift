@@ -130,7 +130,7 @@ final class KioskBrowserState: BrowserState {
 
     @MainActor
     override func applyTabsRemoved(_ tabIds: [Int], indices: [Int: Int]? = nil,
-                                   activeTabId: Int? = nil) {
+                                   activeTabId: Int? = nil, restoreEntryIds: [Int: Int] = [:]) {
         let removed = Set(tabIds)
         tabs.removeAll { removed.contains($0.guid) }
         normalTabs = tabs

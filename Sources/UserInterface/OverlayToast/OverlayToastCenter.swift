@@ -341,6 +341,17 @@ extension OverlayToastCenter {
             messageKeycap: shortcut)
     }
 
+    /// The entry on top of the Space history no longer matches what is there
+    /// (a tab or bookmark changed elsewhere), so it was dropped.
+    @discardableResult
+    func showSpaceUndoUnavailable(actionName: String, redo: Bool, in browserState: BrowserState) -> UUID? {
+        let format = redo
+            ? NSLocalizedString("spaceUndo.unavailable.redo", value: "Can't redo %@. It changed since then.", comment: "Space Undo toast - A redo could not run because its tabs or bookmarks changed; %@ is the action name, such as Close Tab")
+            : NSLocalizedString("spaceUndo.unavailable.undo", value: "Can't undo %@. It changed since then.", comment: "Space Undo toast - An undo could not run because its tabs or bookmarks changed; %@ is the action name, such as Close Tab")
+        return show(title: "", message: String(format: format, actionName),
+                    placement: .topTrailing, in: .windowId(browserState.windowId))
+    }
+
     @discardableResult
     func showHighlightLinkCopyConfirmation(url: URL, in browserState: BrowserState) -> UUID? {
         let title = NSLocalizedString(

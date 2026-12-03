@@ -4,6 +4,174 @@
     "" : {
 
     },
+    "spaceUndo.action.deleteSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after deleting a Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveBookmark" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving or reordering one bookmark or folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Bookmark"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveBookmarks" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving several bookmarks",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Bookmarks"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.inSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name for an action made in another Space; %1$@ is the action name, such as Close Tab, %2$@ is the Space name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveBookmarkToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving a bookmark or folder to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Bookmark to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveBookmarksToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving several bookmarks to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Bookmarks to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveTabToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving a tab to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tab to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveTabsToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving several tabs to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tabs to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving selected tabs and bookmarks to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveToBookmarks" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving tabs, pinned tabs or a tab group into bookmarks",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Bookmarks"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveToPinnedTabs" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving bookmarks or tabs into the pinned tabs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Pinned Tabs"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveToTabs" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving a bookmark into the tab list",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Tabs"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.pinTabs" : {
+      "comment" : "Edit menu - Undo/Redo action name after pinning several tabs at once",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin Tabs"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.movePinnedTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after reordering a pinned tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Pinned Tab"
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },
@@ -33710,55 +33878,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Ordner und sein Inhalt werden gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
+            "value" : "Der Ordner und sein Inhalt werden gelöscht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The folder and its contents will be deleted. This action cannot be undone."
+            "value" : "The folder and its contents will be deleted."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se eliminarán la carpeta y su contenido. Esta acción no se puede deshacer."
+            "value" : "Se eliminarán la carpeta y su contenido."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le dossier et son contenu seront supprimés. Cette action est irréversible."
+            "value" : "Le dossier et son contenu seront supprimés."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このフォルダとその内容が削除されます。この操作は取り消せません。"
+            "value" : "このフォルダとその内容が削除されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "폴더와 포함된 항목이 삭제돼요. 이 작업은 되돌릴 수 없어요."
+            "value" : "폴더와 포함된 항목이 삭제돼요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "De map en de inhoud ervan worden verwijderd. Dit kan niet ongedaan worden gemaakt."
+            "value" : "De map en de inhoud ervan worden verwijderd."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此文件夹及其内容将被删除。此操作无法撤销。"
+            "value" : "此文件夹及其内容将被删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此資料夾及其內容將被刪除。此操作無法復原。"
+            "value" : "此資料夾及其內容將被刪除。"
           }
         }
       }
@@ -126078,6 +126246,174 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "網址規則"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.addBookmark" : {
+      "comment" : "Edit menu - Undo/Redo action name after adding a bookmark",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Bookmark"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.addFolder" : {
+      "comment" : "Edit menu - Undo/Redo action name after creating a bookmark folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Folder"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.changeFolderIcon" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing a bookmark folder's icon",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change Icon"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.closeTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after closing one tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Tab"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.closeTabs" : {
+      "comment" : "Edit menu - Undo/Redo action name after closing several tabs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Tabs"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.deleteBookmark" : {
+      "comment" : "Edit menu - Undo/Redo action name after deleting one bookmark or folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Bookmark"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.deleteBookmarks" : {
+      "comment" : "Edit menu - Undo/Redo action name after deleting several bookmarks",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Bookmarks"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.pinTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after pinning a tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin Tab"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.renameBookmark" : {
+      "comment" : "Edit menu - Undo/Redo action name after renaming a bookmark or folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rename"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.unpinTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after unpinning a tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin Tab"
+          }
+        }
+      }
+    },
+    "spaceUndo.menu.redo" : {
+      "comment" : "Edit menu - Redo a Space action; %@ is the action name, such as Close Tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redo %@"
+          }
+        }
+      }
+    },
+    "spaceUndo.menu.undo" : {
+      "comment" : "Edit menu - Undo a Space action; %@ is the action name, such as Close Tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo %@"
+          }
+        }
+      }
+    },
+    "spaceUndo.unavailable.redo" : {
+      "comment" : "Space Undo toast - A redo could not run because its tabs or bookmarks changed; %@ is the action name, such as Close Tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't redo %@. It changed since then."
+          }
+        }
+      }
+    },
+    "spaceUndo.unavailable.undo" : {
+      "comment" : "Space Undo toast - An undo could not run because its tabs or bookmarks changed; %@ is the action name, such as Close Tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't undo %@. It changed since then."
           }
         }
       }

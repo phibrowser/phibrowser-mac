@@ -15,7 +15,7 @@ extension PhiApplication {
     /// back to the text field's), Emoji & Symbols, and dictation.
     static let pictureInPictureKeptMenuActions: Set<Selector> = Set([
         "cut:", "copy:", "paste:", "pasteAndMatchStyle:", "delete:", "selectAll:",
-        "undo:", "redo:", "undoTabCleanupOrEdit:", "redoTabCleanupOrEdit:",
+        "undo:", "redo:", "undoSpaceActionOrEdit:", "redoSpaceActionOrEdit:",
         "orderFrontCharacterPalette:", "startDictation:",
     ].map(NSSelectorFromString))
 

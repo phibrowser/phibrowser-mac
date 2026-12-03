@@ -17,7 +17,7 @@ final class TabArchiveCoordinator {
     private let kioskPreferenceProvider: () -> KioskArchivePreference
 
     init(storeProvider: @escaping () -> LocalStore? = { AccountController.shared.localDataAccount?.localStorage },
-         closeTab: @escaping (Tab) -> Void = { $0.close() },
+         closeTab: @escaping (Tab) -> Void = { $0.close(recordingUndo: false) },
          closeTimeout: TimeInterval = 15,
          statesProvider: @escaping @MainActor () -> [BrowserState] = { SpaceSessionControllersManager.shared.getAllWindows().map(\.browserState) },
          elapsedProvider: @escaping @MainActor (Int) -> [Int: Int64] = { windowId in

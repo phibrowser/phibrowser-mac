@@ -269,6 +269,8 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] closeGroup windowId=\(windowId) " +
             "token=\(group.token)"
         )
+        SpaceSessionControllersManager.shared.getBrowserState(for: windowId)?
+            .expectUndoableGroupClose(token: group.token)
         bridge?.closeGroup(withWindowId: Int64(windowId),
                            tokenHex: group.token)
     }

@@ -669,7 +669,7 @@ extension AppController {
             } else
             
             if menuRole == .edit, let subMenu = menuItem.submenu {
-                installOrUpdateTabCleanupUndoItems(in: subMenu)
+                installOrUpdateSpaceUndoItems(in: subMenu)
                 installOrUpdateCopyURLMenuItem(in: subMenu)
                 installOrUpdateSelectionShortcuts(in: subMenu)
             } else
@@ -1365,14 +1365,14 @@ extension AppController {
         }
     }
 
-    private func installOrUpdateTabCleanupUndoItems(in menu: NSMenu) {
+    private func installOrUpdateSpaceUndoItems(in menu: NSMenu) {
         for item in menu.items {
             switch item.tag {
             case CommandWrapper.IDC_CONTENT_CONTEXT_UNDO.rawValue:
-                item.action = #selector(undoTabCleanupOrEdit(_:))
+                item.action = #selector(undoSpaceActionOrEdit(_:))
                 item.target = self
             case CommandWrapper.IDC_CONTENT_CONTEXT_REDO.rawValue:
-                item.action = #selector(redoTabCleanupOrEdit(_:))
+                item.action = #selector(redoSpaceActionOrEdit(_:))
                 item.target = self
             default: break
             }
@@ -1380,46 +1380,26 @@ extension AppController {
     }
 
     @MainActor
-    static func tabCleanupHistoryState(redo: Bool) -> BrowserState? {
-        // Native editors keep their own Undo history, including the omnibox.
-        guard ApplicationState.shared.canUseBrowser,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
-              let window = NSApp.keyWindow,
-              !(window.firstResponder is NSTextView),
-              (window.firstResponder as? NSView)?.inputContext == nil,
-              let session = SpaceSessionControllersManager.shared.findControllerWith(window: window) else { return nil }
-        let state = session.browserState
-        guard !state.isKioskWindow,
-              !AgentSpaceManager.shared.isAgentOwned(state.spaceId),
-              redo ? state.clearTabsUndoManager.canRedo : state.clearTabsUndoManager.canUndo else { return nil }
-        return state
-    }
-
-    @MainActor
-    @objc func undoTabCleanupOrEdit(_ sender: Any?) {
-        if let state = Self.tabCleanupHistoryState(redo: false) {
-            guard !state.isRestoringClearedTabs else { return }
-            state.clearTabsUndoManager.undo()
-        } else {
+    @objc func undoSpaceActionOrEdit(_ sender: Any?) {
+        if !SpaceUndoCenter.shared.performInKeyWindow(redo: false) {
             NSApp.sendAction(NSSelectorFromString("undo:"), to: nil, from: sender)
         }
     }
 
     @MainActor
-    @objc func redoTabCleanupOrEdit(_ sender: Any?) {
-        if let state = Self.tabCleanupHistoryState(redo: true) {
-            guard !state.isRestoringClearedTabs else { return }
-            state.clearTabsUndoManager.redo()
-        } else {
+    @objc func redoSpaceActionOrEdit(_ sender: Any?) {
+        if !SpaceUndoCenter.shared.performInKeyWindow(redo: true) {
             NSApp.sendAction(NSSelectorFromString("redo:"), to: nil, from: sender)
         }
     }
 
+    /// The window's Undo history first, then the responder chain's own Undo (text fields, editors).
     @MainActor
-    private func validateTabCleanupUndoItem(_ item: NSValidatedUserInterfaceItem, redo: Bool) -> Bool {
-        if let state = Self.tabCleanupHistoryState(redo: redo) {
-            (item as? NSMenuItem)?.title = redo ? state.clearTabsUndoManager.redoMenuItemTitle : state.clearTabsUndoManager.undoMenuItemTitle
-            return !state.isRestoringClearedTabs
+    private func validateSpaceUndoItem(_ item: NSValidatedUserInterfaceItem, redo: Bool) -> Bool {
+        if let window = SpaceUndoCenter.keyWindow(),
+           let title = SpaceUndoCenter.shared.menuTitle(redo: redo, in: window) {
+            (item as? NSMenuItem)?.title = title
+            return window.shownSpaceId.flatMap(window.browserState(forSpace:))?.isRestoringClosedTabs != true
         }
         let action = NSSelectorFromString(redo ? "redo:" : "undo:")
         let title = redo
@@ -3561,9 +3541,9 @@ extension AppController {
     // MARK: - Menu Validation
 
     @objc func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(undoTabCleanupOrEdit(_:)) || item.action == #selector(redoTabCleanupOrEdit(_:)) {
+        if item.action == #selector(undoSpaceActionOrEdit(_:)) || item.action == #selector(redoSpaceActionOrEdit(_:)) {
             return MainActor.assumeIsolated {
-                validateTabCleanupUndoItem(item, redo: item.action == #selector(redoTabCleanupOrEdit(_:)))
+                validateSpaceUndoItem(item, redo: item.action == #selector(redoSpaceActionOrEdit(_:)))
             }
         }
         if item.action == #selector(toggleSidebar(_:))

@@ -1,0 +1,118 @@
+# Space Undo
+
+Edit > Undo (⌘Z) and Redo (⇧⌘Z) reverse tab, bookmark and Space gestures.
+Each browser window has one history across all the Spaces it shows. Every
+entry remembers its Space: when the entry belongs to another Space, one
+⌘Z switches the window there and undoes it, and the menu names that Space,
+for example "Undo Close Tab (Work)".
+
+## What is recorded
+
+| Gesture | Undo | Redo |
+| --- | --- | --- |
+| Close one tab, several tabs, a tab group, or Clear All | Reopens the closed tabs in place, with their groups, fully-closed splits and back/forward history, and reselects the tab that was active | Closes the tabs the undo reopened |
+| Pin / unpin a tab, including a closed pin | Unpins / pins it again; a re-pin keeps the pin's saved address and title. A closed pin comes back as the tab its unpin opened | Repeats the gesture |
+| Reorder a pinned tab | Moves it back | Moves it again |
+| Add a bookmark or folder (sidebar, ⌘D, menus, split ⌘D) | Deletes it; a page it had open stays as an ordinary tab. Naming a folder right after creating it is part of the same entry | Creates it again with a new guid and its latest name |
+| Delete bookmarks or folders (sidebar, multi-select, Bookmark Manager) | Recreates them in place with their subtrees, folder icons and favicons | Deletes them again |
+| Rename a bookmark or folder, change a folder icon | Restores the old value | Applies the new value |
+| Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
+| Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
+| Move tabs to another Space (tab menu, multi-select menu) | Moves them back to their Space; the window follows | Moves them again |
+| Move bookmarks to another Space (sidebar, multi-select, Bookmark Manager) | Puts each one back in its folder and place; the window follows when the move switched it | Moves them again |
+| Delete a Space | Creates a new Space with its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Its open tabs are not restored. The entry belongs to the Space the front window shows after the deletion | Deletes the new Space |
+
+Not recorded:
+
+- Closes of pinned tabs and bookmark tabs, because their entry stays in place.
+- Moves between sections that involve a split, and a closed bookmark moved
+  into the tab list.
+- Reordering ordinary tabs.
+- Moves to a Space of another profile, moves of split tabs, and tabs opened in
+  another Space by URL rules.
+- Standalone Incognito and Kiosk windows, and agent Spaces. In an Incognito
+  Space only tab closes are recorded.
+- Library edits. Library is not a browser window.
+
+Clear All keeps its own rule on redo: the page on screen (and its Peek and
+split) stays open. A plain close redo closes exactly what the undo reopened.
+
+## Architecture
+
+Each browser window (`SpaceWindowSlot`) keeps one `WindowUndoHistory`, with
+linear undo and redo stacks of at most 50 entries. A new gesture in any of
+the window's Spaces clears its redo stack. Closing the window drops its
+history; deleting a Space drops that Space's entries from every window.
+`SpaceUndoCenter` (`Sources/States/SpaceUndo`) records into the window of
+the `BrowserState` that made the gesture and runs Undo and Redo.
+
+An entry is a `SpaceUndoCommand` plus the id of its Space. Before running it,
+the center shows that Space in the window (`SpaceUndoWindow.show`). A
+command that ends in another Space, such as moving tabs back, names it with
+`landingSpaceId`, and the entry belongs to that Space from then on. A
+command returns one of three outcomes:
+
+- `applied`: the entry moves to the opposite stack.
+- `invalid`: the target changed since then (deleted, renamed elsewhere, a
+  folder gained bookmarks). The entry is dropped and a toast explains why.
+- `failed`: a transient failure. The entry stays for another try.
+
+A gesture that changes several things wraps them in `undoGesture`. Every
+step recorded inside becomes one `CompositeUndoCommand`: undo runs the steps
+last to first, redo first to last. Moves between sections are built from
+steps that each take back one part: a bookmark or pinned record appearing or
+going away (`BookmarkPresenceUndoCommand`, `PinnedPresenceUndoCommand`), and
+a live tab changing what it is bound to (`TabBindingUndoCommand`). A gesture
+inside another joins the outer one, and a gesture with one step records that
+step alone. `BrowserState.recordsSpaceUndo` decides which windows record.
+
+Undo and redo recreate tabs and bookmarks under new ids. `SpaceUndoCenter.ids`
+maps old ids to new ones (`alias` / `resolve`), so older entries still find
+their targets.
+
+### Windows
+
+One Space can be open in several windows. Each window undoes only what was
+done in it, bookmark edits included, even when another window shows the same
+Space.
+
+### Recording tab closes
+
+A user close entry point calls `expectUndoableClose(of:)` before asking
+Chromium to close. The entry is recorded when Chromium confirms the first
+removal (`applyTabsRemoved` → `recordClosedTabs`), so a page that refuses to
+close (beforeunload) is never restored as a duplicate. Internal closes pass
+`recordingUndo: false`.
+
+Chromium reports each removal's recently-closed entry (`restoreEntryId`).
+Undo passes it back to `restoreTabs` as `entryId`. Chromium then restores that
+entry's navigation history and removes it from Recently Closed. When the entry
+is gone, the page reopens from its URL.
+
+### Key routing
+
+The Edit menu items and `CommandDispatcher` route ⌘Z and ⇧⌘Z to
+`SpaceUndoCenter.performInKeyWindow`. A focused text editor keeps its own
+undo. When the Space has nothing to undo, the key falls through to the
+responder chain's `undo:` / `redo:`.
+
+## Known gaps
+
+- A Peek is not reopened with its opener.
+- Reopen Closed Tab (⇧⌘T) followed by ⌘Z can bring the same page back twice.
+- Undo removes the Recently Closed entry from memory only. If Chromium already
+  saved it to disk, it can show up in Recently Closed again after a relaunch.
+- Reordering or unpinning a pinned split is not recorded.
+- A tab moved back into the tab list does not rejoin the tab group it left.
+- A tab moved back from another Space lands at the end of the tab list, not
+  in its old place.
+- Dropping tabs together with bookmarks into one bookmark folder: redo can
+  put the moved bookmarks one slot off, because steps keep plain indexes.
+- Moving a folder together with some of its own children: undo does not put
+  back the unselected children the move lifted out.
+- A restored Space is a new Space for sync: other devices delete the old one
+  and receive the new one. It does not take back the default Space role, and
+  a pinned split comes back as separate pins.
+- Saving selected tabs into a new bookmark folder, and creating a folder from
+  the bookmark editor, are not recorded.
+- A tab restored into a group that was closed with it rejoins a new group with the same title and color.

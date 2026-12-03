@@ -682,7 +682,7 @@ final class AISettingsConnectorViewModel {
         )
 
         removePendingAuthorizationTabIds(attempt: attempt)
-        tab.close()
+        tab.close(recordingUndo: false)
     }
 
     private static func isNativeFinishedTab(_ tab: Tab, provider: String) -> Bool {

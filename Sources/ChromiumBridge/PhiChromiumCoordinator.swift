@@ -3665,7 +3665,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let activeTabId = NativeTabCreationContext.intValue(snapshot["activeTabId"])
         // Moves also remove source-window state; Chromium owns destination contents.
         let ids = removals.compactMap { NativeTabCreationContext.intValue($0["id"]) }
-        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId)
+        // The recently-closed entry a close left behind, so Undo can restore the page's history.
+        var restoreEntryIds: [Int: Int] = [:]
+        for removal in removals {
+            if let id = NativeTabCreationContext.intValue(removal["id"]),
+               let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
+                restoreEntryIds[id] = entryId
+            }
+        }
+        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId, restoreEntryIds: restoreEntryIds)
     }
 
     func getWebContentSuperView() -> NSView? {

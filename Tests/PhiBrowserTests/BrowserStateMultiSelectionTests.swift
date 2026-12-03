@@ -11,7 +11,7 @@ private final class BatchRecordingBrowserState: BrowserState {
     var closedTabBatches: [[Int]] = []
     var duplicatedTabBatches: [[Int]] = []
 
-    override func closeTabs(_ tabs: [Tab]) {
+    override func closeTabs(_ tabs: [Tab], recordsUndo: Bool = true) {
         closedTabBatches.append(tabs.map(\.guid))
     }
 

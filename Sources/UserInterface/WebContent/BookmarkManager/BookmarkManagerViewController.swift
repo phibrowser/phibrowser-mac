@@ -667,7 +667,8 @@ final class BookmarkManagerViewController: NSViewController {
             ),
             to: parent,
             guid: guid,
-            targetIndex: targetIndex
+            targetIndex: targetIndex,
+            namedInline: true
         )
         analyticsSession.markEdited()
     }
@@ -1154,6 +1155,7 @@ final class BookmarkManagerViewController: NSViewController {
         guard let context = sender.representedObject as? BookmarkActionContext,
               let bookmark = bookmarks(for: context.guids).first,
               bookmark.secondaryUrl?.isEmpty != false else { return }
+        manager.endInlineFolderNaming()
         startEditing(guid: bookmark.guid, column: .website)
     }
 
@@ -1311,7 +1313,8 @@ final class BookmarkManagerViewController: NSViewController {
         guard !roots.isEmpty else { return }
         let requiresConfirmation = roots.count > 1 || roots.contains(where: \.isFolder)
         guard requiresConfirmation else {
-            roots.forEach(manager.removeBookmark)
+            manager.recordRemoval(of: roots)
+            roots.forEach { manager.removeBookmark($0, recordingUndo: false) }
             analyticsSession.markEdited()
             return
         }
@@ -1342,9 +1345,10 @@ final class BookmarkManagerViewController: NSViewController {
         let commit = { [weak self] in
             guard let self else { return }
             var didDelete = false
-            for root in roots {
-                guard let current = self.manager.bookmark(withGuid: root.guid) else { continue }
-                self.manager.removeBookmark(current)
+            let current = roots.compactMap { self.manager.bookmark(withGuid: $0.guid) }
+            self.manager.recordRemoval(of: current)
+            for bookmark in current {
+                self.manager.removeBookmark(bookmark, recordingUndo: false)
                 didDelete = true
             }
             if didDelete {

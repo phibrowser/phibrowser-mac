@@ -10,13 +10,16 @@ import XCTest
 private final class ClearTabsRecordingState: BrowserState {
     var closeRequests: [[Int]] = []
     var cancelledIDs = Set<Int>()
+    var restoreEntryIds: [Int: Int] = [:]
+    var restoreOrders: [[[AnyHashable: Any]]] = []
     var nextID = 1000
 
-    override func closeTabs(_ tabs: [Tab]) {
+    override func closeTabs(_ tabs: [Tab], recordsUndo: Bool = true) {
         MainActor.assumeIsolated {
+            if recordsUndo { expectUndoableClose(of: tabs) }
             closeRequests.append(tabs.map(\.guid))
             let removed = Set(tabs.map(\.guid)).subtracting(cancelledIDs)
-            recordClearedTabs(removed)
+            recordClosedTabs(removed, restoreEntryIds: restoreEntryIds)
             self.tabs.removeAll { removed.contains($0.guid) }
             splits.removeAll { !removed.isDisjoint(with: $0.tabIds) }
             updateNormalTabs()
@@ -28,6 +31,7 @@ private final class ClearTabsRecordingState: BrowserState {
                               splits: [[AnyHashable: Any]],
                               loadInBackground: Bool = false) -> [String: Int] {
         MainActor.assumeIsolated {
+            restoreOrders.append(order)
             var restored: [String: Int] = [:]
             var previous: Int?
             for (offset, entry) in order.enumerated() {
@@ -62,6 +66,7 @@ final class ClearTabsTests: XCTestCase {
     private var state: ClearTabsRecordingState!
     private var controller: SpaceSessionController!
     private var window: NSWindow!
+    private var undoWindow: TestUndoWindow!
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -77,10 +82,13 @@ final class ClearTabsTests: XCTestCase {
         window.isReleasedWhenClosed = false
         controller = SpaceSessionController(window: window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: account, browserState: state, dormant: true)
+        undoWindow = TestUndoWindow([state])
+        TestUndoWindow.install([undoWindow])
     }
 
     override func tearDown() async throws {
-        state.clearTabsUndoManager.removeAllActions()
+        TestUndoWindow.uninstall()
+        undoWindow = nil
         controller.discardDormant()
         window.close()
         controller = nil
@@ -105,10 +113,22 @@ final class ClearTabsTests: XCTestCase {
     }
 
     private func waitForRestore() async throws {
-        for _ in 0..<100 where state.isRestoringClearedTabs {
+        for _ in 0..<100 where state.isRestoringClosedTabs {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertFalse(state.isRestoringClearedTabs)
+        XCTAssertFalse(state.isRestoringClosedTabs)
+    }
+
+    private var canUndo: Bool { SpaceUndoCenter.shared.canPerform(redo: false, in: undoWindow) }
+    private var canRedo: Bool { SpaceUndoCenter.shared.canPerform(redo: true, in: undoWindow) }
+
+    private func undo() async throws {
+        await SpaceUndoCenter.shared.perform(redo: false, in: undoWindow)
+        try await waitForRestore()
+    }
+
+    private func redo() async {
+        await SpaceUndoCenter.shared.perform(redo: true, in: undoWindow)
     }
 
     func testClearKeepsBothForegroundSplitPanesAndPinnedTabs() {
@@ -122,7 +142,7 @@ final class ClearTabsTests: XCTestCase {
         state.clearAllTabs()
         XCTAssertEqual(state.closeRequests, [[3, 4]])
         XCTAssertEqual(state.tabs.map(\.guid), [1, 2, 5])
-        XCTAssertTrue(state.clearTabsUndoManager.canUndo)
+        XCTAssertTrue(canUndo)
     }
 
     func testOneTabAndOnlyForegroundSplitAreNoOps() {
@@ -136,7 +156,7 @@ final class ClearTabsTests: XCTestCase {
         XCTAssertFalse(state.canClearAllTabs)
         state.clearAllTabs()
         XCTAssertTrue(state.closeRequests.isEmpty)
-        XCTAssertFalse(state.clearTabsUndoManager.canUndo)
+        XCTAssertFalse(canUndo)
     }
 
     func testSplitOfThreeOrFourPanesCountsAsOneUnit() {
@@ -158,96 +178,123 @@ final class ClearTabsTests: XCTestCase {
         XCTAssertTrue(state.canClearAllTabs)
     }
 
-    func testRedoCleansCurrentBackgroundTabsAndUndoRestoresItsNewSnapshot() async throws {
+    func testRedoClosesOnlyTheTabsUndoRestoredAndUndoRestoresItsNewSnapshot() async throws {
         seed(4)
         state.focusingTab = state.tabs[2]
         let originalURLs = state.normalTabs.map(\.url)
         state.clearAllTabs()
         XCTAssertEqual(state.closeRequests, [[1, 2, 4]])
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        try await undo()
         XCTAssertEqual(state.normalTabs.map(\.url), originalURLs)
         XCTAssertEqual(state.focusingTab?.guid, 3)
-        XCTAssertTrue(state.clearTabsUndoManager.canRedo)
+        XCTAssertTrue(canRedo)
         let restored = state.normalTabs.filter { $0.guid != 3 }.map(\.guid)
         state.tabs.append(Tab(guid: 2000, url: "https://later.test", isActive: false, index: 4))
         state.updateNormalTabs()
         let redoURLs = state.normalTabs.map(\.url)
-        state.clearTabsUndoManager.redo()
-        XCTAssertEqual(state.closeRequests.last, restored + [2000])
-        XCTAssertEqual(state.tabs.map(\.guid), [3])
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        await redo()
+        XCTAssertEqual(state.closeRequests.last, restored)
+        XCTAssertEqual(state.tabs.map(\.guid), [3, 2000])
+        try await undo()
         XCTAssertEqual(state.normalTabs.map(\.url), redoURLs)
     }
 
-    func testCancelledCloseIsNotRestoredAndRedoRetriesItAsCurrentBackground() async throws {
+    func testCancelledCloseIsNotRestoredAndRedoLeavesIt() async throws {
         seed(3)
         state.cancelledIDs = [2]
         state.clearAllTabs()
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        try await undo()
         XCTAssertEqual(state.tabs.filter { $0.url == "https://example.test/2" }.count, 1)
         XCTAssertEqual(state.tabs.count, 3)
         state.cancelledIDs = []
-        state.clearTabsUndoManager.redo()
-        XCTAssertEqual(state.closeRequests.last?.count, 2)
-        XCTAssertEqual(state.tabs.map(\.guid), [1])
+        await redo()
+        XCTAssertEqual(state.closeRequests.last?.count, 1)
+        XCTAssertEqual(state.tabs.map(\.url), ["https://example.test/1", "https://example.test/2"])
     }
 
     func testRedoKeepsNewForegroundSplitAfterOriginalKeptTabWasClosed() async throws {
         seed(4)
         state.clearAllTabs()
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        try await undo()
         let restored = state.normalTabs.filter { $0.guid != 1 }
         state.focusingTab = restored[0]
         state.splits = [SplitGroup(id: "new-foreground", tabIds: [restored[0].guid, restored[1].guid],
                                   layout: .vertical, fractions: [0.4, 0.6], isPinned: false)]
-        state.closeTabs(state.tabs.filter { $0.guid == 1 })
-        state.clearTabsUndoManager.redo()
+        state.closeTabs(state.tabs.filter { $0.guid == 1 }, recordsUndo: false)
+        await redo()
         XCTAssertEqual(state.closeRequests.last, [restored[2].guid])
         XCTAssertEqual(Set(state.tabs.map(\.guid)), Set(restored.prefix(2).map(\.guid)))
         XCTAssertEqual(state.focusingTab?.guid, restored[0].guid)
         XCTAssertEqual(state.splits.count, 1)
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        try await undo()
         XCTAssertEqual(state.normalTabs.map(\.url), restored.map(\.url))
         XCTAssertEqual(state.focusingTab?.guid, restored[0].guid)
     }
 
-    func testRedoDoesNothingWithoutForegroundOrWithOnlyForegroundSplit() async throws {
+    func testRedoWithoutForegroundClosesRestoredTabsAndOnlyForegroundSplitDropsIt() async throws {
         seed(3)
         state.clearAllTabs()
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
+        try await undo()
         state.focusingTab = nil
         state.tabs.forEach { $0.isActive = false }
-        state.clearTabsUndoManager.redo()
-        XCTAssertEqual(state.closeRequests.count, 1)
-        XCTAssertEqual(state.tabs.count, 3)
+        await redo()
+        XCTAssertEqual(state.closeRequests.count, 2)
+        XCTAssertEqual(state.tabs.map(\.guid), [1])
 
-        state.focusingTab = state.tabs[0]
-        state.clearAllTabs()
-        state.clearTabsUndoManager.undo()
-        try await waitForRestore()
-        let pair = Array(state.normalTabs.prefix(2))
-        state.focusingTab = pair[0]
-        state.splits = [SplitGroup(id: "only-foreground", tabIds: [pair[0].guid, pair[1].guid],
+        try await undo()
+        let restored = state.normalTabs.filter { $0.guid != 1 }
+        state.focusingTab = restored[0]
+        state.splits = [SplitGroup(id: "only-foreground", tabIds: restored.map(\.guid),
                                   layout: .horizontal, fractions: [0.5, 0.5], isPinned: false)]
-        state.closeTabs(state.tabs.filter { !pair.contains($0) })
         let count = state.closeRequests.count
-        state.clearTabsUndoManager.redo()
+        await redo()
         XCTAssertEqual(state.closeRequests.count, count)
-        XCTAssertEqual(state.tabs.count, 2)
-        XCTAssertFalse(state.isRestoringClearedTabs)
+        XCTAssertEqual(state.tabs.count, 3)
+        XCTAssertFalse(canRedo)
+        XCTAssertFalse(state.isRestoringClosedTabs)
+    }
+
+    func testSingleCloseRestoresItsHistoryEntryAndFocusAndRedoClosesItAgain() async throws {
+        seed(3)
+        state.focusingTab = state.tabs[1]
+        state.restoreEntryIds = [2: 77]
+        state.closeTabs([state.tabs[1]])
+        XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Close Tab")
+        try await undo()
+        let page = try XCTUnwrap(state.restoreOrders.last?.first { $0["key"] as? String == "2" })
+        XCTAssertEqual(page["entryId"] as? Int, 77)
+        XCTAssertEqual(state.normalTabs.map(\.url), (1...3).map { "https://example.test/\($0)" })
+        let restored = state.normalTabs[1]
+        let activated = expectation(description: "Restored tab is activated")
+        EventBus.shared.enqueue { activated.fulfill() }
+        await fulfillment(of: [activated], timeout: 2)
+        await redo()
+        XCTAssertEqual(state.closeRequests.last, [restored.guid])
+    }
+
+    func testConsecutiveUndosRestoreTheOriginalOrder() async throws {
+        seed(4)
+        state.focusingTab = state.tabs[3]
+        state.closeTabs([state.tabs[0]])
+        state.closeTabs([state.tabs[0]])
+        XCTAssertEqual(state.normalTabs.map(\.url), ["https://example.test/3", "https://example.test/4"])
+        try await undo()
+        try await undo()
+        XCTAssertEqual(state.normalTabs.map(\.url), (1...4).map { "https://example.test/\($0)" })
+    }
+
+    func testPinnedTabCloseIsNotRecorded() {
+        seed(3)
+        state.tabs[2].isPinned = true
+        state.closeTabs([state.tabs[2]])
+        XCTAssertFalse(canUndo)
     }
 
     func testFullyCancelledCloseDoesNotRegisterUndo() {
         seed(3)
         state.cancelledIDs = [2, 3]
         state.clearAllTabs()
-        XCTAssertFalse(state.clearTabsUndoManager.canUndo)
+        XCTAssertFalse(canUndo)
         XCTAssertEqual(state.tabs.count, 3)
     }
 
@@ -258,7 +305,7 @@ final class ClearTabsTests: XCTestCase {
         state.groups["group"] = WebContentGroupInfo(token: "group", title: "Research", color: .blue, isCollapsed: true)
         state.splits = [SplitGroup(id: "background", tabIds: [2, 3],
                                   layout: .horizontal, fractions: [0.35, 0.65], isPinned: false)]
-        let batch = ClearedTabsBatch(tabs: state.clearAllTabsCandidates, state: state)
+        let batch = ClosedTabsSnapshot(tabs: state.clearAllTabsCandidates, state: state)
         XCTAssertEqual(batch.groups.first?.title, "Research")
         XCTAssertEqual(batch.groups.first?.color, "blue")
         XCTAssertEqual(batch.groups.first?.collapsed, true)
@@ -459,8 +506,9 @@ extension ClearTabsTests {
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString, isIncognito: true)
         let session = SpaceSessionController(window: browserWindow, windowId: browserID, browserType: .incognito,
             profileId: live.profileId, spaceId: live.spaceId, account: store.account, browserState: live, dormant: true)
+        let liveUndoWindow = TestUndoWindow([live])
+        TestUndoWindow.install([liveUndoWindow])
         defer {
-            live.clearTabsUndoManager.removeAllActions()
             session.discardDormant()
             bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: Int64(browserID))
         }
@@ -469,7 +517,7 @@ extension ClearTabsTests {
                 if condition() { return }
                 try await Task.sleep(for: .milliseconds(25))
             }
-            XCTAssertTrue(condition(), "Chromium did not settle: tabs=\(live.normalTabs.map(\.guid)), focus=\(String(describing: live.focusingTab?.guid)), canUndo=\(live.clearTabsUndoManager.canUndo), restoring=\(live.isRestoringClearedTabs), groups=\(live.groups.count), splits=\(live.splits.count)")
+            XCTAssertTrue(condition(), "Chromium did not settle: tabs=\(live.normalTabs.map(\.guid)), focus=\(String(describing: live.focusingTab?.guid)), canUndo=\(SpaceUndoCenter.shared.canPerform(redo: false, in: liveUndoWindow)), restoring=\(live.isRestoringClosedTabs), groups=\(live.groups.count), splits=\(live.splits.count)")
             if !condition() { throw XCTestError(.timeoutWhileWaiting) }
         }
         for index in 0..<5 {
@@ -492,13 +540,13 @@ extension ClearTabsTests {
         XCTAssertTrue(live.canClearAllTabs)
         XCTAssertEqual(live.clearAllTabsCandidates.count, 4)
         live.clearAllTabs()
-        try await waitFor { live.normalTabs.count == 1 && live.clearTabsUndoManager.canUndo }
+        try await waitFor { live.normalTabs.count == 1 && SpaceUndoCenter.shared.canPerform(redo: false, in: liveUndoWindow) }
         for _ in 0..<2 {
             let cleared = live.normalTabs.map(\.guid)
             var published: [[Int]] = []
             let recording = live.$normalTabs.sink { published.append($0.map(\.guid)) }
-            live.clearTabsUndoManager.undo()
-            try await waitFor { !live.isRestoringClearedTabs && live.normalTabs.count == 5 && live.splits.count == 1 }
+            await SpaceUndoCenter.shared.perform(redo: false, in: liveUndoWindow)
+            try await waitFor { !live.isRestoringClosedTabs && live.normalTabs.count == 5 && live.splits.count == 1 }
             try await waitFor { live.groups.values.contains { $0.title == "Research" && $0.isCollapsed == collapsed } }
             recording.cancel()
             let restoredOrder = live.normalTabs.map(\.guid)
@@ -514,7 +562,7 @@ extension ClearTabsTests {
             XCTAssertEqual(split.layout, .horizontal)
             XCTAssertEqual(try XCTUnwrap(split.pairRatio), 0.35, accuracy: 0.01)
             XCTAssertEqual(live.focusingTab?.guid, original[foregroundIndex].guid)
-            live.clearTabsUndoManager.redo()
+            await SpaceUndoCenter.shared.perform(redo: true, in: liveUndoWindow)
             try await waitFor { live.normalTabs.count == 1 }
         }
     }

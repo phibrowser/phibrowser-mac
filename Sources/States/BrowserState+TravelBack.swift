@@ -369,7 +369,7 @@ extension BrowserState {
             }
         guard accepted, hasTravelBackSidebar(sidebar),
               target.hasTravelBackSidebar(destination.sidebar) else { throw TravelBackFailure.targetChanged }
-        for tab in movingTabs where resolveTab(tab.guid) === tab { tab.close() }
+        for tab in movingTabs where resolveTab(tab.guid) === tab { tab.close(recordingUndo: false) }
     }
 
     func hasTravelBackSidebar(_ sidebar: TravelBackSidebar) -> Bool {

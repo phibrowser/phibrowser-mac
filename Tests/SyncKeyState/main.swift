@@ -51,6 +51,10 @@ actor KeyService: KeyEnvelopeAPI {
     var resetBeforePostDevice = false
     var beforePutDomainKey: (envelope: Data, binding: String?)?
     var holdPutEnvelope = false
+    var holdGetDomainKey = false
+    var getDomainKeyContinuation: CheckedContinuation<Void, Never>?
+    func releaseGetDomainKey() { holdGetDomainKey = false; getDomainKeyContinuation?.resume(); getDomainKeyContinuation = nil }
+    func domainReadHeld() -> Bool { getDomainKeyContinuation != nil }
     var putEnvelopeContinuation: CheckedContinuation<Void, Never>?
 
     func set(_ body: (isolated KeyService) -> Void) { body(self) }
@@ -139,7 +143,8 @@ actor KeyService: KeyEnvelopeAPI {
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool { true }
     func replaceProfileKeyEnvelope(uuid: String, expected: Data, envelope: Data) async throws -> Bool { true }
     func getDomainKey(domain: String) async throws -> DomainKeyDTO? {
-        domainKeys[domain].map { DomainKeyDTO(domainKeyEnvelope: $0.envelope, keyStateId: $0.binding) }
+        if holdGetDomainKey { await withCheckedContinuation { getDomainKeyContinuation = $0 } }
+        return domainKeys[domain].map { DomainKeyDTO(domainKeyEnvelope: $0.envelope, keyStateId: $0.binding) }
     }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
         putDomainKeyCalls += 1
@@ -612,13 +617,72 @@ actor KeyService: KeyEnvelopeAPI {
         try require(snap.bound == ["ks-1"] && snap.unconditional == 0 && snap.phi?.binding == "ks-1",
                     "a named manager creates bound")
 
-        // Old instance (404): falls back to the unconditional route.
+        // An instance without the conditional route (404): a known key state never falls back.
+        // Nothing is written, the load throws, and a later attempt on an instance with the route
+        // creates the key bound.
         (api, m, _, _) = try await enrolledDevice(named: "ks-1", phi: .none)
         await api.set { $0.boundRouteMissing = true }
-        _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
+        var domain = PhiDomainKeyManager(api: api, keyManager: m)
+        do { _ = try await domain.domainKey(); try require(false, "404 must throw") }
+        catch KeyAPIError.http(404, _) {}
         snap = await api.snapshot()
-        try require(snap.unconditional == 1 && snap.phi != nil && snap.phi?.binding == nil,
-                    "404 falls back to the unconditional create")
+        try require(snap.unconditional == 0 && snap.phi == nil, "404 writes nothing")
+        await api.set { $0.boundRouteMissing = false }
+        _ = try await domain.domainKey()
+        snap = await api.snapshot()
+        try require(snap.unconditional == 0 && snap.phi?.binding == "ks-1", "the retry creates the key bound")
+
+        // Review scenario: the account was rebuilt and has no `phi` key; an old instance answers
+        // 404 to a device named under the previous key state. It writes nothing, and the
+        // rebuilt account's own (unnamed) device then creates `phi` with its ARK.
+        (api, m, _, _) = try await enrolledDevice(named: "ks-1", phi: .none)
+        await api.reset(next: "ks-2")
+        await api.set { $0.boundRouteMissing = true }
+        do { _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey(); try require(false, "must throw") }
+        catch KeyAPIError.http(404, _) {}
+        snap = await api.snapshot()
+        try require(snap.phi == nil && snap.unconditional == 0, "the previous ARK writes no phi key")
+        let rebuiltDevice = DeviceKeyStore("rebuilt"), rebuiltARK = SymmetricKey(size: .bits256)
+        await api.setEnvelope(try rebuiltDevice.deviceKeyId(),
+                              try PhiKeyCrypto.sealToPublicKey(bytes(rebuiltARK)!, recipient: rebuiltDevice.key.publicKey), nil)
+        let rebuilt = manager(api, rebuiltDevice)
+        try require(try await rebuilt.unlockAtStartup() == .unlocked && rebuilt.currentKeyStateId == nil, "rebuilt device")
+        let rebuiltKey = try await PhiDomainKeyManager(api: api, keyManager: rebuilt).domainKey()
+        snap = await api.snapshot()
+        try require(snap.unconditional == 1 && snap.phi != nil
+                    && bytes(SymmetricKey(data: try ProfileKeyManager.openProfilePayload(snap.phi!.envelope, ark: rebuiltARK).key))
+                        == bytes(rebuiltKey), "the rebuilt account's device creates phi with its own ARK")
+
+        // The ARK dropped while the first read is in flight: nothing is written, named or not.
+        for named in ["ks-1", nil] as [String?] {
+            (api, m, _, _) = try await enrolledDevice(named: named, phi: .none)
+            await api.set { $0.holdGetDomainKey = true }
+            domain = PhiDomainKeyManager(api: api, keyManager: m)
+            let load = Task { try await domain.domainKey() }
+            try await eventually("read must suspend") { await api.domainReadHeld() }
+            m.discardARK()
+            await api.releaseGetDomainKey()
+            do { _ = try await load.value; try require(false, "must throw") }
+            catch ProfileKeyManagerError.notUnlocked {}
+            snap = await api.snapshot()
+            try require(snap.phi == nil && snap.unconditional == 0 && snap.bound.isEmpty,
+                        "a dropped ARK writes nothing (\(named ?? "unnamed"))")
+        }
+
+        // A key state learned while the read is in flight: the conditional route.
+        var learnedARK: SymmetricKey
+        (api, m, _, learnedARK) = try await enrolledDevice(named: nil, phi: .none)
+        await api.set { $0.holdGetDomainKey = true }
+        domain = PhiDomainKeyManager(api: api, keyManager: m)
+        let load = Task { try await domain.domainKey() }
+        try await eventually("read must suspend") { await api.domainReadHeld() }
+        await m.nameKeyState("ks-1", provenFor: learnedARK)
+        try require(m.currentKeyStateId == "ks-1", "named meanwhile")
+        await api.releaseGetDomainKey()
+        _ = try await load.value
+        snap = await api.snapshot()
+        try require(snap.bound == ["ks-1"] && snap.unconditional == 0 && snap.phi?.binding == "ks-1",
+                    "an id learned during the read is used")
 
         // Another key exists (409): the winner is adopted, as before.
         var ark: SymmetricKey
@@ -645,7 +709,7 @@ actor KeyService: KeyEnvelopeAPI {
         catch KeyAPIError.http(500, _) {}
         snap = await api.snapshot()
         try require(snap.unconditional == 0, "only 404 falls back")
-        print("PASS phi create: named on the conditional route; 404 falls back; 409 adopts the winner; key_state_changed and other errors throw without fallback")
+        print("PASS phi create: named on the conditional route; 404 writes nothing and a later attempt succeeds; rebuilt-account scenario; dropped ARK writes nothing; id learned mid-read used; 409 adopts the winner; key_state_changed and other errors throw without fallback")
     }
 
     @MainActor static func vouching() async throws {
@@ -671,6 +735,15 @@ actor KeyService: KeyEnvelopeAPI {
         _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
         try await settle()
         try require(await api.boundCalls.count == calls, "no vouching for a bound key")
+
+        // The ARK dropped before the vouch is sent: nothing is sent. The vouch task runs only
+        // after this main-actor code next suspends, so the drop lands first.
+        let (dropped, dm, _, _) = try await enrolledDevice(named: "ks-1", phi: .unbound)
+        _ = try await PhiDomainKeyManager(api: dropped, keyManager: dm).domainKey()
+        dm.discardARK()
+        try await settle()
+        let droppedSnap = await dropped.snapshot()
+        try require(droppedSnap.bound.isEmpty && droppedSnap.phi?.binding == nil, "no vouch with a dropped ARK")
 
         // Failures are ignored: the key still loads, nothing changes.
         for configure in [{ (s: isolated KeyService) in s.boundErrors = [KeyAPIError.keyStateChanged] },

@@ -2752,8 +2752,11 @@ that the evidence used to name an unnamed device (the account's current key
 state reported next to the `phi` key) let a device holding an ARK from before a
 reset name itself if it was the first to write `phi` in the new account, that
 bootstrap went on after a read showing another setup's account, and that a
-downgrade could pair a parked key state id with another envelope. The rules
-below are the result.
+downgrade could pair a parked key state id with another envelope. The sixth
+review (also 2026-12-02) found that a device knowing its key state could still
+create `phi` unconditionally with an old ARK: through the fallback on a 404
+from the conditional route, or when the ARK was dropped while the first read
+was in flight. The rules below are the result.
 
 - **The ARK and its key state travel together.** `AccountKeyManager` keeps the
   id next to the ARK under `arkLock`; both are set and cleared together
@@ -2790,15 +2793,25 @@ below are the result.
   | Join (joiner) | ARK not cached, `pollJoin` answers `.expired` | "Request expired" page with **Try another way** |
   | Approve (approver) | The request stays pending | Devices pane error "Couldn't load sync information…" |
   | `phi` create | `PhiDomainKeyManager.domainKey()` throws; nothing is written and nothing is cached | The sync round fails on the existing "domain key unavailable" path (status shows a sync error) and is refused again each round, until the next unlock finds no envelope for this device and goes to the join choice |
+  | `phi` create, conditional route answers 404 (not a refusal) | `domainKey()` throws `KeyAPIError.http(404)`; nothing is written | Same "domain key unavailable" path, status "Server error"; each later round retries and succeeds once an instance with the route answers |
 
-- **Phi Browser creates the `phi` key named when it knows the key state.** With
-  a key state id for the ARK, `PhiDomainKeyManager` creates the key with
-  `PUT /keys/v1/key-states/{id}/domains/phi`: 204 created (bound to that key
-  state); 409 `key_state_changed` throws (above); any other 409 means another key
-  already exists, which is re-read and adopted as before; 404 means an instance
-  without the route, and only then does it fall back to the unconditional
-  `PUT /keys/v1/domains/phi`. Without a key state id it creates on the
-  unconditional route, as before.
+- **Phi Browser creates the `phi` key named when it knows the key state, and
+  never with an ARK it no longer holds.** `PhiDomainKeyManager.domainKey()`
+  reads the ARK and its key state together (`currentARKAndKeyState`) once,
+  before the first request, and again immediately before the create. If the
+  manager no longer holds that ARK (discarded, self-revoke, reconfiguration),
+  nothing is written and it throws `ProfileKeyManagerError.notUnlocked`. If it
+  does, the id it holds now is used (it may have been named meanwhile); an id
+  known at the start is kept for that ARK. With a key state id the key is
+  created only with `PUT /keys/v1/key-states/{id}/domains/phi`: 204 created
+  (bound to that key state); 409 `key_state_changed` throws (above); any other
+  409 means another key already exists, which is re-read and adopted as before;
+  404 means an instance without the route, and nothing is written (there is no
+  fallback). Only an ARK with no known key state creates on the unconditional
+  `PUT /keys/v1/domains/phi`, as released builds do. So during a service rollout
+  or rollback, a named device's first `phi` create waits for an instance that
+  has the route; an account's real devices are never locked out by a key a
+  device with a previous ARK wrote.
 - **Evidence comes only from a named `phi` key.** `GET /keys/v1/domains/phi`
   reports the key's own binding: the key state its writer named on the
   conditional route, or vouched for later; `""` for a key written on the
@@ -2815,8 +2828,9 @@ below are the result.
   stays unnamed.
 - **A named device vouches for an unbound `phi` key.** When an existing key
   reads unbound, opens with this device's ARK, and the manager holds that same
-  ARK with key state K (read with `currentARKAndKeyState`), the same envelope
-  bytes are submitted to the conditional route under K. The service binds a
+  ARK with key state K (read with `currentARKAndKeyState`, again right before
+  sending; a dropped ARK sends nothing), the same envelope bytes are submitted
+  to the conditional route under K. The service binds a
   byte-identical unbound key to K, after which the account's unnamed devices
   name themselves by the rule above.
 - **Naming and vouching are best effort.** Both run off the domain-key load

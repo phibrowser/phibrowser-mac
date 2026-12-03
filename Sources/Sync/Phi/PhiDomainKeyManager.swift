@@ -12,10 +12,13 @@ import Security
 /// the winner, discarding the key generated here.
 ///
 /// Key states (`/keys/v1` `key_state_id`, see docs/sync.md "Account key state"):
-/// - Create: when `AccountKeyManager` knows the key state of the ARK, the key is created on the
-///   conditional route bound to it, so a stale ARK cannot write it (`KeyAPIError.keyStateChanged`
-///   is thrown). Without a known key state, and only on an instance that lacks that route
-///   (404), it is created on the unconditional route.
+/// - Create: the ARK and its key state are read together before the first request and again
+///   immediately before the write; if the manager no longer holds that ARK nothing is written
+///   (`ProfileKeyManagerError.notUnlocked`). With a known key state the key is created only on
+///   the conditional route bound to it, so a stale ARK cannot write it
+///   (`KeyAPIError.keyStateChanged`); an instance without that route (404) gets no write at
+///   all (`KeyAPIError.http(404)`, retried on a later round). Only an ARK with no known key
+///   state uses the unconditional route, as released builds do.
 /// - Evidence: a read reports the key's OWN binding, the key state a named writer created it
 ///   under or vouched for. When an existing key (the first read, or the winner re-read after
 ///   a lost race; never a key this call just created) is bound to K and opens with the
@@ -40,7 +43,7 @@ import Security
 /// the main actor is not held across it.
 ///
 /// `AccountKeyManager` is a separate matter and is *not* main-actor-confined: its ARK store is
-/// lock-protected and may be read from any executor, so the `currentARK` read below is safe on
+/// lock-protected and may be read from any executor, so the `currentARKAndKeyState` reads below are safe on
 /// its own terms rather than because of this annotation.
 @MainActor
 final class PhiDomainKeyManager {
@@ -64,7 +67,8 @@ final class PhiDomainKeyManager {
     /// Throws `ProfileKeyManagerError.notUnlocked` when the ARK is not available —
     /// a locked key layer must fail loudly rather than mint a key it cannot escrow.
     func domainKey() async throws -> SymmetricKey {
-        guard let ark = keyManager.currentARK else { throw ProfileKeyManagerError.notUnlocked }
+        guard let held = keyManager.currentARKAndKeyState else { throw ProfileKeyManagerError.notUnlocked }
+        let ark = held.ark
         let fingerprint = Self.fingerprint(of: ark)
         if let cached, cached.arkFingerprint == fingerprint { return cached.key }
         self.cached = nil
@@ -79,7 +83,12 @@ final class PhiDomainKeyManager {
         let status = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
         guard status == errSecSuccess else { throw AccountKeyError.randomGenerationFailed(status) }
         let envelope = try ProfileKeyManager.sealProfilePayload(key: key, name: Self.domain, ark: ark)
-        if try await create(envelope, keyStateId: keyStateId(of: ark)) {
+        // Re-read right before writing: the manager may have dropped or replaced the ARK during
+        // the read, or learned its key state. A key state known at the start is kept for this ARK.
+        guard let now = keyManager.currentARKAndKeyState, now.ark == ark else {
+            throw ProfileKeyManagerError.notUnlocked
+        }
+        if try await create(envelope, keyStateId: now.keyStateId ?? held.keyStateId) {
             return cache(key, fingerprint: fingerprint)
         }
         // Lost the race: another device escrowed first. Adopt its key and drop ours —
@@ -99,19 +108,19 @@ final class PhiDomainKeyManager {
         return held.keyStateId
     }
 
-    /// Writes a new key. Named on the conditional route when the key state is known; on the
-    /// unconditional route when it is not, and when the instance lacks the conditional route
-    /// (404, nothing written). No other outcome falls back. Returns false when another key
-    /// already exists.
+    /// Writes a new key; returns false when another key already exists. A known key state uses
+    /// the conditional route only: an instance without it (404) gets no write, and the 404 is
+    /// thrown so the round fails and a later one retries. No outcome falls back to the
+    /// unconditional route, which only an ARK with no known key state uses.
     private func create(_ envelope: Data, keyStateId: String?) async throws -> Bool {
-        if let keyStateId {
-            switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
-            case .written: return true
-            case .conflict: return false
-            case .routeMissing: break
-            }
+        guard let keyStateId else { return try await api.putDomainKey(domain: Self.domain, envelope: envelope) }
+        switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
+        case .written: return true
+        case .conflict: return false
+        case .routeMissing:
+            AppLogWarn("[phi-sync] key service has no conditional domain key route; phi key not created")
+            throw KeyAPIError.http(404, "")
         }
-        return try await api.putDomainKey(domain: Self.domain, envelope: envelope)
     }
 
     /// Called only after `ark` opened `existing`. A bound key names an unnamed manager; an
@@ -123,9 +132,12 @@ final class PhiDomainKeyManager {
             Task { [keyManager] in await keyManager.nameKeyState(binding, provenFor: ark) }
             return
         }
-        guard let keyStateId = keyStateId(of: ark) else { return }
+        guard keyStateId(of: ark) != nil else { return }
         let envelope = existing.domainKeyEnvelope
         Task { [api] in
+            // Re-checked right before sending: the manager must still hold the ARK that opened
+            // the key, and its key state is read with it.
+            guard let keyStateId = keyStateId(of: ark) else { return }
             do {
                 switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
                 case .written: AppLogInfo("[phi-sync] vouched for the account's phi key")

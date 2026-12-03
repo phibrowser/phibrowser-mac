@@ -446,6 +446,13 @@ import PostHog
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Phi's own Launch Services activation after a sign-in callback
+        // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
+        // login window, open a browser window or renew credentials.
+        if CallbackForegroundReturn.consumeReopenSuppression() {
+            AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
+            return false
+        }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
         if !canUseBrowser {

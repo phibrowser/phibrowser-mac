@@ -164,6 +164,16 @@ final class DevicesSettingHostingViewController: NSViewController {
             self?.syncKeyController?.requiresReconfiguration == true
                 || PhiChromiumCoordinator.shared.nativeSyncRequiresReconfiguration
         }
+        viewModel.resetRequestJournal = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID else { return nil }
+            return self?.syncKeyController?.resetRequestJournal?.load()
+        }
+        viewModel.cancelResetRequestAction = { [weak self] in
+            guard let controller = self?.syncKeyController else {
+                throw DevicesRemoveDeviceError.syncControllerUnavailable
+            }
+            try await controller.cancelResetRequest()
+        }
         viewModel.profileNames = { Dictionary(uniqueKeysWithValues:
             ProfileManager.shared.userAssignableProfiles.map { ($0.profileId, $0.displayName) }) }
         boundManager = syncStack.manager
@@ -171,6 +181,7 @@ final class DevicesSettingHostingViewController: NSViewController {
             removeModel: removeModel,
             onJoinThisDevice: { [weak self] in self?.presentKeyLayer() },
             onResolvePairing: { [weak self] in self?.presentKeyLayer() },
+            onContinueStartOver: { [weak self] in self?.presentKeyLayer(startOverConfirmed: true) },
             needsPairingCheck: { [weak self] in self?.syncKeyController != nil && !ProfilePairingGate.shared.isPaired }))
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -185,7 +196,10 @@ final class DevicesSettingHostingViewController: NSViewController {
     }
 
     /// All setup entry points share the coordinator-owned enrollment host.
-    private func presentKeyLayer() {
+    /// `startOverConfirmed` is true only for **Continue** on the **Ready to start over** row:
+    /// setup then executes the request without asking again. Every other entry that finds a
+    /// request past its date lands on setup's own ready page first.
+    private func presentKeyLayer(startOverConfirmed: Bool = false) {
         guard let controller = syncKeyController else { return }
         guard !viewModel.isReconfiguring else { return }
         if controller.requiresReconfiguration {
@@ -218,7 +232,8 @@ final class DevicesSettingHostingViewController: NSViewController {
             // An upgraded device whose launch-time legacy check failed would otherwise
             // be sent through matching again although its pairing is already complete.
             guard !(await PhiChromiumCoordinator.shared.verifyPendingLegacyEnrollment()) else { return }
-            ProfilePairingGate.shared.requestPresentation(controller: controller)
+            ProfilePairingGate.shared.requestPresentation(controller: controller,
+                                                          startOverConfirmed: startOverConfirmed)
         }
     }
 }

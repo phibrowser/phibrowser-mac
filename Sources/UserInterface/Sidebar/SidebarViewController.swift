@@ -8,283 +8,6 @@ import SnapKit
 import SwiftUI
 import Combine
 
-final class SpacesStripHostingView: ThemedHostingView {
-    /// Converts wheel scrolling over the strip row into pip viewport steps for
-    /// the hosted SpacesStripView (see SpacesStripWheelTracker), assigned by
-    /// the controller that builds the strip. Vertical scrolling is consumed
-    /// here so an overflowing row can be scrolled in place; horizontal
-    /// trackpad gestures fall through to the sidebar controller's
-    /// swipe-to-switch-Space handler up the responder chain.
-    var wheelTracker: SpacesStripWheelTracker?
-
-    /// The hosted strip's live pip/viewport geometry and chip-concealment
-    /// flag, assigned by the controller that builds the strip (same wiring
-    /// shape as `wheelTracker`). Nil only if a builder skips it — every
-    /// flight entry point guards.
-    var stripGeometry: SpacesStripGeometry?
-
-    /// The stand-in chip currently flying, nil when idle. One flight at a
-    /// time: a new begin sweeps the previous one first.
-    private var chipFlightLayer: CALayer?
-    /// The Space the live flight is heading for.
-    private var chipFlightTargetId: String?
-
-    /// Keep AppKit's window-background drag off the strip row. The main window
-    /// sets `isMovableByWindowBackground = true`
-    /// (`SpaceSessionController.swift`), which makes a mouse-drag over the
-    /// row a window move unless the view AppKit hit-tests vetoes it.
-    ///
-    /// This veto works and is what AppKit consults — measured on macOS 15.6
-    /// with a hit-test probe over the pips: `hitTest` lands on this view, it
-    /// answers false, the window stays put and the drag events go on to be
-    /// delivered to the application. It is NOT, however, what made pip
-    /// reordering fail there. In the same run 375 left-drag events across the
-    /// pips produced zero SwiftUI `.onDrag` calls: the gesture reached SwiftUI
-    /// and SwiftUI declined it. `SpacesStripReorderSurface` owns the reorder
-    /// drag for that reason, and carries its own veto for the pip slots it
-    /// claims. The hit view's answer is the one that decides: every ancestor
-    /// here — `BackdropContainerView`, `_NSSplitViewItemViewWrapper`,
-    /// `NSThemeFrame` — returns true, and the window still stayed put.
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    func place(in header: SidebarHeaderView, footer: SidebarSpacesStripFooter,
-               position: SidebarSpaceStripPosition) {
-        if position == .bottom {
-            guard !footer.isActive else { return }
-            cancelSpacesChipFlight()
-            header.unmountSpaceSwitch()
-            stripGeometry?.showsPagination = true
-            footer.setActive(true)
-        } else {
-            guard superview !== header else { return }
-            footer.setActive(false)
-            stripGeometry?.showsPagination = false
-            header.mountSpaceSwitch(self)
-        }
-    }
-
-    /// The header hides the row while there is a single Space. Coming back,
-    /// its width is unchanged, so no geometry change re-anchors the viewport;
-    /// tell the strip instead.
-    override var isHidden: Bool {
-        didSet {
-            if oldValue, !isHidden { stripGeometry?.revealed.send() }
-        }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if wheelTracker?.handle(event) == true { return }
-        super.scrollWheel(with: event)
-    }
-
-    /// On macOS 14 the hosting view still claims hits while hidden, taking
-    /// clicks from the sidebar buttons and traffic lights in its row.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if #unavailable(macOS 15), isHiddenOrHasHiddenAncestor {
-            return nil
-        }
-        return super.hitTest(point)
-    }
-
-    /// Publish the new icon with the old selection before preparation can
-    /// block the main thread. Layout alone does not submit its pixels.
-    func prepareSpacesSelection(fromSpaceId: String, toSpaceId: String) {
-        cancelSpacesChipFlight()
-        stripGeometry?.pendingSelection = .init(source: fromSpaceId, target: toSpaceId)
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        displayIfNeeded()
-        CATransaction.flush()
-    }
-
-    /// Called on the band's animation clock, after the incoming rows exist.
-    /// Overflow keeps the SwiftUI selection/viewport animation instead.
-    func beginPreparedSpacesChipFlight(toSpaceId: String, pipCount: Int,
-                                      duration: TimeInterval) {
-        guard let pending = stripGeometry?.pendingSelection,
-              pending.target == toSpaceId else { return }
-        stripGeometry?.pendingSelection = nil
-        _ = beginSpacesChipFlight(fromSpaceId: pending.source, toSpaceId: toSpaceId,
-                                  pipCount: pipCount, duration: duration)
-    }
-
-    /// Flies the glass chip from the source pip to the target pip as an
-    /// EXPLICIT Core Animation layer animation — the one animation kind that
-    /// keeps playing in the render server while the main thread is blocked
-    /// (the dormant session's tree bind, the spawn's createBrowser, the
-    /// materialize rebuild; SwiftUI and NSAnimationContext view animations
-    /// all freeze there). Started by the slot in the same runloop turn as
-    /// the `activeSpaceId` flip, and the SwiftUI chip is concealed here, so
-    /// one CATransaction commits the swap — no doubled and no missing chip
-    /// frame, and no SwiftUI chip that has already moved for the flight to
-    /// restart behind. The stand-in sweeps itself when it lands (the SwiftUI
-    /// chip is at the target by then), or when a new flight begins.
-    ///
-    /// Returns false — with zero side effects — when the flight can't run
-    /// (the `pipCount` pips overflow the row, no geometry published yet,
-    /// either pip not wholly inside the viewport's clip frame, degenerate
-    /// input); the strip then behaves exactly as it did before this
-    /// feature existed.
-    func beginSpacesChipFlight(fromSpaceId: String,
-                               toSpaceId: String,
-                               pipCount: Int,
-                               duration: TimeInterval) -> Bool {
-        guard let geometry = stripGeometry, !geometry.showsPagination, let hostLayer = layer else { return false }
-        // Only a row that shows every pip holds still. An overflowing row
-        // re-centers on the new pip and slides under the stand-in, which is
-        // not part of it; the SwiftUI chip, which rides the row, keeps those
-        // switches.
-        guard SpacesStripView.allPipsFit(count: pipCount,
-                                         availableWidth: geometry.rowWidth) else { return false }
-        // A Space created in this same turn (a new Incognito Space) has no
-        // pip laid out yet; lay the strip out now so its frame is published.
-        if geometry.pipFrames[toSpaceId] == nil {
-            layoutSubtreeIfNeeded()
-        }
-        // Eligibility first, sweep second: an ineligible begin must leave a
-        // flight already on this strip untouched, or "returns false with
-        // zero side effects" would hold only while no flight is live.
-        guard let endpoints = Self.chipFlightEndpoints(
-            fromSpaceId: fromSpaceId,
-            toSpaceId: toSpaceId,
-            pipFrames: geometry.pipFrames,
-            viewportFrame: geometry.viewportFrame,
-            duration: duration) else { return false }
-        cancelSpacesChipFlight()
-        chipFlightTargetId = toSpaceId
-        let from = Self.chipLayerRect(endpoints.from, boundsHeight: bounds.height,
-                                      isFlipped: isFlipped)
-        let to = Self.chipLayerRect(endpoints.to, boundsHeight: bounds.height,
-                                    isFlipped: isFlipped)
-        var fill = NSColor(resource: .sidebarTabSelected).cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            fill = NSColor(resource: .sidebarTabSelected).cgColor
-        }
-        // The completion block covers the slide added inside this group:
-        // it sweeps the stand-in once it lands, unless a newer flight has
-        // replaced it.
-        weak var landing: CALayer?
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self, let landing, self.chipFlightLayer === landing else { return }
-            self.cancelSpacesChipFlight()
-        }
-        let chip = Self.makeChipFlightLayer(from: from, to: to, duration: duration,
-                                            fillColor: fill)
-        landing = chip
-        // Below the SwiftUI content, like the chip it stands in for — the
-        // pips draw on top of it (zPosition < 0 sublayers composite under
-        // the hosting view's SwiftUI layers; probed for the design).
-        hostLayer.insertSublayer(chip, at: 0)
-        CATransaction.commit()
-        chipFlightLayer = chip
-        geometry.isChipConcealed = true
-        return true
-    }
-
-    /// Sweeps the stand-in and restores the SwiftUI chip. Idempotent — run
-    /// when the flight lands and ahead of every new flight.
-    func cancelSpacesChipFlight() {
-        if stripGeometry?.pendingSelection != nil {
-            stripGeometry?.pendingSelection = nil
-        }
-        chipFlightLayer?.removeFromSuperlayer()
-        chipFlightLayer = nil
-        chipFlightTargetId = nil
-        if let geometry = stripGeometry, geometry.isChipConcealed {
-            geometry.isChipConcealed = false
-        }
-    }
-
-    /// Sweeps the flight only while it is still heading for `toSpaceId`:
-    /// a switch that fails or is forced to settle drops its own stand-in,
-    /// never the one a newer switch has started since.
-    func cancelSpacesChipFlight(toSpaceId: String) {
-        if stripGeometry?.pendingSelection?.target == toSpaceId {
-            stripGeometry?.pendingSelection = nil
-        }
-        guard chipFlightTargetId == toSpaceId else { return }
-        cancelSpacesChipFlight()
-    }
-
-    /// Resolves a flight's endpoints, or nil ("don't fly") unless both pips
-    /// have published frames lying ENTIRELY inside the viewport's clip
-    /// frame. The stand-in layer is not subject to SwiftUI's `.clipped()`,
-    /// so flying to or from a pip in the overflow region would show a chip
-    /// floating outside the row; those switches keep today's behavior.
-    static func chipFlightEndpoints(
-        fromSpaceId: String,
-        toSpaceId: String,
-        pipFrames: [String: CGRect],
-        viewportFrame: CGRect,
-        duration: TimeInterval
-    ) -> (from: CGRect, to: CGRect)? {
-        guard duration > 0,
-              fromSpaceId != toSpaceId,
-              !viewportFrame.isEmpty,
-              let from = pipFrames[fromSpaceId],
-              let to = pipFrames[toSpaceId],
-              viewportFrame.contains(from),
-              viewportFrame.contains(to) else { return nil }
-        return (from, to)
-    }
-
-    /// A frame measured in the strip root's SwiftUI coordinate space as this
-    /// view's layer frame. NSHostingView is flipped (probed for the design),
-    /// so the rect passes through; the y-flip branch guards a framework
-    /// change, not a live path.
-    static func chipLayerRect(_ rect: CGRect, boundsHeight: CGFloat,
-                              isFlipped: Bool) -> CGRect {
-        guard !isFlipped else { return rect }
-        return CGRect(x: rect.minX, y: boundsHeight - rect.maxY,
-                      width: rect.width, height: rect.height)
-    }
-
-    /// Builds the stand-in: the glass chip's look (8pt continuous corners,
-    /// sidebar-tab-selected fill, the SwiftUI shadow's black 0.15 / radius 1
-    /// / 1pt-down offset), with its MODEL geometry already at the target —
-    /// the explicit animation plays the travel, and when CA removes it on
-    /// completion the settled model shows. A model left at the source would
-    /// snap the chip back mid-block the moment the animation expired.
-    static func makeChipFlightLayer(from: CGRect, to: CGRect,
-                                    duration: TimeInterval,
-                                    fillColor: CGColor) -> CALayer {
-        let chip = CALayer()
-        chip.frame = to
-        chip.backgroundColor = fillColor
-        chip.cornerRadius = 8
-        chip.cornerCurve = .continuous
-        chip.shadowColor = NSColor.black.cgColor
-        chip.shadowOpacity = 0.15
-        chip.shadowRadius = 1
-        chip.shadowOffset = CGSize(width: 0, height: 1)
-        chip.zPosition = -1
-        let slide = CABasicAnimation(keyPath: "position")
-        slide.fromValue = CGPoint(x: from.midX, y: from.midY)
-        slide.toValue = CGPoint(x: to.midX, y: to.midY)
-        slide.duration = duration
-        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        chip.add(slide, forKey: "phiSpacesChipFlight")
-        return chip
-    }
-
-    // Native AppKit tab groups can temporarily adjust titlebar/safe-area metrics
-    // while their NSTabView/NSTabBar accessory is created or hidden. The Space
-    // row is already positioned by SidebarHeaderView's fixed constraints, so its
-    // SwiftUI content should ignore those transient safe-area changes.
-    override var safeAreaInsets: NSEdgeInsets {
-        NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-    }
-
-    override var safeAreaRect: NSRect {
-        bounds
-    }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
-    }
-}
-
 class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     /// Hosted mode moves this view into the shell's sidebar column, whose
     /// host answers with the presented session's theme. Every Space's sidebar
@@ -461,11 +184,10 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     /// Prewarmed content has no owner yet. Bind once the real session is
     /// attached; borrowing the key slot would route clicks to another shell.
     private var spacesStripSlot: SpaceWindowSlot? { state.windowController?.slot }
-    private var spacesStripHostingView: SpacesStripHostingView?
     private let spacesStripFooter = SidebarSpacesStripFooter()
 
     private func updateSpaceStripPlacement() {
-        if let strip = spacesStripHostingView, createSpaceOverlay == nil {
+        if let strip = spacesStripRowView, createSpaceOverlay == nil {
             let position: SidebarSpaceStripPosition = state.layoutMode.isTraditional
                 ? .top : PhiPreferences.GeneralSettings.loadSidebarSpaceStripPosition()
             strip.place(in: headerView, footer: spacesStripFooter, position: position)
@@ -475,8 +197,8 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         updateHeaderHeight()
     }
 
-    /// Follows the active Space of the slot this sidebar belongs to. Mirrors
-    /// the SpacesStripView fallback chain so the gradient still resolves
+    /// Follows the active Space of the slot this sidebar belongs to. Falls
+    /// back to the key window's slot so the gradient still resolves
     /// before SpaceSessionController has wired up its slot — a prewarmed
     /// spare is built before it has one — and re-binds once it has, since the
     /// key window's slot it fell back to may be another window's.
@@ -493,46 +215,26 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     func bindSpaceStripToSession() {
         bindSpaceTintToSlot()
-        guard state.participatesInSpaces, spacesStripHostingView == nil,
+        guard state.participatesInSpaces, spacesStripRowView == nil,
               let slot = spacesStripSlot else { return }
-        let wheelTracker = SpacesStripWheelTracker()
-        let stripGeometry = SpacesStripGeometry()
-        let presence = SpacesStripPresence()
-        let hostingView = SpacesStripHostingView(
-            rootView: SpacesStripView(
-                manager: SpaceManager.shared,
-                slot: slot,
-                rowHeight: SpacesStripView.sidebarHeight,
-                resolveOwnerController: { [weak state] in state?.windowController },
-                wheelTracker: wheelTracker,
-                stripGeometry: stripGeometry,
-                presence: presence
-            ),
-            themeSource: state.themeContext
-        )
-        presence.view = hostingView
-        hostingView.wheelTracker = wheelTracker
-        hostingView.stripGeometry = stripGeometry
-        if #available(macOS 13.0, *) {
-            hostingView.sizingOptions = []
-        }
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        spacesStripHostingView = hostingView
-        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak stripGeometry] sitsInControlRow in
-            stripGeometry?.sitsInControlRow = sitsInControlRow
+        let row = SpacesStripRowView(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
+        row.subtreeThemeSource = state.themeContext
+        row.translatesAutoresizingMaskIntoConstraints = false
+        spacesStripRowView = row
+        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak row] sitsInControlRow in
+            row?.sitsInControlRow = sitsInControlRow
             self?.updateHeaderHeight()
         }
-        spacesStripRowView = hostingView
         spacesStripFooter.bind(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
         updateSpaceStripPlacement()
     }
 
-    /// The Spaces strip row's AppKit view, resolved live by the slot's
-    /// pointer-vs-row test (`SpaceWindowSlot.stripRowContainsPointer()`) so
-    /// the geometry always comes from the window actually consulted. Set at
-    /// mount; stays nil for incognito windows and for windows that resolve no
-    /// slot (see `spacesStripSlot`), neither of which mounts the strip.
-    private(set) weak var spacesStripRowView: NSView?
+    /// The Spaces strip row, resolved live by the slot's pointer-vs-row test
+    /// (`SpaceWindowSlot.stripRowContainsPointer()`) so the geometry always
+    /// comes from the window actually consulted. Set at mount; stays nil for
+    /// incognito windows and for windows that resolve no slot (see
+    /// `spacesStripSlot`), neither of which mounts the strip.
+    private(set) var spacesStripRowView: SpacesStripRowView?
 
     /// Hosting controller for the sidebar message card view.
     private let messageCardPresentation = NotificationCardPresentation(isPresented: false)
@@ -1016,9 +718,8 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         // The Spaces switch is mounted at the TOP of the sidebar — inside the
         // header, below the nav row and above the address bar — rather than
         // here in the tab band, so it reads as the top-most per-Space control
-        // and scrolls its label vertically on switch (see SpacesStripView).
-        // It remains a child hosting controller of this VC for theming; only
-        // its view lives in the header.
+        // (see SpacesStripRowView). This VC owns the row; only its view lives
+        // in the header.
         //
         // Standalone incognito windows have no Spaces: an off-the-record
         // session outside a slot is a single ephemeral context, so skip

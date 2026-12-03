@@ -9260,30 +9260,15 @@ final class SpaceWindowSlot: ObservableObject {
     @Published private(set) var activeSpaceId: String?
 
     /// The Space pip being drag-reordered in this window's strip, shared by
-    /// every Space's strip (see `SpacesStripView.stripDraggingId`).
+    /// every Space's strip: a pip press switches Spaces at once, so a drag
+    /// that goes on from that press is sourced by the strip of the Space
+    /// just left and dropped on the strip of the Space now shown.
     @Published var stripReorderDraggingId: String?
-
-    /// Index of the first pip inside the strip's sliding viewport, shared by
-    /// every Space's strip in this window (see
-    /// `SpacesStripView.stripStartIndex`). Each hosted session keeps its own
-    /// strip resident in the shell; a switch shows the leaving one sliding and
-    /// then reveals the entering one, and the two can only line up at the
-    /// hand-over when they read the same viewport.
-    @Published var stripViewportStart: Int = 0
-    /// The pip row's width as last measured by a strip on screen, 0 before
-    /// any has been. Every strip computes `stripViewportStart` at this width
-    /// rather than its own, so a hidden strip laid out at some other width
-    /// can't move the viewport. Plain storage: the width changes every frame
-    /// of a divider drag and must not re-render the strips.
-    var stripViewportWidth: CGFloat = 0
 
     /// The reorder surface of the strip on screen — the presented session's
     /// — for a drag that began as a press in another Space's strip.
     func presentedSpacesStripReorderView() -> SpacesStripReorderView? {
-        guard let strip = visibleController?.mainSplitViewController.sidebarViewController.spacesStripRowView else {
-            return nil
-        }
-        return SpacesStripReorderView.first(in: strip)
+        activeStripRowView()?.reorderView
     }
 
     /// The last REGULAR Space (not agent, not Incognito) this slot surfaced.
@@ -9308,7 +9293,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// sidebar. The Spaces strip stays visible above the form for reference and
     /// observes this to disable pip clicks — switching Spaces would swap the
     /// form's window away — while keeping the hover info card live (see
-    /// `SpacesStripView.spacePip` / `isHoverCardPresented`).
+    /// `SpacesStripRowView`).
     @Published var isCreatingSpace: Bool = false
 
     /// Storage value (`IconPickerSelection.storageValue`) of the icon the
@@ -9330,7 +9315,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// menu-bar Spaces menu, and the sidebar's "…" overflow menu, which all
     /// share `activateSpaceFromMenu`. Cleared when the pointer leaves the pip
     /// in the visible window's strip, moves onto another pip, or re-enters the
-    /// clicked pip past the hand-off window (see `SpacesStripView` and
+    /// clicked pip past the hand-off window (see `SpacesStripRowView` and
     /// `isHoverCardSuppressionStale`).
     @Published var hoverCardSuppressedSpaceId: String?
 
@@ -9415,7 +9400,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// row is out of the hierarchy (or zero-width), and verifying hovers
     /// against it would veto genuine floating-strip hovers — so the floating
     /// panel's row is the authority then; the docked sidebar's row otherwise.
-    private func activeStripRowView() -> NSView? {
+    private func activeStripRowView() -> SpacesStripRowView? {
         guard let split = visibleController?.mainSplitViewController else { return nil }
         let webContent = split.webContentContainerViewController
         if let panel = webContent.floatingSidebarContainerView, panel.isHidden == false,
@@ -10048,16 +10033,16 @@ final class SpaceWindowSlot: ObservableObject {
         timing.target = SpaceManager.isIncognitoSpaceId(spaceId) ? "incognito" : "regular"
         timing.mark("activate.begin")
         defer { timing.mark("activate.return") }
-        weak var preparedStrip: SpacesStripHostingView?
+        weak var preparedStrip: SpacesStripRowView?
         let onActivationFailed: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("activation.failed_or_dropped")
             timing.presentationFinished = true
             timing.flush()
             failure?()
         }
         let onSwapSettled: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("switch.settled")
             timing.presentationFinished = true
             timing.flush()
@@ -10172,9 +10157,6 @@ final class SpaceWindowSlot: ObservableObject {
                                                              toSpaceId: spaceId)
             }
             activeSpaceId = spaceId
-            if animated, preparedStrip == nil, let previousSpaceId {
-                beginChipFlight(fromSpaceId: previousSpaceId, toSpaceId: spaceId)
-            }
             timing.mark("active_space.publish.end")
             manager.persistActiveSpaceId(spaceId)
             timing.mark("active_space.persist.end")
@@ -11971,7 +11953,7 @@ final class SpaceWindowSlot: ObservableObject {
         private var swipeTimer: Timer?
         private var swipeObservers: [NSObjectProtocol] = []
         private var swipeAppearances: [(view: NSView, appearance: NSAppearance?)] = []
-        private weak var swipeStrip: SpacesStripHostingView?
+        private weak var swipeStrip: SpacesStripRowView?
         var isTrackingSwipe: Bool { interactive && !finished && !swipeSettling }
         var swipeStep: Int { enteringStartDx > 0 ? 1 : -1 }
         /// The slide is a Core Animation animation, not a timer: once its
@@ -12073,8 +12055,7 @@ final class SpaceWindowSlot: ObservableObject {
                 }
                 updateInteractiveChrome(p)
                 if let source = leaving?.spaceId {
-                    swipeStrip?.stripGeometry?.swipeSelection = .init(source: source,
-                        target: enteringSpaceId, progress: p)
+                    swipeStrip?.setSwipeSelection(source: source, target: enteringSpaceId, progress: p)
                 }
             }
             CATransaction.commit()
@@ -12182,7 +12163,7 @@ final class SpaceWindowSlot: ObservableObject {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                swipeStrip?.stripGeometry?.swipeSelection = nil
+                swipeStrip?.clearSwipeSelection()
                 if canCommit {
                     // The preview already travelled to its destination. The normal
                     // activation performs the one real hand-over without replaying.
@@ -12211,7 +12192,7 @@ final class SpaceWindowSlot: ObservableObject {
             slot?.shell?.split.floatingSidebarHost.beginSpaceSwitch()
             if interactive {
                 if let leaving, let slot {
-                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView as? SpacesStripHostingView
+                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView
                 }
                 if let window = slot?.shell?.window {
                     for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
@@ -12401,13 +12382,11 @@ final class SpaceWindowSlot: ObservableObject {
             controller.installPageTreeInShell()
             timing?.mark("page.install.end")
             CATransaction.commit()
-            // One turn later: the strip's SwiftUI update (the chip and
-            // viewport sliding to the new pip in the leaving sidebar's
-            // header) has been pending since the active Space flipped, and
-            // commits only when the main thread frees up. Starting the
-            // band's clock in the same turn puts the two motions on the same
-            // frames; started here, the band ran a few frames ahead and the
-            // landing cut the strip's slide short.
+            // One turn later. The hop was added so the SwiftUI strip's
+            // pending update and the band started on the same frames.
+            // `SpacesStripRowView` starts its motion with the active-Space
+            // flip and no longer needs it; it stays until the band's start
+            // is measured without it.
             DispatchQueue.main.async { [weak self, weak controller] in
                 guard let self, let controller, !self.finished else { return }
                 self.startMotion(controller)
@@ -12600,29 +12579,11 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    /// Flies the on-screen strip's glass chip to the new active pip, in the
-    /// same turn as the `activeSpaceId` flip that moves the SwiftUI chip.
-    /// The band slide can start a whole main-thread block later (a dormant
-    /// session's tree bind, a cold spawn); a flight started then restarted
-    /// from the source pip behind a chip that had already moved.
-    private func beginChipFlight(fromSpaceId: String, toSpaceId: String) {
-        guard !isCreatingSpace, let shell, shell.window.isVisible,
-              let leaving = visibleController, leaving.spaceId == fromSpaceId,
-              leaving.mainSplitViewController.isViewLoaded else { return }
-        let surface = spaceSwitchSurface(of: leaving)
-        guard surface.view.window === shell.window,
-              !surface.view.isHiddenOrHasHiddenAncestor else { return }
-        _ = surface.beginSpacesChipFlight(fromSpaceId: fromSpaceId,
-                                          toSpaceId: toSpaceId,
-                                          pipCount: presentedSpaces.count,
-                                          duration: Self.swapAnimationDuration)
-    }
-
     /// New Incognito Spaces have neither a rendered pip nor a ready Browser.
     /// Render their icon first and hold selection until the content slide
     /// starts. Existing Spaces keep the normal immediate-selection path.
     private func prepareNewIncognitoSelection(fromSpaceId: String,
-                                              toSpaceId: String) -> SpacesStripHostingView? {
+                                              toSpaceId: String) -> SpacesStripRowView? {
         guard SpaceManager.isIncognitoSpaceId(toSpaceId),
               windowsBySpaceId[toSpaceId] == nil, dormantSessionsBySpaceId[toSpaceId] == nil,
               !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional,
@@ -12634,9 +12595,8 @@ final class SpaceWindowSlot: ObservableObject {
         guard surface.view.window === shell.window,
               !surface.view.isHiddenOrHasHiddenAncestor,
               !surface.spaceSwitchBandFrame.isEmpty,
-              let strip = surface.spacesStripRowView as? SpacesStripHostingView,
-              strip.stripGeometry?.showsPagination == false else { return nil }
-        strip.prepareSpacesSelection(fromSpaceId: fromSpaceId, toSpaceId: toSpaceId)
+              let strip = surface.spacesStripRowView, !strip.showsPagination else { return nil }
+        strip.holdSelection(on: fromSpaceId, until: toSpaceId)
         return strip
     }
 
@@ -12702,15 +12662,12 @@ final class SpaceWindowSlot: ObservableObject {
                 prevThemeContext.setTheme(Self.interpolatedTheme(from: sourceTheme, to: targetTheme, progress: progress))
             },
             startLeavingChrome: { [weak self, weak prevSurface] in
-                (prevSurface?.spacesStripRowView as? SpacesStripHostingView)?
-                    .beginPreparedSpacesChipFlight(toSpaceId: enteringSpaceId,
-                                                   pipCount: self?.presentedSpaces.count ?? 0,
-                                                   duration: duration)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId, duration: duration)
                 self?.rampWindowTheme(prevThemeContext, from: sourceTheme, to: targetTheme, duration: duration)
                 prevSurface?.rampSpaceTint(fromHex: sourceColorHex, toHex: targetColorHex, duration: duration)
             },
             restoreLeavingTheme: { [weak self, weak prevSurface] in
-                prevSurface?.cancelSpacesChipFlight(toSpaceId: enteringSpaceId)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId)
                 self?.themeRampTimer?.invalidate()
                 self?.themeRampTimer = nil
                 prevThemeContext.setTheme(sourceTheme)

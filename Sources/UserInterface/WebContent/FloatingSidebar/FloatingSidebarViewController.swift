@@ -94,11 +94,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     /// Prewarmed content has no owner yet. Bind once the real session is
     /// attached; borrowing the key slot would route clicks to another shell.
     private var spacesStripSlot: SpaceWindowSlot? { state.windowController?.slot }
-    private var spacesStripHostingView: SpacesStripHostingView?
     private let spacesStripFooter = SidebarSpacesStripFooter()
 
     private func updateSpaceStripPlacement() {
-        if let strip = spacesStripHostingView, createSpaceOverlay == nil {
+        if let strip = spacesStripRowView, createSpaceOverlay == nil {
             let position: SidebarSpaceStripPosition = state.layoutMode.isTraditional
                 ? .top : PhiPreferences.GeneralSettings.loadSidebarSpaceStripPosition()
             strip.place(in: headerView, footer: spacesStripFooter, position: position)
@@ -109,46 +108,26 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     }
 
     func bindSpaceStripToSession() {
-        guard state.participatesInSpaces, spacesStripHostingView == nil,
+        guard state.participatesInSpaces, spacesStripRowView == nil,
               let slot = spacesStripSlot else { return }
-        let wheelTracker = SpacesStripWheelTracker()
-        let stripGeometry = SpacesStripGeometry()
-        let presence = SpacesStripPresence()
-        let hostingView = SpacesStripHostingView(
-            rootView: SpacesStripView(
-                manager: SpaceManager.shared,
-                slot: slot,
-                rowHeight: SpacesStripView.sidebarHeight,
-                resolveOwnerController: { [weak state] in state?.windowController },
-                wheelTracker: wheelTracker,
-                stripGeometry: stripGeometry,
-                presence: presence
-            ),
-            themeSource: state.themeContext
-        )
-        presence.view = hostingView
-        hostingView.wheelTracker = wheelTracker
-        hostingView.stripGeometry = stripGeometry
-        if #available(macOS 13.0, *) {
-            hostingView.sizingOptions = []
-        }
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        spacesStripHostingView = hostingView
-        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak stripGeometry] sitsInControlRow in
-            stripGeometry?.sitsInControlRow = sitsInControlRow
+        let row = SpacesStripRowView(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
+        row.subtreeThemeSource = state.themeContext
+        row.translatesAutoresizingMaskIntoConstraints = false
+        spacesStripRowView = row
+        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak row] sitsInControlRow in
+            row?.sitsInControlRow = sitsInControlRow
             self?.updateHeaderHeight()
         }
-        spacesStripRowView = hostingView
         spacesStripFooter.bind(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
         updateSpaceStripPlacement()
     }
 
-    /// The floating strip row's AppKit view, consulted by the slot's
-    /// pointer-vs-row test while the floating panel is the strip actually
-    /// presenting (see `SpaceWindowSlot.stripRowContainsPointer`). Set at
-    /// mount; stays nil for windows that don't participate in Spaces and for
-    /// windows that resolve no slot, neither of which mounts the strip.
-    private(set) weak var spacesStripRowView: NSView?
+    /// The floating strip row, consulted by the slot's pointer-vs-row test
+    /// while the floating panel is the strip actually presenting (see
+    /// `SpaceWindowSlot.stripRowContainsPointer`). Set at mount; stays nil
+    /// for windows that don't participate in Spaces and for windows that
+    /// resolve no slot, neither of which mounts the strip.
+    private(set) var spacesStripRowView: SpacesStripRowView?
 
     private let messageCardPresentation = NotificationCardPresentation(isPresented: false)
 

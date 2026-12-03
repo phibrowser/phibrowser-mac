@@ -2481,7 +2481,7 @@ extension AppController {
 
     /// A menu-ready icon for a Space row. A Space with a live agent task wears
     /// the driving agent's brand icon — the same render-time override as the
-    /// strip's pip (`SpacesStripView.pipIcon`), so the menu and the switcher
+    /// strip's pip (`SpacesStripIcon`), so the menu and the switcher
     /// agree on who is working; the Space's stored robot signature stays
     /// untouched. Always called on the main thread during menu tracking, but
     /// this synchronous menu-build path isn't `@MainActor`-isolated, so assume

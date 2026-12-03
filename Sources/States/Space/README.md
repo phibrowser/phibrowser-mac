@@ -67,15 +67,19 @@ geometry. Spawn contexts carry frame placement only. Standalone Incognito
 windows use their own `MainSplitViewController` split; Kiosk surfaces always
 report a collapsed, zero-width sidebar.
 
-Every Space's strip in the window reads its sliding viewport from the slot
-(`SpaceWindowSlot.stripViewportStart`), every strip computes it at the row
-width last measured on screen (`SpaceWindowSlot.stripViewportWidth`) so a
-hidden strip's own layout width can't move it, and only the strip on screen — the
-leaving Space's, during the band slide — animates a switch; the others snap
-(`SpacesStripPresence`), so the entering strip is at rest when the landing
-reveals it. The band's Core Animation clock starts one run-loop turn after the
-entering side is prepared, once the strip's pending SwiftUI update has
-committed, so both move on the same frames. A Space never shown in the window
+Every resident Space keeps its own Spaces strip row (`SpacesStripRowView`,
+AppKit) in the window. A row follows the manager and slot only while it is
+shown: a hidden row skips the switch and catches up without animation when it
+is shown again, so the entering row is at rest when the landing reveals it, and
+the hidden residents' rows cost nothing per switch. Each row keeps its own
+sliding viewport and re-centers it on the active pip at the width it has on
+screen, so the leaving and entering rows agree at the hand-over. Only the row on
+screen — the leaving Space's, during the band slide — animates a switch: its
+chip, viewport and edge fades move as Core Animation animations added in the
+turn that flips the active Space, so they keep playing while the switch blocks
+the main thread. The Comfortable layout's `SpaceChipView` follows the same
+shown-only rule. The band's Core Animation clock starts one run-loop turn after
+the entering side is prepared. A Space never shown in the window
 (no tabs yet) slides in without waiting for its first tab; its rows fill in
 when Chromium reports that tab.
 

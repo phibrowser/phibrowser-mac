@@ -57,11 +57,10 @@ protocol SpaceSwitchBandSurface: NSViewController {
     /// again when the slide lands.
     func setSpaceSwitchBackdropHidden(_ hidden: Bool)
 
-    /// The Spaces strip row's AppKit view — a `SpacesStripHostingView` when
-    /// the strip is mounted, nil otherwise (incognito never mounts it). Both
-    /// surfaces already expose it for the slot's pointer-vs-row test; the
-    /// chip flight below rides the same reference.
-    var spacesStripRowView: NSView? { get }
+    /// The Spaces strip row, nil while the strip is not mounted (incognito
+    /// never mounts it). The slot reads it for its pointer-vs-row test and
+    /// drives the row's held selection and swipe preview through it.
+    var spacesStripRowView: SpacesStripRowView? { get }
 
     /// Switches to the previous/next Space for a mouse back/forward side
     /// button pressed over this surface (`sideButtonSpaceStep(for:)`).
@@ -82,30 +81,6 @@ extension SpaceSwitchBandSurface {
         }
         guard let first = rects.first else { return .zero }
         return rects.dropFirst().reduce(first) { $0.union($1) }
-    }
-
-    /// Flies the strip's glass chip from the source pip to the target pip as
-    /// an explicit CA layer animation, started with the switch's
-    /// `activeSpaceId` flip — the one animation kind that keeps playing
-    /// while the switch's synchronous session build blocks the main thread.
-    /// The stand-in sweeps itself when it lands. False (zero side effects)
-    /// when the strip isn't mounted or can't fly (see
-    /// `SpacesStripHostingView.beginSpacesChipFlight`); the SwiftUI chip
-    /// then keeps today's behavior.
-    func beginSpacesChipFlight(fromSpaceId: String, toSpaceId: String,
-                               pipCount: Int, duration: TimeInterval) -> Bool {
-        guard let strip = spacesStripRowView as? SpacesStripHostingView else { return false }
-        return strip.beginSpacesChipFlight(fromSpaceId: fromSpaceId,
-                                           toSpaceId: toSpaceId,
-                                           pipCount: pipCount,
-                                           duration: duration)
-    }
-
-    /// Sweeps the chip flight while it is still heading for `toSpaceId` —
-    /// run when that switch fails or is forced to settle, so the stand-in
-    /// never keeps flying to a Space the slot has backed out of.
-    func cancelSpacesChipFlight(toSpaceId: String) {
-        (spacesStripRowView as? SpacesStripHostingView)?.cancelSpacesChipFlight(toSpaceId: toSpaceId)
     }
 
     /// Hides/reveals the live band content (the create-Space overlay hides

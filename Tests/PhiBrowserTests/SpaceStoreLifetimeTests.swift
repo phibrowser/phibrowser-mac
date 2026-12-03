@@ -36,15 +36,15 @@ final class SpaceStoreLifetimeTests: XCTestCase {
         let rules = store.getAllURLRules()
         // The callbacks deliberately retain the production read API's output.
         let binding = Binding(get: { space.name }, set: { _ in })
-        let geometry = SpacesStripGeometry()
-        let layout: (CGRect) -> Void = { geometry.pipFrames[space.spaceId] = $0 }
+        var pipFrames: [String: CGRect] = [:]
+        let layout: (CGRect) -> Void = { pipFrames[space.spaceId] = $0 }
 
         try await store.closeForAccountDirectoryRemoval()
         XCTAssertNil(store.getMainContext())
         XCTAssertEqual(binding.wrappedValue, "Guest")
         XCTAssertEqual(space.profileId, "Guest-profile")
         layout(CGRect(x: 1, y: 2, width: 24, height: 24))
-        XCTAssertEqual(geometry.pipFrames[LocalStore.defaultSpaceId]?.width, 24)
+        XCTAssertEqual(pipFrames[LocalStore.defaultSpaceId]?.width, 24)
         XCTAssertEqual(URLRouter.resolve(url: URL(string: "https://guest.example")!, rules: rules),
                        LocalStore.defaultSpaceId)
     }

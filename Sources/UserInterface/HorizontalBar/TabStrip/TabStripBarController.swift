@@ -58,86 +58,6 @@ private final class SafeAreaIgnoringHostingView: ThemedHostingView, TitlebarAwar
     }
 }
 
-/// ThemedHostingView variant that mirrors `SafeAreaIgnoringHostingView`'s
-/// safe-area + titlebar hit-test handling. Used for SwiftUI content that
-/// sits in the tab strip row and needs theme env injection (e.g. the
-/// active-Space picker).
-private final class SafeAreaIgnoringThemedHostingView: ThemedHostingView, TitlebarAwareHitTestable {
-    /// Menu dropped on left-click — the Space switcher. Right-click keeps the
-    /// standard `menu` (the tab-strip context menu), so the two gestures
-    /// surface different menus from the same chip. Hovering no longer opens
-    /// it: the chip shows the Space hover card instead (see
-    /// `SpacesStripView.compactChip`), matching the sidebar pips.
-    var primaryMenu: NSMenu?
-
-    /// Runs just before the switcher pops, so the controller can drop the
-    /// chip's hover card synchronously and arm the click suppression — the
-    /// menu's modal tracking loop stops the main queue, so nothing deferred
-    /// would run until the menu closes.
-    var onPrimaryMenuWillOpen: (() -> Void)?
-
-    /// How long the dropped Space switcher stays open before auto-dismissing,
-    /// mirroring the sidebar hover card's cap so a forgotten menu can't linger.
-    private static let menuAutoCloseAfter: TimeInterval = 10
-
-    override var safeAreaInsets: NSEdgeInsets {
-        return NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        if ContextMenuEvent.isControlClick(NSApp.currentEvent), hit != nil {
-            return self
-        }
-        return hit
-    }
-
-    func shouldConsumeHitTest(at point: NSPoint) -> Bool {
-        // This view hosts the active-Space chip, so a left-click must reach it
-        // to drop the Space-switcher menu (see `mouseDown`). Unlike the empty
-        // tab-strip bar — where left-clicks must fall through to the titlebar
-        // for window drag — clicks here are always meant for the chip.
-        if NSApp.currentEvent?.type == .leftMouseDown { return true }
-        return shouldConsumeTitlebarEvent(NSApp.currentEvent)
-    }
-
-    /// Left-clicking the chip drops the Space switcher. The chip's SwiftUI
-    /// content has no click gesture, so this `mouseDown` is reached for the click.
-    override func mouseDown(with event: NSEvent) {
-        if popUpControlClickMenu(for: event, in: self) {
-            return
-        }
-        if primaryMenu != nil {
-            onPrimaryMenuWillOpen?()
-            dropPrimaryMenu()
-        } else {
-            super.mouseDown(with: event)
-        }
-    }
-
-    /// Pops `primaryMenu` from the chip's bottom-leading corner, matching the old
-    /// popover's placement below the icon.
-    private func dropPrimaryMenu() {
-        guard let primaryMenu else { return }
-        let bottomLeading = NSPoint(x: bounds.minX, y: isFlipped ? bounds.maxY : bounds.minY)
-
-        // Auto-dismiss a switcher that's left open. `popUp` blocks in a modal
-        // tracking loop running in `.eventTracking`, so the timer is registered
-        // for that mode (and `.common`) to fire while the menu is up;
-        // `cancelTracking()` then tears it down and lets `popUp` return. The
-        // timer is invalidated the instant `popUp` returns — whether the user or
-        // the timeout closed the menu — so it never outlives this call.
-        let autoClose = Timer(timeInterval: Self.menuAutoCloseAfter, repeats: false) { [weak primaryMenu] _ in
-            primaryMenu?.cancelTracking()
-        }
-        RunLoop.main.add(autoClose, forMode: .eventTracking)
-        RunLoop.main.add(autoClose, forMode: .common)
-
-        primaryMenu.popUp(positioning: nil, at: bottomLeading, in: self)
-        autoClose.invalidate()
-    }
-}
-
 final class TabStripBarView: NSView, TitlebarAwareHitTestable {
     var onWindowChanged: (() -> Void)?
 
@@ -186,18 +106,11 @@ final class TabStripBarController: NSViewController {
     /// Hosting view for the right-side button cluster.
     private var rightButtonsHostingView: SafeAreaIgnoringHostingView?
 
-    /// Hosting view for the active-Space picker, pinned to the trailing edge
-    /// of the tab strip row so it shares a horizontal line with the pinned
-    /// tabs and the new-tab button.
-    private var spacesPickerHostingView: SafeAreaIgnoringThemedHostingView?
+    /// The active-Space chip, pinned just after the traffic lights so it
+    /// shares a horizontal line with the tabs.
+    private var spaceChipView: SpaceChipView?
     private var spacesPickerLeadingConstraint: Constraint?
     private var spacesPickerLeadingInset: CGFloat = 80
-
-    /// Floating hover-card panel for the active-Space chip, owned here (not by
-    /// the SwiftUI strip) so the chip's hosting view can dismiss the card
-    /// synchronously before popping the switcher menu — see
-    /// `onPrimaryMenuWillOpen`.
-    private let chipHoverTooltipController = SpaceHoverTooltipController()
 
     /// Last-applied picker visibility, so the toggle observer only remakes
     /// constraints when the master Spaces flag actually flips.
@@ -376,51 +289,29 @@ final class TabStripBarController: NSViewController {
     /// used to fall back to is another window's: the chip then showed and
     /// switched that window's Space. So it waits for `bindSpacesPickerToSession`.
     private func mountSpacesPicker() {
-        guard spacesPickerHostingView == nil, browserState.participatesInSpaces,
+        guard spaceChipView == nil, browserState.participatesInSpaces,
               let slot = browserState.windowController?.slot else { return }
-        let spacesPicker = SpacesStripView(
-            manager: SpaceManager.shared,
-            slot: slot,
-            showsEllipsisAffordance: false,
-            resolveOwnerController: { [weak browserState] in browserState?.windowController },
-            chipTooltipController: chipHoverTooltipController
-        )
-        let spacesHostingView = SafeAreaIgnoringThemedHostingView(
-            rootView: spacesPicker,
-            themeSource: browserState.themeContext
-        )
-        spacesHostingView.setContentHuggingPriority(.required, for: .horizontal)
-        spacesHostingView.setAccessibilityIdentifier("tabStrip.spacePicker")
-        spacesHostingView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        spacesPickerHostingView = spacesHostingView
-        view.addSubview(spacesHostingView)
-        // Right-clicking the active-Space chip shows the same strip context
-        // menu as the rest of the tab bar (the active-Space controls).
-        // Left-clicking it instead drops the Space-switcher menu, popped by
-        // SafeAreaIgnoringThemedHostingView (mouseDown); hovering shows the
-        // active Space's hover card (SpacesStripView.compactChip), matching
-        // the sidebar pips.
-        spacesHostingView.menu = stripContextMenu
-        spacesHostingView.primaryMenu = spaceSwitcherMenu
-        // Opening the switcher is a click, not a hover: drop the chip's card
-        // NOW (the menu's modal loop would defer anything queued) and arm the
-        // same click suppression the sidebar pips use, so the card doesn't
-        // reappear under the resting cursor after the menu closes or the
-        // selected Space's window swaps in.
-        spacesHostingView.onPrimaryMenuWillOpen = { [chipHoverTooltipController] in
-            if let activeId = slot.activeSpaceId {
-                slot.suppressHoverCard(spaceId: activeId)
-            }
-            chipHoverTooltipController.dismissImmediately()
-        }
+        let chip = SpaceChipView(slot: slot,
+                                 resolveOwnerController: { [weak browserState] in browserState?.windowController })
+        chip.subtreeThemeSource = browserState.themeContext
+        chip.setContentHuggingPriority(.required, for: .horizontal)
+        chip.setAccessibilityIdentifier("tabStrip.spacePicker")
+        chip.setContentCompressionResistancePriority(.required, for: .horizontal)
+        spaceChipView = chip
+        view.addSubview(chip)
+        // Right-clicking the chip shows the same strip context menu as the
+        // rest of the tab bar (the active-Space controls); left-clicking it
+        // drops the Space-switcher menu.
+        chip.menu = stripContextMenu
+        chip.primaryMenu = spaceSwitcherMenu
     }
 
     /// The session wired this Space into its window: mount the picker if it
     /// was deferred, and lay the strip out around it.
     func bindSpacesPickerToSession() {
-        guard spacesPickerHostingView == nil, isViewLoaded else { return }
+        guard spaceChipView == nil, isViewLoaded else { return }
         mountSpacesPicker()
-        guard spacesPickerHostingView != nil else { return }
+        guard spaceChipView != nil else { return }
         lastSpacesPickerEnabled = nil
         applySpacesPickerVisibility()
     }
@@ -448,7 +339,7 @@ final class TabStripBarController: NSViewController {
         // rubber-band end feedback still plays. Windows that never built the
         // picker (see `setupUI`) always take the disabled layout, which is
         // exactly what they got before when it was built and hidden.
-        let spacesView = spacesPickerHostingView
+        let spacesView = spaceChipView
         let enabled = spacesPickerEligible && SpaceManager.shared.spaces.count > 1
         guard lastSpacesPickerEnabled != enabled else { return }
         lastSpacesPickerEnabled = enabled
@@ -464,7 +355,7 @@ final class TabStripBarController: NSViewController {
             } else {
                 make.width.equalTo(0)
             }
-            make.height.equalTo(SpacesStripView.height)
+            make.height.equalTo(SpaceChipView.height)
         }
         rightButtons.snp.remakeConstraints { make in
             make.centerY.equalToSuperview().offset(-2)

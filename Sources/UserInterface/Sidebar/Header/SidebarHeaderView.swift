@@ -52,7 +52,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     /// sidebar the row sits above it, so the bar's gap under the nav row
     /// becomes its gap under the row.
     static func spaceSwitchBandHeight(addressInSidebar: Bool) -> CGFloat {
-        let band = spaceSwitchTopOffset(addressInSidebar: addressInSidebar) + SpacesStripView.sidebarHeight
+        let band = spaceSwitchTopOffset(addressInSidebar: addressInSidebar) + SpacesStripRowView.height
         guard addressInSidebar else { return band }
         return band + addressViewTopOffsetBelowSpaceSwitch - addressViewTopOffset
     }
@@ -492,7 +492,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 make.leading.trailing.equalToSuperview()
                 spaceSwitchTopConstraint = make.top.equalTo(stackView.snp.bottom)
                     .offset(Self.spaceSwitchTopOffset(addressInSidebar: addressInSidebar)).constraint
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         } else {
             spaceSwitchControlRowLeading = nil
@@ -1041,7 +1041,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 pinToLeadingEdge(make, inset: leading)
                 pinToTrailingEdge(make, inset: 0)
                 make.centerY.equalTo(sidebarButton)
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         } else {
             guard spaceSwitchSitsInControlRow else { return }
@@ -1050,7 +1050,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 make.leading.trailing.equalToSuperview()
                 spaceSwitchTopConstraint = make.top.equalTo(stackView.snp.bottom)
                     .offset(Self.spaceSwitchTopOffset(addressInSidebar: isSidebarLayout(layoutMode))).constraint
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         }
         setSpaceSwitchSitsInControlRow(inControlRow)

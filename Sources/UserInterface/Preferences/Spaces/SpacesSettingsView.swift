@@ -31,7 +31,7 @@ struct SpacesSettingsView: View {
     /// The selected scope is saved but this Mac has not finished rearranging its pinned tabs; the
     /// follower keeps retrying (B-3 stage 1, design 3.1).
     @State private var pinnedTabScopeCompletesInBackground = false
-    /// Drag-reorder state, mirroring SpacesStripView's picker: `orderedIds` is
+    /// Drag-reorder state, mirroring the sidebar strip's: `orderedIds` is
     /// the live snapshot rearranged as a drag hovers across rows; the persisted
     /// renumbering is written once, on drop, via `SpaceManager.reorder`.
     @State private var draggingSpaceId: String?
@@ -220,7 +220,7 @@ struct SpacesSettingsView: View {
 
     /// Rows in drag order: the local `orderedIds` snapshot (rearranged live as a
     /// drag hovers across rows), with any Space the snapshot doesn't know yet
-    /// appended in the manager's order. Mirrors SpacesStripView.orderedSpaces.
+    /// appended in the manager's order. Mirrors the sidebar strip's order.
     private var orderedSpaces: [Space] {
         // Drop agent Spaces — ephemeral background workspaces (CDP / phi-agent)
         // the user can't meaningfully rename, recolor, re-profile, or delete.
@@ -873,5 +873,4 @@ struct SpacesSettingsView: View {
 }
 
 // The whole-list fallback drop target (`SpaceListResetDropDelegate`) is shared
-// with the sidebar strip and picker; it lives next to `SpaceRowDropDelegate` in
-// SpacesStripView.swift.
+// with `SpaceRowDropDelegate`; both live in SpacesStripView.swift.

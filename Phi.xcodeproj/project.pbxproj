@@ -278,6 +278,7 @@
 		5C4EF3000000000000000002 /* ScreenshotAnnotationWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EF2000000000000000002 /* ScreenshotAnnotationWidgets.swift */; };
 		5C4EF3000000000000000003 /* ScreenshotEditorViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EF2000000000000000003 /* ScreenshotEditorViewport.swift */; };
 		5C518564BC39D8D844BCA4EF /* ContentBlockingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */; };
+		92DA00C21D63504A4C31943E /* MV2SupportSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */; };
 		5C9DFB8372DB4793A7BD5338 /* ShortcutsSearchSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 964EAB29D5704D82B509194D /* ShortcutsSearchSection.swift */; };
 		5D1FCB130435E47C4C7D387A /* PhiURLRuleLocalAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0749CDB5BD32A8DC759F2C88 /* PhiURLRuleLocalAccess.swift */; };
 		5EA17ABC0000000000000100 /* SearchTabsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA17ABC0000000000000110 /* SearchTabsModels.swift */; };
@@ -1365,6 +1366,7 @@
 		A94C011853FB4653964F3289 /* SidebarTransitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTransitions.swift; sourceTree = "<group>"; };
 		A95471B53513ADA4F465A3F5 /* PhiSyncInvalidation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiSyncInvalidation.swift; sourceTree = "<group>"; };
 		A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentBlockingSettings.swift; sourceTree = "<group>"; };
+		7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MV2SupportSetting.swift; sourceTree = "<group>"; };
 		A9A1D8147A6979F022AFEB5B /* AdvancedSettingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedSettingViewController.swift; sourceTree = "<group>"; };
 		AA10000000000000000000F1 /* TabSwitchMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitchMetrics.swift; sourceTree = "<group>"; };
 		AA10000000000000000000F2 /* TabSwitchItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSwitchItem.swift; sourceTree = "<group>"; };
@@ -2700,6 +2702,7 @@
 				A4BC0BCCBF13A16ECD96ED4E /* AIChatPanelBridging.swift */,
 				7A6B0C1D2E3F4A5B6C7D8E02 /* TabGroupBridging.swift */,
 				A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */,
+				7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */,
 				8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */,
 				E25901000000000000000001 /* TabSharingBridge.swift */,
 				ACDC00000000000000000C01 /* AgentCDP */,
@@ -3789,6 +3792,7 @@
 				EF7BF5709C02A5EF0C4EAD3E /* AIChatPanelBridging.swift in Sources */,
 				7A6B0C1D2E3F4A5B6C7D8E01 /* TabGroupBridging.swift in Sources */,
 				5C518564BC39D8D844BCA4EF /* ContentBlockingSettings.swift in Sources */,
+				92DA00C21D63504A4C31943E /* MV2SupportSetting.swift in Sources */,
 				5A454E000000000000000001 /* KioskBrowserState.swift in Sources */,
 				5A454E000000000000000002 /* KioskBrowserContentViewController.swift in Sources */,
 				5A454E000000000000000004 /* KioskBrowserToolbar.swift in Sources */,

@@ -70658,6 +70658,30 @@
         }
       }
     },
+    "settings.advanced.mv2Support.description" : {
+      "comment" : "Advanced settings - Description under the Manifest V2 extensions toggle: which extensions it covers and that a change takes effect after Phi restarts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "For extensions built on Manifest V2, which Chromium no longer supports. Applies after Phi restarts."
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.toggle" : {
+      "comment" : "Advanced settings - Toggle title for allowing extensions built on Manifest V2; a change takes effect after Phi restarts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Allow Manifest V2 extensions"
+          }
+        }
+      }
+    },
     "settings.advanced.openTabIndicators.description" : {
       "comment" : "Advanced settings - Explains which tabs and bookmarks display the open-state dot",
       "extractionState" : "extracted_with_value",

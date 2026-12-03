@@ -94,6 +94,7 @@ struct AdvancedSettingsView: View {
                 tabActionsCard
                 browsingCard
                 mediaCard
+                MV2SupportSectionView()
                 DeveloperModeSectionView()
                 additionalSettingsCard
             }
@@ -407,6 +408,46 @@ struct AdvancedSettingsView: View {
             .activeWindowController?
             .browserState
             .createTab("chrome://settings")
+    }
+}
+
+/// MV2 support. The toggle stores the setting at once; Phi applies it only
+/// after a restart, so this run keeps allowing or refusing MV2 extensions as
+/// it did at launch.
+private struct MV2SupportSectionView: View {
+    @StateObject private var setting = MV2SupportSetting()
+
+    private var title: String {
+        NSLocalizedString("settings.advanced.mv2Support.toggle", value: "Allow Manifest V2 extensions", comment: "Advanced settings - Toggle title for allowing extensions built on Manifest V2; a change takes effect after Phi restarts")
+    }
+
+    var body: some View {
+        SettingsDetailCard {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 13))
+                        .themedForeground(.textPrimary)
+                    Text(NSLocalizedString("settings.advanced.mv2Support.description", value: "For extensions built on Manifest V2, which Chromium no longer supports. Applies after Phi restarts.", comment: "Advanced settings - Description under the Manifest V2 extensions toggle: which extensions it covers and that a change takes effect after Phi restarts"))
+                        .font(.system(size: 11))
+                        .themedForeground(.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Toggle("", isOn: Binding(
+                    get: { setting.isEnabled },
+                    set: { setting.setEnabled($0) }
+                ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .themedTint(.themeColor)
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("settings.extensions.mv2Support")
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

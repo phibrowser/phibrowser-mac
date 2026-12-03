@@ -2153,6 +2153,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
 
+/// MV2 support: the app-level setting that lets Manifest V2 extensions
+/// install and run in every profile, held in Chromium local state (an absent
+/// key means off). It applies only after Phi restarts: setMV2SupportEnabled:
+/// changes the setting but never what this run allows. isMV2SupportInEffect
+/// is the value this run read from the setting at startup, so the two differ
+/// while a change waits for a restart. Main thread only.
+- (BOOL)isMV2SupportEnabled;
+- (void)setMV2SupportEnabled:(BOOL)enabled;
+- (BOOL)isMV2SupportInEffect;
+
 /// Marks Sign out's session-restore discard (Mac ADR 0012). Call this on both
 /// Sign out paths once the Sign out is committed, before closing the windows.
 /// The mark is recorded in Chromium local state and written to disk at once;

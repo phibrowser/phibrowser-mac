@@ -304,6 +304,26 @@ final class KeyEnvelopeAPIClient {
         #endif
     }
 
+    /// Whether the sync server this build talks to has the reset-request routes
+    /// (`/keys/v1/reset-requests`, PHI-2002) and the fresh sign-in claim they check. Staging
+    /// has them. Production does not yet: a request there answers 404 without a code, which
+    /// leaves an error page and a journal that cannot be cancelled. While this is false the
+    /// setup window does not offer **Start over without the old data**
+    /// (`KeyLayerViewModel.canStartOver`).
+    ///
+    /// Follows `syncBaseURL` branch for branch. Make the production branch true once
+    /// sync-service with the routes, the core-service reset notice and the Auth0 `auth_time`
+    /// Action are live in production.
+    static var resetRequestsAvailable: Bool {
+        #if DEBUG
+        return AuthManager.useStagingAuth0
+        #elseif NIGHTLY_BUILD
+        return true
+        #else
+        return false
+        #endif
+    }
+
     private var baseURL: String { Self.syncBaseURL }
 
     static func b64(_ c: KeyedDecodingContainer<AccountKeyStateDTO.CodingKeys>,

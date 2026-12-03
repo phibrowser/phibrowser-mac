@@ -457,6 +457,16 @@ no envelope (`.needsJoin`), or when bootstrap answered `already_initialized`
 (`KeyLayerViewModel.canStartOver`). The model also needs the account's journal
 store, which only the setup window's model receives from the gate.
 
+The choice is offered only where the sync server has the reset-request routes
+(`KeyEnvelopeAPIClient.resetRequestsAvailable`, which follows `syncBaseURL`
+branch for branch): on builds that talk to staging (Canary, and Debug with
+staging sign-in). Stable builds talk to production, which does not have the
+routes yet, so they hide it; a request there would answer 404 without a code
+and leave an error page and a journal that cannot be cancelled. Make the
+production branch true once sync-service with the routes, the core-service
+reset notice and the Auth0 `auth_time` Action are live in production. A request
+already journaled is followed on any build.
+
 **Flow** (`KeyLayerViewModel`, pages in `ResetRequestViews.swift`, copy in
 `ResetRequestStrings`):
 

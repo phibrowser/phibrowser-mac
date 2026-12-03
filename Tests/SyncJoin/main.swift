@@ -355,7 +355,7 @@ actor JoinAPI: KeyEnvelopeAPI {
             _ = try? await api.putAccount(salt: Data(count: 16), kdfVersion: "v1", kdfParams: Data("{}".utf8),
                                           recoveryEnvelope: Data())
             let manager = AccountKeyManager(api: api, deviceKeyProvider: provider, pendingRegistrations: MemoryRegistration())
-            let vm = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+            let vm = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                        reauthenticate: { signIn }, cancelReauthentication: {})
             await api.setObserver { journal.data }
             return (api, provider, manager, journal, vm)
@@ -380,7 +380,7 @@ actor JoinAPI: KeyEnvelopeAPI {
                     && saved.joinRequestId != nil, "The answered request records its date and join row")
         // Close and reopen: the window lands on the waiting page from the journal.
         vm.cancelFlow()
-        let reopened = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+        let reopened = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                          reauthenticate: { .signedIn }, cancelReauthentication: {})
         await reopened.beginSetup()
         guard case .waitingForReset(let shown) = reopened.phase, abs(shown.timeIntervalSince(saved.executeAfter!)) < 0.01 else {
@@ -419,7 +419,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         let due = journal.store.load()!.operationId
         vm.cancelFlow()
         await api.resetStatus(due, "pending", executeAfter: Date().addingTimeInterval(-1))
-        let late = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+        let late = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                      reauthenticate: { .signedIn }, cancelReauthentication: {})
         await late.beginSetup()
         let untouched = await api.resets[due]?.status
@@ -447,7 +447,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         // A window opened later, before the date and left open, does not execute it either.
         vm.cancelFlow()
         await api.resetStatus(unwanted, "pending", executeAfter: Date().addingTimeInterval(3600))
-        let afterCancel = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store,
+        let afterCancel = KeyLayerViewModel(manager: manager, beginEnrollment: {}, resetJournal: journal.store, startOverOffered: true,
                                          reauthenticate: { .signedIn }, cancelReauthentication: {})
         await afterCancel.beginSetup()
         guard case .waitingForReset = afterCancel.phase else { throw NSError(domain: "The afterCancel window waits", code: 1) }

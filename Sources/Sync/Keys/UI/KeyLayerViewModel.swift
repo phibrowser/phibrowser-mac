@@ -181,10 +181,12 @@ final class KeyLayerViewModel: ObservableObject {
          recoveryConfirmationRequired: @escaping @MainActor () -> Bool = { ProfilePairingGate.shared.requiresRecoveryConfirmation },
          setRecoveryConfirmationRequired: @escaping @MainActor (Bool) throws -> Void = { try ProfilePairingGate.shared.setRecoveryConfirmationRequired($0) },
          resetJournal: SyncResetRequestJournalStore? = nil,
+         startOverOffered: Bool = KeyEnvelopeAPIClient.resetRequestsAvailable,
          reauthenticate: @escaping @MainActor () async -> InteractiveReauthenticationResult = { await AuthManager.shared.reauthenticateInteractively() },
          cancelReauthentication: @escaping @MainActor () -> Void = { AuthManager.shared.cancelOngoingWebAuthentication() },
          resetPollInterval: TimeInterval = 60) {
         self.resetJournal = resetJournal
+        self.startOverOffered = startOverOffered
         self.reauthenticate = reauthenticate
         self.cancelReauthentication = cancelReauthentication
         self.resetPollInterval = resetPollInterval
@@ -455,6 +457,10 @@ final class KeyLayerViewModel: ObservableObject {
     /// The account's `sync.resetRequest` journal. Nil when the flow was built without one
     /// (previews, the pairing wizard's own key model); the third join choice is then hidden.
     private let resetJournal: SyncResetRequestJournalStore?
+    /// False where the sync server has no reset-request routes
+    /// (`KeyEnvelopeAPIClient.resetRequestsAvailable`): the third join choice is hidden and no
+    /// request is started. A request already journaled is still followed.
+    private let startOverOffered: Bool
     /// `AuthManager.reauthenticateInteractively()`, injected so tests need no Auth0.
     private let reauthenticate: @MainActor () async -> InteractiveReauthenticationResult
     /// Ends a fresh sign-in still waiting in the browser; the pending `reauthenticate()` then
@@ -471,7 +477,7 @@ final class KeyLayerViewModel: ObservableObject {
     private var accountProbeDue = false
 
     /// Whether the join-method page offers **Start over without the old data**.
-    var canStartOver: Bool { resetJournal != nil && accountExistsWithoutEnvelope }
+    var canStartOver: Bool { resetJournal != nil && startOverOffered && accountExistsWithoutEnvelope }
 
     /// The third join choice: withdraws any approval request this flow holds and shows the
     /// explanation page.
@@ -483,7 +489,7 @@ final class KeyLayerViewModel: ObservableObject {
 
     /// Continue on the explanation page: the fresh sign-in, then the request.
     func continueStartOver() async {
-        guard phase == .resetExplanation, !workingOperation else { return }
+        guard phase == .resetExplanation, startOverOffered, !workingOperation else { return }
         await signInThenRequestReset(staleRetryLeft: true)
     }
 

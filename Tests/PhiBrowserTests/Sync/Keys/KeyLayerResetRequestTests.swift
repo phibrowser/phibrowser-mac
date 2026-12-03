@@ -53,6 +53,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
     private func makeFixture(signIns: [InteractiveReauthenticationResult] = [],
                              journal: MemoryJournal = MemoryJournal(),
                              store: SyncResetRequestJournalStore? = nil,
+                             startOverOffered: Bool = true,
                              accountExists: Bool = true,
                              api: FakeAPI = FakeAPI(),
                              provider: AccountKeyManagerTests.FakeDeviceKeyProvider = .init()) async throws -> Fixture {
@@ -67,6 +68,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
                                       recoveryConfirmationRequired: { false },
                                       setRecoveryConfirmationRequired: { _ in },
                                       resetJournal: store ?? journal.store,
+                                      startOverOffered: startOverOffered,
                                       reauthenticate: { log.next() },
                                       cancelReauthentication: { log.cancels += 1 })
         return Fixture(api: api, provider: provider, manager: manager, journal: journal, signIns: log, model: model)
@@ -159,6 +161,21 @@ final class KeyLayerResetRequestTests: XCTestCase {
                                         recoveryConfirmationRequired: { false })
         await unwired.beginSetup()
         XCTAssertFalse(unwired.canStartOver, "without a journal store the choice is hidden")
+    }
+
+    /// Where the sync server has no reset-request routes (production, until they are rolled
+    /// out) the choice is not offered and nothing can start a request.
+    func testThirdChoiceIsHiddenWhereTheServerHasNoResetRequests() async throws {
+        let f = try await makeFixture(startOverOffered: false)
+        await f.model.beginSetup()
+        XCTAssertEqual(f.model.phase, .chooseJoinMethod)
+        XCTAssertFalse(f.model.canStartOver)
+        f.model.showStartOver()
+        XCTAssertEqual(f.model.phase, .chooseJoinMethod)
+        await f.model.continueStartOver()
+        XCTAssertEqual(f.signIns.calls, 0)
+        XCTAssertTrue(f.api.resetRequestPuts.isEmpty)
+        XCTAssertNil(f.journal.data)
     }
 
     func testCancelledSignInReturnsToTheExplanationAndSendsNothing() async throws {
@@ -1109,6 +1126,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
         let model = KeyLayerViewModel(manager: f.manager, beginEnrollment: {},
                                       recoveryConfirmationRequired: { false },
                                       resetJournal: f.journal.store,
+                                      startOverOffered: true,
                                       reauthenticate: {
                                           try? await Task.sleep(for: .seconds(30))
                                           return .cancelled

@@ -9,8 +9,8 @@ final class DeviceKeyStore {
     func rotateForCurrentAccount() throws { key = .init() }
 }
 final class MemoryRegistration: PendingDeviceRegistrationStoring {
-    func load(deviceKeyId: String) -> Data? { nil }
-    func save(_ envelope: Data, deviceKeyId: String) {}
+    func load(deviceKeyId: String) -> PendingDeviceRegistration? { nil }
+    func save(_ registration: PendingDeviceRegistration, deviceKeyId: String) {}
     func clear(deviceKeyId: String) {}
 }
 struct RemoteProfile: Equatable { let uuid: String }
@@ -44,6 +44,12 @@ actor JoinAPI: KeyEnvelopeAPI {
     var holdGet = false
     var loseBootstrapResponse = false
     var getContinuation: CheckedContinuation<Void, Never>?
+    /// The key state new accounts get, and whether named registrations are refused as stale.
+    var keyState: String?
+    var refuseNamedRegistration = false
+    func configureKeyState(_ keyState: String?, refuseNamed: Bool) {
+        self.keyState = keyState; refuseNamedRegistration = refuseNamed
+    }
     func configure(holdPost: Bool = false, holdGet: Bool = false, failDeny: Bool = false,
                    tooManyPending: Bool = false) {
         self.holdPost = holdPost; self.holdGet = holdGet; self.failDeny = failDeny
@@ -53,22 +59,29 @@ actor JoinAPI: KeyEnvelopeAPI {
     func releaseGet() { holdGet = false; getContinuation?.resume(); getContinuation = nil }
     func simulateLostBootstrapResponse() { loseBootstrapResponse = true }
     func pendingIDs() -> Set<String> { Set(requests.values.filter { $0.status == "pending" }.map(\.requestId)) }
-    func setStatus(_ id: String, _ status: String, envelope: Data = Data()) throws {
+    func setStatus(_ id: String, _ status: String, envelope: Data = Data(), keyStateId: String? = nil) throws {
         guard let old = requests[id] else { throw JoinRequestError.notFound }
         requests[id] = JoinRequestDTO(requestId: id, requestingPublicKey: old.requestingPublicKey,
             name: old.name, platform: old.platform, status: status, grantedArkEnvelope: envelope,
-            createdAt: old.createdAt, resolvedByDeviceKeyId: nil)
+            createdAt: old.createdAt, resolvedByDeviceKeyId: nil, grantedKeyStateId: keyStateId)
     }
     func listDevices() async throws -> [AccountDeviceDTO] { [] }
     func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
         if account != nil { return false }
-        account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion, kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1)
+        account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion, kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1, keyStateId: keyState)
         if loseBootstrapResponse { throw URLError(.networkConnectionLost) }
         return true
     }
     func getAccount() async throws -> AccountKeyStateDTO? { account }
-    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws { registrations += 1; envelopes[deviceKeyId] = arkEnvelope }
-    func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? { envelopes[deviceKeyId] }
+    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                    keyStateId: String?) async throws {
+        if refuseNamedRegistration, keyStateId != nil { throw KeyAPIError.keyStateChanged }
+        registrations += 1; envelopes[deviceKeyId] = arkEnvelope
+    }
+    func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
+        envelopes[deviceKeyId].map { DeviceEnvelopeDTO(arkEnvelope: $0) }
+    }
+    func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {}
     func revokeDevice(deviceKeyId: String) async throws {}
     func resetAccount(operationId: UUID, deviceKeyId: String) async throws {}
     func postJoinRequest(publicKey: Data, name: String, platform: String) async throws -> String {
@@ -91,7 +104,8 @@ actor JoinAPI: KeyEnvelopeAPI {
         if holdGet { await withCheckedContinuation { getContinuation = $0 } }
         return dto
     }
-    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
+    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                            keyStateId: String?) async throws {
         try setStatus(id, "approved", envelope: grantedArkEnvelope)
     }
     func denyJoinRequest(id: String) async throws {
@@ -106,7 +120,7 @@ actor JoinAPI: KeyEnvelopeAPI {
         throw URLError(.unsupportedURL)
     }
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool { true }
-    func getDomainKey(domain: String) async throws -> Data? { nil }
+    func getDomainKey(domain: String) async throws -> DomainKeyDTO? { nil }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool { true }
 }
 
@@ -280,6 +294,44 @@ actor JoinAPI: KeyEnvelopeAPI {
         await alreadyInitialized.startBootstrap()
         try require(alreadyInitialized.phase == .error(KeyLayerStrings.saveFailed),
                     "Failed flag cleanup after an existing account must report storage failure")
+        // key_state_changed: the ARK in hand is from before an account reset. Each flow lands
+        // on a path that starts again from the account as it is now.
+        let staleAPI = JoinAPI()
+        await staleAPI.configureKeyState("ks-1", refuseNamed: true)
+        let staleManager = AccountKeyManager(api: staleAPI, deviceKeyProvider: DeviceKeyStore(),
+                                             pendingRegistrations: MemoryRegistration())
+        var stalePending = false
+        let staleBootstrap = KeyLayerViewModel(manager: staleManager, beginEnrollment: {},
+            recoveryConfirmationRequired: { stalePending }, setRecoveryConfirmationRequired: { stalePending = $0 })
+        await staleBootstrap.startBootstrap()
+        try require(staleBootstrap.phase == .error(KeyLayerStrings.connectionFailed) && !stalePending
+                    && staleManager.currentARK == nil, "A stale bootstrap shows the retryable error and keeps no ARK")
+        await staleBootstrap.retrySetup()
+        try require(staleBootstrap.phase == .chooseJoinMethod, "Retry routes from the account as it is now")
+        let recoveryAPI = JoinAPI()
+        await recoveryAPI.configureKeyState("ks-1", refuseNamed: false)
+        let code = try await AccountKeyManager(api: recoveryAPI, deviceKeyProvider: DeviceKeyStore(),
+                                               pendingRegistrations: MemoryRegistration()).bootstrap()
+        await recoveryAPI.configureKeyState("ks-1", refuseNamed: true)
+        let staleRecovery = KeyLayerViewModel(manager: AccountKeyManager(api: recoveryAPI, deviceKeyProvider: DeviceKeyStore(),
+            pendingRegistrations: MemoryRegistration()), beginEnrollment: {})
+        staleRecovery.showRecoveryEntry()
+        await staleRecovery.submitRecoveryCode(code)
+        try require(staleRecovery.phase == .enteringRecoveryCode && staleRecovery.inputError == KeyLayerStrings.connectionFailed,
+                    "A stale recovery stays on code entry with the retryable error")
+        let joinAPI = JoinAPI(), joinProvider = DeviceKeyStore()
+        await joinAPI.configureKeyState(nil, refuseNamed: true)
+        let joinManager = AccountKeyManager(api: joinAPI, deviceKeyProvider: joinProvider,
+                                            pendingRegistrations: MemoryRegistration())
+        let staleJoin = KeyLayerViewModel(manager: joinManager, beginEnrollment: {})
+        await staleJoin.startJoinRequest()
+        let staleTicket = await joinAPI.pendingIDs().first!
+        try await joinAPI.setStatus(staleTicket, "approved",
+            envelope: try PhiKeyCrypto.sealToPublicKey(Data(count: 32), recipient: joinProvider.key.publicKey), keyStateId: "ks-0")
+        await staleJoin.pollOnce()
+        try require(staleJoin.phase == .joinExpired && joinManager.currentARK == nil,
+                    "A stale grant shows the expired request page, which offers to start again")
+        print("PASS key_state_changed: bootstrap error with Try again, recovery entry error, join request expired")
         print("PASS bootstrap failures: lost response uses ordinary recovery; local write errors keep their own message and gate")
         print("PASS recovery confirmation: one-time display, Back to the shown code, wrong/checksummed codes, normalized input, reopen, gating")
         print("PASS join lifecycle: cancel/recovery/close, stale tickets, exact-key isolation, failed withdrawal, late POST, cancelled approval, too-many-pending, retry routing")

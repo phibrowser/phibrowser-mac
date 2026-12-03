@@ -6,20 +6,23 @@ protocol KeyEnvelopeAPI {
     func listDevices() async throws -> [AccountDeviceDTO]
     func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool
     func getAccount() async throws -> AccountKeyStateDTO?
-    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws
-    func getDeviceEnvelope(deviceKeyId: String) async throws -> Data?
+    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                    keyStateId: String?) async throws
+    func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO?
+    func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws
     func revokeDevice(deviceKeyId: String) async throws
     func resetAccount(operationId: UUID, deviceKeyId: String) async throws
     func postJoinRequest(publicKey: Data, name: String, platform: String) async throws -> String
     func listPendingJoinRequests() async throws -> [JoinRequestSummaryDTO]
     func getJoinRequest(id: String) async throws -> JoinRequestDTO
-    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws
+    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                            keyStateId: String?) async throws
     func denyJoinRequest(id: String) async throws
     func listProfiles() async throws -> [ProfileSummaryDTO]
     func getProfileKey(uuid: String) async throws -> ProfileKeyDTO?
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool
     func replaceProfileKeyEnvelope(uuid: String, expected: Data, envelope: Data) async throws -> Bool
-    func getDomainKey(domain: String) async throws -> Data?
+    func getDomainKey(domain: String) async throws -> DomainKeyDTO?
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool
 }
 extension KeyEnvelopeAPIClient: KeyEnvelopeAPI {}
@@ -37,7 +40,12 @@ extension DeviceKeyStore: DeviceKeyProviding {
     func rotate() throws { try rotateForCurrentAccount() }
 }
 
-enum AccountKeyError: Error { case alreadyInitialized, badRecoveryCode, notInitialized, randomGenerationFailed(OSStatus) }
+/// `keyStateChanged`: the ARK this flow obtained belongs to a key state the account no longer
+/// has (it was reset since), so the service refused to register this device under it. The ARK
+/// is dropped; setup has to start again from the account as it is now.
+enum AccountKeyError: Error {
+    case alreadyInitialized, badRecoveryCode, notInitialized, randomGenerationFailed(OSStatus), keyStateChanged
+}
 enum UnlockResult { case unlocked, needsJoin, notSignedIn }
 
 /// Review A8. Where `bootstrap()` parks the ARK when the account was created on the server but
@@ -48,21 +56,45 @@ enum UnlockResult { case unlocked, needsJoin, notSignedIn }
 /// `PUT /keys/v1/account` left an account nobody could open: the ARK and the recovery code
 /// only ever lived in `bootstrap()`'s locals, every retry answered 409 `already_initialized`,
 /// and the API has no reset.
+///
+/// The entry keeps the key state the parked ARK belongs to, when bootstrap knew it, so the
+/// retry names it as the first attempt would have. An entry without one (written by an older
+/// build, or by a bootstrap that could not learn it) registers unnamed, as before.
+struct PendingDeviceRegistration: Equatable {
+    let envelope: Data
+    let keyStateId: String?
+}
+
 protocol PendingDeviceRegistrationStoring: AnyObject {
-    func load(deviceKeyId: String) -> Data?
-    func save(_ envelope: Data, deviceKeyId: String)
+    func load(deviceKeyId: String) -> PendingDeviceRegistration?
+    func save(_ registration: PendingDeviceRegistration, deviceKeyId: String)
     func clear(deviceKeyId: String)
 }
 
-/// Default store: `UserDefaults.standard`, one key per device id. The value is ciphertext.
+/// Default store: `UserDefaults.standard`, one key per device id. The envelope value is
+/// ciphertext, under the same key older builds read; the key state id sits under a sibling
+/// key, so an older build still finds (and finishes) the envelope after a downgrade.
 final class DefaultsPendingDeviceRegistrationStore: PendingDeviceRegistrationStoring {
     static let keyPrefix = "phi.sync.pendingDeviceRegistration."
+    static let keyStateKeyPrefix = "phi.sync.pendingDeviceRegistrationKeyState."
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     private func key(_ deviceKeyId: String) -> String { Self.keyPrefix + deviceKeyId }
-    func load(deviceKeyId: String) -> Data? { defaults.data(forKey: key(deviceKeyId)) }
-    func save(_ envelope: Data, deviceKeyId: String) { defaults.set(envelope, forKey: key(deviceKeyId)) }
-    func clear(deviceKeyId: String) { defaults.removeObject(forKey: key(deviceKeyId)) }
+    private func keyStateKey(_ deviceKeyId: String) -> String { Self.keyStateKeyPrefix + deviceKeyId }
+    func load(deviceKeyId: String) -> PendingDeviceRegistration? {
+        guard let envelope = defaults.data(forKey: key(deviceKeyId)) else { return nil }
+        return PendingDeviceRegistration(envelope: envelope,
+            keyStateId: KeyEnvelopeAPIClient.keyStateId(defaults.string(forKey: keyStateKey(deviceKeyId))))
+    }
+    func save(_ registration: PendingDeviceRegistration, deviceKeyId: String) {
+        if let keyStateId = registration.keyStateId { defaults.set(keyStateId, forKey: keyStateKey(deviceKeyId)) }
+        else { defaults.removeObject(forKey: keyStateKey(deviceKeyId)) }
+        defaults.set(registration.envelope, forKey: key(deviceKeyId))
+    }
+    func clear(deviceKeyId: String) {
+        defaults.removeObject(forKey: key(deviceKeyId))
+        defaults.removeObject(forKey: keyStateKey(deviceKeyId))
+    }
 }
 
 struct JoinTicket: Equatable { let requestId: String; let verificationCode: String }
@@ -101,6 +133,12 @@ extension Notification.Name {
 ///
 /// What the lock does *not* give callers is atomicity across statements: a
 /// "read, then act on it" sequence still has to tolerate the ARK arriving in between.
+///
+/// Key state: next to the ARK the manager keeps the id of the account key state that ARK
+/// belongs to (`/keys/v1` `key_state_id`; a reset ends a key state and the next setup starts a
+/// new one), or nil when it is not known. Both live under `arkLock` and are set and cleared
+/// together. Every write that hands the ARK to the service names that id when it is known, so
+/// the service can refuse an ARK from before a reset (409 `key_state_changed`).
 final class AccountKeyManager {
     private let api: KeyEnvelopeAPI
     private let deviceKeyProvider: DeviceKeyProviding
@@ -116,40 +154,59 @@ final class AccountKeyManager {
     /// read/write pair is a torn read or an over-release, not merely a stale key.
     private let arkLock = NSLock()
     private var arkStorage: SymmetricKey?
+    private var keyStateIdStorage: String?
+    /// True while `nameKeyState` has a write in flight, so concurrent callers do not repeat it.
+    private var keyStateNamingInFlight = false
 
-    /// The unlocked ARK. The setter is the single announcement point for "this device is
-    /// now unlocked" — cheaper and harder to forget than a call at each of the four flows
-    /// that assign it.
-    private(set) var currentARK: SymmetricKey? {
-        get {
-            arkLock.lock()
-            defer { arkLock.unlock() }
-            return arkStorage
-        }
-        set {
-            arkLock.lock()
-            // Only the nil -> unlocked transition is announced. The unlocked ->
-            // nil direction has ONE producer, `discardARK()` (self-revoke), and
-            // it deliberately announces nothing: every consumer of this manager
-            // is dropped in the same teardown, so there is nobody left to notify,
-            // and posting an "unlocked" notification here would be a lie.
-            // An account switch drops the whole controller (and this manager with
-            // it), so no other transition can occur on a live instance.
-            let wasLocked = arkStorage == nil
-            arkStorage = newValue
-            arkLock.unlock()
+    /// The unlocked ARK.
+    var currentARK: SymmetricKey? {
+        arkLock.lock()
+        defer { arkLock.unlock() }
+        return arkStorage
+    }
 
-            guard wasLocked, newValue != nil else { return }
-            // Posted outside the lock, deliberately. `NotificationCenter` delivers
-            // synchronously on this thread, and an observer's first move is normally to read
-            // `currentARK` back — which would deadlock on the non-recursive lock.
-            NotificationCenter.default.post(name: .phiAccountKeyDidUnlock, object: self)
-        }
+    /// The key state the unlocked ARK belongs to, nil when the ARK is locked or its key state
+    /// is not known (a service that predates key states, or an envelope written unnamed).
+    var currentKeyStateId: String? {
+        arkLock.lock()
+        defer { arkLock.unlock() }
+        return keyStateIdStorage
+    }
+
+    /// The ARK and its key state, read in one lock acquisition so the pair is consistent.
+    var currentARKAndKeyState: (ark: SymmetricKey, keyStateId: String?)? {
+        arkLock.lock()
+        defer { arkLock.unlock() }
+        return arkStorage.map { ($0, keyStateIdStorage) }
+    }
+
+    /// The single write point for the ARK and its key state, and the single announcement
+    /// point for "this device is now unlocked" — cheaper and harder to forget than a call at
+    /// each of the four flows that assign it.
+    private func storeARK(_ ark: SymmetricKey?, keyStateId: String?) {
+        arkLock.lock()
+        // Only the nil -> unlocked transition is announced. The unlocked ->
+        // nil direction has ONE producer, `discardARK()` (self-revoke), and
+        // it deliberately announces nothing: every consumer of this manager
+        // is dropped in the same teardown, so there is nobody left to notify,
+        // and posting an "unlocked" notification here would be a lie.
+        // An account switch drops the whole controller (and this manager with
+        // it), so no other transition can occur on a live instance.
+        let wasLocked = arkStorage == nil
+        arkStorage = ark
+        keyStateIdStorage = ark == nil ? nil : keyStateId
+        arkLock.unlock()
+
+        guard wasLocked, ark != nil else { return }
+        // Posted outside the lock, deliberately. `NotificationCenter` delivers
+        // synchronously on this thread, and an observer's first move is normally to read
+        // `currentARK` back — which would deadlock on the non-recursive lock.
+        NotificationCenter.default.post(name: .phiAccountKeyDidUnlock, object: self)
     }
 
     /// Drops the cached ARK for good (self-revoke, §3.3). Not a lock: this device
     /// is leaving the account, and the whole key layer is dropped with it.
-    func discardARK() { currentARK = nil }
+    func discardARK() { storeARK(nil, keyStateId: nil) }
 
     /// Explicit local reconfiguration must not retry a parked envelope from the old setup.
     /// Ordinary unlock failures and sign-out keep that recovery state intact.
@@ -185,30 +242,53 @@ final class AccountKeyManager {
 
         // From here the account exists on the server and this process holds the only copy of
         // the ARK outside the recovery envelope (review A8). Nothing below may lose it: the
-        // ARK is cached first so this device works either way, the recovery code reaches the
-        // caller no matter what, and a registration that fails is parked locally and finished
-        // by `unlockAtStartup()` — never thrown, which would drop both and leave an account
-        // that answers 409 to every retry and has no reset.
-        currentARK = ark
+        // recovery code reaches the caller no matter what, the ARK is cached either way, and a
+        // registration that fails is parked locally and finished by `unlockAtStartup()` —
+        // never thrown, which would drop both and leave an account that answers 409 to every
+        // retry and has no reset. The one exception is a named registration refused with
+        // `key_state_changed`: the account was reset after this setup created it, so this
+        // ARK and its recovery code open nothing any more.
+        let keyStateId = await keyStateIdOfAccount(createdWith: recoveryEnvelope)
         do {
-            try await registerThisDevice(ark: ark)
+            try await registerThisDevice(ark: ark, keyStateId: keyStateId)
+        } catch AccountKeyError.keyStateChanged {
+            AppLogError("[phi-sync] account was reset while this device set it up; discarding the new account key")
+            throw AccountKeyError.keyStateChanged
         } catch {
             AppLogError("[phi-sync] account bootstrapped but device registration failed (\(PhiSyncLog.describe(error))); parking it for the next unlock")
-            parkRegistration(ark: ark)
+            parkRegistration(ark: ark, keyStateId: keyStateId)
         }
+        storeARK(ark, keyStateId: keyStateId)
         return display
     }
 
-    /// Seal the ARK to this device's own public key and keep it until registration succeeds.
-    /// A Keychain failure here is logged and swallowed: the recovery code is still returned,
-    /// which is the one thing that must never fail.
-    private func parkRegistration(ark: SymmetricKey) {
+    /// The key state this bootstrap's `PUT /keys/v1/account` created, or nil when that cannot
+    /// be shown. The account row is this setup's only if it still holds the recovery envelope
+    /// sealed here (its nonce is random, so no other setup wrote the same bytes); its
+    /// `key_state_id` is then this ARK's. Any failure or mismatch leaves the ARK unnamed, as
+    /// every ARK was before key states; it never fails the bootstrap.
+    private func keyStateIdOfAccount(createdWith recoveryEnvelope: Data) async -> String? {
+        do {
+            guard let account = try await api.getAccount(),
+                  account.recoveryArkEnvelope == recoveryEnvelope else { return nil }
+            return account.keyStateId
+        } catch {
+            AppLogWarn("[phi-sync] could not read the new account's key state (\(PhiSyncLog.describe(error))); registering unnamed")
+            return nil
+        }
+    }
+
+    /// Seal the ARK to this device's own public key and keep it, with its key state, until
+    /// registration succeeds. A Keychain failure here is logged and swallowed: the recovery
+    /// code is still returned, which is the one thing that must never fail.
+    private func parkRegistration(ark: SymmetricKey, keyStateId: String?) {
         do {
             let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
             let deviceKeyId = try deviceKeyProvider.deviceKeyId()
             let envelope = try PhiKeyCrypto.sealToPublicKey(ark.withUnsafeBytes { Data($0) },
                                                             recipient: priv.publicKey)
-            pendingRegistrations.save(envelope, deviceKeyId: deviceKeyId)
+            pendingRegistrations.save(PendingDeviceRegistration(envelope: envelope, keyStateId: keyStateId),
+                                      deviceKeyId: deviceKeyId)
         } catch {
             AppLogError("[phi-sync] could not park the device registration (\(PhiSyncLog.describe(error))); the recovery code is the only way back in")
         }
@@ -222,13 +302,14 @@ final class AccountKeyManager {
         do { arkBytes = try PhiKeyCrypto.openWithSymmetric(account.recoveryArkEnvelope, key: recoveryKey) }
         catch { throw AccountKeyError.badRecoveryCode }  // correctly-formed code that fails to decrypt == wrong code
         let ark = SymmetricKey(data: arkBytes)
-        try await registerThisDevice(ark: ark)
-        currentARK = ark
+        // The key state comes from the same answer as the recovery envelope it opened.
+        try await registerThisDevice(ark: ark, keyStateId: account.keyStateId)
+        storeARK(ark, keyStateId: account.keyStateId)
     }
 
     func unlockAtStartup() async throws -> UnlockResult {
         let deviceKeyId = try deviceKeyProvider.deviceKeyId()
-        let envelope: Data?
+        let envelope: DeviceEnvelopeDTO?
         do {
             envelope = try await api.getDeviceEnvelope(deviceKeyId: deviceKeyId)
         } catch KeyAPIError.http(401, _) {
@@ -240,25 +321,30 @@ final class AccountKeyManager {
             // No envelope for this device (404). Before calling that "needs to join": a bootstrap
             // on this device may have parked its registration (review A8). Finish it from the
             // local copy; if the server still refuses, this session runs on the ARK it holds and
-            // the next unlock retries.
+            // the next unlock retries. A named entry refused with `key_state_changed` holds an
+            // ARK from before an account reset: it is dropped and never unlocks anything.
             if let parked = pendingRegistrations.load(deviceKeyId: deviceKeyId) {
                 let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
-                let ark = SymmetricKey(data: try PhiKeyCrypto.openWithPrivateKey(parked, privateKey: priv))
+                let ark = SymmetricKey(data: try PhiKeyCrypto.openWithPrivateKey(parked.envelope, privateKey: priv))
                 do {
-                    try await registerThisDevice(ark: ark)
+                    try await registerThisDevice(ark: ark, keyStateId: parked.keyStateId)
                     pendingRegistrations.clear(deviceKeyId: deviceKeyId)
                     AppLogInfo("[phi-sync] finished the parked device registration")
+                } catch AccountKeyError.keyStateChanged {
+                    pendingRegistrations.clear(deviceKeyId: deviceKeyId)
+                    AppLogWarn("[phi-sync] parked device registration is from before an account reset; dropped it")
+                    return .needsJoin
                 } catch {
                     AppLogWarn("[phi-sync] parked device registration still failing (\(PhiSyncLog.describe(error))); retrying next unlock")
                 }
-                currentARK = ark
+                storeARK(ark, keyStateId: parked.keyStateId)
                 return .unlocked
             }
             return .needsJoin
         }
         let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
-        let arkBytes = try PhiKeyCrypto.openWithPrivateKey(envelope, privateKey: priv)
-        currentARK = SymmetricKey(data: arkBytes)
+        let arkBytes = try PhiKeyCrypto.openWithPrivateKey(envelope.arkEnvelope, privateKey: priv)
+        storeARK(SymmetricKey(data: arkBytes), keyStateId: envelope.keyStateId)
         return .unlocked
     }
 
@@ -304,6 +390,9 @@ final class AccountKeyManager {
 
     /// Polls a pending join request. On approval, opens the sealed ARK with this device's
     /// private key, caches it, and registers this device so future startups unlock directly.
+    /// The registration names the key state the approver granted with the envelope (same
+    /// answer). A grant from a key state the account no longer has answers `.expired`: the
+    /// ARK is not cached, and the user starts a new request against the account as it is now.
     func pollJoin(requestId: String) async throws -> JoinPollResult {
         let dto = try await api.getJoinRequest(id: requestId)
         try Task.checkCancellation()
@@ -312,9 +401,14 @@ final class AccountKeyManager {
             let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
             let arkBytes = try PhiKeyCrypto.openWithPrivateKey(dto.grantedArkEnvelope, privateKey: priv)
             let ark = SymmetricKey(data: arkBytes)
-            try await registerThisDevice(ark: ark)
+            do {
+                try await registerThisDevice(ark: ark, keyStateId: dto.grantedKeyStateId)
+            } catch AccountKeyError.keyStateChanged {
+                AppLogWarn("[phi-sync] join grant is from before an account reset; the request must start again")
+                return .expired
+            }
             try Task.checkCancellation()
-            currentARK = ark
+            storeARK(ark, keyStateId: dto.grantedKeyStateId)
             return .approved
         case "denied":  return .denied
         case "expired": return .expired
@@ -328,22 +422,73 @@ final class AccountKeyManager {
     /// the same key on every join attempt and surfaced it as an endless "waiting for
     /// approval" or "invalid recovery code". The ARK is already in hand here (opened with
     /// the old key), so a fresh key can seal it and register.
-    private func registerThisDevice(ark: SymmetricKey) async throws {
+    ///
+    /// 409 `key_state_changed` is not that refusal: the client reports it as
+    /// `KeyAPIError.keyStateChanged`, never as `http(409)`, so it rotates nothing and is not
+    /// retried. It surfaces as `AccountKeyError.keyStateChanged`.
+    private func registerThisDevice(ark: SymmetricKey, keyStateId: String?) async throws {
         do {
-            try await postRegistration(ark: ark)
-        } catch KeyAPIError.http(409, let body) {
-            AppLogWarn("[phi-sync] device registration refused (409 \(body.prefix(64))); rotating the device key and retrying once")
-            try deviceKeyProvider.rotate()
-            try await postRegistration(ark: ark)
+            do {
+                try await postRegistration(ark: ark, keyStateId: keyStateId)
+            } catch KeyAPIError.http(409, let body) {
+                AppLogWarn("[phi-sync] device registration refused (409 \(body.prefix(64))); rotating the device key and retrying once")
+                try deviceKeyProvider.rotate()
+                try await postRegistration(ark: ark, keyStateId: keyStateId)
+            }
+        } catch KeyAPIError.keyStateChanged {
+            throw AccountKeyError.keyStateChanged
         }
     }
 
-    private func postRegistration(ark: SymmetricKey) async throws {
+    private func postRegistration(ark: SymmetricKey, keyStateId: String?) async throws {
         let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
         let deviceKeyId = try deviceKeyProvider.deviceKeyId()
         let arkBytes = ark.withUnsafeBytes { Data($0) }
         let envelope = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: priv.publicKey)
         try await api.postDevice(deviceKeyId: deviceKeyId, publicKey: priv.publicKey.rawRepresentation,
-            name: Host.current().localizedName ?? "Mac", platform: platform, arkEnvelope: envelope)
+            name: Host.current().localizedName ?? "Mac", platform: platform, arkEnvelope: envelope,
+            keyStateId: keyStateId)
+    }
+
+    /// Names the key state of this device's own envelope when it was written unnamed (by a
+    /// build or a service from before key states). The caller supplies the evidence: `ark`
+    /// opened the account's existing `phi` domain key in a read that reported `keyStateId` as
+    /// the account's current key state, so `ark` is that key state's ARK.
+    ///
+    /// Acts only while this manager still holds `ark` with no key state; re-seals it to this
+    /// device's key and replaces the envelope under that name, then records the name next to
+    /// the ARK if the ARK has not changed meanwhile. Best effort: a failure (including
+    /// `key_state_changed`) is logged and changes nothing, and the next unlock that reads the
+    /// domain key tries again. One write at a time.
+    func nameKeyState(_ keyStateId: String, provenFor ark: SymmetricKey) async {
+        guard !keyStateId.isEmpty, beginKeyStateNaming(for: ark) else { return }
+        do {
+            let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
+            let deviceKeyId = try deviceKeyProvider.deviceKeyId()
+            let envelope = try PhiKeyCrypto.sealToPublicKey(ark.withUnsafeBytes { Data($0) },
+                                                            recipient: priv.publicKey)
+            try await api.putDeviceEnvelope(deviceKeyId: deviceKeyId, arkEnvelope: envelope, keyStateId: keyStateId)
+        } catch {
+            endKeyStateNaming(recording: nil, for: ark)
+            AppLogWarn("[phi-sync] could not name this device's key state (\(PhiSyncLog.describe(error))); retrying at the next unlock")
+            return
+        }
+        endKeyStateNaming(recording: keyStateId, for: ark)
+        AppLogInfo("[phi-sync] named this device's key state")
+    }
+
+    private func beginKeyStateNaming(for ark: SymmetricKey) -> Bool {
+        arkLock.lock()
+        defer { arkLock.unlock() }
+        guard arkStorage == ark, keyStateIdStorage == nil, !keyStateNamingInFlight else { return false }
+        keyStateNamingInFlight = true
+        return true
+    }
+
+    private func endKeyStateNaming(recording keyStateId: String?, for ark: SymmetricKey) {
+        arkLock.lock()
+        defer { arkLock.unlock() }
+        keyStateNamingInFlight = false
+        if let keyStateId, arkStorage == ark, keyStateIdStorage == nil { keyStateIdStorage = keyStateId }
     }
 }

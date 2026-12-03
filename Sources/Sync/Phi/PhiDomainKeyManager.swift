@@ -11,6 +11,13 @@ import Security
 /// mint + seal + PUT; if the PUT loses the first-use race (409) re-GET and adopt
 /// the winner, discarding the key generated here.
 ///
+/// Key state evidence: when an EXISTING key (the first read, or the winner re-read after a
+/// lost race; never a key this call just created) opens with the current ARK and the read
+/// reported the account's current `key_state_id`, that ARK is that key state's ARK. If
+/// `AccountKeyManager` holds the ARK with no key state, it is asked to name it
+/// (`nameKeyState(_:provenFor:)`), off this call's path: naming is best effort and never
+/// delays or fails loading this key.
+///
 /// Isolation: `@MainActor`, like every other owner of the M2 key layer
 /// (`SyncKeyController`, `KeyLayerViewModel`, `DevicesSettingViewModel`). That is what
 /// serialises this type's own mutable state: `PhiSyncEngine` is an `actor`, so without the
@@ -52,8 +59,10 @@ final class PhiDomainKeyManager {
         if let cached, cached.arkFingerprint == fingerprint { return cached.key }
         self.cached = nil
 
-        if let envelope = try await api.getDomainKey(domain: Self.domain) {
-            return cache(try Self.unseal(envelope, ark: ark), fingerprint: fingerprint)
+        if let existing = try await api.getDomainKey(domain: Self.domain) {
+            let key = try Self.unseal(existing.domainKeyEnvelope, ark: ark)
+            nameKeyStateIfUnnamed(existing.keyStateId, provenFor: ark)
+            return cache(key, fingerprint: fingerprint)
         }
 
         var key = Data(count: 32)
@@ -68,7 +77,17 @@ final class PhiDomainKeyManager {
         guard let winner = try await api.getDomainKey(domain: Self.domain) else {
             throw ProfileKeyManagerError.badEnvelope
         }
-        return cache(try Self.unseal(winner, ark: ark), fingerprint: fingerprint)
+        let adopted = try Self.unseal(winner.domainKeyEnvelope, ark: ark)
+        nameKeyStateIfUnnamed(winner.keyStateId, provenFor: ark)
+        return cache(adopted, fingerprint: fingerprint)
+    }
+
+    /// Called only after `ark` opened an existing domain key read together with `keyStateId`.
+    /// Not awaited: the write runs on its own and `AccountKeyManager` re-checks that it still
+    /// holds `ark` unnamed.
+    private func nameKeyStateIfUnnamed(_ keyStateId: String?, provenFor ark: SymmetricKey) {
+        guard let keyStateId, keyManager.currentKeyStateId == nil else { return }
+        Task { [keyManager] in await keyManager.nameKeyState(keyStateId, provenFor: ark) }
     }
 
     /// Drops the cached key (sign-out, or an ARK change that invalidates it).

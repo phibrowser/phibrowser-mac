@@ -1278,7 +1278,7 @@ final class SyncKeyController {
                 let transient = status == 0 || status == 401 || status == 403 || status == 408
                     || status == 429 || status >= 500
                 return transient ? .heldTransient : .definitiveFailure
-            case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound: return .definitiveFailure
+            case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound, .keyStateChanged: return .definitiveFailure
             }
         case let error as ProfileKeyManagerError:
             switch error {
@@ -1313,7 +1313,7 @@ final class SyncKeyController {
             if status == 401 || status == 403 { return .signInExpired }
             if status >= 500 || status == 429 || status == 408 { return .serverError }
             return .other
-        case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound: return .other
+        case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound, .keyStateChanged: return .other
         }
     }
 

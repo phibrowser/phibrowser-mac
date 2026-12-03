@@ -195,7 +195,8 @@ final class KeyLayerViewModelTests: XCTestCase {
         let arkBytes = ark.withUnsafeBytes { Data($0) }
         let pub = try provider.loadOrCreatePrivateKey().publicKey
         let sealed = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: pub)
-        try await api.approveJoinRequest(id: id, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver")
+        try await api.approveJoinRequest(id: id, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver",
+                                         keyStateId: nil)
 
         await vm.pollOnce()
         XCTAssertEqual(vm.phase, .readyToPair)
@@ -400,12 +401,16 @@ final class KeyLayerViewModelTests: XCTestCase {
                                        kdfParams: kdfParams, recoveryEnvelope: recoveryEnvelope)
         }
         func getAccount() async throws -> AccountKeyStateDTO? { try await inner.getAccount() }
-        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {
+        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                        keyStateId: String?) async throws {
             try await inner.postDevice(deviceKeyId: deviceKeyId, publicKey: publicKey,
-                                       name: name, platform: platform, arkEnvelope: arkEnvelope)
+                                       name: name, platform: platform, arkEnvelope: arkEnvelope, keyStateId: keyStateId)
         }
-        func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? {
+        func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
             try await inner.getDeviceEnvelope(deviceKeyId: deviceKeyId)
+        }
+        func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {
+            try await inner.putDeviceEnvelope(deviceKeyId: deviceKeyId, arkEnvelope: arkEnvelope, keyStateId: keyStateId)
         }
         func revokeDevice(deviceKeyId: String) async throws {
             try await inner.revokeDevice(deviceKeyId: deviceKeyId)
@@ -422,9 +427,10 @@ final class KeyLayerViewModelTests: XCTestCase {
         func getJoinRequest(id: String) async throws -> JoinRequestDTO {
             try await inner.getJoinRequest(id: id)
         }
-        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
+        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                                keyStateId: String?) async throws {
             try await inner.approveJoinRequest(id: id, grantedArkEnvelope: grantedArkEnvelope,
-                                               resolvedByDeviceKeyId: resolvedByDeviceKeyId)
+                                               resolvedByDeviceKeyId: resolvedByDeviceKeyId, keyStateId: keyStateId)
         }
         func denyJoinRequest(id: String) async throws { try await inner.denyJoinRequest(id: id) }
         func getProfileKey(uuid: String) async throws -> ProfileKeyDTO? {
@@ -438,7 +444,7 @@ final class KeyLayerViewModelTests: XCTestCase {
             while putsHeld { try await Task.sleep(for: .milliseconds(5)) }
             return try await inner.putProfileKey(uuid: uuid, envelope: envelope)
         }
-        func getDomainKey(domain: String) async throws -> Data? { try await inner.getDomainKey(domain: domain) }
+        func getDomainKey(domain: String) async throws -> DomainKeyDTO? { try await inner.getDomainKey(domain: domain) }
         func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
             try await inner.putDomainKey(domain: domain, envelope: envelope)
         }

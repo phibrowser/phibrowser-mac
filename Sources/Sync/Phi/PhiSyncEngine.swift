@@ -31,6 +31,7 @@ enum PhiSyncLog {
             case .lastActiveDevice: return "KeyAPIError.lastActiveDevice"
             case .notLastDevice: return "KeyAPIError.notLastDevice"
             case .deviceNotFound: return "KeyAPIError.deviceNotFound"
+            case .keyStateChanged: return "KeyAPIError.keyStateChanged"
             }
         case let error as PhiSyncProtocolError:
             // Every case carries an HTTP status or a protocol enum, never content.

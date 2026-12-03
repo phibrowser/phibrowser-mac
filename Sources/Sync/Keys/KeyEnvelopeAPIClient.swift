@@ -2,33 +2,43 @@ import Foundation
 
 /// `lastActiveDevice` is the legacy revoke's 409 `last_device`. `notLastDevice` (409) and
 /// `deviceNotFound` (404 `device_not_found`) are the account reset's two refusals; neither
-/// deleted anything server-side (docs/sync.md, "Enrollment and setup").
-enum KeyAPIError: Error { case http(Int, String), transport(Error), decode, lastActiveDevice, notLastDevice, deviceNotFound }
+/// deleted anything server-side (docs/sync.md, "Enrollment and setup"). `keyStateChanged` is
+/// 409 `key_state_changed`: a write named a key state the account no longer has (it was reset
+/// since), so the ARK the writer holds is not the account's; nothing was written.
+enum KeyAPIError: Error { case http(Int, String), transport(Error), decode, lastActiveDevice, notLastDevice, deviceNotFound, keyStateChanged }
 
 /// Binary fields are base64(std)-encoded strings on the wire; `kdf_params` is passed through
 /// as raw JSON bytes. Note: /keys/v1 responses are NOT wrapped in the shared `Response<T>`
 /// envelope (`{code,message,data}`) used elsewhere — the account state is returned at the
 /// top level directly.
+///
+/// `keyStateId` is present only while `recoveryArkEnvelope` is one the service stored with a
+/// key state check (the write that created the key state, or a named rotation): the ARK that
+/// envelope holds belongs to that key state. Nil otherwise, and from an instance that predates
+/// key states.
 struct AccountKeyStateDTO: Codable {
     let recoverySalt: Data
     let kdfVersion: String
     let kdfParams: Data          // raw JSON bytes, passed through as-is
     let recoveryArkEnvelope: Data
     let arkGeneration: Int
+    let keyStateId: String?
 
     enum CodingKeys: String, CodingKey {
         case recoverySalt = "recovery_salt", kdfVersion = "kdf_version"
         case kdfParams = "kdf_params", recoveryArkEnvelope = "recovery_ark_envelope"
-        case arkGeneration = "ark_generation"
+        case arkGeneration = "ark_generation", keyStateId = "key_state_id"
     }
     // Custom init(from:) below suppresses the synthesized memberwise initializer, so it is
     // declared explicitly for callers (e.g. fakes in tests) that construct values directly.
-    init(recoverySalt: Data, kdfVersion: String, kdfParams: Data, recoveryArkEnvelope: Data, arkGeneration: Int) {
+    init(recoverySalt: Data, kdfVersion: String, kdfParams: Data, recoveryArkEnvelope: Data, arkGeneration: Int,
+         keyStateId: String? = nil) {
         self.recoverySalt = recoverySalt
         self.kdfVersion = kdfVersion
         self.kdfParams = kdfParams
         self.recoveryArkEnvelope = recoveryArkEnvelope
         self.arkGeneration = arkGeneration
+        self.keyStateId = KeyEnvelopeAPIClient.keyStateId(keyStateId)
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -38,6 +48,7 @@ struct AccountKeyStateDTO: Codable {
             try c.decode(JSONValue.self, forKey: .kdfParams).any)
         recoveryArkEnvelope = try KeyEnvelopeAPIClient.b64(c, .recoveryArkEnvelope)
         arkGeneration = try c.decode(Int.self, forKey: .arkGeneration)
+        keyStateId = KeyEnvelopeAPIClient.keyStateId(try c.decodeIfPresent(String.self, forKey: .keyStateId))
     }
     func encode(to e: Encoder) throws {}  // decode-only
 }
@@ -75,25 +86,40 @@ struct AccountDeviceDTO: Decodable, Equatable, Identifiable {
 
 /// Request payload shape for `POST /keys/v1/devices`. Not currently encoded via `Codable`
 /// (the client builds the JSON body directly), kept here to document the wire contract.
+/// `key_state_id` is sent only together with `ark_envelope`, and only when the writer knows
+/// the key state its ARK belongs to; it is omitted otherwise.
 struct DeviceRegistrationDTO: Codable {
     let deviceKeyId: String
     let publicKey: Data
     let name: String
     let platform: String
     let arkEnvelope: Data?
+    let keyStateId: String?
 
     enum CodingKeys: String, CodingKey {
         case deviceKeyId = "device_key_id", publicKey = "public_key"
-        case name, platform, arkEnvelope = "ark_envelope"
+        case name, platform, arkEnvelope = "ark_envelope", keyStateId = "key_state_id"
     }
 }
 
-/// Response payload shape for `GET /keys/v1/devices/{id}/envelope`.
+/// Response payload shape for `GET /keys/v1/devices/{id}/envelope`. `keyStateId` is the key
+/// state the envelope's writer named, nil when it named none (a missing field, null and `""`
+/// all mean that).
 struct DeviceEnvelopeDTO: Codable {
     let arkEnvelope: Data
+    let keyStateId: String?
 
     enum CodingKeys: String, CodingKey {
-        case arkEnvelope = "ark_envelope"
+        case arkEnvelope = "ark_envelope", keyStateId = "key_state_id"
+    }
+    init(arkEnvelope: Data, keyStateId: String? = nil) {
+        self.arkEnvelope = arkEnvelope
+        self.keyStateId = KeyEnvelopeAPIClient.keyStateId(keyStateId)
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        arkEnvelope = try c.decode(Data.self, forKey: .arkEnvelope)
+        keyStateId = KeyEnvelopeAPIClient.keyStateId(try c.decodeIfPresent(String.self, forKey: .keyStateId))
     }
 }
 
@@ -130,6 +156,7 @@ struct JoinRequestSummaryDTO: Decodable {
 }
 
 /// Response for `GET /keys/v1/join-requests/{id}` (envelope field always present, "" until approved).
+/// `grantedKeyStateId` is the key state the approver named with the grant, nil when it named none.
 struct JoinRequestDTO: Decodable {
     let requestId: String
     let requestingPublicKey: Data
@@ -139,19 +166,23 @@ struct JoinRequestDTO: Decodable {
     let grantedArkEnvelope: Data
     let createdAt: Date
     let resolvedByDeviceKeyId: String?
+    let grantedKeyStateId: String?
 
     enum CodingKeys: String, CodingKey {
         case requestId = "request_id", requestingPublicKey = "requesting_public_key"
         case name, platform, status
         case grantedArkEnvelope = "granted_ark_envelope"
         case createdAt = "created_at", resolvedByDeviceKeyId = "resolved_by_device_key_id"
+        case grantedKeyStateId = "granted_key_state_id"
     }
     init(requestId: String, requestingPublicKey: Data, name: String, platform: String,
-         status: String, grantedArkEnvelope: Data, createdAt: Date, resolvedByDeviceKeyId: String?) {
+         status: String, grantedArkEnvelope: Data, createdAt: Date, resolvedByDeviceKeyId: String?,
+         grantedKeyStateId: String? = nil) {
         self.requestId = requestId; self.requestingPublicKey = requestingPublicKey
         self.name = name; self.platform = platform; self.status = status
         self.grantedArkEnvelope = grantedArkEnvelope; self.createdAt = createdAt
         self.resolvedByDeviceKeyId = resolvedByDeviceKeyId
+        self.grantedKeyStateId = KeyEnvelopeAPIClient.keyStateId(grantedKeyStateId)
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -170,8 +201,21 @@ struct JoinRequestDTO: Decodable {
         guard let created = KeyEnvelopeAPIClient.parseRFC3339(try c.decode(String.self, forKey: .createdAt)) else { throw KeyAPIError.decode }
         createdAt = created
         resolvedByDeviceKeyId = try c.decodeIfPresent(String.self, forKey: .resolvedByDeviceKeyId)
+        grantedKeyStateId = KeyEnvelopeAPIClient.keyStateId(
+            try c.decodeIfPresent(String.self, forKey: .grantedKeyStateId))
     }
 }
+
+/// Result of `PUT /keys/v1/account`. `created` carries the key state that write created when
+/// the service reports it (200 with a body); an instance that predates key states answers 204
+/// and reports none.
+enum AccountCreation: Equatable { case created(keyStateId: String?), alreadyInitialized }
+
+/// Result of the conditional domain key write (`PUT /keys/v1/key-states/{id}/domains/{domain}`).
+/// `written`: the key was created bound to the named key state, or an existing byte-identical
+/// key was bound to it. `conflict`: a different key already exists (first writer wins).
+/// `routeMissing`: 404, an instance that predates key states; nothing was written.
+enum BoundDomainKeyWrite: Equatable { case written, conflict, routeMissing }
 
 /// Refusals of the reset-request routes (docs/sync.md, "Starting over from a Mac that is not
 /// set up for sync"). Matched on the error envelope's `code`; the dates and the device name come
@@ -266,20 +310,27 @@ struct ProfileKeyDTO: Decodable {
 }
 
 /// Response for `GET /keys/v1/domains/{domain}`. One key per (account, domain);
-/// the Phi settings-sync domain is `"phi"`.
+/// the Phi settings-sync domain is `"phi"`. `keyStateId` is the key's own binding: the key
+/// state its writer named on the conditional route (or vouched for later). Nil for a key
+/// written on the unconditional route or before key states.
 struct DomainKeyDTO: Decodable {
     let domainKeyEnvelope: Data
+    let keyStateId: String?
 
     enum CodingKeys: String, CodingKey {
-        case domainKeyEnvelope = "domain_key_envelope"
+        case domainKeyEnvelope = "domain_key_envelope", keyStateId = "key_state_id"
     }
-    init(domainKeyEnvelope: Data) { self.domainKeyEnvelope = domainKeyEnvelope }
+    init(domainKeyEnvelope: Data, keyStateId: String? = nil) {
+        self.domainKeyEnvelope = domainKeyEnvelope
+        self.keyStateId = KeyEnvelopeAPIClient.keyStateId(keyStateId)
+    }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         guard let e = Data(base64Encoded: try c.decode(String.self, forKey: .domainKeyEnvelope)) else {
             throw KeyAPIError.decode
         }
         domainKeyEnvelope = e
+        keyStateId = KeyEnvelopeAPIClient.keyStateId(try c.decodeIfPresent(String.self, forKey: .keyStateId))
     }
 }
 
@@ -326,6 +377,19 @@ final class KeyEnvelopeAPIClient {
 
     private var baseURL: String { Self.syncBaseURL }
 
+    /// A key state id as read from the wire: a missing field, JSON null and `""` all mean
+    /// "not named". Ids are otherwise opaque and sent back exactly as received.
+    static func keyStateId(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    /// 409 `key_state_changed`: the key state a write named is no longer the account's.
+    /// Every other 409 keeps its own meaning, so this is matched on the body code only.
+    static func isKeyStateChanged(_ status: Int, _ data: Data) -> Bool {
+        status == 409 && errorCode(in: data) == "key_state_changed"
+    }
+
     static func b64(_ c: KeyedDecodingContainer<AccountKeyStateDTO.CodingKeys>,
                     _ key: AccountKeyStateDTO.CodingKeys) throws -> Data {
         guard let d = Data(base64Encoded: try c.decode(String.self, forKey: key)) else {
@@ -367,8 +431,9 @@ final class KeyEnvelopeAPIClient {
         return try JSONDecoder().decode([AccountDeviceDTO].self, from: data)
     }
 
-    /// Returns `true` if the account key state was created, `false` if it already existed (409).
-    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+    /// `created` with the key state the write created (200 with `key_state_id`), or with nil
+    /// (204 from an instance that predates key states); `alreadyInitialized` on 409.
+    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
         let params = (try? JSONSerialization.jsonObject(with: kdfParams)) ?? [:]
         let (status, data) = try await request("PUT", "/keys/v1/account", body: [
             "recovery_salt": salt.base64EncodedString(),
@@ -376,8 +441,11 @@ final class KeyEnvelopeAPIClient {
             "kdf_params": params,
             "recovery_ark_envelope": recoveryEnvelope.base64EncodedString()])
         switch status {
-        case 200, 204: return true
-        case 409: return false
+        case 200, 204:
+            struct Created: Decodable { let key_state_id: String? }
+            let created = try? JSONDecoder().decode(Created.self, from: data)
+            return .created(keyStateId: Self.keyStateId(created?.key_state_id))
+        case 409: return .alreadyInitialized
         default: throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
     }
@@ -392,26 +460,45 @@ final class KeyEnvelopeAPIClient {
         }
     }
 
-    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {
+    /// `keyStateId` names the key state `arkEnvelope`'s ARK belongs to; it is sent only with an
+    /// envelope. A named, stale key state is refused (`KeyAPIError.keyStateChanged`) and
+    /// nothing is written.
+    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                    keyStateId: String?) async throws {
         var body: [String: Any] = [
             "device_key_id": deviceKeyId, "public_key": publicKey.base64EncodedString(),
             "name": name, "platform": platform]
-        if let arkEnvelope { body["ark_envelope"] = arkEnvelope.base64EncodedString() }
+        if let arkEnvelope {
+            body["ark_envelope"] = arkEnvelope.base64EncodedString()
+            if let keyStateId { body["key_state_id"] = keyStateId }
+        }
         let (status, data) = try await request("POST", "/keys/v1/devices", body: body)
         guard status == 200 || status == 204 else {
+            if Self.isKeyStateChanged(status, data) { throw KeyAPIError.keyStateChanged }
             throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
     }
 
     /// Returns `nil` if the device has no envelope yet (404).
-    func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? {
+    func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
         let (status, data) = try await request("GET", "/keys/v1/devices/\(deviceKeyId)/envelope")
         switch status {
-        case 200:
-            let dto = try JSONDecoder().decode(DeviceEnvelopeDTO.self, from: data)
-            return dto.arkEnvelope
+        case 200: return try JSONDecoder().decode(DeviceEnvelopeDTO.self, from: data)
         case 404: return nil
         default: throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
+        }
+    }
+
+    /// `PUT /keys/v1/devices/{id}/envelope`: replaces this device's ARK envelope. Used to name
+    /// the key state of an envelope written without one; the same stale-name refusal as
+    /// `postDevice` applies.
+    func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {
+        var body: [String: Any] = ["ark_envelope": arkEnvelope.base64EncodedString()]
+        if let keyStateId { body["key_state_id"] = keyStateId }
+        let (status, data) = try await request("PUT", "/keys/v1/devices/\(deviceKeyId)/envelope", body: body)
+        guard status == 200 || status == 204 else {
+            if Self.isKeyStateChanged(status, data) { throw KeyAPIError.keyStateChanged }
+            throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
     }
 
@@ -507,10 +594,10 @@ final class KeyEnvelopeAPIClient {
     }
 
     /// Returns `nil` if the account has no key for this domain yet (404).
-    func getDomainKey(domain: String) async throws -> Data? {
+    func getDomainKey(domain: String) async throws -> DomainKeyDTO? {
         let (status, data) = try await request("GET", "/keys/v1/domains/\(domain)")
         switch status {
-        case 200: return try JSONDecoder().decode(DomainKeyDTO.self, from: data).domainKeyEnvelope
+        case 200: return try JSONDecoder().decode(DomainKeyDTO.self, from: data)
         case 404: return nil
         default: throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
@@ -524,6 +611,21 @@ final class KeyEnvelopeAPIClient {
         switch status {
         case 200, 201, 204: return true
         case 409: return false
+        default: throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
+        }
+    }
+
+    /// `PUT /keys/v1/key-states/{keyStateId}/domains/{domain}`: creates the key bound to the
+    /// named key state, or binds an existing byte-identical unbound key to it. A stale name is
+    /// refused (`KeyAPIError.keyStateChanged`); 404 means the instance has no such route.
+    func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+        let (status, data) = try await request("PUT", "/keys/v1/key-states/\(keyStateId)/domains/\(domain)",
+            body: ["domain_key_envelope": envelope.base64EncodedString()])
+        switch status {
+        case 200, 201, 204: return .written
+        case 404: return .routeMissing
+        case 409 where Self.isKeyStateChanged(status, data): throw KeyAPIError.keyStateChanged
+        case 409: return .conflict
         default: throw KeyAPIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
     }
@@ -578,11 +680,20 @@ final class KeyEnvelopeAPIClient {
         return try JSONDecoder().decode(JoinRequestDTO.self, from: data)
     }
 
-    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
-        let (status, data) = try await request("POST", "/keys/v1/join-requests/\(id)/approve", body: [
+    /// `keyStateId` names the key state of the granted ARK; omitted when the approver knows
+    /// none. A named, stale key state is refused (`KeyAPIError.keyStateChanged`), which is not
+    /// `notPending`: the request stays pending.
+    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                            keyStateId: String?) async throws {
+        var body: [String: Any] = [
             "granted_ark_envelope": grantedArkEnvelope.base64EncodedString(),
-            "resolved_by_device_key_id": resolvedByDeviceKeyId])
-        guard status == 200 || status == 204 else { throw mapJoinError(status, data) }
+            "resolved_by_device_key_id": resolvedByDeviceKeyId]
+        if let keyStateId { body["key_state_id"] = keyStateId }
+        let (status, data) = try await request("POST", "/keys/v1/join-requests/\(id)/approve", body: body)
+        guard status == 200 || status == 204 else {
+            if Self.isKeyStateChanged(status, data) { throw KeyAPIError.keyStateChanged }
+            throw mapJoinError(status, data)
+        }
     }
 
     func denyJoinRequest(id: String) async throws {

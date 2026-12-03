@@ -3060,10 +3060,16 @@ The engine must preserve these persistence, retry and account-isolation rules.
   `PUT /keys/v1/account` succeeded the ARK is cached and the recovery code is
   returned no matter what; a failed device registration is parked as the ARK
   sealed to this device's own key (`phi.sync.pendingDeviceRegistration.<id>`,
-  ciphertext only) and finished by `unlockAtStartup()`. The recovery-code
+  ciphertext only, with its key state beside it) and finished by
+  `unlockAtStartup()`. The exception is evidence that the account was reset
+  after this setup created it (see "Account key state"): an account read that
+  shows another setup's recovery envelope or no account, or a named
+  registration refused with `key_state_changed`. Nothing is then registered,
+  parked or cached, and no code is shown. The recovery-code
   window refuses to close until the user confirms they saved the code.
 - **A revoked device identity is rotated, not resubmitted.** `POST
-  /keys/v1/devices` answering 409 rotates the device key and retries once. The
+  /keys/v1/devices` answering 409 rotates the device key and retries once,
+  except 409 `key_state_changed`, which rotates nothing and is not retried. The
   key is stored `ThisDeviceOnly`, so a migrated or restored Mac does not share
   an identity with its source.
 - **Key API requests are bound to the stack's account.** `SyncKeyStack.make`
@@ -3090,6 +3096,126 @@ The engine must preserve these persistence, retry and account-isolation rules.
 - **Guest migration ignores soft-deleted rules** on both stores: a Space
   deletion soft-deletes its rules for the sync tombstone, and a Guest store has
   no engine to purge them.
+
+## Account key state
+
+Every ARK belongs to one account key state, named on `/keys/v1` by
+`key_state_id` (a UUID, never reused). An account reset ends the key state and
+the next setup starts a new one. A writer may name the key state of the ARK it
+hands to the service; the service checks the name in the same transaction and
+refuses a stale one with 409 `{"code":"key_state_changed"}`, writing nothing, so
+a device that still holds an ARK from before a reset cannot seal it into the new
+account. A `key_state_id` in any answer is a binding the service checked and
+stored with the bytes it comes with; anything else answers `""`. The client
+names only an id it obtained together with its ARK. Athena reads this device's
+envelope and creates its own domain key only when the envelope is named.
+
+Why / when: 2026-12-02. The fourth review of Athena sync stage 1 found that
+released builds named nothing, so Athena could not create the account's first
+Folio key on devices enrolled after the service change. The fifth review found
+that the evidence used to name an unnamed device (the account's current key
+state reported next to the `phi` key) let a device holding an ARK from before a
+reset name itself if it was the first to write `phi` in the new account, that
+bootstrap went on after a read showing another setup's account, and that a
+downgrade could pair a parked key state id with another envelope. The sixth
+review (also 2026-12-02) found that a device knowing its key state could still
+create `phi` unconditionally with an old ARK: through the fallback on a 404
+from the conditional route, or when the ARK was dropped while the first read
+was in flight. The rules below are the result.
+
+- **The ARK and its key state travel together.** `AccountKeyManager` keeps the
+  id next to the ARK under `arkLock`; both are set and cleared together
+  (`currentKeyStateId`; `currentARKAndKeyState` reads the pair in one lock
+  acquisition). Nil means not known. On reads a missing field, JSON null and
+  `""` all mean "not named"; ids are otherwise opaque and sent back as received.
+- **Where each flow gets the id.**
+
+  | Flow | Source of the id |
+  |---|---|
+  | Bootstrap | `PUT /account` answers 200 with the `key_state_id` that write created: used directly. Only when it answers 204 with no body (an instance that predates key states), `GET /account`: the same `recovery_ark_envelope` this bootstrap sealed (random nonce, so that row is this setup's) gives its id, possibly none; another envelope, or no account (404), means the account was reset and set up again in between, so the setup is void (`AccountKeyError.keyStateChanged`: nothing registered, parked or cached, no code shown); a read that fails (network, 5xx) leaves the ARK unnamed and setup continues. |
+  | Parked registration | The envelope stays under `phi.sync.pendingDeviceRegistration.<id>`, where older builds read it. The id sits under `phi.sync.pendingDeviceRegistrationKeyState.<id>` together with the SHA-256 of the envelope it belongs to, and is used only while that digest matches the envelope found. An older build (after a downgrade) can replace or remove only the envelope; a leftover id would otherwise be sent with another envelope, refused as stale, and that parked ARK, possibly the only copy, dropped. A mismatched or orphaned id is ignored and removed; an entry without one registers unnamed. |
+  | Recovery code | The same `GET /account` answer the recovery envelope came from (named only while that envelope was written with a check). |
+  | Join by approval | The approver sends its own id with the grant (none when it has none); the joiner takes `granted_key_state_id` from the same `GET /join-requests/{id}` answer as the envelope. |
+  | Startup unlock | `key_state_id` of this device's `GET /devices/{id}/envelope`. |
+  | `phi` domain key | See the last three rules below. |
+
+- **Writes name it when it is known.** `POST /devices` (only together with
+  `ark_envelope`), `POST /join-requests/{id}/approve`,
+  `PUT /devices/{id}/envelope` and the conditional `phi` write carry it; it is
+  omitted when not known. An instance that predates key states ignores it and
+  reports none, and every flow then behaves as before. The app has no
+  recovery-code rotation (`POST /keys/v1/recovery` is never called), so the
+  service's named rotation has no client here.
+- **`key_state_changed` is matched on the body code only**
+  (`KeyAPIError.keyStateChanged`); every other 409 keeps its meaning. It never
+  rotates the device key. What each flow does with it:
+
+  | Flow | Outcome | What the user sees |
+  |---|---|---|
+  | Bootstrap | Nothing parked, ARK not cached, `AccountKeyError.keyStateChanged` | Setup error page ("Couldn't connect to sync…") with **Try again**, which re-runs routing from the account as it is now |
+  | Parked retry at startup | Entry cleared, nothing unlocked, `.needsJoin` | The ordinary join/recovery choices |
+  | Recovery code | ARK not cached, `AccountKeyError.keyStateChanged` | Code entry stays open with the connection error; a retry reads the account again |
+  | Join (joiner) | ARK not cached, `pollJoin` answers `.expired` | "Request expired" page with **Try another way** |
+  | Approved join row of a start-over request (`completeApprovedReset`, the same `pollJoin`) | ARK not cached, `.expired`; the journal is cleared as for an expired request | The start-over page "Request ran out" with **Start over again** (`.resetRefused(.expired)`) |
+  | Approve (approver) | The request stays pending | Devices pane error "Couldn't load sync information…" |
+  | `phi` create | `PhiDomainKeyManager.domainKey()` throws; nothing is written and nothing is cached | The sync round fails on the existing "domain key unavailable" path (status shows a sync error) and is refused again each round, until the next unlock finds no envelope for this device and goes to the join choice |
+  | `phi` create, conditional route answers 404 (not a refusal) | `domainKey()` throws `KeyAPIError.http(404)`; nothing is written | Same "domain key unavailable" path, status "Server error"; each later round retries and succeeds once an instance with the route answers |
+
+- **Phi Browser creates the `phi` key named when it knows the key state, and
+  never with an ARK it no longer holds.** `PhiDomainKeyManager.domainKey()`
+  reads the ARK and its key state together (`currentARKAndKeyState`) once,
+  before the first request, and again immediately before the create. If the
+  manager no longer holds that ARK (discarded, self-revoke, reconfiguration),
+  nothing is written and it throws `ProfileKeyManagerError.notUnlocked`. If it
+  does, the id it holds now is used (it may have been named meanwhile); an id
+  known at the start is kept for that ARK. With a key state id the key is
+  created only with `PUT /keys/v1/key-states/{id}/domains/phi`: 204 created
+  (bound to that key state); 409 `key_state_changed` throws (above); any other
+  409 means another key already exists, which is re-read and adopted as before;
+  404 means an instance without the route, and nothing is written (there is no
+  fallback). Only an ARK with no known key state creates on the unconditional
+  `PUT /keys/v1/domains/phi`, as released builds do. So during a service rollout
+  or rollback, a named device's first `phi` create waits for an instance that
+  has the route; an account's real devices are never locked out by a key a
+  device with a previous ARK wrote.
+- **Evidence comes only from a named `phi` key.** `GET /keys/v1/domains/phi`
+  reports the key's own binding: the key state its writer named on the
+  conditional route, or vouched for later; `""` for a key written on the
+  unconditional route or before key states. When an existing key (the first
+  read, or the winner re-read after a lost create race; never a key the same
+  call just created) is bound to K and opens with this device's ARK, a named
+  device wrote it, or vouched for it, under K with this ARK, so this ARK is K's.
+  If `AccountKeyManager` holds that ARK with no key state it calls
+  `nameKeyState(_:provenFor:)`, which re-seals the ARK to this device's key,
+  sends `PUT /devices/{id}/envelope` with K, and records K next to the ARK only
+  if the manager still holds the same ARK. An unbound `phi` key is never
+  evidence: a device holding an ARK from before a reset that writes `phi` first
+  in the new account (unconditionally, since it has no id) leaves it unbound and
+  stays unnamed.
+- **A named device vouches for an unbound `phi` key.** When an existing key
+  reads unbound, opens with this device's ARK, and the manager holds that same
+  ARK with key state K (read with `currentARKAndKeyState`, again right before
+  sending; a dropped ARK sends nothing), the same envelope bytes are submitted
+  to the conditional route under K. The service binds a
+  byte-identical unbound key to K, after which the account's unnamed devices
+  name themselves by the rule above.
+- **Naming and vouching are best effort.** Both run off the domain-key load
+  path, at most one attempt per key load; any failure (including
+  `key_state_changed` or a 404) is logged and changes nothing, and the next
+  load from the server (the next unlock or sync start) tries again. A manager
+  that already has an id never names again; a bound key is never vouched for.
+- **Consequence for accounts set up before key states.** Their `phi` key is
+  unbound and every envelope unnamed, so no device is named until one device in
+  a build with this change obtains the id together with its ARK: by joining with
+  the recovery code, or by setting sync up again. The recovery code works on
+  such an account because the service reports a key state for a recovery
+  envelope that has not been replaced since the account was set up: that
+  envelope is the one the key state was created with. An account whose
+  recovery envelope was replaced without a name has only the second way. That device then vouches for
+  the `phi` key at its next key load, and the other devices name themselves at
+  their next unlock.
+- **Known gap.** Profile key writes are still unconditional: they do not name a
+  key state.
 
 ## URL Rules
 
@@ -3207,7 +3333,10 @@ refusals) and the first-replay cases in
 `PhiSyncEngineSpaceTests` and `PhiSyncEngineOwnedItemsTests`. The account reset is also covered by `DevicesSettingRemoveDeviceTests` (the
 offer and its outcomes), `KeyEnvelopeAPIClientTests` (body-code mapping) and the
 hostless `build-scripts/test-sync-pairing.sh` (journal, resume) and
-`test-sync-devices.sh` (wire mapping). Use the [testing guide](testing.md) for hosted execution;
+`test-sync-devices.sh` (wire mapping). Account key states are covered by the
+hostless `test-sync-key-state.sh` (every flow, parked entries, naming),
+`test-sync-devices.sh` (wire fields, `key_state_changed`, account create id and the conditional domain write) and
+`test-sync-join.sh` (what setup shows). Use the [testing guide](testing.md) for hosted execution;
 compiling an XCTest bundle does not execute it.
 
 The [convergence harness](../Tests/SyncConvergence/README.md) exercises production

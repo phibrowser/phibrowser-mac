@@ -95,5 +95,105 @@ final class DeviceProtocol: URLProtocol {
         do { try await client.revokeDevice(deviceKeyId: "a"); preconditionFailure("409") }
         catch KeyAPIError.http(409, _) {}
         print("PASS reset: PUT path and body, outcome check, not_last_device, device_not_found, other 409/404; revoke last_device only")
+
+        // Key states: ids are read from every answer that carries one (missing, null and ""
+        // mean unnamed), sent only when named, and 409 key_state_changed is matched on its code.
+        func sentBody() -> [String: Any] {
+            try! JSONSerialization.jsonObject(with: Self.body(of: DeviceProtocol.requests.last!)) as! [String: Any]
+        }
+        let ks = "0b5a3c9e-8d1f-4c2a-9e7b-1f2d3c4b5a69"
+        let account = #"{"recovery_salt":"AAAA","kdf_version":"v","kdf_params":{},"recovery_ark_envelope":"AQID","ark_generation":1"#
+        DeviceProtocol.status = 200
+        for (suffix, expected) in [(#","key_state_id":"\#(ks)"}"#, ks), ("}", nil), (#","key_state_id":null}"#, nil),
+                                   (#","key_state_id":""}"#, nil)] as [(String, String?)] {
+            DeviceProtocol.body = Data((account + suffix).utf8)
+            let read = try await client.getAccount()
+            precondition(read?.keyStateId == expected)
+        }
+        for (field, expected) in [(#","key_state_id":"\#(ks)""#, ks), ("", nil), (#","key_state_id":"""#, nil)] as [(String, String?)] {
+            DeviceProtocol.body = Data(#"{"ark_envelope":"AQID"\#(field)}"#.utf8)
+            let envelope = try await client.getDeviceEnvelope(deviceKeyId: "a")
+            precondition(envelope?.arkEnvelope == Data([1, 2, 3]) && envelope?.keyStateId == expected)
+            DeviceProtocol.body = Data(#"{"domain_key_envelope":"AQID"\#(field)}"#.utf8)
+            let domain = try await client.getDomainKey(domain: "phi")
+            precondition(domain?.keyStateId == expected)
+            DeviceProtocol.body = Data(#"{"request_id":"r","requesting_public_key":"AQID","name":"Mac","platform":"macos","status":"approved","granted_ark_envelope":"AQID","created_at":"2026-12-01T00:00:00Z"\#(field.replacingOccurrences(of: "key_state_id", with: "granted_key_state_id"))}"#.utf8)
+            let join = try await client.getJoinRequest(id: "r")
+            precondition(join.grantedKeyStateId == expected)
+        }
+        DeviceProtocol.status = 404
+        let missing = try await client.getDeviceEnvelope(deviceKeyId: "a")
+        precondition(missing == nil)
+
+        DeviceProtocol.status = 204
+        DeviceProtocol.body = Data()
+        try await client.postDevice(deviceKeyId: "a", publicKey: Data([1]), name: "Mac", platform: "macos",
+                                    arkEnvelope: Data([2]), keyStateId: ks)
+        precondition(sentBody()["key_state_id"] as? String == ks)
+        try await client.postDevice(deviceKeyId: "a", publicKey: Data([1]), name: "Mac", platform: "macos",
+                                    arkEnvelope: Data([2]), keyStateId: nil)
+        precondition(sentBody()["key_state_id"] == nil && sentBody()["ark_envelope"] != nil)
+        try await client.postDevice(deviceKeyId: "a", publicKey: Data([1]), name: "Mac", platform: "macos",
+                                    arkEnvelope: nil, keyStateId: ks)
+        precondition(sentBody()["key_state_id"] == nil, "a name travels only with an envelope")
+        try await client.putDeviceEnvelope(deviceKeyId: "a", arkEnvelope: Data([2]), keyStateId: ks)
+        let put = DeviceProtocol.requests.last!
+        precondition(put.httpMethod == "PUT" && put.url?.path == "/keys/v1/devices/a/envelope")
+        precondition(sentBody() as NSDictionary == ["ark_envelope": "Ag==", "key_state_id": ks] as NSDictionary)
+        try await client.approveJoinRequest(id: "r", grantedArkEnvelope: Data([2]), resolvedByDeviceKeyId: "a", keyStateId: ks)
+        precondition(sentBody()["key_state_id"] as? String == ks)
+        try await client.approveJoinRequest(id: "r", grantedArkEnvelope: Data([2]), resolvedByDeviceKeyId: "a", keyStateId: nil)
+        precondition(sentBody()["key_state_id"] == nil)
+
+        DeviceProtocol.status = 409
+        DeviceProtocol.body = Data(#"{"code":"key_state_changed","message":"x"}"#.utf8)
+        do { try await client.postDevice(deviceKeyId: "a", publicKey: Data([1]), name: "Mac", platform: "macos",
+                                         arkEnvelope: Data([2]), keyStateId: ks); preconditionFailure("409") }
+        catch KeyAPIError.keyStateChanged {}
+        do { try await client.putDeviceEnvelope(deviceKeyId: "a", arkEnvelope: Data([2]), keyStateId: ks); preconditionFailure("409") }
+        catch KeyAPIError.keyStateChanged {}
+        do { try await client.approveJoinRequest(id: "r", grantedArkEnvelope: Data([2]), resolvedByDeviceKeyId: "a",
+                                                 keyStateId: ks); preconditionFailure("409") }
+        catch KeyAPIError.keyStateChanged {}
+        DeviceProtocol.body = Data(#"{"code":"device_revoked","message":"x"}"#.utf8)
+        do { try await client.postDevice(deviceKeyId: "a", publicKey: Data([1]), name: "Mac", platform: "macos",
+                                         arkEnvelope: Data([2]), keyStateId: ks); preconditionFailure("409") }
+        catch KeyAPIError.http(409, _) {}
+        do { try await client.approveJoinRequest(id: "r", grantedArkEnvelope: Data([2]), resolvedByDeviceKeyId: "a",
+                                                 keyStateId: ks); preconditionFailure("409") }
+        catch JoinRequestError.notPending {}
+        // PUT /account reports the key state it created; an old instance answers 204.
+        for (status, body, expected) in [(200, #"{"key_state_id":"\#(ks)"}"#, AccountCreation.created(keyStateId: ks)),
+                                         (200, #"{"key_state_id":""}"#, .created(keyStateId: nil)),
+                                         (204, "", .created(keyStateId: nil)),
+                                         (409, #"{"code":"already_initialized"}"#, .alreadyInitialized)] {
+            DeviceProtocol.status = status
+            DeviceProtocol.body = Data(body.utf8)
+            let creation = try await client.putAccount(salt: Data([1]), kdfVersion: "v", kdfParams: Data("{}".utf8),
+                                                       recoveryEnvelope: Data([2]))
+            precondition(creation == expected)
+        }
+
+        // Conditional domain key write.
+        for (status, body, expected) in [(204, "", BoundDomainKeyWrite.written),
+                                         (404, "404 page not found", .routeMissing),
+                                         (409, #"{"code":"already_exists"}"#, .conflict)] {
+            DeviceProtocol.status = status
+            DeviceProtocol.body = Data(body.utf8)
+            let write = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2]))
+            precondition(write == expected)
+        }
+        let bound = DeviceProtocol.requests.last!
+        precondition(bound.httpMethod == "PUT" && bound.url?.path == "/keys/v1/key-states/\(ks)/domains/phi")
+        precondition(sentBody() as NSDictionary == ["domain_key_envelope": "Ag=="] as NSDictionary)
+        DeviceProtocol.status = 409
+        DeviceProtocol.body = Data(#"{"code":"key_state_changed","message":"x"}"#.utf8)
+        do { _ = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2])); preconditionFailure("409") }
+        catch KeyAPIError.keyStateChanged {}
+        DeviceProtocol.status = 500
+        DeviceProtocol.body = Data()
+        do { _ = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2])); preconditionFailure("500") }
+        catch KeyAPIError.http(500, _) {}
+        print("PASS key states: ids read from account, envelope, domain and join answers (missing/null/empty unnamed); sent only when named; key_state_changed by code only; account create id; conditional domain write outcomes")
     }
 }

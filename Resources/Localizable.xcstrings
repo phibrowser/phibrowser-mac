@@ -70670,6 +70670,90 @@
         }
       }
     },
+    "settings.advanced.mv2Support.relaunchHint" : {
+      "comment" : "Advanced settings - Shown under the Manifest V2 extensions toggle while a change to it waits for Phi to restart",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Restart Phi to apply this change."
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartButton" : {
+      "comment" : "Advanced settings - Button that restarts Phi so a change to the Manifest V2 extensions setting takes effect; shown under the toggle and in the restart prompt",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Restart Phi"
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartPrompt.cancelButton" : {
+      "comment" : "Advanced settings - Restart prompt button that undoes the change to the Manifest V2 extensions setting",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartPrompt.notNowButton" : {
+      "comment" : "Advanced settings - Restart prompt button that keeps the change to the Manifest V2 extensions setting and postpones restarting",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not Now"
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartPrompt.title" : {
+      "comment" : "Advanced settings - Title of the prompt shown after changing the Manifest V2 extensions setting, which takes effect only after Phi restarts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Restart Phi?"
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartPrompt.turnOffMessage" : {
+      "comment" : "Advanced settings - Restart prompt body after the user stops allowing Manifest V2 extensions: they are turned off after Phi restarts but not removed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "After Phi restarts, your Manifest V2 extensions are turned off. They stay installed and come back if you allow Manifest V2 again. Restart now?"
+          }
+        }
+      }
+    },
+    "settings.advanced.mv2Support.restartPrompt.turnOnMessage" : {
+      "comment" : "Advanced settings - Restart prompt body after the user allows Manifest V2 extensions: the risks, and that the change applies after Phi restarts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Chromium no longer supports Manifest V2, and a future Phi update may remove it.\n\nThese extensions can read and change traffic on the sites they access and run code from the web, so a harmful one can do more damage.\n\nManifest V2 extensions are allowed after Phi restarts. Restart now?"
+          }
+        }
+      }
+    },
     "settings.advanced.mv2Support.toggle" : {
       "comment" : "Advanced settings - Toggle title for allowing extensions built on Manifest V2; a change takes effect after Phi restarts",
       "extractionState" : "extracted_with_value",

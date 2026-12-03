@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import Combine
 import SwiftUI
 
 struct AdvancedSettingsView: View {
@@ -411,14 +412,88 @@ struct AdvancedSettingsView: View {
     }
 }
 
+/// The MV2 support row's state and actions, kept out of the view so they can
+/// be tested against a fake bridge.
+///
+/// It works like the display language row, plus Cancel: a change that makes
+/// the setting differ from the value in effect asks to restart Phi, and while
+/// the two differ the row offers a restart. Turning the toggle back to the
+/// value in effect asks nothing.
+@MainActor
+final class MV2SupportSectionModel: ObservableObject {
+    /// The restart prompt's buttons. The prompt ends with `.cancel` when no
+    /// button ended it, for example because its window closed; that keeps the
+    /// change like Not Now, so Cancel needs a response of its own.
+    static let restartResponse = NSApplication.ModalResponse.alertFirstButtonReturn
+    static let notNowResponse = NSApplication.ModalResponse.alertSecondButtonReturn
+    static let cancelResponse = NSApplication.ModalResponse.alertThirdButtonReturn
+
+    /// Set by a change that makes the setting differ from the value in
+    /// effect; cleared when the restart prompt ends.
+    @Published private(set) var isAskingToRestart = false
+
+    private let setting: MV2SupportSetting
+    private let relaunch: @MainActor () -> Void
+    private var cancellable: AnyCancellable?
+
+    init(
+        setting: MV2SupportSetting = MV2SupportSetting(),
+        relaunch: @escaping @MainActor () -> Void = { AppController.relaunchPhiApplication() }
+    ) {
+        self.setting = setting
+        self.relaunch = relaunch
+        cancellable = setting.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    var isEnabled: Bool { setting.isEnabled }
+
+    /// Whether to show "Restart Phi to apply this change." under the toggle:
+    /// the setting differs from the value in effect and the prompt is not up,
+    /// so Cancel never shows it.
+    var showsRestartRow: Bool {
+        setting.isEnabled != setting.isInEffect && !isAskingToRestart
+    }
+
+    /// Stores the toggle's new value at once.
+    func setEnabled(_ enabled: Bool) {
+        setting.setEnabled(enabled)
+        isAskingToRestart = setting.isEnabled != setting.isInEffect
+    }
+
+    func restart() {
+        relaunch()
+    }
+
+    /// Restart Phi relaunches. Cancel writes the value in effect back, which
+    /// is the value before the change. Not Now, or no button, keeps the change.
+    func restartPromptEnded(with response: NSApplication.ModalResponse) {
+        isAskingToRestart = false
+        switch response {
+        case Self.restartResponse:
+            relaunch()
+        case Self.cancelResponse:
+            setEnabled(setting.isInEffect)
+        default:
+            break
+        }
+    }
+}
+
 /// MV2 support. The toggle stores the setting at once; Phi applies it only
 /// after a restart, so this run keeps allowing or refusing MV2 extensions as
-/// it did at launch.
+/// it did at launch. A change asks to restart, and until Phi restarts the row
+/// below the toggle offers a restart.
 private struct MV2SupportSectionView: View {
-    @StateObject private var setting = MV2SupportSetting()
+    @StateObject private var model = MV2SupportSectionModel()
 
     private var title: String {
         NSLocalizedString("settings.advanced.mv2Support.toggle", value: "Allow Manifest V2 extensions", comment: "Advanced settings - Toggle title for allowing extensions built on Manifest V2; a change takes effect after Phi restarts")
+    }
+
+    private var restartButtonTitle: String {
+        NSLocalizedString("settings.advanced.mv2Support.restartButton", value: "Restart Phi", comment: "Advanced settings - Button that restarts Phi so a change to the Manifest V2 extensions setting takes effect; shown under the toggle and in the restart prompt")
     }
 
     var body: some View {
@@ -435,8 +510,13 @@ private struct MV2SupportSectionView: View {
                 }
                 Spacer(minLength: 12)
                 Toggle("", isOn: Binding(
-                    get: { setting.isEnabled },
-                    set: { setting.setEnabled($0) }
+                    get: { model.isEnabled },
+                    set: { enabled in
+                        model.setEnabled(enabled)
+                        if model.isAskingToRestart {
+                            promptToRestart()
+                        }
+                    }
                 ))
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -447,6 +527,67 @@ private struct MV2SupportSectionView: View {
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if model.showsRestartRow {
+                Divider()
+
+                HStack(alignment: .center, spacing: 12) {
+                    Text(NSLocalizedString("settings.advanced.mv2Support.relaunchHint", value: "Restart Phi to apply this change.", comment: "Advanced settings - Shown under the Manifest V2 extensions toggle while a change to it waits for Phi to restart"))
+                        .font(.system(size: 11))
+                        .themedForeground(.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 12)
+
+                    Button(restartButtonTitle) {
+                        model.restart()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// Presented like the display language's restart prompt. The alert's
+    /// three-button layout puts Not Now on the left and Cancel and Restart
+    /// Phi on the right, with Escape on Cancel and Return on Restart Phi.
+    @MainActor
+    private func promptToRestart() {
+        let message = model.isEnabled
+            ? NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOnMessage", value: "Chromium no longer supports Manifest V2, and a future Phi update may remove it.\n\nThese extensions can read and change traffic on the sites they access and run code from the web, so a harmful one can do more damage.\n\nManifest V2 extensions are allowed after Phi restarts. Restart now?", comment: "Advanced settings - Restart prompt body after the user allows Manifest V2 extensions: the risks, and that the change applies after Phi restarts")
+            : NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOffMessage", value: "After Phi restarts, your Manifest V2 extensions are turned off. They stay installed and come back if you allow Manifest V2 again. Restart now?", comment: "Advanced settings - Restart prompt body after the user stops allowing Manifest V2 extensions: they are turned off after Phi restarts but not removed")
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.advanced.mv2Support.restartPrompt.title", value: "Restart Phi?", comment: "Advanced settings - Title of the prompt shown after changing the Manifest V2 extensions setting, which takes effect only after Phi restarts"),
+            message: message,
+            icon: .phiAlertIcon,
+            leadingAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.advanced.mv2Support.restartPrompt.notNowButton", value: "Not Now", comment: "Advanced settings - Restart prompt button that keeps the change to the Manifest V2 extensions setting and postpones restarting"),
+                response: MV2SupportSectionModel.notNowResponse
+            ),
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.advanced.mv2Support.restartPrompt.cancelButton", value: "Cancel", comment: "Advanced settings - Restart prompt button that undoes the change to the Manifest V2 extensions setting"),
+                response: MV2SupportSectionModel.cancelResponse
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                restartButtonTitle,
+                role: .primary,
+                response: MV2SupportSectionModel.restartResponse
+            )
+        )
+
+        let model = model
+        DispatchQueue.main.async {
+            guard let sourceWindow = NSApp.keyWindow ?? NSApp.mainWindow,
+                  sourceWindow.isVisible else {
+                model.restartPromptEnded(with: .cancel)
+                return
+            }
+
+            sourceWindow.presentPhiAlert(configuration) { response in
+                model.restartPromptEnded(with: response)
+            }
         }
     }
 }

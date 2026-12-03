@@ -292,6 +292,138 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await hidden.stopPolling()
     }
 
+    // MARK: The row's status read (ruled 2026-12-02: the pane asks the server once when it opens)
+
+    /// A journaled request past its date, with the pane's status read scripted.
+    private func statusReadModel(_ outcome: SyncResetRequestRowStatus.Outcome?)
+        -> (DevicesSettingViewModel, SyncResetRequestJournal, () -> Int) {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let (vm, journal) = startOverModel(executeAfter: date)
+        vm.now = { date.addingTimeInterval(60) }
+        var reads = 0
+        vm.readResetRequestStatus = { _ in
+            reads += 1
+            return outcome.map { SyncResetRequestRowStatus(operationId: journal.operationId, outcome: $0) }
+        }
+        return (vm, journal, { reads })
+    }
+
+    func testStillPendingKeepsTheReadyRow() async throws {
+        let (vm, _, reads) = statusReadModel(.pending)
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertEqual(reads(), 1, "one status read per load")
+        XCTAssertNil(vm.startOverOutcome)
+        XCTAssertTrue(vm.startOverReadyShown)
+        XCTAssertFalse(vm.showsOrdinarySetupEntry)
+        await vm.stopPolling()
+    }
+
+    func testAFailedReadKeepsTheRowAsTheJournalSays() async throws {
+        let (vm, _, reads) = statusReadModel(nil)
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertEqual(reads(), 1)
+        XCTAssertNil(vm.startOverOutcome)
+        XCTAssertTrue(vm.startOverReadyShown, "offline, 5xx or signed out: the row is unchanged")
+        await vm.stopPolling()
+    }
+
+    /// Declined, refused (`blocked`) and expired: no Continue, no Cancel request; Dismiss drops
+    /// the journal for that operation only.
+    func testAnEndedRequestOffersNoContinueAndDismissesItsOperation() async throws {
+        let cases: [(SyncResetRequestRowStatus.Outcome, DevicesSettingViewModel.StartOverOutcome.Kind)] = [
+            (.denied, .declined), (.blocked, .blocked), (.expired, .expired)]
+        for (outcome, kind) in cases {
+            let (vm, journal, _) = statusReadModel(outcome)
+            var current: SyncResetRequestJournal? = journal
+            vm.resetRequestJournal = { current }
+            var dismissed: [UUID] = []
+            var cancels = 0
+            vm.dismissResetRequestAction = { operation in
+                dismissed.append(operation)
+                if current?.operationId == operation { current = nil }
+            }
+            vm.cancelResetRequestAction = { cancels += 1 }
+            await vm.loadAll()
+            await vm.startOverStatusRead?.value
+            XCTAssertEqual(vm.startOverOutcome, .init(operationId: journal.operationId, kind: kind))
+            XCTAssertFalse(vm.startOverReadyShown, "\(kind): no Continue")
+            XCTAssertTrue(vm.showsOrdinarySetupEntry, "\(kind): the ordinary setup card comes back")
+            await vm.cancelStartOver()
+            XCTAssertEqual(cancels, 0, "\(kind): no Cancel request")
+            await vm.dismissStartOverOutcome()
+            XCTAssertEqual(dismissed, [journal.operationId])
+            XCTAssertNil(vm.startOverOutcome)
+            XCTAssertNil(vm.startOverPending)
+            await vm.stopPolling()
+        }
+    }
+
+    /// Approved: the row sends the user to setup (the join path); never "ready", never Cancel
+    /// request (a cancel answered `not_pending` would drop the journal the join needs), no Dismiss.
+    func testAnApprovedRequestIsNeverReady() async throws {
+        let (vm, journal, _) = statusReadModel(.approved)
+        var cancels = 0
+        var dismissed = 0
+        vm.cancelResetRequestAction = { cancels += 1 }
+        vm.dismissResetRequestAction = { _ in dismissed += 1 }
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertEqual(vm.startOverOutcome, .init(operationId: journal.operationId, kind: .approved))
+        XCTAssertFalse(vm.startOverReadyShown)
+        await vm.cancelStartOver()
+        await vm.dismissStartOverOutcome()
+        XCTAssertEqual(cancels, 0)
+        XCTAssertEqual(dismissed, 0)
+        XCTAssertNotNil(vm.startOverPending, "the journal stays for setup's join")
+        await vm.stopPolling()
+    }
+
+    /// Cancelled, 404, not this device's: the controller cleared the journal; the row goes.
+    func testAClearedRequestRemovesTheRow() async throws {
+        let (vm, journal, _) = statusReadModel(nil)
+        var current: SyncResetRequestJournal? = journal
+        vm.resetRequestJournal = { current }
+        vm.readResetRequestStatus = { _ in
+            current = nil
+            return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: .cleared)
+        }
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertNil(vm.startOverPending)
+        XCTAssertNil(vm.startOverOutcome)
+        await vm.stopPolling()
+    }
+
+    /// The pane closed while the read was out: its answer shows nothing, and the read was told so.
+    func testALateAnswerFromAClosedPaneChangesNothing() async throws {
+        let (vm, journal, _) = statusReadModel(nil)
+        var release: CheckedContinuation<Void, Never>?
+        var currentAtAnswer: Bool?
+        vm.readResetRequestStatus = { isCurrent in
+            await withCheckedContinuation { release = $0 }
+            currentAtAnswer = isCurrent()
+            return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: .denied)
+        }
+        await vm.loadAll()
+        while release == nil { await Task.yield() }
+        await vm.stopPolling()
+        release?.resume()
+        await vm.startOverStatusRead?.value
+        XCTAssertEqual(currentAtAnswer, false)
+        XCTAssertNil(vm.startOverOutcome)
+    }
+
+    func testNothingJournaledAsksNothing() async throws {
+        let (vm, _, reads) = statusReadModel(.denied)
+        vm.resetRequestJournal = { nil }
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertEqual(reads(), 0)
+        await vm.stopPolling()
+    }
+
     private func startOverModel(executeAfter: Date) -> (DevicesSettingViewModel, SyncResetRequestJournal) {
         let api = FakeAPI()
         let provider = FakeDeviceKeyProvider()

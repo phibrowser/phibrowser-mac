@@ -679,6 +679,31 @@ on wake. The timer is a dispatch timer source with a one-second leeway;
 the row showing a date that had passed. The timer stops when the pane
 disappears.
 
+The journal alone cannot tell that the request already ended on the server (an
+enrolled Mac declined it, for example), and the row would then offer Continue for a
+request that is over. So each pane load that finds a journal asks the server once
+(ruled 2026-12-02; no timer): `DevicesSettingViewModel` calls
+`SyncKeyController.readResetRequestStatus(isCurrent:)`, which takes the account's
+exchange turn and sends one `GET /keys/v1/reset-requests/{operation}`, never a `PUT`,
+an execute or a cancel. The answer counts only for the load that asked: a pane that
+disappeared or reloaded meanwhile gets nothing, and nothing is written for it.
+
+| Answer | Row |
+| --- | --- |
+| `pending` | Unchanged: pending, or ready by the journal's date |
+| `approved` | "Request approved" / "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish." with **Continue setup**, which opens setup the ordinary way; setup reads the status and finishes the approved join (table above). No Continue, no Cancel request (a cancel answered `not_pending` would drop the journal the join needs) |
+| `denied` | The setup window's "Request declined" / "Another Mac declined this request." with **Dismiss** |
+| `blocked` | The setup window's `devices_active` title and copy without a date, with **Dismiss** |
+| `expired` | The setup window's "Request ran out" / "This request ran out. You can start over again." with **Dismiss** |
+| `cancelled`, 404, 403 `not_requester` | The journal is cleared for that operation in the same turn, as the setup window does; the row goes and the ordinary setup card comes back |
+| transport, 5xx, signed out, unknown status | Unchanged; the journal is kept |
+
+**Dismiss** (`SyncKeyController.dismissResetRequest(operation:)`) clears the journal
+for that operation only, in its own turn; a terminal request never becomes pending
+again, so this cannot strand a live one. While an answer is shown the row offers no
+Continue and no Cancel request, and the ordinary **Set up sync on this device** card
+is shown. Every write goes through the store, so `mayWrite` applies.
+
 Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
 never the wire's RFC 3339. Logs carry the operation id, statuses and error codes
 only. A Mac set up for sync answers the request as the next section describes.

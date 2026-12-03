@@ -57,6 +57,25 @@ protocol LocalProfileCreating: AnyObject {
 
 enum NativeSyncResetError: Error { case cleanupFailed }
 
+/// What Settings → Sync's one status read found for the journaled start-over request
+/// (`SyncKeyController.readResetRequestStatus`).
+struct SyncResetRequestRowStatus: Equatable {
+    enum Outcome: Equatable {
+        /// Still pending: the row stays as the journal says (pending, or ready by date).
+        case pending
+        /// A Mac set up for sync let this Mac join; setup finishes the join.
+        case approved
+        case denied
+        /// Refused at execution because a Mac set up for sync was used (`blocked`).
+        case blocked
+        case expired
+        /// Cancelled, gone (404) or not this device's: the journal was cleared in the same turn.
+        case cleared
+    }
+    let operationId: UUID
+    let outcome: Outcome
+}
+
 /// App-scoped owner of the sync key layer: silently unlocks the ARK at
 /// startup/login, resolves local-profile -> global-profile mappings, caches
 /// per-profile sync info for the bridge's synchronous hot-path pull, and pings
@@ -475,6 +494,64 @@ final class SyncKeyController {
         try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
         resetRequestJournal.clear(operation: journal.operationId)
         AppLogInfo("[phi-sync] reset request \(journal.operationId.uuidString.lowercased()) cancelled from Settings")
+    }
+
+    /// Where the journaled request stands, as Settings → Sync reads it once when the pane loads
+    /// (docs/sync.md, "Starting over from a Mac that is not set up for sync", Settings → Sync).
+    /// `GET` only, in the account's exchange turn: never a `PUT`, never an execute. An answer that
+    /// ends the request without anything for the user to read (`cancelled`, 404, `not_requester`)
+    /// clears the journal for that operation in the same turn, as the setup window does; the
+    /// other terminal answers are only reported, and the row's **Dismiss** clears them
+    /// (`dismissResetRequest(operation:)`). `isCurrent` is asked after the answer: a pane that
+    /// closed or reloaded meanwhile gets nothing and nothing is written. Nil when nothing is
+    /// journaled, the read failed, or the answer is unknown: the row stays as the journal says.
+    func readResetRequestStatus(isCurrent: @escaping @MainActor () -> Bool) async -> SyncResetRequestRowStatus? {
+        guard let resetRequestJournal else { return nil }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        guard !isRetired, isCurrentAccount(), isCurrent(), let journal = resetRequestJournal.load() else { return nil }
+        let operation = journal.operationId.uuidString.lowercased()
+        let outcome: SyncResetRequestRowStatus.Outcome
+        do {
+            let request = try await manager.syncResetStatus(operationId: journal.operationId)
+            guard !isRetired, isCurrentAccount(), isCurrent() else { return nil }
+            switch request.status {
+            case "pending": outcome = .pending
+            case "approved": outcome = .approved
+            case "denied": outcome = .denied
+            case "blocked": outcome = .blocked
+            case "expired": outcome = .expired
+            case "cancelled", "executed":
+                resetRequestJournal.clear(operation: journal.operationId)
+                outcome = .cleared
+            default:
+                AppLogWarn("[phi-sync] reset request \(operation) has an unknown status: \(request.status)")
+                return nil
+            }
+            AppLogInfo("[phi-sync] reset request \(operation) status read from Settings: \(request.status)")
+        } catch ResetRequestError.notFound, ResetRequestError.notRequester {
+            guard !isRetired, isCurrentAccount(), isCurrent() else { return nil }
+            resetRequestJournal.clear(operation: journal.operationId)
+            AppLogInfo("[phi-sync] reset request \(operation) is gone; journal dropped from Settings")
+            outcome = .cleared
+        } catch {
+            AppLogWarn("[phi-sync] reset request \(operation) status read from Settings failed: \(PhiSyncLog.describe(error))")
+            return nil
+        }
+        return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: outcome)
+    }
+
+    /// The row's **Dismiss** after the status read reported a declined, refused or expired
+    /// request: drops the journal for that operation only, in the account's exchange turn. A
+    /// terminal request never becomes pending again, so this cannot strand a live one.
+    func dismissResetRequest(operation: UUID) async {
+        guard let resetRequestJournal else { return }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        guard !isRetired, isCurrentAccount() else { return }
+        if resetRequestJournal.clear(operation: operation) {
+            AppLogInfo("[phi-sync] reset request \(operation.uuidString.lowercased()) dismissed from Settings")
+        }
     }
 
     // MARK: - Replacing this Mac's data at pairing (docs/sync.md, "Enrollment and setup")

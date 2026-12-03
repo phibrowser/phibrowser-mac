@@ -135493,6 +135493,28 @@
         }
       }
     },
+    "sync.resetRequest.settings.approvedDetail" : {
+      "comment" : "Settings → Sync - detail of the request approved row; Continue setup opens sync setup, which finishes joining the account",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish."
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.approvedTitle" : {
+      "comment" : "Settings → Sync - title of the row shown when a Mac set up for sync let this Mac join instead of starting sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Request approved"
+          }
+        }
+      }
+    },
     "sync.resetRequest.settings.continue" : {
       "comment" : "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac",
       "localizations" : {
@@ -135500,6 +135522,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continue"
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.continueSetup" : {
+      "comment" : "Settings → Sync - button on the request approved row; opens sync setup, which finishes joining the account",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue setup"
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.dismiss" : {
+      "comment" : "Settings → Sync - button that removes the row of a request to start sync over that ended on the server (declined, ran out or refused)",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss"
           }
         }
       }

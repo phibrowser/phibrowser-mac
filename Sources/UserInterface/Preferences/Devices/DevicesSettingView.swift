@@ -221,7 +221,42 @@ struct DevicesSettingView: View {
 
     /// While this Mac's request to start sync over is journaled (docs/sync.md, "Starting over
     /// from a Mac that is not set up for sync"): pending until its date, then ready.
+    @ViewBuilder
     private func startOverPendingCard(_ pending: DevicesSettingViewModel.StartOverPending) -> some View {
+        if let outcome = viewModel.startOverOutcome {
+            startOverOutcomeCard(outcome)
+        } else {
+            startOverRequestCard(pending)
+        }
+    }
+
+    /// The journaled request already ended on the server (the pane's status read): no Continue
+    /// and no Cancel request. Approved sends the user to setup, which finishes the join; the
+    /// others say what happened, in the setup window's words, and **Dismiss** drops the journal.
+    private func startOverOutcomeCard(_ outcome: DevicesSettingViewModel.StartOverOutcome) -> some View {
+        let text: (title: String, detail: String)
+        switch outcome.kind {
+        case .approved: text = (ResetRequestStrings.settingsApprovedTitle, ResetRequestStrings.settingsApprovedDetail)
+        case .declined: text = (ResetRequestStrings.deniedTitle, ResetRequestStrings.deniedMessage)
+        case .blocked: text = (ResetRequestStrings.devicesActiveTitle, ResetRequestStrings.devicesActiveMessage(lastActiveAt: nil))
+        case .expired: text = (ResetRequestStrings.expiredTitle, ResetRequestStrings.expiredMessage)
+        }
+        return SettingsDetailCard {
+            row(text.title) {
+                hintText(text.detail)
+            } control: {
+                if outcome.kind == .approved {
+                    actionButton(ResetRequestStrings.settingsContinueSetup) { onJoinThisDevice() }
+                } else {
+                    actionButton(ResetRequestStrings.settingsDismiss) {
+                        Task { await viewModel.dismissStartOverOutcome() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func startOverRequestCard(_ pending: DevicesSettingViewModel.StartOverPending) -> some View {
         SettingsDetailCard {
             row(pending.isReady ? ResetRequestStrings.settingsReadyTitle : ResetRequestStrings.settingsPendingTitle) {
                 hintText(pending.isReady

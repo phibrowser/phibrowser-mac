@@ -168,6 +168,18 @@ final class DevicesSettingHostingViewController: NSViewController {
             guard AccountController.shared.account?.userID == accountID else { return nil }
             return self?.syncKeyController?.resetRequestJournal?.load()
         }
+        // The row's one status read per pane load, and its Dismiss: through the controller and
+        // the account's exchange turn, bound to this pane's account.
+        viewModel.readResetRequestStatus = { [weak self] isCurrent in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.readResetRequestStatus(isCurrent: isCurrent)
+        }
+        viewModel.dismissResetRequestAction = { [weak self] operation in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.dismissResetRequest(operation: operation)
+        }
         viewModel.cancelResetRequestAction = { [weak self] in
             guard let controller = self?.syncKeyController else {
                 throw DevicesRemoveDeviceError.syncControllerUnavailable

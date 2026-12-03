@@ -54,8 +54,27 @@ final class DevicesSettingViewModel: ObservableObject {
     /// does a start over request past its date: the ready row says that continuing deletes
     /// the old sync data, and **Cancel request** brings the card back.
     var showsOrdinarySetupEntry: Bool {
-        !requiresReconfiguration && startOverPending?.isReady != true
+        !requiresReconfiguration && !startOverReadyShown
     }
+    /// The row offers **Continue**: the journal's date has passed and the pane's status read
+    /// did not find the request already ended on the server.
+    var startOverReadyShown: Bool { startOverPending?.isReady == true && startOverOutcome == nil }
+    /// Where the server says the journaled request stands, from the pane's one status read per
+    /// load (docs/sync.md, "Starting over from a Mac that is not set up for sync", Settings →
+    /// Sync). Nil while it is pending or unknown (not read yet, or the read failed): the row then
+    /// follows the journal. Set only for the operation the journal still holds.
+    @Published private(set) var startOverOutcome: StartOverOutcome?
+    struct StartOverOutcome: Equatable {
+        enum Kind: Equatable { case approved, declined, blocked, expired }
+        let operationId: UUID
+        let kind: Kind
+    }
+    /// `SyncKeyController.readResetRequestStatus(isCurrent:)`: one `GET` in the exchange turn.
+    var readResetRequestStatus: @MainActor (_ isCurrent: @escaping @MainActor () -> Bool) async -> SyncResetRequestRowStatus? = { _ in nil }
+    /// `SyncKeyController.dismissResetRequest(operation:)`.
+    var dismissResetRequestAction: @MainActor (UUID) async -> Void = { _ in }
+    /// The status read of the current load, kept so tests can wait for it.
+    private(set) var startOverStatusRead: Task<Void, Never>?
     /// The clock the row is evaluated against.
     var now: () -> Date = { Date() }
     /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock
@@ -383,8 +402,11 @@ final class DevicesSettingViewModel: ObservableObject {
     private func refreshStartOverPending() {
         cancelStartOverReadyTimer()
         let current = now()
-        let pending = StartOverPending(journal: resetRequestJournal(), now: current)
+        let journal = resetRequestJournal()
+        let pending = StartOverPending(journal: journal, now: current)
         startOverPending = pending
+        // An outcome describes one operation; another journal (or none) drops it.
+        if let outcome = startOverOutcome, journal?.operationId != outcome.operationId { startOverOutcome = nil }
         guard let pending, !pending.isReady, let executeAfter = pending.executeAfter else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
@@ -401,9 +423,46 @@ final class DevicesSettingViewModel: ObservableObject {
         startOverReadyTimer = nil
     }
 
+    /// Asks the server once, per pane load, where the journaled request stands. Only while the
+    /// journal holds one; the answer counts only for the load that asked (a pane that closed or
+    /// reloaded meanwhile gets nothing). A failed read leaves the row as the journal says.
+    private func readStartOverStatus(generation: UInt64) {
+        startOverStatusRead?.cancel()
+        startOverStatusRead = nil
+        guard startOverPending != nil else { return }
+        startOverStatusRead = Task { [weak self] in
+            guard let self else { return }
+            let isCurrent: @MainActor () -> Bool = { [weak self] in
+                guard let self else { return false }
+                return generation == self.loadGeneration && self.isCurrentAccount()
+            }
+            let status = await self.readResetRequestStatus(isCurrent)
+            guard isCurrent(), let status else { return }
+            switch status.outcome {
+            case .pending: self.startOverOutcome = nil
+            case .approved: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .approved)
+            case .denied: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .declined)
+            case .blocked: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .blocked)
+            case .expired: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .expired)
+            case .cleared: self.startOverOutcome = nil
+            }
+            self.refreshStartOverPending()
+        }
+    }
+
+    /// The ended request's **Dismiss**: drops the journal for that operation only.
+    func dismissStartOverOutcome() async {
+        guard let outcome = startOverOutcome, outcome.kind != .approved else { return }
+        await dismissResetRequestAction(outcome.operationId)
+        startOverOutcome = nil
+        refreshStartOverPending()
+    }
+
     /// The **Start over pending** row's **Cancel request**.
     func cancelStartOver() async {
-        guard startOverPending != nil, !isCancellingStartOver else { return }
+        // An ended request offers no Cancel request: a cancel answered `not_pending` would drop
+        // an approved request's journal before setup finished the join.
+        guard startOverPending != nil, startOverOutcome == nil, !isCancellingStartOver else { return }
         isCancellingStartOver = true
         defer { isCancellingStartOver = false }
         startOverError = nil
@@ -432,6 +491,7 @@ final class DevicesSettingViewModel: ObservableObject {
         }
         let account = accountID()
         refreshStartOverPending()
+        readStartOverStatus(generation: generation)
         // A pane already loaded for this account keeps its content while it reloads, unless the
         // key was discarded since (this device left the account).
         let wasUnlocked = unlockState == .unlocked && unlockedAccountID == .some(account)

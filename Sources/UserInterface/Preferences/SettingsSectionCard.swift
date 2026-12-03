@@ -165,12 +165,7 @@ struct ThemeColorSettingsRow: View {
                     .themedForeground(.textPrimary)
                 Spacer(minLength: 12)
                 HStack(spacing: 2) {
-                    Circle()
-                        .fill(LinearGradient(
-                            colors: Self.indicatorColors(theme: theme, appearance: appearance).map { Color(cgColor: $0) },
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ))
+                    NavigationPaletteSwatch(colors: Self.indicatorColors(theme: theme, appearance: appearance))
                         .overlay { Circle().themedStroke(.border) }
                         .frame(width: 20, height: 20)
                     Image(systemName: "chevron.right")
@@ -204,11 +199,10 @@ struct ThemeColorSettingsRow: View {
         .onDisappear { showsEditor = false }
     }
 
-    static func indicatorColors(theme: Theme, appearance: Appearance) -> [CGColor] {
-        let colors = (theme.navigationPalette?.colors(for: appearance)
+    static func indicatorColors(theme: Theme, appearance: Appearance) -> [NSColor] {
+        (theme.navigationPalette?.colors(for: appearance)
             ?? [theme.color(for: .windowOverlayBackground, appearance: appearance)])
             .map { $0.withAlphaComponent(1) }
-        return colors.count > 1 ? ColoredVisualEffectView.gradientColors(colors) : colors.map(\.cgColor)
     }
 
     private func refreshTheme() {

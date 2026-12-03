@@ -6323,9 +6323,7 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
-                        let stripIndex = targetState.scheduleSpaceTabMove(
-                            tabGuid: tabGuid, fromKiosk: sourceState.isKioskWindow
-                        )
+                        let stripIndex = targetState.scheduleSpaceTabMove(tabGuid: tabGuid)
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
                                                 at: stripIndex)
                         if sourceState.isKioskWindow {
@@ -6338,6 +6336,7 @@ final class SpaceManager: ObservableObject {
                             return
                         }
                         let targetWindowId = targetState.windowId.int64Value
+                        targetState.claimNextCreatedTabForNewTabPosition()
                         if Self.kioskURLHandoffNeedsRoutingBypass(url) {
                             bridge.openTabBypassingSpaceRouting(
                                 withUrl: url,
@@ -6379,7 +6378,7 @@ final class SpaceManager: ObservableObject {
                             }
                         }
                     } else {
-                        targetState.createTab(url, focusAfterCreate: true)
+                        targetState.createTabAtNewTabPosition(url ?? "")
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6540,8 +6539,7 @@ final class SpaceManager: ObservableObject {
                 }
 
                 if sameProfile {
-                    let baseNormalIndex = targetState.normalTabs.count
-                    let baseStripIndex = targetState.tabs.count
+                    let (baseNormalIndex, baseStripIndex) = targetState.newTabPositionSlot
                     var normalOffset = 0
                     var stripOffset = 0
                     for operation in moveOperations {
@@ -6562,6 +6560,7 @@ final class SpaceManager: ObservableObject {
                         }
                     }
                 } else {
+                    var createdTabCount = 0
                     for (offset, unit) in movingUnits.enumerated() {
                         if sourceState.travelBackAllowed,
                            let sidebar = unit.tabs.compactMap({ sourceState.carriedConversationSidebar(for: $0) }).first {
@@ -6576,7 +6575,10 @@ final class SpaceManager: ObservableObject {
                         }
                         switch unit {
                         case .tab(let tab):
-                            targetState.createTab(tab.url, focusAfterCreate: offset == movingUnits.count - 1)
+                            targetState.createTabAtNewTabPosition(tab.url ?? "",
+                                                                  focusAfterCreate: offset == movingUnits.count - 1,
+                                                                  offset: createdTabCount)
+                            createdTabCount += 1
                             unit.closeSourceTabsAfterCrossProfileMove()
                         case .split(let panes):
                             guard Self.reopenSplitPanesFromURLs(panes,
@@ -7564,11 +7566,9 @@ final class SpaceManager: ObservableObject {
     func setOverlaySaturation(_ saturation: CGFloat, forSpaceId spaceId: String, appearance: Appearance, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         if let palette = themePalette(forSpaceId: spaceId) {
-            setThemePalette(ThemePalette(
-                hue: palette.hue,
-                saturation: OverlaySaturationScale.sliderValue(forSaturation: Double(saturation)) / 100,
-                brightness: palette.brightness, colorCount: palette.colorCount
-            ), forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
+            let radius = OverlaySaturationScale.sliderValue(forSaturation: Double(saturation)) / 100
+            setThemePalette(palette.settingRadialPosition(radius), forSpaceId: spaceId,
+                            expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
         guard let account = boundAccount else { return }
@@ -8036,6 +8036,8 @@ final class SpaceManager: ObservableObject {
                     BrowserState.reportOrdinaryTabOpenFailure()
                 }
             } else {
+                SpaceSessionControllersManager.shared.getBrowserState(for: Int(windowId))?
+                    .claimNextCreatedTabForNewTabPosition()
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString, windowId: windowId, activateWindow: activateWindow)
             }
@@ -8231,7 +8233,9 @@ final class SpaceManager: ObservableObject {
                 return false
             }
             didOpen = true
-            for urlString in urlStrings {
+            for (offset, urlString) in urlStrings.enumerated() {
+                controller.browserState
+                    .claimNextCreatedTabForNewTabPosition(offset: offset)
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString,
                     windowId: Int64(controller.windowId),
@@ -12740,22 +12744,25 @@ final class SpaceWindowSlot: ObservableObject {
             )
         }
         theme.blendedNavigationColors = blendedNavigationColors(from: from, to: to, progress: progress)
+        theme.blendedNavigationNoise = from.navigationNoise + (to.navigationNoise - from.navigationNoise) * progress
         return theme
     }
 
-    /// The navigation gradient of `from` blended toward `to`'s, stop by
-    /// stop. A side that paints a flat overlay contributes that color at
-    /// every stop, so a gradient fades into a flat fill (or grows out of
-    /// one) instead of vanishing for the switch. Nil when neither side has
-    /// a gradient.
+    /// Blend the primary and accents separately. A missing accent starts or
+    /// ends transparent in the hue of the corresponding accent on the other side.
     private static func blendedNavigationColors(from: Theme, to: Theme, progress: CGFloat) -> [ColorPair]? {
-        let fromStops = navigationStops(of: from)
-        let toStops = navigationStops(of: to)
-        guard fromStops.count > 1 || toStops.count > 1 else { return nil }
-        let count = max(fromStops.count, toStops.count)
-        return zip(navigationStops(fromStops, count: count), navigationStops(toStops, count: count)).map { f, t in
-            ColorPair(light: lerpColor(f.light, t.light, progress),
-                      dark: lerpColor(f.dark, t.dark, progress))
+        let fromColors = navigationStops(of: from)
+        let toColors = navigationStops(of: to)
+        let count = max(fromColors.count, toColors.count)
+        guard count > 1 else { return nil }
+        func transparent(_ colors: ColorPair) -> ColorPair {
+            ColorPair(light: colors.light.withAlphaComponent(0), dark: colors.dark.withAlphaComponent(0))
+        }
+        return (0..<count).map { index in
+            let source = index < fromColors.count ? fromColors[index] : transparent(toColors[index])
+            let destination = index < toColors.count ? toColors[index] : transparent(fromColors[index])
+            return ColorPair(light: lerpColor(source.light, destination.light, progress),
+                             dark: lerpColor(source.dark, destination.dark, progress))
         }
     }
 
@@ -12767,17 +12774,6 @@ final class SpaceWindowSlot: ObservableObject {
             return [theme.colorPair(for: .windowOverlayBackground)]
         }
         return zip(light, dark).map { ColorPair(light: $0, dark: $1) }
-    }
-
-    /// `stops` brought to `count` entries so two sides blend stop by stop:
-    /// a flat color repeated, a two-stop gradient given its middle color.
-    private static func navigationStops(_ stops: [ColorPair], count: Int) -> [ColorPair] {
-        guard stops.count < count, let first = stops.first, let last = stops.last else { return stops }
-        if stops.count == 1 { return Array(repeating: first, count: count) }
-        return [first,
-                ColorPair(light: lerpColor(first.light, last.light, 0.5),
-                          dark: lerpColor(first.dark, last.dark, 0.5)),
-                last]
     }
 
     private static func lerpColor(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> NSColor {

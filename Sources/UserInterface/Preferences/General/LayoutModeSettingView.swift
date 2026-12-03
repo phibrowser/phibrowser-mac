@@ -90,8 +90,11 @@ struct GeneralSttingCardView: View {
 }
 
 private struct GeneralSettingCardButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 

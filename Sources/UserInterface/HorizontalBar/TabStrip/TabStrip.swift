@@ -452,6 +452,11 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
 
     // Offset = inverseCornerRadius - gapBetweenPinnedAndNormal
     private let normalTabContainerOffset = max(0, TabStripMetrics.Tab.inverseCornerRadius - TabStripMetrics.Strip.gapBetweenPinnedAndNormal)
+    /// The new-tab button's slot at the strip's trailing edge. The normal
+    /// container stops before it, so tabs scrolled under the button sit
+    /// outside the container and get neither clicks nor hover; the layout
+    /// still runs over the full width, button included.
+    private let normalContainerTrailingReserve = TabStripMetrics.NewTabButton.size.width + TabStripMetrics.Tab.spacing * 2
 
     // MARK: - Subviews
     private lazy var newTabButton: NewTabButton = {
@@ -482,6 +487,14 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private var hiddenPinnedTabs: [Tab] = []
     /// The active tab's frame in the normal container as last laid out.
     private var activeTabFrame: CGRect?
+    /// Whether the active tab ended the last layout inside the visible strip.
+    /// Only the user's own scrolling takes it out; any other relayout
+    /// (resize, tab or group changes) scrolls the tabs to keep it in.
+    private var activeTabInView: (id: String, isInView: Bool)?
+    /// Set while the user's scrolling drives the layout.
+    private var isScrollingTabs = false
+    /// The focused tab the strip last scrolled to.
+    private var previousFocusedTabId: String?
     /// Points a mouse wheel line scrolls the tab list.
     private static let wheelLineWidth: CGFloat = 16
     private var normalContainerLeading: Constraint?
@@ -560,7 +573,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             normalContainerLeading = make.leading.equalTo(pinnedContainer.snp.trailing)
                 .offset(-1 * normalTabContainerOffset).constraint
             make.height.equalTo(tabHeight + bottomSpacing)
-            make.trailing.equalToSuperview()
+            make.trailing.equalToSuperview().offset(-normalContainerTrailingReserve)
         }
 
         dragOverlay.snp.makeConstraints { make in
@@ -1370,7 +1383,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let visibleWidth = normalContainer.bounds.width
+        let visibleWidth = normalLayoutWidth
         if lastContentWidth <= visibleWidth {
             super.scrollWheel(with: event)
             return
@@ -1396,7 +1409,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             for view in normalTabViews.values {
                 view.resetHoverState(immediately: true)
             }
+            isScrollingTabs = true
             performLayout(context: .none) // Avoid animations.
+            isScrollingTabs = false
         } else {
             super.scrollWheel(with: event)
         }
@@ -1405,7 +1420,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private func scrollToMakeTabVisible(_ tab: Tab) {
         guard let view = normalTabViews[tab.uniqueId] else { return }
         let originalFrame = view.frame.offsetBy(dx: currentScrollOffset, dy: 0)
-        let visibleWidth = normalContainer.bounds.width
+        let visibleWidth = normalLayoutWidth
         var newOffset = currentScrollOffset
         // Extra scroll margin revealed beyond the current viewport.
         let extraPadding: CGFloat = 120
@@ -1428,7 +1443,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
                 ctx.duration = 0.25
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 ctx.allowsImplicitAnimation = true
+                self.isScrollingTabs = true
                 self.rebindData()
+                self.isScrollingTabs = false
             }
         }
     }
@@ -1549,6 +1566,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         isLayoutLocked = false
         lockedTabWidth = nil
 
+        previousFocusedTabId = activeTab.map(tabId)
         performLayout(context: .dataChanged) {
             if let activeTab {
                 self.scrollToMakeTabVisible(activeTab)
@@ -1657,8 +1675,12 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
                 }
                 self.rebuildCollapsedGroupFaviconSubscriptions()
 
+                // Only a focus change scrolls to the active tab; the layout
+                // keeps it in view otherwise, unless the user scrolled it out.
+                let focusChanged = activeTab.map(self.tabId) != self.previousFocusedTabId
+                self.previousFocusedTabId = activeTab.map(self.tabId)
                 self.performLayout(context: self.dataChangedLayoutContext()) {
-                    if let activeTab = activeTab {
+                    if focusChanged, let activeTab {
                         self.scrollToMakeTabVisible(activeTab)
                     }
                 }
@@ -1988,7 +2010,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         let combinedExcluded = excludedIndices.union(splitCollapse.collapsedIndices)
 
         let layoutOutput = calculateLayout(
-            containerWidth: container.bounds.width,
+            containerWidth: layoutWidth(of: container),
             tabs: tabs,
             activeTab: activeTab,
             isPinned: isPinned,
@@ -2368,7 +2390,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
                     // actually on screen.
                     let splitCollapse = self.normalSplitCollapseInfo()
                     let output = self.calculateLayout(
-                        containerWidth: self.normalContainer.bounds.width,
+                        containerWidth: self.normalLayoutWidth,
                         tabs: self.browserState.normalTabs,
                         activeTab: self.visibleActiveTabForChrome(),
                         isPinned: false,
@@ -2433,9 +2455,34 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         if !isPinned {
             lastContentWidth = layoutOutput.totalContentWidth
             activeTabFrame = nil
-            let visibleWidth = container.bounds.width
+            let visibleWidth = layoutWidth(of: container)
             let maxScroll = max(0, lastContentWidth - visibleWidth)
-            currentScrollOffset = max(0, min(currentScrollOffset, maxScroll))
+            // A drag lays out temporary frames: leave the viewport and its
+            // record alone until it ends.
+            let isDragging = dragController.context != nil
+                || groupDragController.context != nil
+                || temporarilyCollapsedGroupTokenForDrag != nil
+                || externalDragPreview != nil
+            if !isDragging,
+               let index = tabs.firstIndex(where: { isTabActive($0, activeTab: activeTab) }),
+               index < layoutOutput.tabFrames.count,
+               layoutOutput.tabFrames[index] != .zero {
+                let id = tabId(for: tabs[index])
+                let frame = layoutOutput.tabFrames[index]
+                let inViewX = { (x: CGFloat) in
+                    TabStripLayoutEngine.inViewActiveTabX(x, width: frame.width, visibleWidth: visibleWidth)
+                }
+                let keepsInView = activeTabInView.map { $0.id != id || $0.isInView } ?? true
+                if keepsInView, !isScrollingTabs {
+                    let x = frame.minX - currentScrollOffset
+                    currentScrollOffset += x - inViewX(x)
+                }
+                currentScrollOffset = max(0, min(currentScrollOffset, maxScroll))
+                let x = frame.minX - currentScrollOffset
+                activeTabInView = (id, abs(x - inViewX(x)) < 0.5)
+            } else {
+                currentScrollOffset = max(0, min(currentScrollOffset, maxScroll))
+            }
         }
         let draggingTab = dragController.context?.draggingTab
         // Expanded group members keep their drag-start frames while
@@ -2499,18 +2546,6 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
                 }
                 if !isPinned {
                     frame.origin.x -= currentScrollOffset
-                    if isTabActive(tab, activeTab: activeTab), lastContentWidth > container.bounds.width {
-                        // While the tabs scroll, the active tab sticks to the
-                        // edge it would leave by and the others pass behind it.
-                        frame.origin.x = TabStripLayoutEngine.stickyActiveTabX(
-                            frame.origin.x,
-                            width: frame.width,
-                            visibleWidth: container.bounds.width
-                        )
-                        if draggingTab == nil, container.subviews.last !== view {
-                            container.addSubview(view, positioned: .above, relativeTo: nil)
-                        }
-                    }
                     if isTabActive(tab, activeTab: activeTab) { activeTabFrame = frame }
                 }
                 if isSplitMember {
@@ -2542,7 +2577,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             applyPinnedZone(width: fit.width, gap: fit.gap, buttonWidth: fit.buttonWidth)
         } else {
             let flowX = layoutOutput.newTabButtonFrame.origin.x - currentScrollOffset
-            let stickyX = container.bounds.width
+            let stickyX = layoutWidth(of: container)
                         - layoutOutput.newTabButtonFrame.width
                         - TabStripMetrics.NewTabButton.insets.right
 
@@ -2611,7 +2646,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
                     // recomputed positions match the on-screen frames.
                     let splitCollapse = self.normalSplitCollapseInfo()
                     let output = self.calculateLayout(
-                        containerWidth: self.normalContainer.bounds.width,
+                        containerWidth: self.normalLayoutWidth,
                         tabs: self.browserState.normalTabs,
                         activeTab: self.visibleActiveTabForChrome(),
                         isPinned: false,
@@ -3164,12 +3199,30 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         chipFullWidths[token] = width
     }
 
-    private func updateNormalContainerMask() {
-        let visibleWidth = normalContainer.bounds.width
-        if lastContentWidth <= visibleWidth {
-            normalContainer.layer?.mask = nil
-            return
-        }
+    /// The normal zone's width for layout and scrolling, the new-tab
+    /// button's slot included.
+    private var normalLayoutWidth: CGFloat {
+        normalContainer.bounds.width + normalContainerTrailingReserve
+    }
+
+    /// The normal container's frame widened over the new-tab button's slot,
+    /// where a drag still targets the normal zone.
+    private var normalLayoutFrame: CGRect {
+        var frame = normalContainer.frame
+        frame.size.width += normalContainerTrailingReserve
+        return frame
+    }
+
+    private func layoutWidth(of container: NSView) -> CGFloat {
+        container === normalContainer ? normalLayoutWidth : container.bounds.width
+    }
+
+    /// Where normal tabs show in the container while the list scrolls, nil
+    /// while every tab fits. `cornerX` is where the active tab's bottom
+    /// inverse corner starts when it reaches past the leading edge.
+    private func normalVisibleSpan() -> (startX: CGFloat, endX: CGFloat, cornerX: CGFloat?)? {
+        let visibleWidth = normalLayoutWidth
+        guard lastContentWidth > visibleWidth else { return nil }
 
         let maxScroll = max(0, lastContentWidth - visibleWidth)
         let isAtStart = currentScrollOffset <= 1.0
@@ -3182,25 +3235,45 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         // Keep the edges visible but hard-clip the middle when content scrolls.
         let startX = isAtStart ? 0 : leftClip
         let endX = isAtEnd ? visibleWidth : (visibleWidth - rightClip)
+        // The active tab's bottom inverse corner reaches past its leading
+        // edge; when the tab sits at the start, keep that corner whole.
+        let radius = TabStripMetrics.Tab.inverseCornerRadius
+        let cornerX = activeTabFrame.flatMap { active in
+            active.minX >= startX && active.minX - radius < startX ? active.minX - radius : nil
+        }
+        return (startX, endX, cornerX)
+    }
 
-        containerMaskLayer.frame = normalContainer.bounds
+    /// The horizontal span in `coordView` where normal tabs show, nil while
+    /// every tab fits or a dragged tab floats free of the list.
+    func normalZoneVisibleXRange(in coordView: NSView) -> ClosedRange<CGFloat>? {
+        guard dragController.context == nil, let span = normalVisibleSpan() else { return nil }
+        let minX = normalContainer.convert(NSPoint(x: span.cornerX ?? span.startX, y: 0), to: coordView).x
+        let maxX = normalContainer.convert(NSPoint(x: span.endX, y: 0), to: coordView).x
+        return minX <= maxX ? minX...maxX : nil
+    }
+
+    private func updateNormalContainerMask() {
+        guard let span = normalVisibleSpan() else {
+            normalContainer.layer?.mask = nil
+            return
+        }
+
+        containerMaskLayer.frame = CGRect(x: 0, y: 0, width: normalLayoutWidth, height: normalContainer.bounds.height)
         containerMaskLayer.fillColor = NSColor.black.cgColor
         let path = CGMutablePath()
         path.addRect(CGRect(
-            x: startX,
+            x: span.startX,
             y: -TabCornerBadgeMetrics.overhang,
-            width: max(0, endX - startX),
+            width: max(0, span.endX - span.startX),
             height: normalContainer.bounds.height + TabCornerBadgeMetrics.overhang * 2
         ))
-        // The active tab's bottom inverse corner reaches past its leading
-        // edge; when the tab sticks at the start, keep that corner whole.
-        let radius = TabStripMetrics.Tab.inverseCornerRadius
-        if let active = activeTabFrame, active.minX - radius < startX {
+        if let cornerX = span.cornerX, let active = activeTabFrame {
             path.addRect(CGRect(
-                x: active.minX - radius,
+                x: cornerX,
                 y: -TabCornerBadgeMetrics.overhang,
-                width: radius,
-                height: active.minY + radius + TabCornerBadgeMetrics.overhang
+                width: active.minX - cornerX,
+                height: active.minY + TabStripMetrics.Tab.inverseCornerRadius + TabCornerBadgeMetrics.overhang
             ))
         }
         containerMaskLayer.path = path
@@ -4782,7 +4855,7 @@ extension TabStrip: TabStripDragDelegate {
 
         return TabStripMetricsSnapshot(
             pinnedContainerFrame: pinnedContainer.frame,
-            normalContainerFrame: normalContainer.frame,
+            normalContainerFrame: normalLayoutFrame,
             pinnedTabWidth: TabStripMetrics.PinnedTab.width,
             normalTabFrames: normalFrames,
             pinnedTabFrames: pinnedFrames,
@@ -5485,7 +5558,7 @@ extension TabStrip: TabStripDragDelegate {
     ) {
         let combinedExcluded = excludedIndices.union(splitCollapse.collapsedIndices)
         let layoutOutput = calculateLayout(
-            containerWidth: container.bounds.width,
+            containerWidth: layoutWidth(of: container),
             tabs: tabs,
             activeTab: activeTab,
             isPinned: isPinned,
@@ -5633,7 +5706,7 @@ extension TabStrip: TabStripDragDelegate {
         // Anchor the x-position to the pointer offset to avoid cross-zone jumps.
         let clampedOffsetX = min(max(rawOffsetX, 0), max(1, frame.width) - 1)
         let clampedOffsetY = min(max(rawOffsetY, 0), max(1, frame.height) - 1)
-        let combinedFrame = pinnedContainer.frame.union(normalContainer.frame)
+        let combinedFrame = pinnedContainer.frame.union(normalLayoutFrame)
 
         if !combinedFrame.contains(currentPoint) {
             frame.origin.x = currentPoint.x - clampedOffsetX

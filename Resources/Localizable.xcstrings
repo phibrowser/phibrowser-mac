@@ -84951,55 +84951,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Space-Umschalter in der Seitenleiste"
+            "value" : "Position des Space-Umschalters in der Seitenleiste"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sidebar Space switcher"
+            "value" : "Sidebar Space switcher position"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selector de Espacios de la barra lateral"
+            "value" : "Posición del selector de Espacios de la barra lateral"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sélecteur d'Espaces de la barre latérale"
+            "value" : "Position du sélecteur d'Espaces de la barre latérale"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サイドバーのスペース切り替え"
+            "value" : "サイドバーのスペース切り替えの位置"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사이드바 스페이스 전환기"
+            "value" : "사이드바 스페이스 전환기 위치"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Space-kiezer in zijbalk"
+            "value" : "Positie van Space-kiezer in zijbalk"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "侧边栏空间切换器"
+            "value" : "侧边栏空间切换器位置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "側邊欄空間切換器"
+            "value" : "側邊欄空間切換器位置"
           }
         }
       }
@@ -93467,10 +93467,58 @@
       "comment" : "Profiles settings - explanation under the Agent Profiles section header",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten verwenden diese Profile zum eigenen Surfen. In deinen Profillisten erscheinen sie nicht."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Used by agents for their own browsing. Hidden from your profile lists."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los agentes los usan para su propia navegación. No aparecen en tus listas de perfiles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisés par les agents pour leur propre navigation. Masqués dans vos listes de profils."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが自身のブラウジングに使用します。あなたのプロファイルのリストには表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 자체 브라우징에 사용해요. 내 프로필 목록에는 표시되지 않아요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Door agents gebruikt om zelf te browsen. Niet zichtbaar in je profiellijsten."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供智能体自行浏览时使用。不会显示在你的个人资料列表中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供 AI 代理自行瀏覽時使用。不會顯示在你的設定檔列表中。"
           }
         }
       }
@@ -93479,10 +93527,58 @@
       "comment" : "Profiles settings - header of the list section with the profiles agents use, shown after the user's own profiles",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Agent Profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 代理設定檔"
           }
         }
       }
@@ -95350,10 +95446,58 @@
       "comment" : "Profiles settings - tooltip of the toolbar button that hides the agent profiles section",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile ausblenden"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Hide agent profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer les profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルを非表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필 숨기기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verberg agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏 AI 代理設定檔"
           }
         }
       }
@@ -95842,10 +95986,58 @@
       "comment" : "Profiles settings - tooltip of the toolbar button that shows the profiles agents created for their own work",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile einblenden"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Show agent profiles"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar perfiles de agentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les profils des agents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필 표시"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon agentprofielen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示 AI 代理設定檔"
           }
         }
       }
@@ -134987,457 +135179,6 @@
         }
       }
     },
-    "sync.resetRequest.back" : {
-      "comment" : "Sync setup - button on the start over pages that returns to the choice of how this Mac joins the account",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Back"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.cancelFailed" : {
-      "comment" : "Error shown when withdrawing this Mac's pending request to start sync over failed, on the setup waiting page and in Settings → Sync",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t cancel the request. Check your connection and try again."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.cancelRequest" : {
-      "comment" : "Button that withdraws this Mac's pending request to start sync over, on the setup waiting page and in Settings → Sync",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancel request"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.denied.message" : {
-      "comment" : "Sync setup - shown when a Mac set up for sync declined this Mac's request to start over",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Another Mac declined this request."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.denied.title" : {
-      "comment" : "Sync setup - title shown when a Mac set up for sync declined this Mac's request to start over",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Request declined"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.devicesActive.message" : {
-      "comment" : "Sync setup - shown when the request to start over was refused because a Mac set up for sync was used recently; %@ is the date and time it was last used",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A Mac set up for sync was used on %@. Use that Mac to approve this one, or remove it there."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.devicesActive.messageNoDate" : {
-      "comment" : "Sync setup - shown when the request to start over was refused because a Mac set up for sync was used recently and the time is unknown",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A Mac set up for sync was used recently. Use that Mac to approve this one, or remove it there."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.devicesActive.title" : {
-      "comment" : "Sync setup - title shown when the request to start over was refused because a Mac set up for sync was used recently",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A Mac set up for sync is still in use"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.error.executeFailed" : {
-      "comment" : "Sync setup - error shown when deleting the account's sync data at the end of the waiting period failed",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t start sync over. Try again."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.error.requestFailed" : {
-      "comment" : "Sync setup - error shown when the request to start sync over could not be sent or was not accepted",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t send the request to start over. Try again."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.error.retry" : {
-      "comment" : "Sync setup - button on a start over error page that retries the request",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try again"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.error.staleSignIn" : {
-      "comment" : "Sync setup - error shown when the sync server still did not accept the fresh sign-in after signing in twice",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t confirm a recent sign-in. Try again in a few minutes."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.expired.message" : {
-      "comment" : "Sync setup - shown when this Mac's request to start over expired before it was finished",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This request ran out. You can start over again."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.expired.startOverAgain" : {
-      "comment" : "Sync setup - button on the expired start over request page that returns to the start over explanation",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start over again"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.expired.title" : {
-      "comment" : "Sync setup - title shown when this Mac's request to start over expired before it was finished",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Request ran out"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.continue" : {
-      "comment" : "Sync setup - button on the start over explanation page that starts the fresh sign-in",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continue"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.dataDeleted" : {
-      "comment" : "Sync setup - start over explanation, first statement: what is deleted and that it is permanent",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The data stored for this account on the sync server will be deleted. It can’t be recovered."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.delay" : {
-      "comment" : "Sync setup - start over explanation, fourth statement: the waiting period before deletion, and that the user comes back to this Mac to finish",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nothing is deleted for 48 hours after you ask. After that, you finish starting over on this Mac."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.inactivity" : {
-      "comment" : "Sync setup - start over explanation, second statement: the inactivity condition",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This is only possible when every Mac set up for sync has been unused for 30 days."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.learnMore" : {
-      "comment" : "Sync setup - link on the start over explanation page; opens the Help Center article about starting over without the old data",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Learn more"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.otherMacsAsked" : {
-      "comment" : "Sync setup - start over explanation, fifth statement: other Macs are asked first",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "If a Mac set up for sync comes online before then, it’s asked whether this was you."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.signIn" : {
-      "comment" : "Sync setup - start over explanation, third statement: a fresh sign-in is required",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You’ll sign in again to confirm it’s you."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.explanation.title" : {
-      "comment" : "Sync setup - title of the page that explains deleting the account's sync data so sync can start over from this Mac",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start over without the old data?"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.joinMethod.startOver" : {
-      "comment" : "Sync setup - third option on the page that asks how this Mac joins the account, shown when the account exists but no Mac can approve this one; opens the explanation of deleting the account's sync data",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start over without the old data"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.requestExists.message" : {
-      "comment" : "Sync setup - shown when another Mac already asked to start sync over; %1$@ is when that Mac can finish, %2$@ is when this Mac can ask again (7 days later)",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Another Mac already asked to start over. It can finish from %1$@; if it never does, you can ask again from %2$@."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.requestExists.messageNoDate" : {
-      "comment" : "Sync setup - shown when another Mac already asked to start sync over and its date is unknown",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Another Mac already asked to start over. Try again later."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.requestExists.title" : {
-      "comment" : "Sync setup - title shown when another Mac already asked to start sync over for this account",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Another Mac already asked"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.continue" : {
-      "comment" : "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continue"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.pendingDetail" : {
-      "comment" : "Settings → Sync - detail of the start over pending row; %@ is the date and time from which the user can confirm deleting the account's sync data",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You can finish starting over from %@."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.pendingDetailNoDate" : {
-      "comment" : "Settings → Sync - detail of the start over pending row when the date is not known yet",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open sync setup to see when you can finish starting over."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.pendingTitle" : {
-      "comment" : "Settings → Sync - title of the row shown while this Mac's request to start sync over is pending",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start over pending"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.readyDetail" : {
-      "comment" : "Settings → Sync - detail of the ready to start over row; Continue opens sync setup, which deletes the account's sync data and then sets up sync on this Mac",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The waiting period is over. Continue to delete the old sync data and set up sync on this Mac."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.settings.readyTitle" : {
-      "comment" : "Settings → Sync - title of the row shown once the waiting period of this Mac's request to start sync over has ended",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ready to start over"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.signIn.cancel" : {
-      "comment" : "Sync setup - button that stops waiting for the fresh sign-in and returns to the start over explanation",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancel"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.signIn.failed" : {
-      "comment" : "Sync setup - error on the start over explanation page when the fresh sign-in did not complete",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t confirm your sign-in. Try again."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.signIn.message" : {
-      "comment" : "Sync setup - message shown while the user completes a fresh sign-in in the browser before asking to start over",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Finish signing in in your browser. This window continues when you’re done."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.signIn.title" : {
-      "comment" : "Sync setup - title shown while the user completes a fresh sign-in in the browser before asking to start over",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign in to continue"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.signIn.wrongAccount" : {
-      "comment" : "Sync setup - error on the start over explanation page when the fresh sign-in used a different account",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign in with the account you’re setting up sync for."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.waiting.close" : {
-      "comment" : "Sync setup - button that closes the window and keeps the pending request to start sync over",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close"
-          }
-        }
-      }
-    },
-    "sync.resetRequest.waiting.message" : {
-      "comment" : "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time from which the user can come back and confirm deleting the account's sync data",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You can finish starting over on this Mac from %@. Nothing is deleted until you do. Any Mac set up for sync that comes online before then is asked whether this was you."
-          }
-        }
-      }
-    },
-    "sync.resetRequest.waiting.title" : {
-      "comment" : "Sync setup - title of the page shown while a request to start sync over waits for its date",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start over requested"
-          }
-        }
-      }
-    },
     "sync.settings.requestFailed" : {
       "comment" : "Sync settings request failed",
       "localizations" : {
@@ -143526,6 +143267,66 @@
         }
       }
     },
+    "theme.editor.collapse" : {
+      "comment" : "Theme editor - collapses the advanced editor to the preset color grid",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farbvoreinstellungen anzeigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show color presets"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar preajustes de color"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les préréglages de couleur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラープリセットを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상 프리셋 보기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon kleurvoorinstellingen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示颜色预置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示顏色預設組"
+          }
+        }
+      }
+    },
     "theme.editor.colorHandle" : {
       "comment" : "Theme editor - accessible color handle label; placeholder is the color number, from one to three",
       "extractionState" : "manual",
@@ -143582,6 +143383,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顏色 %d"
+          }
+        }
+      }
+    },
+    "theme.editor.customize" : {
+      "comment" : "Theme editor - opens the advanced color, intensity, and noise controls",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farben anpassen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customize colors"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar colores"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnaliser les couleurs"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーをカスタマイズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상 사용자화"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas kleuren aan"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂顏色"
           }
         }
       }
@@ -143646,8 +143507,68 @@
         }
       }
     },
+    "theme.editor.intensity" : {
+      "comment" : "Theme editor - strength of the theme color over the translucent window background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensität"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensity"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensidad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensité"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強度"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "강도"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiteit"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "强度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強度"
+          }
+        }
+      }
+    },
     "theme.editor.nextColors" : {
-      "comment" : "Theme editor - show the next group of seven color swatches",
+      "comment" : "Theme editor - show the next group of color swatches",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -143702,6 +143623,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下一組顏色"
+          }
+        }
+      }
+    },
+    "theme.editor.noise" : {
+      "comment" : "Theme editor - amount of grain in the Space background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rauschen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noise"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruit"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノイズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노이즈"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruis"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "噪点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雜訊"
+          }
+        }
+      }
+    },
+    "theme.editor.opacity" : {
+      "comment" : "Theme editor - opacity of the browser window background, from fully transparent to opaque",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deckkraft"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opacity"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opacidad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opacité"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不透明度"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "불투명도"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dekking"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不透明度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不透明度"
           }
         }
       }
@@ -143767,7 +143808,7 @@
       }
     },
     "theme.editor.previousColors" : {
-      "comment" : "Theme editor - show the previous group of seven color swatches",
+      "comment" : "Theme editor - show the previous group of color swatches",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -144007,7 +144048,7 @@
       }
     },
     "theme.editor.threeColors" : {
-      "comment" : "Theme editor - select three linked split complementary colors",
+      "comment" : "Theme editor - select three linked colors",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {

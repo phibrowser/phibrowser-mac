@@ -225,7 +225,8 @@ enum TabStripLayoutEngine {
     }
 
     /// Where the pinned zone cuts off its pinned tabs, or nil while they
-    /// all fit in `budget` with `firstCutLead` to spare. Only whole tabs
+    /// all fit in `budget` with `firstCutLead` to spare, or there are none
+    /// to cut. Only whole tabs
     /// stay, at least the last one goes, and the cut leaves room for the
     /// overflow button. The lead starts the first cut early, so it doesn't
     /// land right before the second.
@@ -235,11 +236,12 @@ enum TabStripLayoutEngine {
         overflowButtonWidth: CGFloat,
         firstCutLead: CGFloat
     ) -> CGFloat? {
-        guard pinnedLayout.totalContentWidth + firstCutLead > budget else { return nil }
+        let tabFrames = pinnedLayout.tabFrames.filter { $0 != .zero }
+        guard !tabFrames.isEmpty,
+              pinnedLayout.totalContentWidth + firstCutLead > budget else { return nil }
         let spacing = TabStripMetrics.PinnedTab.spacing
         let tabsBudget = budget - overflowButtonWidth - spacing
-        return pinnedLayout.tabFrames
-            .filter { $0 != .zero }
+        return tabFrames
             .map { $0.maxX + spacing }
             .sorted()
             .dropLast()
@@ -250,7 +252,7 @@ enum TabStripLayoutEngine {
     /// Keeps a scrolled tab's x inside the visible strip, as far from
     /// either end as the flow puts the first tab and the new-tab button,
     /// which stays at the trailing edge while the tabs scroll.
-    static func stickyActiveTabX(_ x: CGFloat, width: CGFloat, visibleWidth: CGFloat) -> CGFloat {
+    static func inViewActiveTabX(_ x: CGFloat, width: CGFloat, visibleWidth: CGFloat) -> CGFloat {
         let leadingInset = calculateStartXOffset() + TabStripMetrics.Tab.spacing
         let trailingInset = TabStripMetrics.NewTabButton.size.width
             + TabStripMetrics.NewTabButton.insets.right

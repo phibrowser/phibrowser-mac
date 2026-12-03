@@ -766,7 +766,7 @@ final class TabStripLayoutTests: XCTestCase {
             "Neighbor index must be nil when there is no separator.")
     }
 
-    // MARK: - Narrow window: pinned overflow and the sticky active tab
+    // MARK: - Narrow window: pinned overflow and the active tab kept in view
 
     /// Six pinned tabs: each ends 30 pt after the one before, the zone is 182 pt.
     private let sixPinned = TabStripLayoutEngine.layoutPinned(tabCount: 6)
@@ -785,6 +785,16 @@ final class TabStripLayoutTests: XCTestCase {
         XCTAssertEqual(sixPinned.totalContentWidth, 182, "precondition: six 28 pt tabs, 2 pt apart")
         XCTAssertNil(cut(budget: 200))
         XCTAssertNil(cut(budget: 1000))
+    }
+
+    func testNoPinnedTabsNeedNoOverflowButton() {
+        let noPinned = TabStripLayoutEngine.layoutPinned(tabCount: 0)
+        XCTAssertNil(TabStripLayoutEngine.pinnedOverflowCut(
+            pinnedLayout: noPinned,
+            budget: -100,
+            overflowButtonWidth: slimButton,
+            firstCutLead: slimButton + TabStripMetrics.PinnedTab.spacing
+        ))
     }
 
     func testTheFirstPinnedTabLeavesOneOverflowButtonEarly() {
@@ -824,7 +834,7 @@ final class TabStripLayoutTests: XCTestCase {
 
     /// A scrolled active tab stops where the flow puts a tab at each end, so
     /// it doesn't move the moment it starts to stick.
-    func testStickyActiveTabStopsWhereTheFlowPutsATab() {
+    func testActiveTabKeptInViewStopsWhereTheFlowPutsATab() {
         let input = TabStripLayoutInput(
             containerWidth: 0,
             tabCount: 1,
@@ -839,19 +849,19 @@ final class TabStripLayoutTests: XCTestCase {
         let tab = flow.tabFrames[0]
         let visibleWidth = flow.totalContentWidth
 
-        XCTAssertEqual(TabStripLayoutEngine.stickyActiveTabX(-50, width: tab.width, visibleWidth: visibleWidth),
+        XCTAssertEqual(TabStripLayoutEngine.inViewActiveTabX(-50, width: tab.width, visibleWidth: visibleWidth),
                        tab.minX, "sticks at the first tab's spot")
-        XCTAssertEqual(TabStripLayoutEngine.stickyActiveTabX(500, width: tab.width, visibleWidth: visibleWidth),
+        XCTAssertEqual(TabStripLayoutEngine.inViewActiveTabX(500, width: tab.width, visibleWidth: visibleWidth),
                        tab.minX, "and before the new-tab button, as far from it as the flow puts it")
-        XCTAssertEqual(TabStripLayoutEngine.stickyActiveTabX(tab.minX, width: tab.width, visibleWidth: visibleWidth),
+        XCTAssertEqual(TabStripLayoutEngine.inViewActiveTabX(tab.minX, width: tab.width, visibleWidth: visibleWidth),
                        tab.minX)
 
         let wider = visibleWidth + 300
-        let stuckRight = TabStripLayoutEngine.stickyActiveTabX(1000, width: tab.width, visibleWidth: wider)
+        let stuckRight = TabStripLayoutEngine.inViewActiveTabX(1000, width: tab.width, visibleWidth: wider)
         let stickyButtonX = wider - TabStripMetrics.NewTabButton.size.width - TabStripMetrics.NewTabButton.insets.right
         XCTAssertEqual(stickyButtonX - (stuckRight + tab.width), flow.newTabButtonFrame.minX - tab.maxX,
                        "same gap to the pinned-right new-tab button as in the flow")
-        XCTAssertEqual(TabStripLayoutEngine.stickyActiveTabX(120, width: tab.width, visibleWidth: wider), 120,
+        XCTAssertEqual(TabStripLayoutEngine.inViewActiveTabX(120, width: tab.width, visibleWidth: wider), 120,
                        "a tab already in view stays put")
     }
 }

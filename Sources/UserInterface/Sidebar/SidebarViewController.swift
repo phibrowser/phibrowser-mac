@@ -673,7 +673,8 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
-        mediaController.setActive(false, on: mediaSurface)
+        // Minimizing also lands here; the sidebar itself stays open.
+        updateMediaActivation()
         // A concealed Space's sidebar keeps its hover state for its next reveal.
         guard view.window == nil else { return }
         endTouchReveal()
@@ -1383,10 +1384,11 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         let active = (layoutActive ?? isSidebarContentActive)
             && !state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
-            && window?.isVisible == true && window?.isMiniaturized == false
-            && window?.occlusionState.contains(.visible) == true
+            && window != nil
             && !view.isHiddenOrHasHiddenAncestor
-        mediaController.setActive(active, on: mediaSurface)
+        let onScreen = window?.isVisible == true && window?.isMiniaturized == false
+            && window?.occlusionState.contains(.visible) == true
+        mediaController.setActive(active, on: mediaSurface, onScreen: onScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {

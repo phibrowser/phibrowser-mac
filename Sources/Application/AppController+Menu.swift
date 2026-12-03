@@ -65,6 +65,14 @@ enum ChromiumMainMenuRole: Int {
     }
 }
 
+extension Notification.Name {
+    /// Posted with the theme editor panel as object once it is on screen and
+    /// when it closes. A floating sidebar that is up when the editor opens
+    /// stays open while it is, as it does for its popovers.
+    static let spaceThemeEditorDidShow = Notification.Name("SpaceThemeEditorDidShow")
+    static let spaceThemeEditorDidClose = Notification.Name("SpaceThemeEditorDidClose")
+}
+
 private final class SpaceThemeEditorPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -122,7 +130,15 @@ private final class SpaceThemeEditorPanelPresenter {
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
         let hostingController = ThemedHostingController(
-            rootView: SpaceThemeEditorView(spaceId: spaceId, allowsWindowDragging: true) { [weak self] in
+            rootView: SpaceThemeEditorView(spaceId: spaceId, allowsWindowDragging: true, onResize: { [weak panel] size in
+                guard let panel else { return }
+                var origin = NSPoint(x: panel.frame.midX - size.width / 2, y: panel.frame.maxY - size.height)
+                if let visibleFrame = panel.screen?.visibleFrame {
+                    origin.x = max(visibleFrame.minX, min(origin.x, visibleFrame.maxX - size.width))
+                    origin.y = max(visibleFrame.minY, min(origin.y, visibleFrame.maxY - size.height))
+                }
+                panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            }) { [weak self] in
                 self?.dismiss()
             }.ignoresSafeArea(),
             themeSource: themeSource
@@ -154,6 +170,7 @@ private final class SpaceThemeEditorPanelPresenter {
             window.addChildWindow(panel, ordered: .above)
             panel.makeKeyAndOrderFront(nil)
             self.installDismissMonitors()
+            NotificationCenter.default.post(name: .spaceThemeEditorDidShow, object: panel)
         }
     }
 
@@ -217,6 +234,7 @@ private final class SpaceThemeEditorPanelPresenter {
         if let panel {
             parentWindow?.removeChildWindow(panel)
             panel.orderOut(nil)
+            NotificationCenter.default.post(name: .spaceThemeEditorDidClose, object: panel)
         }
         panel = nil
         parentWindow = nil
@@ -1695,7 +1713,7 @@ extension AppController {
               !state.isIncognito else {
             return
         }
-        state.openTab(URLProcessor.processUserInput("phi://bookmarks"))
+        state.createTabAtNewTabPosition(URLProcessor.processUserInput("phi://bookmarks"))
     }
 
     @objc func openBookmarkMenuItem(_ sender: Any?) {

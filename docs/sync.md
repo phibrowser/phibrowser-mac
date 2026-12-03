@@ -480,6 +480,12 @@ production branch true once sync-service with the routes, the core-service
 reset notice and the Auth0 `auth_time` Action are live in production. A request
 already journaled is followed on any build.
 
+The same flag gates the other half, a Mac set up for sync answering such a request
+(next section): where it is false, `SyncResetApprovalCenter` makes no request to
+`/keys/v1/reset-requests/*` from any of its four triggers and answers nothing, so
+no "Was that you?" alert and no Settings banner appear (its `requestsAvailable`
+argument, defaulting to the flag).
+
 **Flow** (`KeyLayerViewModel`, pages in `ResetRequestViews.swift`, copy in
 `ResetRequestStrings`):
 
@@ -691,6 +697,9 @@ whether or not anyone answers (`blocked`).
 it. It asks only while this Mac holds the account key (`manager.currentARK != nil`);
 a Mac without it sends no request, and a pending request whose `device_key_id` is
 this Mac's own is ignored. Approval and decline go through `DeviceApprovalService`.
+On a build whose sync server has no reset-request routes
+(`KeyEnvelopeAPIClient.resetRequestsAvailable` false, stable builds today) it asks
+and answers nothing at all (`requestsAvailable`; see the gate in the previous section).
 
 **The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204
 none), single-flight: a trigger that arrives while a check is in flight shares its

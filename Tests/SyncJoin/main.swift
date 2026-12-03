@@ -575,7 +575,7 @@ actor JoinAPI: KeyEnvelopeAPI {
             guard case .waitingForReset = vmB.phase else { throw NSError(domain: "B must be waiting", code: 1) }
             let approvalsA = DeviceApprovalService(api: api, keyManager: managerA, deviceKeyProvider: keyA)
             let center = SyncResetApprovalCenter(approvals: approvalsA, isEnrolled: { managerA.currentARK != nil },
-                                                 ledger: SyncResetPromptLedger())
+                                                 ledger: SyncResetPromptLedger(), requestsAvailable: true)
             let presenter = Presenter()
             center.presenter = presenter
             return Macs(api: api, managerA: managerA, keyA: keyA, keyB: keyB, managerB: managerB, vmB: vmB,
@@ -661,14 +661,14 @@ actor JoinAPI: KeyEnvelopeAPI {
         let gets = await macs.api.pendingResetGets
         let locked = SyncResetApprovalCenter(
             approvals: DeviceApprovalService(api: macs.api, keyManager: macs.managerB, deviceKeyProvider: macs.keyB),
-            isEnrolled: { macs.managerB.currentARK != nil }, ledger: SyncResetPromptLedger())
+            isEnrolled: { macs.managerB.currentARK != nil }, ledger: SyncResetPromptLedger(), requestsAvailable: true)
         locked.presenter = macs.presenter
         try require(await locked.check(.unlock) == nil, "No account key, no request")
         try require(await macs.api.pendingResetGets == gets, "A Mac without the account key sends no GET")
         let sameId = DeviceKeyStore(); sameId.id = "requesting-mac"
         let own = SyncResetApprovalCenter(
             approvals: DeviceApprovalService(api: macs.api, keyManager: macs.managerA, deviceKeyProvider: sameId),
-            isEnrolled: { true }, ledger: SyncResetPromptLedger())
+            isEnrolled: { true }, ledger: SyncResetPromptLedger(), requestsAvailable: true)
         own.presenter = macs.presenter
         try require(await own.check(.unlock) == nil && macs.presenter.prompts.isEmpty, "Its own request is never answered")
         macs.vmB.stopPolling()

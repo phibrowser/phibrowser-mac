@@ -67,6 +67,10 @@ final class SyncResetApprovalCenter {
 
     private let approvals: DeviceApprovalService
     private let isEnrolled: @MainActor () -> Bool
+    /// False where the sync server has no reset-request routes
+    /// (`KeyEnvelopeAPIClient.resetRequestsAvailable`, the gate of the requesting side): no
+    /// request to `/keys/v1/reset-requests/*` is made from any trigger, so no alert and no banner.
+    private let requestsAvailable: Bool
     private let ledger: SyncResetPromptLedger
     /// The alert host; nil (tests, unwired construction) shows nothing and prompts no request.
     var presenter: SyncResetApprovalPresenting?
@@ -79,9 +83,11 @@ final class SyncResetApprovalCenter {
     private(set) var isRetired = false
 
     init(approvals: DeviceApprovalService, isEnrolled: @escaping @MainActor () -> Bool,
-         ledger: SyncResetPromptLedger? = nil) {
+         ledger: SyncResetPromptLedger? = nil,
+         requestsAvailable: Bool = KeyEnvelopeAPIClient.resetRequestsAvailable) {
         self.approvals = approvals
         self.isEnrolled = isEnrolled
+        self.requestsAvailable = requestsAvailable
         self.ledger = ledger ?? .shared
     }
 
@@ -100,7 +106,7 @@ final class SyncResetApprovalCenter {
     /// request and prompts nothing.
     @discardableResult
     func check(_ trigger: Trigger, fresh: Bool = false) async -> PendingResetRequestDTO? {
-        guard !isRetired else { return nil }
+        guard !isRetired, requestsAvailable else { return nil }
         guard isEnrolled() else { pending = nil; return nil }
         if let running = checkTask {
             let shared = await running.value
@@ -166,7 +172,7 @@ final class SyncResetApprovalCenter {
             AppLogInfo("[phi-sync] reset request prompt closed without an answer op=\(operationId)")
             return nil
         }
-        guard !isRetired, !answering.contains(operationId) else { return nil }
+        guard !isRetired, requestsAvailable, !answering.contains(operationId) else { return nil }
         answering.insert(operationId)
         let outcome: SyncResetAnswerOutcome
         switch choice {

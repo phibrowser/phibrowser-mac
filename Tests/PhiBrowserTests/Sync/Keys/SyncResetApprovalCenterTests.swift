@@ -35,14 +35,16 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         presenter = RecordingPresenter()
     }
 
-    private func makeCenter(enrolled: Bool = true, ledger: SyncResetPromptLedger? = nil) async throws
+    private func makeCenter(enrolled: Bool = true, ledger: SyncResetPromptLedger? = nil,
+                            available: Bool = true) async throws
         -> SyncResetApprovalCenter {
         let ledger = ledger ?? SyncResetPromptLedger()
         if enrolled { _ = try await manager.bootstrap() }
         let manager = self.manager!
         let center = SyncResetApprovalCenter(
             approvals: DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider),
-            isEnrolled: { manager.currentARK != nil }, ledger: ledger)
+            isEnrolled: { manager.currentARK != nil }, ledger: ledger,
+            requestsAvailable: available)
         center.presenter = presenter
         return center
     }
@@ -61,6 +63,23 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertTrue(presenter.prompts.isEmpty)
     }
 
+    /// A build whose sync server has no reset-request routes (`resetRequestsAvailable` false,
+    /// stable builds today) asks nothing from any trigger and answers nothing.
+    func testABuildWithoutTheRoutesNeverAsksOrAnswers() async throws {
+        let center = try await makeCenter(available: false)
+        api.pendingResetResults = [.success(request())]
+        for trigger: SyncResetApprovalCenter.Trigger in [.accountEvent, .unlock, .settings, .fallbackPoll, .answer] {
+            let found = await center.check(trigger)
+            XCTAssertNil(found)
+        }
+        let answered = await center.answer(.decline, to: request())
+        XCTAssertNil(answered)
+        XCTAssertEqual(api.pendingResetGets, 0, "no GET /reset-requests/pending")
+        XCTAssertTrue(api.resetRequestDenies.isEmpty && api.approveCalls.isEmpty)
+        XCTAssertTrue(presenter.prompts.isEmpty && presenter.outcomes.isEmpty)
+        XCTAssertNil(center.pending, "no banner")
+    }
+
     func testPromptsOncePerRequestPerLaunchAcrossControllers() async throws {
         let ledger = SyncResetPromptLedger()
         let center = try await makeCenter(ledger: ledger)
@@ -73,7 +92,7 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         // A rebuilt controller (sign-out and back in) shares the process-wide ledger.
         let rebuilt = SyncResetApprovalCenter(
             approvals: DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider),
-            isEnrolled: { true }, ledger: ledger)
+            isEnrolled: { true }, ledger: ledger, requestsAvailable: true)
         rebuilt.presenter = presenter
         api.pendingResetResults = [.success(pending)]
         await rebuilt.check(.accountEvent)

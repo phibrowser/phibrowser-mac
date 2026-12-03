@@ -350,6 +350,15 @@ import SwiftUI
                 DispatchQueue.main.async { sharedDevice?.publish() }
             }
         }
+        // The reset-request journal (docs/sync.md, "Starting over from a Mac that is not set up
+        // for sync"): account-scoped, beside `sync.pairingEnrollment`; sign-out keeps it. It
+        // writes only while this sign-in is the current one: a later write would save this
+        // session's whole copy of the account defaults over the next session's.
+        let resetRequestJournal = SyncResetRequestJournalStore(
+            readData: { account.userDefaults.object(forKey: SyncResetRequestJournalStore.defaultsKey) as? Data },
+            writeData: { account.userDefaults.set($0, forKey: SyncResetRequestJournalStore.defaultsKey) },
+            mayWrite: { AccountController.shared.account === account },
+            exchanges: .shared(forAccountID: account.userID))
         // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches"), and
         // the shared device item after every enrollment change, the configuration below included.
         ProfilePairingGate.shared.pairingObserver = {
@@ -478,6 +487,7 @@ import SwiftUI
                     && self?.pendingNativeCleanup?.removingDevice == true
             },
             localResetMarker: localResetMarker,
+            resetRequestJournal: resetRequestJournal,
             localResetAccess: Self.pairingResetLocalAccess(account: account),
             sharedDevice: sharedDevice)
 

@@ -17,6 +17,11 @@ import SwiftUI
 @MainActor
 protocol ProfilePairingModalHost: AnyObject {
     func present(controller: SyncKeyController?)
+    /// `present(controller:)` for a window opened by **Continue** on the Settings row **Ready
+    /// to start over** (`startOverConfirmed`): the setup model then executes a start-over
+    /// request found past its date without asking again (docs/sync.md, "Starting over from a
+    /// Mac that is not set up for sync").
+    func present(controller: SyncKeyController?, startOverConfirmed: Bool)
     func dismiss()
     /// Re-drives the load behind a modal that is ALREADY up.
     ///
@@ -28,6 +33,12 @@ protocol ProfilePairingModalHost: AnyObject {
 }
 
 extension ProfilePairingModalHost {
+    /// Defaulted so a host without a setup model (a test double) only implements
+    /// `present(controller:)`.
+    func present(controller: SyncKeyController?, startOverConfirmed: Bool) {
+        present(controller: controller)
+    }
+
     /// Defaulted so a host that has nothing to re-drive (a test double, or any
     /// future non-window host) is not forced to implement it.
     func reloadPresented() {}
@@ -162,11 +173,12 @@ final class ProfilePairingGate {
 
     func handleAutoCreateDidRun(_ userInfo: [AnyHashable: Any]?) {}
 
-    func requestPresentation(controller: SyncKeyController) {
+    /// `startOverConfirmed`: see `ProfilePairingModalHost.present(controller:startOverConfirmed:)`.
+    func requestPresentation(controller: SyncKeyController, startOverConfirmed: Bool = false) {
         guard !controller.isRetired, !isPresented else { return }
         self.controller = controller
         isPresented = true
-        modalHost?.present(controller: controller)
+        modalHost?.present(controller: controller, startOverConfirmed: startOverConfirmed)
     }
 
     func finishLater() {
@@ -303,6 +315,10 @@ final class AppModalPairingHost: NSObject, ProfilePairingModalHost, NSWindowDele
     }
 
     func present(controller: SyncKeyController?) {
+        present(controller: controller, startOverConfirmed: false)
+    }
+
+    func present(controller: SyncKeyController?, startOverConfirmed: Bool) {
         // No controller means the key layer has already been torn down (sign-out
         // or self-revoke, with a notification still in flight). There is nothing
         // to pair against, so blocking the browser would be strictly worse than
@@ -319,7 +335,8 @@ final class AppModalPairingHost: NSObject, ProfilePairingModalHost, NSWindowDele
             pairableLocalSpaces: pairableLocalSpaces,
             themeDisplayName: themeDisplayName,
             localReset: localReset)
-        let setup = KeyLayerViewModel(manager: controller.manager)
+        let setup = KeyLayerViewModel(manager: controller.manager,
+                                      resetJournal: controller.resetRequestJournal)
         self.setupModel = setup
         let root = SyncSetupView(keyModel: setup, wizard: viewModel, controller: controller,
                                  onDismiss: { [weak self] in self?.deferSetup() })
@@ -340,7 +357,9 @@ final class AppModalPairingHost: NSObject, ProfilePairingModalHost, NSWindowDele
         self.presentedController = controller
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        Task { @MainActor in await setup.beginSetup(controller: controller) }
+        Task { @MainActor in
+            await setup.beginSetup(controller: controller, startOverConfirmed: startOverConfirmed)
+        }
         // ONLY the modal session is deferred; everything above stays
         // synchronous. `dismiss()`, `reloadPresented()` and the `window == nil`
         // re-entrancy guard all read state this method just wrote, so deferring

@@ -468,6 +468,16 @@ final class SplitTabDropContainer: NSView {
     private var heldHintZone: DropZone?
     private var heldHintGeneration = 0
 
+    /// What the page side was last told through `onAddPanePreviewChanged`
+    /// and `onCreatePreviewChanged`. `addPanePreviewSlot` and `createPreview`
+    /// are derived from state that changes outside `setActiveDropZone` (the
+    /// mode, the focused page's ability to make way), so a change is told
+    /// against these rather than against a value derived a moment earlier:
+    /// otherwise a preview that stopped applying mid-drag is never withdrawn
+    /// and the page side keeps it after the drag (PHI-2293).
+    private var reportedAddPaneSlot: Int?
+    private var reportedCreatePreview: CreatePreview?
+
     private var themeObservation: AnyObject?
 
     override init(frame frameRect: NSRect) {
@@ -534,6 +544,12 @@ final class SplitTabDropContainer: NSView {
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
+        hideHighlights()
+    }
+
+    /// A drag can end without `draggingExited` reaching this view; the hints
+    /// and any preview must not outlive it. A card held for a drop stays.
+    override func draggingEnded(_ sender: NSDraggingInfo) {
         hideHighlights()
     }
 
@@ -1767,8 +1783,6 @@ final class SplitTabDropContainer: NSView {
     /// the pointer even while it remains inside the same directional zone.
     private func setActiveDropZone(_ zone: DropZone?, dragPoint: CGPoint? = nil) {
         let previousZone = activeDropZone
-        let previousAddPaneSlot = addPanePreviewSlot
-        let previousCreatePreview = createPreview
         let wasExpanded = isActiveDropHintExpanded
         let zoneChanged = zone != previousZone
         if zoneChanged {
@@ -1833,13 +1847,17 @@ final class SplitTabDropContainer: NSView {
             expandedDropHintCenterAnchor = nil
         }
         let expansionChanged = wasExpanded != isActiveDropHintExpanded
-        let addPaneSlotChanged = addPanePreviewSlot != previousAddPaneSlot
+        let addPaneSlot = addPanePreviewSlot
+        let addPaneSlotChanged = addPaneSlot != reportedAddPaneSlot
         if addPaneSlotChanged {
-            onAddPanePreviewChanged?(addPanePreviewSlot)
+            reportedAddPaneSlot = addPaneSlot
+            onAddPanePreviewChanged?(addPaneSlot)
         }
-        let createPreviewChanged = createPreview != previousCreatePreview
+        let preview = createPreview
+        let createPreviewChanged = preview != reportedCreatePreview
         if createPreviewChanged {
-            onCreatePreviewChanged?(createPreview)
+            reportedCreatePreview = preview
+            onCreatePreviewChanged?(preview)
         }
         // Cards that fill opened space move in step with the panes.
         let openedSpaceChanged = addPaneSlotChanged || createPreviewChanged

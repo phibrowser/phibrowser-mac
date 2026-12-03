@@ -11,6 +11,9 @@ struct DevicesSettingView: View {
     @ObservedObject var removeModel: DevicesRemoveDeviceModel
     var onJoinThisDevice: () -> Void = {}
     var onResolvePairing: () -> Void = {}
+    /// The ready start-over row's **Continue**: opens setup, which lands on the waiting page
+    /// and executes the request there.
+    var onContinueStartOver: () -> Void = {}
     /// Polled from the shared `SyncKeyController` rather than threaded through
     /// `DevicesSettingViewModel` (which the pane's tests construct directly):
     /// checked once when the pane appears and refreshed alongside the pending
@@ -29,6 +32,9 @@ struct DevicesSettingView: View {
                 if needsPairing, !viewModel.requiresReconfiguration, viewModel.unlockState == .unlocked {
                     pairingCard
                 }
+                if let pending = viewModel.startOverPending, viewModel.unlockState != .notSignedIn {
+                    startOverPendingCard(pending)
+                }
 
                 switch viewModel.unlockState {
                 case .loading:
@@ -45,8 +51,9 @@ struct DevicesSettingView: View {
                     }
                 case .needsJoin:
                     // A pending reconfiguration (for example a journaled account reset after a
-                    // relaunch) wins: its card above is the only way forward.
-                    if !viewModel.requiresReconfiguration {
+                    // relaunch) or a start over request past its date wins: its card above is
+                    // the only way forward.
+                    if viewModel.showsOrdinarySetupEntry {
                         SettingsDetailCard {
                             row(NSLocalizedString("sync.devices.notSetUp", value: "This device isn’t set up for sync yet.", comment: "Devices settings - shown when this device has not joined sync")) {
                                 actionButton(NSLocalizedString("sync.devices.setUp", value: "Set up sync on this device", comment: "Devices settings - button that starts sync setup on this device")) {
@@ -204,6 +211,33 @@ struct DevicesSettingView: View {
             } control: {
                 actionButton(SyncReconfigurationStrings.title) { onResolvePairing() }
                     .disabled(viewModel.isReconfiguring)
+            }
+        }
+    }
+
+    /// While this Mac's request to start sync over is journaled (docs/sync.md, "Starting over
+    /// from a Mac that is not set up for sync"): pending until its date, then ready.
+    private func startOverPendingCard(_ pending: DevicesSettingViewModel.StartOverPending) -> some View {
+        SettingsDetailCard {
+            row(pending.isReady ? ResetRequestStrings.settingsReadyTitle : ResetRequestStrings.settingsPendingTitle) {
+                hintText(pending.isReady
+                    ? ResetRequestStrings.settingsReadyDetail
+                    : ResetRequestStrings.settingsPendingDetail(executeAfter: pending.executeAfter))
+                if let error = viewModel.startOverError {
+                    errorText(error)
+                }
+            } control: {
+                HStack(spacing: 8) {
+                    actionButton(ResetRequestStrings.cancelRequest) {
+                        Task { await viewModel.cancelStartOver() }
+                    }
+                    if pending.isReady {
+                        Button(ResetRequestStrings.settingsContinue) { onContinueStartOver() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                }
+                .disabled(viewModel.isCancellingStartOver)
             }
         }
     }

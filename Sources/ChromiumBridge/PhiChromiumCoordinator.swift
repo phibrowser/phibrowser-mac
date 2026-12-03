@@ -3484,6 +3484,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp.delegate = controller
         controller.startObservingMainMenu()
 
+        // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
+        // count is taken at launch, before the login refresh lets the sync wiring be built.
+        MainActor.assumeIsolated {
+            PhiSpaceSyncState.shared.storedHiddenSpaceIds = {
+                guard let account = AccountController.shared.localDataAccount else { return [] }
+                return SpaceSyncMappingManager.hiddenSpaceIds(storedIn: account.userDefaults)
+            }
+        }
+
         NotificationCenter.default.addObserver(
             forName: .phiAuthSessionDidChange, object: nil, queue: .main
         ) { [weak self] _ in

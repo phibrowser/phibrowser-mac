@@ -167,12 +167,12 @@ user-assignable list, which excludes Phi Chat, the dedicated agent Profile, and 
 Spaces exclude sync-hidden, incognito, and both temporary and persistent agent
 Spaces. Space action events use the same count starting with the build that
 introduces this snapshot. Older action events included internal Spaces.
-The snapshot reads the Space list as published and does not wait for sync.
-The sync-hidden set loads after the launch login refresh. When that takes
-longer than the two seconds, an installation with sync-hidden Spaces sends a
-launch snapshot that counts them, then a corrected one once the set loads. If
-the session ends before that, the over-count stays that person's latest until
-a later launch corrects it.
+The snapshot does not wait for sync. The sync state loads its hidden-Space set
+only after the launch login refresh, so until that first load the count leaves
+out the Spaces named by the account's stored sync table and Space mapping
+(`PhiSpaceSyncState.hiddenSpaceIdsForCounting`; see `docs/sync.md`, "Launch
+snapshot caches"). From then on it uses the set the Space list is filtered by.
+A session in which sync never starts still reports, with those Spaces left out.
 `sync_account_profile_count` measures the separately cached sync account list.
 
 Import analytics never include source paths, browser profile names, Arc Space

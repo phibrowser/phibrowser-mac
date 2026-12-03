@@ -1188,6 +1188,15 @@ with no account, or a native cleanup) reset every key and set `enabled` to false
 assignment at launch keeps them. The uuid keys never leave the device; the snapshot carries one
 bool and three counts.
 
+The Space counts in analytics (`profile_space_snapshot` and the `total_spaces` of Space action
+events) need the hidden-Space set at launch too, and it has no mirror: it is read from the
+account's own stores. `PhiSpaceSyncState.hiddenSpaceIdsForCounting` answers from
+`SpaceSyncMappingManager.hiddenSpaceIds(storedIn:)`, which resolves the stored table's hidden
+cursors through the stored Space mapping, until the wiring's first `refreshCaches` in the process,
+and from the `hiddenSpaceIds` cache after it. The read is of the account whose local data is in
+use, happens only while no engine has existed, and writes nothing. The Space list itself is still
+filtered by the cache alone, so before that first load it shows the Spaces the count leaves out.
+
 ## Framework sync endpoint
 
 `ChromiumLauncher` supplies a channel-specific default `--sync-url` to the

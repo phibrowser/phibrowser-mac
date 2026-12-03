@@ -132,10 +132,8 @@ struct ProfileSpaceSnapshot: Equatable {
 
     /// How long a reading must stand before it is reported. Bulk changes (an
     /// import, a Migration run, a first sync download) then report where they
-    /// end instead of every step, and a launch reading taken before the sync
-    /// state has named its hidden Spaces is usually replaced before it leaves.
-    /// Reporting does not wait for that state: a session in which it never
-    /// loads still reports its counts.
+    /// end instead of every step. Reporting does not wait for sync: Spaces
+    /// sync hides are left out from stored data, before the sync state loads.
     static let settleInterval: DispatchQueue.SchedulerTimeType.Stride = .seconds(2)
 
     /// Reduces raw readings to the ones worth reporting. A nil reading means

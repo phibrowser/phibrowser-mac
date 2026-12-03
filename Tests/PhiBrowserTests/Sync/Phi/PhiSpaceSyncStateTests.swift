@@ -581,6 +581,59 @@ final class PhiSpaceSyncStateTests: XCTestCase {
         XCTAssertTrue(state.isHidden("LOCAL-A"))
     }
 
+    /// A Space count is taken at launch, before the sync wiring loads the cache. The account
+    /// assignment of every launch resets the cache with no wiring; that is not a load either.
+    @MainActor
+    func testACountUsesTheStoredHiddenSetUntilTheFirstLoad() {
+        let state = PhiSpaceSyncState()
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [], "No reader is installed yet")
+        state.storedHiddenSpaceIds = { ["STORED"] }
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED"])
+        state.refreshCaches(from: PhiSpaceSyncTable())
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["STORED"])
+
+        state.directStore = FakeStore()
+        state.localSpaceIdLookup = { $0 == "sync-a" ? "LOCAL-A" : nil }
+        var table = PhiSpaceSyncTable()
+        var cursor = PhiSpaceCursor()
+        cursor.hidden = true
+        cursor.deletedAtMs = 1
+        table.cursors["sync-a"] = cursor
+        state.refreshCaches(from: table)
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, ["LOCAL-A"])
+
+        // This Mac leaves sync: the wiring is dropped and the cache reset, and the Space list
+        // shows those Spaces again. The count follows the list, not the store being cleaned up.
+        state.directStore = nil
+        state.refreshCaches(from: PhiSpaceSyncTable())
+        XCTAssertEqual(state.hiddenSpaceIdsForCounting, [])
+    }
+
+    @MainActor
+    func testTheStoredHiddenSetIsResolvedThroughTheStoredMapping() {
+        let (store, defaults, _) = makeAccountStateStoreWithAccount()
+        XCTAssertEqual(SpaceSyncMappingManager.hiddenSpaceIds(storedIn: defaults), [],
+                       "An account that never synced (guest data included) hides nothing")
+
+        let mapping = AccountSpaceSyncMappingStore(defaults: defaults)
+        XCTAssertTrue(mapping.setSyncUuid("sync-a", forSpaceId: "LOCAL-A"))
+        XCTAssertTrue(mapping.setSyncUuid("sync-live", forSpaceId: "LOCAL-LIVE"))
+        var table = PhiSpaceSyncTable()
+        for uuid in ["sync-a", "sync-orphan"] {
+            var cursor = PhiSpaceCursor()
+            cursor.hidden = true
+            cursor.deletedAtMs = 1
+            table.cursors[uuid] = cursor
+        }
+        table.cursors["sync-live"] = published("sync-live")
+        XCTAssertTrue(store.save(table))
+        XCTAssertEqual(SpaceSyncMappingManager.hiddenSpaceIds(storedIn: defaults), ["LOCAL-A"])
+
+        // What the confirmed cleanup of a Mac leaving sync leaves behind.
+        XCTAssertTrue(store.save(PhiSpaceSyncTable()))
+        XCTAssertEqual(SpaceSyncMappingManager.hiddenSpaceIds(storedIn: defaults), [])
+    }
+
     @MainActor
     func testPublishedSyncUuidsDoNotFireTheHiddenSetNotification() {
         let state = PhiSpaceSyncState()

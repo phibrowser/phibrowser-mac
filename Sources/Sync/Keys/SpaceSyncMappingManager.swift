@@ -48,6 +48,15 @@ final class SpaceSyncMappingManager {
         self.store = store
     }
 
+    /// The local Spaces hidden by the sync table stored in `defaults`, resolved through the mapping
+    /// stored beside it: what `PhiSpaceSyncState.refreshCaches` derives once the sync wiring is built,
+    /// for a reader that runs before it is. Reads only.
+    static func hiddenSpaceIds(storedIn defaults: AccountUserDefaults) -> Set<String> {
+        let mapping = SpaceSyncMappingManager(store: AccountSpaceSyncMappingStore(defaults: defaults))
+        let table = AccountPhiSpaceSyncStateStore(defaults: defaults).load()
+        return Set(table.hiddenSyncUuids.compactMap { mapping.localSpaceId(forSyncUuid: $0) })
+    }
+
     /// Outbound translation: return the default-Space constant without a table lookup.
     func syncUuid(forSpaceId spaceId: String) -> String? {
         if spaceId == LocalStore.defaultSpaceId { return SyncableSpaces.defaultSpaceUuid }

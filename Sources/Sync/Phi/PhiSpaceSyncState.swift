@@ -565,6 +565,21 @@ final class PhiSpaceSyncState {
     /// Local Space IDs for SpaceManager.handleSpacesUpdate filtering (SpaceManager.swift:2691-2692),
     /// preserving its existing semantics.
     private(set) var hiddenSpaceIds: Set<String> = []
+    /// Whether `hiddenSpaceIds` has been loaded from a store in this process. Until then it is empty
+    /// because nothing was read, not because nothing is hidden: the sync wiring is built only after the
+    /// launch login refresh. A reset with the wiring dropped does not count as a load.
+    private var hasLoadedHiddenSpaceIds = false
+    /// The hidden set resolved from the stored table and Space mapping of the account whose data is in
+    /// use. Set once at startup by `PhiChromiumCoordinator`, not with the account-bound seams above:
+    /// it has to answer before the wiring is built. A closure so the mapping stays in the key layer.
+    var storedHiddenSpaceIds: (() -> Set<String>)?
+    /// The hidden set for a Space count, which may be taken before the wiring's first load. There the
+    /// stored set stands in for the cache; no engine has existed yet, so nothing else is writing the
+    /// store (the facade's one direct-store exception). From the first load on this is the cache,
+    /// the set the Space list is filtered by.
+    var hiddenSpaceIdsForCounting: Set<String> {
+        hasLoadedHiddenSpaceIds ? hiddenSpaceIds : (storedHiddenSpaceIds?() ?? [])
+    }
     /// syncUuids with real account entities (§3.5); excluded from changed comparison.
     private(set) var publishedSyncUuids: Set<String> = []
     private(set) var hasDrainedFullReplay = false
@@ -592,6 +607,7 @@ final class PhiSpaceSyncState {
         let referenced = table.referencedProfileUuids()
         let changed = hidden != hiddenSpaceIds
         hiddenSpaceIds = hidden
+        if directStore != nil { hasLoadedHiddenSpaceIds = true }
         publishedSyncUuids = table.publishedSyncUuids
         referencedProfileUuids = referenced
         hasDrainedFullReplay = table.hasDrainedFullReplay

@@ -488,16 +488,17 @@ final class SpaceManager: ObservableObject {
 
     /// Count ordinary Spaces across windows. The hidden set is applied here
     /// as well as in `handleSpacesUpdate` because the synchronous bind seed
-    /// is published unfiltered. At launch that set is still empty: the sync
-    /// state names its hidden Spaces only after the login refresh, so a count
-    /// taken before then includes them.
+    /// is published unfiltered. At launch the list is also still unfiltered,
+    /// because the sync state loads its hidden set only after the login
+    /// refresh; `hiddenSpaceIdsForCounting` answers from the stored set until
+    /// then, so those Spaces are left out from the first count on.
     var userSpaceCountForAnalytics: Int {
         Self.userSpaceCountForAnalytics(in: spaces)
     }
 
     static func userSpaceCountForAnalytics(
         in spaces: [Space],
-        hidden: Set<String> = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIds }
+        hidden: Set<String> = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIdsForCounting }
     ) -> Int {
         spaces.filter {
             !isIncognitoSpaceId($0.spaceId) && !$0.isAnyAgentSpace && !hidden.contains($0.spaceId)

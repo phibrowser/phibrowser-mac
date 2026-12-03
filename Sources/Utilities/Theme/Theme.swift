@@ -259,6 +259,8 @@ struct ThemePalette: Codable, Equatable {
     }
 
     private let version = 7
+    /// Through 2.19, `saturation` was an HSB field radius rather than a lightness position.
+    private static let lastHSBVersion = 3
     private(set) var hue: Double
     private(set) var saturation: Double
     private(set) var brightness: Double
@@ -310,6 +312,36 @@ struct ThemePalette: Codable, Equatable {
         return (Double(color.hueComponent), saturation, lightness)
     }
 
+    /// Rebuilds a pre-2.20 palette so its light backdrop composites as before: HSB
+    /// (hue, radius × 0.52, 0.65 + brightness × 0.35) at the fixed overlay alpha.
+    /// Dark resolves through the new range from the same selection.
+    private init(hsbHue hue: Double, radius: Double, brightness: Double, harmony: Harmony) {
+        let radius = Self.unit(radius)
+        let brightness = Self.unit(brightness)
+        let backdrop = NSColor(hue: CGFloat(Self.wrappedHue(hue)), saturation: CGFloat(radius * 0.52),
+                               brightness: CGFloat(0.65 + brightness * 0.35), alpha: 1).usingColorSpace(.sRGB)
+        // Light resolves to alpha + 0.5 × (1 − alpha) once alpha ≥ 0.5, so this lands on the legacy alpha.
+        let legacyAlpha = Double(ThemeColorAdjustment.defaultOverlayAlpha)
+        let alpha = 2 * legacyAlpha - 1
+        // `resolvedColor` blends the selection over a white underlay; invert that blend.
+        func selection(_ channel: CGFloat?) -> CGFloat {
+            CGFloat(Self.unit((legacyAlpha * Double(channel ?? 1) - (legacyAlpha - alpha)) / alpha))
+        }
+        self.init(color: NSColor(srgbRed: selection(backdrop?.redComponent), green: selection(backdrop?.greenComponent),
+                                 blue: selection(backdrop?.blueComponent), alpha: 1),
+                  appearance: .light)
+        self.hue = Self.wrappedHue(hue)
+        self.brightness = brightness
+        self.harmony = harmony
+        opacity = Self.unit((alpha - 0.2) / 0.55)
+        // 2.19 derived the accent from the hue for any off-center handle. Keep migrated handles
+        // clear of the center snap and the accent's saturation floor so they still do.
+        if radius > 0 {
+            saturation = max(saturation, Self.centerSnapRadius * 1.1 / Self.fieldRadius)
+            colorSaturation = max(colorSaturation, Self.accentSaturationFloor.nextUp)
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let storedVersion = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
@@ -317,12 +349,19 @@ struct ThemePalette: Codable, Equatable {
         let storedHarmony = try values.decodeIfPresent(String.self, forKey: .harmony)
         let harmony = storedHarmony.flatMap(Harmony.init(rawValue:))
             ?? Harmony(colorCount: storedColorCount)
+        let hue = try values.decode(Double.self, forKey: .hue)
+        let saturation = try values.decode(Double.self, forKey: .saturation)
+        // The removed editor slider finishes at its rightmost endpoint.
+        // Upgrade older saved palettes before any window resolves them.
+        let brightness = storedVersion < 2 ? 1 : try values.decode(Double.self, forKey: .brightness)
+        if storedVersion <= Self.lastHSBVersion {
+            self.init(hsbHue: hue, radius: saturation, brightness: brightness, harmony: harmony)
+            return
+        }
         self.init(
-            hue: try values.decode(Double.self, forKey: .hue),
-            saturation: try values.decode(Double.self, forKey: .saturation),
-            // The removed editor slider finishes at its rightmost endpoint.
-            // Upgrade older saved palettes before any window resolves them.
-            brightness: storedVersion < 2 ? 1 : try values.decode(Double.self, forKey: .brightness),
+            hue: hue,
+            saturation: saturation,
+            brightness: brightness,
             opacity: try values.decodeIfPresent(Double.self, forKey: .opacity)
                 ?? values.decodeIfPresent(Double.self, forKey: .intensity).map { 0.35 + 0.65 * Self.unit($0) * Self.unit($0) }
                 ?? 0.5,
@@ -476,6 +515,9 @@ struct ThemePalette: Codable, Equatable {
 
     // Arc normalizes the pad to -1...1 and clamps its radial reach at 0.99.
     private static let fieldRadius = 0.495
+    // About 6 points in the 244-point field.
+    private static let centerSnapRadius = 0.025
+    private static let accentSaturationFloor = 0.01
 
     func handlePosition(at index: Int) -> CGPoint {
         let angle = hue(at: index) * 2 * .pi
@@ -487,9 +529,8 @@ struct ThemePalette: Codable, Equatable {
         let x = Double(point.x) - 0.5
         let y = Double(point.y) - 0.5
         let radius = hypot(x, y)
-        // Interaction snaps within about 6 points in the 244-point field.
-        // Color sampling keeps the continuous mapping by leaving this disabled.
-        if snappingToCenter, radius <= 0.025 {
+        // Color sampling keeps the continuous mapping by leaving the snap disabled.
+        if snappingToCenter, radius <= Self.centerSnapRadius {
             return settingRadialPosition(0)
         }
         // Retain the hue at the neutral center, where angle is undefined.
@@ -517,7 +558,7 @@ struct ThemePalette: Codable, Equatable {
 
     /// Achromatic selections and centered handles use the default accent.
     var accentColor: ColorPair {
-        guard colorSaturation > 0.01, saturation > 0 else { return DefaultColors.themeColor }
+        guard colorSaturation > Self.accentSaturationFloor, saturation > 0 else { return DefaultColors.themeColor }
         return ColorPair(
             light: NSColor(hue: CGFloat(hue), saturation: 0.65, brightness: 0.6, alpha: 1),
             dark: NSColor(hue: CGFloat(hue), saturation: 0.5, brightness: 0.85, alpha: 1)
@@ -525,7 +566,7 @@ struct ThemePalette: Codable, Equatable {
     }
 
     var accentHoverColor: ColorPair {
-        guard colorSaturation > 0.01, saturation > 0 else { return DefaultColors.themeColorOnHover }
+        guard colorSaturation > Self.accentSaturationFloor, saturation > 0 else { return DefaultColors.themeColorOnHover }
         let accent = accentColor
         return ColorPair(
             light: accent.light.adjustingBrightness(percent: -5),

@@ -303,7 +303,7 @@ final class ThemePaletteTests: XCTestCase {
     }
 
     func testDecodedPaletteClampsInvalidCountAndComponents() throws {
-        let data = Data(#"{"version":2,"hue":-0.2,"saturation":2,"brightness":-1,"colorCount":100}"#.utf8)
+        let data = Data(#"{"version":7,"hue":-0.2,"saturation":2,"brightness":-1,"colorCount":100}"#.utf8)
         let palette = try JSONDecoder().decode(ThemePalette.self, from: data)
         XCTAssertEqual(palette.hue, 0.8, accuracy: 0.000001)
         XCTAssertEqual(palette.saturation, 1)
@@ -316,11 +316,54 @@ final class ThemePaletteTests: XCTestCase {
         let palette = try JSONDecoder().decode(ThemePalette.self, from: legacy)
         XCTAssertEqual(palette.brightness, 1)
         XCTAssertEqual(palette.hue, 0.3)
-        XCTAssertEqual(palette.saturation, 0.7)
         XCTAssertEqual(palette.colorCount, 3)
+        let atRightEndpoint = Data(#"{"version":3,"hue":0.3,"saturation":0.7,"brightness":1,"colorCount":3}"#.utf8)
+        XCTAssertEqual(palette, try JSONDecoder().decode(ThemePalette.self, from: atRightEndpoint))
         let encoded = try JSONEncoder().encode(palette)
         XCTAssertEqual(try JSONDecoder().decode(ThemePalette.self, from: encoded), palette)
         XCTAssertEqual(ThemePalette(hue: 0.3, saturation: 0.7).brightness, 1)
+    }
+
+    func testVersion3PalettesKeepTheirLightBackdrop() throws {
+        func decodeVersion3(hue: Double, radius: Double, brightness: Double) throws -> ThemePalette {
+            try JSONDecoder().decode(ThemePalette.self, from: Data("""
+                {"version":3,"hue":\(hue),"saturation":\(radius),"brightness":\(brightness),"colorCount":1}
+                """.utf8))
+        }
+        let samples: [(hue: Double, radius: Double, brightness: Double)] = [
+            (0.595, 0.25, 0.86), (0.6, 0.5, 1), (0, 1, 1), (0.33, 0.6, 0.6), (0, 0.001, 0.2),
+        ]
+        for sample in samples {
+            let palette = try decodeVersion3(hue: sample.hue, radius: sample.radius, brightness: sample.brightness)
+            let legacy = try XCTUnwrap(NSColor(hue: sample.hue, saturation: sample.radius * 0.52,
+                                               brightness: 0.65 + sample.brightness * 0.35, alpha: 1).usingColorSpace(.sRGB))
+            let resolved = try XCTUnwrap(palette.colors(for: .light)[0].usingColorSpace(.sRGB))
+            XCTAssertEqual(resolved.alphaComponent, ThemeColorAdjustment.defaultOverlayAlpha, accuracy: 0.001)
+            for (old, new) in [(legacy.redComponent, resolved.redComponent), (legacy.greenComponent, resolved.greenComponent),
+                               (legacy.blueComponent, resolved.blueComponent)] {
+                XCTAssertEqual(new, old, accuracy: 1.0 / 255, "\(sample)")
+            }
+            XCTAssertEqual(palette.hue, sample.hue, accuracy: 0.000001)
+            XCTAssertEqual(try JSONDecoder().decode(ThemePalette.self, from: JSONEncoder().encode(palette)), palette)
+        }
+
+        let center = try decodeVersion3(hue: 0.82, radius: 0, brightness: 1)
+        XCTAssertEqual(center.colorSaturation, 0, accuracy: 0.000001)
+        XCTAssertEqual(center.accentColor, DefaultColors.themeColor)
+        // White sits just past the light range's 0.97 lightness ceiling.
+        let white = try XCTUnwrap(center.colors(for: .light)[0].usingColorSpace(.sRGB))
+        for channel in [white.redComponent, white.greenComponent, white.blueComponent] {
+            XCTAssertEqual(channel, 0.9775, accuracy: 0.001)
+        }
+
+        // Near-gray and too-dark handles were off-center in 2.19 and kept a hue accent there.
+        for palette in [try decodeVersion3(hue: 0, radius: 0.005, brightness: 0.5),
+                        try decodeVersion3(hue: 0.33, radius: 1, brightness: 0)] {
+            XCTAssertNotEqual(palette.accentColor, DefaultColors.themeColor)
+            XCTAssertNotEqual(palette.accentHoverColor, DefaultColors.themeColorOnHover)
+            let replaced = palette.movingHandle(at: 0, to: palette.handlePosition(at: 0), snappingToCenter: true)
+            XCTAssertEqual(replaced.accentColor, palette.accentColor)
+        }
     }
 
     func testArcAppearanceRangesAndIndependentSaturation() {

@@ -52,6 +52,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
     /// An account that exists on the server while this Mac holds no envelope (`.needsJoin`).
     private func makeFixture(signIns: [InteractiveReauthenticationResult] = [],
                              journal: MemoryJournal = MemoryJournal(),
+                             store: SyncResetRequestJournalStore? = nil,
                              accountExists: Bool = true,
                              api: FakeAPI = FakeAPI(),
                              provider: AccountKeyManagerTests.FakeDeviceKeyProvider = .init()) async throws -> Fixture {
@@ -65,7 +66,7 @@ final class KeyLayerResetRequestTests: XCTestCase {
         let model = KeyLayerViewModel(manager: manager, beginEnrollment: {},
                                       recoveryConfirmationRequired: { false },
                                       setRecoveryConfirmationRequired: { _ in },
-                                      resetJournal: journal.store,
+                                      resetJournal: store ?? journal.store,
                                       reauthenticate: { log.next() },
                                       cancelReauthentication: { log.cancels += 1 })
         return Fixture(api: api, provider: provider, manager: manager, journal: journal, signIns: log, model: model)
@@ -120,6 +121,22 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertNil(memory.data)
         memory.failWrites = true
         XCTAssertThrowsError(try store.save(journal))
+        memory.failWrites = false
+
+        // A store whose session has signed out writes nothing, whatever is asked of it.
+        try store.save(journal)
+        var signedIn = true
+        let session = SyncResetRequestJournalStore(readData: { memory.data },
+                                                   writeData: { memory.data = $0; return true },
+                                                   mayWrite: { signedIn })
+        signedIn = false
+        let before = memory.data
+        XCTAssertThrowsError(try session.save(journal.confirmed(executeAfter: after, joinRequestId: "jr-2")))
+        XCTAssertFalse(session.restore(journal.confirmed(executeAfter: after, joinRequestId: "jr-2")))
+        XCTAssertFalse(session.clear(operation: operation))
+        XCTAssertFalse(session.clear())
+        XCTAssertEqual(memory.data, before)
+        XCTAssertEqual(session.load(), journal, "reading stays possible")
     }
 
     // MARK: Entry
@@ -918,23 +935,59 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertEqual(c.journal.store.load(), alone)
     }
 
-    /// The journal changed while a status read was out, through another store for the same
-    /// account (a `PUT` answered pending after a sign-out and sign-in): the 404 is about the
-    /// older state and clears nothing.
-    func testANotFoundAboutAnOlderJournalKeepsTheNewerOne() async throws {
-        let (f, record) = try await journaledUnconfirmed()
-        let executeAfter = Date().addingTimeInterval(3600)
-        let confirmed = record.confirmed(executeAfter: executeAfter, joinRequestId: "reset-join")
-        f.api.beforeResetRequestGetOnce = { [journal = f.journal] in
-            await MainActor.run { _ = journal.store.restore(confirmed) }
+    /// Codex review of `b1149317`: the user signed out and in again to the same account while
+    /// a `PUT` was on the way. Each sign-in opens the account defaults anew, and a write saves
+    /// that instance's whole copy of the plist, so the earlier session's late answer put its old
+    /// copy back over what the new session had saved, other preferences included. A signed-out
+    /// session writes nothing; the new session's status read, which takes its turn after that
+    /// `PUT`, finds the request and journals it in its own copy.
+    func testASignedOutSessionsLateAnswerWritesNothing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("reset-journal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("account_defaults.plist")
+        let account = Account(userID: "auth0|reset-journal-test")
+        let key = SyncResetRequestJournalStore.defaultsKey
+        var signedInSession = 1
+        let gate = SyncResetRequestExchangeGate()  // the account's, shared by its sessions
+        func sessionStore(_ defaults: AccountUserDefaults, session: Int) -> SyncResetRequestJournalStore {
+            SyncResetRequestJournalStore(readData: { defaults.object(forKey: key) as? Data },
+                                         writeData: { defaults.set($0, forKey: key) },
+                                         mayWrite: { signedInSession == session },
+                                         exchanges: gate)
         }
-        await f.model.beginSetup()  // 404
-        XCTAssertEqual(f.journal.store.load(), confirmed)
-        XCTAssertEqual(f.model.phase, .resetError(ResetRequestStrings.requestFailed))
-        f.api.resetRequestGetResults = [.success(pending(record.operationId, executeAfter: executeAfter))]
-        await f.model.retryReset()
-        XCTAssertEqual(f.model.phase, .waitingForReset(executeAfter: executeAfter))
-        f.model.stopPolling()
+
+        let earlier = AccountUserDefaults(account: account, storeURL: url)
+        let a = try await makeFixture(store: sessionStore(earlier, session: 1))
+        let (held, release) = AsyncStream<Void>.makeStream()
+        a.api.beforeResetRequestPutAnswerOnce = { for await _ in held { break } }
+        let windowA = Task { @MainActor in await self.requestStartOver(a) }
+        for _ in 0..<400 where a.api.resetRequestPuts.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let unconfirmed = try XCTUnwrap(earlier.object(forKey: key) as? Data, "journaled before the PUT")
+        let operation = try XCTUnwrap(a.api.resetRequestPuts.first).operationId
+
+        // Sign out and in again: a new copy of the defaults, which saves a preference.
+        signedInSession = 2
+        a.model.cancelFlow()
+        let current = AccountUserDefaults(account: account, storeURL: url)
+        XCTAssertTrue(current.set("kept", forKey: "some.preference"))
+        let b = try await makeFixture(store: sessionStore(current, session: 2), api: a.api, provider: a.provider)
+        let executeAfter = Date().addingTimeInterval(3600)
+        a.api.resetRequestGetResults = [.success(pending(operation, executeAfter: executeAfter))]
+        let windowB = Task { @MainActor in await b.model.beginSetup() }
+        try await settle()
+        XCTAssertTrue(a.api.resetRequestGets.isEmpty, "the new session asks only after the PUT was answered")
+
+        release.finish()  // the PUT is answered: pending
+        await windowA.value
+        await windowB.value
+        XCTAssertEqual(earlier.object(forKey: key) as? Data, unconfirmed, "the signed-out session wrote nothing")
+        XCTAssertEqual(b.model.phase, .waitingForReset(executeAfter: executeAfter))
+        b.model.stopPolling()
+        let onDisk = AccountUserDefaults(account: account, storeURL: url)
+        XCTAssertEqual(onDisk.string(forKey: "some.preference"), "kept")
+        let journal = try XCTUnwrap(sessionStore(onDisk, session: 2).load())
+        XCTAssertEqual(journal.operationId, operation)
+        XCTAssertNotNil(journal.executeAfter, "the new session journaled the request it found")
     }
 
     /// The window is closed while its `PUT` is on the way. The next window asks only after the

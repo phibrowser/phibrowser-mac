@@ -554,22 +554,29 @@ only when the request is known to be over or absent, and these rules decide it:
 
 - **One exchange at a time.** A status read, the request, a cancel and an
   execute, each with the journal change its answer causes, take turns per
-  account (`SyncResetRequestExchangeGate`, `store.exchanges`). An exchange
-  keeps running after its window closes; the next window and Settings → Sync
-  start theirs only after it has ended, read the journal it left, and get an
-  answer the server gave later. Answers are therefore handled in the order the
-  questions were asked. A turn lasts one exchange (bounded by the 45-second
-  request timeout) and is never held across the fresh sign-in or the account
-  probe.
+  account (`SyncResetRequestExchangeGate.shared(forAccountID:)`,
+  `store.exchanges`). An exchange keeps running after its window closes, and
+  after a sign-out; the next window, Settings → Sync and the next sign-in to
+  the same account start theirs only after it has ended, and get an answer the
+  server gave later. Answers are therefore handled in the order the questions
+  were asked. A turn lasts one exchange (bounded by the 45-second request
+  timeout) and is never held across the fresh sign-in or the account probe.
 - **After its window closed, an exchange records only what its own request
   did.** A `PUT` answered `pending` is journaled with its date (`restore(_:)`),
   a cancel or execute that succeeded clears the journal, a refused `PUT` of a
   new operation drops it. An answer to a question (`GET`) changes nothing: the
   next window asks again.
-- **A removal names its operation** (`clear(operation:)`), and a 404 from a
-  status read removes the journal only if the journal is still what the read
-  was started for. Both matter only across two stores for the same account
-  (after a sign-out and sign-in), which do not share turns.
+- **After a sign-out, a session writes nothing.** Each sign-in opens the
+  account defaults anew (`Account.userDefaults`), and every write of
+  `AccountUserDefaults` saves that instance's whole in-memory copy of the
+  plist. A late write from the signed-out session would put its old copy back
+  over everything the current session saved since, in every key. The store
+  therefore refuses to write once its account object is no longer
+  `AccountController.shared.account` (`mayWrite`). Nothing is lost: the journal
+  was written before the `PUT`, so the next session finds the operation on
+  disk, and its status read, which waits its turn, finds what the `PUT` did.
+- **A removal names its operation** (`clear(operation:)`): an answer about one
+  request never clears another.
 - **A refused `PUT` drops only an operation it alone sent.** An operation an
   earlier attempt sent stays journaled through `stale_authentication`,
   `devices_active`, `reset_request_exists`, `device_known` and

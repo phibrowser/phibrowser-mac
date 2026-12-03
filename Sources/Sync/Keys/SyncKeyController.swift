@@ -463,6 +463,8 @@ final class SyncKeyController {
         guard let resetRequestJournal else { return }
         let turn = await resetRequestJournal.exchanges.begin()
         defer { turn.end() }
+        // Signed out while waiting: the next session cancels from its own Settings.
+        guard !isRetired, isCurrentAccount() else { throw CancellationError() }
         guard let journal = resetRequestJournal.load() else { return }
         try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
         resetRequestJournal.clear(operation: journal.operationId)

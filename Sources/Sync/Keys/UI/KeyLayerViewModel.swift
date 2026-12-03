@@ -568,7 +568,8 @@ final class KeyLayerViewModel: ObservableObject {
     ///
     /// After the window closed, only what this call's own `PUT` did is recorded (a pending
     /// request is journaled, a new operation that was refused is dropped); an answer to the
-    /// question changes nothing, the next window asks again.
+    /// question changes nothing, the next window asks again. After a sign-out nothing is
+    /// recorded at all (`SyncResetRequestJournalStore.mayWrite`).
     ///
     /// Returns true when the server asked for a newer sign-in and one more may be tried.
     private func sendResetRequestInTurn(store: SyncResetRequestJournalStore, generation: Int,
@@ -637,11 +638,12 @@ final class KeyLayerViewModel: ObservableObject {
             let request = try await manager.requestSyncReset(operationId: journal.operationId,
                                                              deviceKeyId: journal.deviceKeyID)
             guard generation == operationGeneration, flowIsCurrent else {
-                // The window is gone, but the request is on the server: it is journaled with
-                // its date, so Settings and the next window can show and cancel it.
-                if request.status == "pending" {
-                    store.restore(journal.confirmed(executeAfter: request.executeAfter,
-                                                    joinRequestId: request.joinRequestId))
+                // The window is gone, but the request is on the server: its journal gets the
+                // date, so Settings shows it. Not after a sign-out: that session's store writes
+                // nothing, and the next session's status read finds the request.
+                if request.status == "pending",
+                   store.restore(journal.confirmed(executeAfter: request.executeAfter,
+                                                   joinRequestId: request.joinRequestId)) {
                     AppLogInfo("[phi-sync] reset request \(operation) answered pending after its window closed; journaled")
                 }
                 return false
@@ -746,14 +748,6 @@ final class KeyLayerViewModel: ObservableObject {
                         continuePressed: continuePressed)
         } catch ResetRequestError.notFound {
             guard generation == operationGeneration, flowIsCurrent else { return }
-            guard store.load() == journal else {
-                // The journal changed while the question was out (an answer recorded through
-                // another store for this account): the 404 is about an older state.
-                AppLogInfo("[phi-sync] reset request \(operation) not found, but its journal changed meanwhile; kept")
-                stopPolling()
-                phase = .resetError(ResetRequestStrings.requestFailed)
-                return
-            }
             // Gone with the account (another reset or a purge), or never created. The account
             // probe decides where setup goes from here.
             store.clear(operation: journal.operationId)

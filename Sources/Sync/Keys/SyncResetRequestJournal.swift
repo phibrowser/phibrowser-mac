@@ -66,19 +66,33 @@ enum SyncResetRequestJournalError: Error { case writeFailed }
 /// Every exchange with the server that reads or changes the journal takes a turn at
 /// `exchanges` first, so the setup windows and Settings → Sync handle the answers in the order
 /// the questions were asked.
+///
+/// A store belongs to one signed-in session. Each sign-in opens the account defaults anew, and
+/// every write of `AccountUserDefaults` saves that instance's whole in-memory copy of the plist.
+/// A write through the store of a session that has signed out would therefore put back that
+/// session's old copy over everything the current session has saved since, for every key in
+/// the file. `mayWrite` answers whether the store's session is still the signed-in one; once it
+/// is not, `save`, `restore` and both `clear`s write nothing and report failure. The current
+/// session reads the request's state from the server itself.
 struct SyncResetRequestJournalStore {
     static let defaultsKey = "sync.resetRequest"
 
     private let readData: () -> Data?
     private let writeData: (Data?) -> Bool
-    /// One per store, shared by its copies: the account's turn-taking for reset request exchanges.
-    let exchanges = SyncResetRequestExchangeGate()
+    private let mayWrite: () -> Bool
+    /// The account's turn-taking for reset request exchanges, shared by the store's copies and,
+    /// in the app, by every session of the account (`SyncResetRequestExchangeGate.shared`).
+    let exchanges: SyncResetRequestExchangeGate
 
     /// `writeData(nil)` removes the key. Both closures report persistence the way
     /// `AccountUserDefaults.set(_:forKey:)` does.
-    init(readData: @escaping () -> Data?, writeData: @escaping (Data?) -> Bool) {
+    init(readData: @escaping () -> Data?, writeData: @escaping (Data?) -> Bool,
+         mayWrite: @escaping () -> Bool = { true },
+         exchanges: SyncResetRequestExchangeGate = SyncResetRequestExchangeGate()) {
         self.readData = readData
-        self.writeData = writeData
+        self.writeData = { mayWrite() && writeData($0) }
+        self.mayWrite = mayWrite
+        self.exchanges = exchanges
     }
 
     /// The journal, or nil when there is none, it cannot be decoded or it has an unknown version.
@@ -96,10 +110,9 @@ struct SyncResetRequestJournalStore {
     }
 
     /// Writes `journal` unless the store holds another operation. For a `PUT` answered `pending`
-    /// after its window closed: the request is on the server and needs its journal to be seen
-    /// and cancelled, even if the journal was dropped meanwhile (through another store for the
-    /// same account, after a sign-out and sign-in). Returns false when another operation is
-    /// journaled or the write failed.
+    /// after its window closed: the request is on the server and its journal gets the date.
+    /// Returns false when another operation is journaled, the session has signed out or the
+    /// write failed.
     @discardableResult
     func restore(_ journal: SyncResetRequestJournal) -> Bool {
         if let current = load(), current.operationId != journal.operationId { return false }
@@ -110,6 +123,7 @@ struct SyncResetRequestJournalStore {
     /// never clears another. Returns false when the removal could not be persisted.
     @discardableResult
     func clear(operation: UUID) -> Bool {
+        guard mayWrite() else { return false }
         guard let journal = load(), journal.operationId == operation else { return true }
         return writeData(nil)
     }
@@ -118,6 +132,7 @@ struct SyncResetRequestJournalStore {
     /// be persisted.
     @discardableResult
     func clear() -> Bool {
+        guard mayWrite() else { return false }
         guard readData() != nil else { return true }
         return writeData(nil)
     }
@@ -147,8 +162,19 @@ final class SyncResetRequestExchangeGate {
 
     private var taken = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private static var perAccount: [String: SyncResetRequestExchangeGate] = [:]
 
     nonisolated init() {}
+
+    /// The one gate of the account with `accountID`, for as long as Phi runs. Signing out and
+    /// in again keeps it: the new session's first exchange then starts after one the earlier
+    /// session left running, and its status read finds what that request did.
+    static func shared(forAccountID accountID: String) -> SyncResetRequestExchangeGate {
+        if let gate = perAccount[accountID] { return gate }
+        let gate = SyncResetRequestExchangeGate()
+        perAccount[accountID] = gate
+        return gate
+    }
 
     /// Waits for the exchanges that asked earlier, in order, then returns this one's turn.
     func begin() async -> Turn {

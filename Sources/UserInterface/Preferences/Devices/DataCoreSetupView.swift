@@ -140,10 +140,6 @@ struct DataCoreSetupView: View {
                  : NSLocalizedString("sync.core.join.cancelled.message",
                                      value: "This Mac doesn’t sync. Nothing was changed in your account.",
                                      comment: "Sync setup - after a cancelled join that left nothing at the service")) { EmptyView() }
-        case .stop(let stop):
-            page(NSLocalizedString("sync.core.setup.stop.title", value: "This Mac can’t be set up in this version yet",
-                                   comment: "Sync setup - title when the setup needs a later version"),
-                 Self.message(stop)) { EmptyView() }
         case .problem(let problem):
             page(NSLocalizedString("sync.setup.error.title", value: "Something went wrong",
                                    comment: "Sync setup - title of the error page"),
@@ -285,15 +281,6 @@ struct DataCoreSetupView: View {
         }
     }
 
-    private static func message(_ stop: DataCoreSetupStop) -> String {
-        switch stop {
-        case .revoked:
-            NSLocalizedString("sync.core.setup.stop.revoked",
-                value: "This Mac was removed from your account’s sync. This version can’t add it again yet. Nothing was changed.",
-                comment: "Sync setup - stop page when the service removed this Mac from the account")
-        }
-    }
-
     private static func message(_ refusal: DataCoreReplaceRefusal) -> String {
         switch refusal {
         case .notCurrent:
@@ -354,6 +341,10 @@ struct DataCoreSetupView: View {
         case .busy:
             NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
                               comment: "Sync setup - error when another step of the setup still runs")
+        case .notJoinable:
+            NSLocalizedString("sync.core.setup.problem.notJoinable",
+                value: "This Mac couldn’t join your account’s sync. Try again later.",
+                comment: "Sync setup - error when this Mac's join of the account by recovery code was not admitted")
         case .profilesUnavailable:
             NSLocalizedString("sync.core.setup.problem.profiles", value: "Phi couldn’t read this Mac’s profiles yet. Try again in a moment.",
                               comment: "Sync setup - error when the profile list could not be read")

@@ -18,7 +18,8 @@ protocol DataCoreDeviceKeyStore: DataCoreDeviceKeySource {
     /// is staged there already: the first one stays.
     func stage(reference: String, raw: Data) throws
     /// Makes the candidate under `reference` the active key and keeps the
-    /// replaced one under `reference` until `retire`.
+    /// replaced one under `reference` until `retire`; with no active key
+    /// there is nothing to keep.
     func activate(reference: String) throws
     /// Whether the replaced key that `activate` kept still exists.
     func hasOld(reference: String) throws -> Bool
@@ -233,7 +234,16 @@ final class DataCoreCleanupEffects: @unchecked Sendable {
                     return effect.deviceKeyRotationUnavailable()
                 }
                 if active != ask.candidate {
-                    guard active == ask.expectedOld else { return effect.deviceKeyRotationUnavailable() }
+                    // The contract of ACTIVATE (core `phi_host.proto`,
+                    // `DeviceKeyRotation`, ABI 1.58, the coordinator's ruling
+                    // B1 of 2026-12-03): the candidate replaces the expected
+                    // old key, or takes the place of a key that is gone (no
+                    // active key at all, as after the import of a record
+                    // whose Keychain item was lost); there is then no old key
+                    // to keep. Any other active key is never replaced.
+                    guard active == nil || active == ask.expectedOld else {
+                        return effect.deviceKeyRotationUnavailable()
+                    }
                     try keys.activate(reference: ask.reference)
                 }
             case .retire:
@@ -247,6 +257,11 @@ final class DataCoreCleanupEffects: @unchecked Sendable {
             let active = try keys.deviceKey(create: false)?.publicKey.rawRepresentation
             let candidate = try keys.candidate(reference: ask.reference)?.publicKey.rawRepresentation
             let oldKept = try keys.hasOld(reference: ask.reference)
+            // "The old key is deleted": the candidate is active and no old
+            // key is kept under the reference. After an activation over a
+            // missing key nothing was kept, so this is true at once, which
+            // the contract allows ("a host may answer the old key retired at
+            // once"); the core still sends RETIRE, which deletes nothing then.
             let oldRetired = candidate != nil && active == candidate && !oldKept
             note("[DataCoreCleanup] device key \(ask.step): candidate \(candidate != nil), retired \(oldRetired)")
             return effect.deviceKeyRotationState(current: active, candidate: candidate, oldRetired: oldRetired)

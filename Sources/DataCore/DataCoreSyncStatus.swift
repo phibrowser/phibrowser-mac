@@ -93,7 +93,11 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
         case .notSignedIn:
             NSLocalizedString("sync.core.detail.notSignedIn", value: "Sign in again to sync.",
                               comment: "Sync settings - detail when the sync service refused the sign-in")
-        case .deviceKeyMissing, .stopped:
+        case .deviceKeyMissing:
+            NSLocalizedString("sync.core.detail.deviceKeyMissing",
+                              value: "Nothing is synced. Remove this Mac or reset sync, then set it up again.",
+                              comment: "Sync settings - detail when this Mac's private sync key is missing: the way out")
+        case .stopped:
             NSLocalizedString("sync.core.detail.stopped", value: "Nothing is synced until this Mac is set up again.",
                               comment: "Sync settings - detail when sync ended and needs a new setup")
         }
@@ -105,23 +109,24 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
 /// rulings of 2026-12-03). The core decides whether a work is admitted and its
 /// answers keep their messages; this only decides what the pane shows.
 enum DataCoreCleanupOffer {
-    /// "Remove This Mac…" and "Reset…": while sync is on, and while sync is
-    /// off on a Mac that the account's device list (the one the pane already
-    /// reads, `listDevices`) shows as this Mac and active, such as an
-    /// imported first device whose recovery code was not confirmed, for which
-    /// the reset is the way out without the code. Without a listed answer
-    /// that case offers nothing. Not at a missing key or at "needs join":
-    /// for an imported record the core's reset deletes the account's sync
-    /// data at the service and then does not finish on this Mac (an open
-    /// core defect, docs/phi-data-core.md), so the pane must not reach it
-    /// there until the core completes those flows.
+    /// "Remove This Mac…" and "Reset…": while sync is on; at a missing key,
+    /// where the core's removal (beside another active device) or reset
+    /// completes and mints the new key over the absence, after which the
+    /// setup row joins or sets up (core M6-4 fix B, the coordinator's ruling
+    /// B1); and while sync is off on a Mac that the account's device list
+    /// (the one the pane already reads, `listDevices`) shows as this Mac and
+    /// active, such as an imported first device whose recovery code was not
+    /// confirmed, for which the reset is the way out without the code.
+    /// Without a listed answer that case offers nothing. Not at "needs join":
+    /// there the setup row's join by recovery code is the way, which the
+    /// core admits directly over an enrollment that ended (core M6-4 fix A).
     static func removeAndReset(state: DataCoreSyncState, devices: [Phi_Host_V1_AccountDevice]?) -> Bool {
         switch state {
-        case .ready:
+        case .ready, .deviceKeyMissing:
             return true
         case .notStarted:
             return devices?.contains { $0.thisDevice && $0.status == .active } ?? false
-        case .unlocking, .resolving, .waiting, .needsJoin, .notSignedIn, .deviceKeyMissing, .stopped:
+        case .unlocking, .resolving, .waiting, .needsJoin, .notSignedIn, .stopped:
             return false
         }
     }

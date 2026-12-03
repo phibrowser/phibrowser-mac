@@ -624,7 +624,8 @@ final class SyncSetupFlowTests: XCTestCase {
             (.recoveryCode, .recoveryCode("ABCDE-FGHJK-MNPQR-STVWX")),
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)),
             (.keysConfirmed, .done), (.pairingStaged, .done), (.paired, .done), (.joined, .done),
-            (.joinRequired, .joinNotice), (.revoked, .stop(.revoked)),
+            // A revoked Mac joins again: the core's join runs the removal first.
+            (.joinRequired, .joinNotice), (.revoked, .joinNotice),
             (.unspecified, .problem(.failed)),
         ]
         for (stage, page) in cases {
@@ -675,7 +676,9 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(result, page, "recovery \(outcome)")
         }
         let registration: [(Phi_Host_V1_DeviceRegistrationOutcome, DataCoreSetupPage)] = [
-            (.joinRequired, .joinNotice), (.revoked, .stop(.revoked)),
+            // A revoked registration says so instead of sending the user to
+            // the notice again.
+            (.joinRequired, .joinNotice), (.revoked, .problem(.notJoinable)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
@@ -707,7 +710,8 @@ final class SyncSetupFlowTests: XCTestCase {
         }
         // The join's answers, past the notice.
         let joins: [(Phi_Host_V1_JoinOutcome, DataCoreSetupPage)] = [
-            (.noAccountKeys, .joinNotice), (.notJoinable, .joinNotice),
+            // Not back to the notice without a word (core M6-4 fix A).
+            (.noAccountKeys, .joinNotice), (.notJoinable, .problem(.notJoinable)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
@@ -722,6 +726,18 @@ final class SyncSetupFlowTests: XCTestCase {
             await setup.join(works.joinCode)
             XCTAssertEqual(setup.page, page, "join \(outcome)")
         }
+        // A revoked Mac: the notice and the join; a registration that still
+        // answers `revoked` after the join shows the problem page, not the
+        // notice again (the coordinator's ruling of 2026-12-03).
+        let revoked = ScriptedSetupWorks()
+        revoked.stage = .revoked
+        revoked.registration = .revoked
+        let again = flow(revoked)
+        await again.start()
+        XCTAssertEqual(again.page, .joinNotice)
+        again.noticeAccepted()
+        await again.join(revoked.joinCode)
+        XCTAssertEqual(again.page, .problem(.notJoinable))
     }
 
     func testOnlyAnAccountStoreOfABuildWithSignInSetsUpOrUnlocks() {

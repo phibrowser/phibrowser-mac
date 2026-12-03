@@ -117155,6 +117155,18 @@
         }
       }
     },
+    "sync.core.detail.deviceKeyMissing" : {
+      "comment" : "Sync settings - detail when this Mac's private sync key is missing: the way out",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nothing is synced. Remove this Mac or reset sync, then set it up again."
+          }
+        }
+      }
+    },
     "sync.core.detail.needsJoin" : {
       "comment" : "Sync settings - detail when this Mac must be set up for sync",
       "extractionState" : "extracted_with_value",
@@ -117647,6 +117659,18 @@
         }
       }
     },
+    "sync.core.setup.problem.notJoinable" : {
+      "comment" : "Sync setup - error when this Mac's join of the account by recovery code was not admitted",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Mac couldn’t join your account’s sync. Try again later."
+          }
+        }
+      }
+    },
     "sync.core.setup.problem.profileUnresolved" : {
       "comment" : "Sync setup - error when the outcome of a profile creation for the pairing is not known yet",
       "extractionState" : "extracted_with_value",
@@ -117667,30 +117691,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Phi couldn’t read this Mac’s profiles yet. Try again in a moment."
-          }
-        }
-      }
-    },
-    "sync.core.setup.stop.revoked" : {
-      "comment" : "Sync setup - stop page when the service removed this Mac from the account",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "This Mac was removed from your account’s sync. This version can’t add it again yet. Nothing was changed."
-          }
-        }
-      }
-    },
-    "sync.core.setup.stop.title" : {
-      "comment" : "Sync setup - title when the setup needs a later version",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "This Mac can’t be set up in this version yet"
           }
         }
       }

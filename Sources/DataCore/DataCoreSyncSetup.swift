@@ -34,13 +34,6 @@ enum DataCoreSyncStart {
     }
 }
 
-/// What stops the setup of this version (docs/phi-data-core.md, "Joining an
-/// account"): it needs the core's device management (step A7).
-enum DataCoreSetupStop: Equatable, Sendable {
-    /// The service removed this Mac from the account.
-    case revoked
-}
-
 /// A step that did not go through, with a retry.
 enum DataCoreSetupProblem: Equatable, Sendable {
     case notSignedIn
@@ -50,6 +43,13 @@ enum DataCoreSetupProblem: Equatable, Sendable {
     case deviceKeyChanged
     /// Another work of the setup runs.
     case busy
+    /// The core did not admit the join by recovery code (`NOT_JOINABLE`):
+    /// a cleanup of another kind waits, the service refused the removal that
+    /// the join ran first, or the store holds a way into the account that has
+    /// not ended. Also a registration that answers `revoked` after a join
+    /// attempt. Said on its own page, so that the join does not go back to
+    /// the notice without a word (the coordinator's ruling of 2026-12-03).
+    case notJoinable
     /// The native Profile list could not be read.
     case profilesUnavailable
     /// The core cannot tell yet whether a Profile that the pairing asked for
@@ -119,7 +119,6 @@ enum DataCoreSetupPage: Equatable, Sendable {
     /// account's devices (core open point 28 (b)), until device management
     /// can remove it.
     case cancelled(deviceStays: Bool)
-    case stop(DataCoreSetupStop)
     case problem(DataCoreSetupProblem)
 
     /// The page's name for the log. No code reaches a log.
@@ -140,7 +139,6 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .working: "working"
         case .done: "done"
         case .cancelled(let stays): "cancelled(deviceStays: \(stays))"
-        case .stop(let stop): "stop(\(stop))"
         case .problem(let problem): "problem(\(problem))"
         }
     }
@@ -334,8 +332,11 @@ final class DataCoreSetupFlow: ObservableObject {
             case .recoveryCode: await createKeys()
             case .confirmRecovery: show(.confirmCode(wrongCode: false, canShowAgain: false))
             case .keysConfirmed, .joined, .pairingStaged: await finish()
-            case .joinRequired: show(.joinNotice)
-            case .revoked: show(.stop(.revoked))
+            // The service revoked this Mac: the core's join runs the removal
+            // of this device first and then joins (core M6-4 fix A), so it is
+            // offered as for `joinRequired` (the coordinator's ruling of
+            // 2026-12-03; until then a stop page).
+            case .joinRequired, .revoked: show(.joinNotice)
             case .paired: paired()
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
@@ -399,7 +400,12 @@ final class DataCoreSetupFlow: ObservableObject {
             switch try await works.joinWithRecovery(code, name: deviceName, platform: platform) {
             case .joined: await finish()
             case .wrongCode: show(.joinCode(wrongCode: true))
-            case .noAccountKeys, .notJoinable: await start()
+            // The account holds no keys any more: where the setup stands now
+            // (the introduction of new keys).
+            case .noAccountKeys: await start()
+            // Before the core's M6-4 fix A this went to `start()` and, over
+            // an enrollment that ended, back to the notice without a message.
+            case .notJoinable: show(.problem(.notJoinable))
             case .notSignedIn: show(.problem(.notSignedIn))
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
@@ -700,7 +706,9 @@ final class DataCoreSetupFlow: ObservableObject {
             case .registered: break
             case .nothingToRegister, .confirmRecovery: return await start()
             case .joinRequired: return show(.joinNotice)
-            case .revoked: return show(.stop(.revoked))
+            // After a join attempt: not the notice again, which would loop
+            // without a word (the coordinator's ruling of 2026-12-03).
+            case .revoked: return show(.problem(.notJoinable))
             case .notSignedIn: return show(.problem(.notSignedIn))
             case .unavailable: return show(.problem(.unavailable))
             case .deviceKeyMissing: return show(.problem(.deviceKeyMissing))

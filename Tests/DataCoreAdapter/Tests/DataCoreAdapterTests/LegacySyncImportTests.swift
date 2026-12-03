@@ -416,6 +416,12 @@ final class LegacySyncImportTests: XCTestCase {
             await DataCoreFirstData.read(session, families: [.profiles, .spaces, .bookmarks, .settings]).snapshots
         }
 
+        /// The titles of every bookmark row, sorted: a merge that doubles a
+        /// row or loses one changes them.
+        func bookmarkTitles() async -> [String] {
+            (await snapshots()[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []).sorted()
+        }
+
         /// Waits until the unlock reaches `state` or `seconds` pass.
         func waitFor(_ state: DataCoreSyncState, seconds: Double = 15) async {
             let end = Date().addingTimeInterval(seconds)
@@ -702,63 +708,152 @@ final class LegacySyncImportTests: XCTestCase {
 
     /// The Keychain holds a key of another ID than the record names: the
     /// data is shown, the unlock ends at "needs join" without creating or
-    /// replacing a key. The core does not admit a join by recovery code over
-    /// the active imported record: the setup's join does not pair (it returns
-    /// to the notice). The pane offers no Remove or Reset here, because the
-    /// core's reset does not finish (open core defect, 2026-12-03:
-    /// docs/phi-data-core.md); the core's removal answers that this is the
-    /// account's last device.
+    /// replacing a key, and the report asks for a setup (the pane's setup
+    /// row). The pane offers no Remove or Reset there; the core refuses both
+    /// before any request reaches the service (core M6-4 fix C), and nothing
+    /// changes. The setup row's join by recovery code is admitted directly
+    /// (core M6-4 fix A: the core runs the reconfiguration first) and pairs
+    /// with the Keychain's key, which stays the one item; the next unlock
+    /// reaches ready and nothing is doubled.
     @MainActor
-    func testAKeyOfAnotherIDNeedsTheJoinAndCreatesNothing() async throws {
+    func testAKeyOfAnotherIDJoinsDirectlyAndRefusesARemovalOrResetBeforeTheService() async throws {
         let service = try await serviceAccount()
         let (account, _) = try importedAccount(.paired, service: service)
         let other = Curve25519.KeyAgreement.PrivateKey()
         let mounted = try await Mounted(account, key: other)
-        let read = await mounted.snapshots()
-        let titles = Set(read[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? [])
-        XCTAssertTrue(titles.contains("Published"))
+        let before = await mounted.bookmarkTitles()
+        XCTAssertTrue(before.contains("Published"), "\(before)")
         let started = try await mounted.session.unlockSync()
         XCTAssertEqual(started, .started)
         await mounted.waitFor(.needsJoin)
         XCTAssertEqual(mounted.feed.state, .needsJoin, "\(FakeKeyService.requests)")
         XCTAssertEqual(mounted.feed.state.title, "This Mac isn’t set up for sync")
+        await eventually(5) { mounted.session.syncReport?.setupRequired == true }
+        XCTAssertEqual(mounted.session.syncReport?.setupRequired, true, "the setup row shows")
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
         XCTAssertFalse(mounted.keys.asked.contains(true))
         XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, other.rawRepresentation, "the item is untouched")
-        let (page, notes) = await tryJoin(mounted, code: service.code)
-        XCTAssertEqual(page, .joinNotice, "\(notes)")
-        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
-        let removal = try await cleanup(mounted, .removeThisDevice)
-        XCTAssertEqual(removal, [.lastActiveDevice])
+
+        let sent = FakeKeyService.requests.count
+        for mode in [Phi_Host_V1_SyncCleanupMode.resetAccountSyncData, .removeThisDevice] {
+            do {
+                let answer = mode == .removeThisDevice
+                    ? try await mounted.session.removeThisDevice()
+                    : try await mounted.session.resetAccountSyncData()
+                XCTFail("\(mode) admitted: \(answer.outcome)")
+            } catch AccountSessionError.failed(let error) {
+                XCTAssertEqual(error.code, .recoveryRequired, "\(mode)")
+            } catch {
+                XCTFail("\(mode): \(error)")
+            }
+        }
+        XCTAssertEqual(FakeKeyService.requests.count, sent,
+                       "no request reached the service: \(FakeKeyService.requests.dropFirst(sent))")
+        XCTAssertEqual(mounted.feed.state, .needsJoin)
         XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, other.rawRepresentation)
+        XCTAssertTrue(mounted.keys.stagedRaw.isEmpty, "nothing minted")
         XCTAssertFalse(mounted.keys.asked.contains(true))
+
+        let (page, notes) = await tryJoin(mounted, code: service.code)
+        XCTAssertEqual(page, .done, "\(notes)")
+        XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, other.rawRepresentation,
+                       "the join registers the Keychain's key; nothing replaced it")
+        XCTAssertTrue(mounted.keys.stagedRaw.isEmpty)
+        XCTAssertEqual(FakeKeyService.thisDeviceID, Self.legacyKeyID(other))
+        _ = try await mounted.session.unlockSync()
+        await mounted.waitFor(.ready)
+        XCTAssertEqual(mounted.feed.state, .ready, "\(FakeKeyService.requests.dropFirst(sent))")
+        let after = await mounted.bookmarkTitles()
+        XCTAssertEqual(after, before, "nothing doubled or lost")
         await mounted.close()
     }
 
-    /// No key in the Keychain: the store mounts and shows its data, the
-    /// unlock ends at "the sync key is missing", and no key is created. The
-    /// pane offers no Remove or Reset here, because the core's reset does not
-    /// finish (open core defect, 2026-12-03: docs/phi-data-core.md); the
-    /// core's removal answers that this is the account's last device.
+    /// No key in the Keychain, the account's only device: the store mounts
+    /// and shows its data, the unlock ends at "the sync key is missing"
+    /// reading the item once and creating nothing, and the pane offers
+    /// Remove and Reset. The removal is refused by the service (the last
+    /// active device) and changes no key. The reset completes (core M6-4 fix
+    /// B: the rotation mints the new key and the app's ACTIVATE takes it
+    /// over the absence), with exactly one new key. The first setup of the
+    /// new account follows with that key, and the next unlock reaches ready
+    /// with the data once.
     @MainActor
-    func testAMissingKeyShowsTheDataWithTheProblemNamedAndCreatesNoKey() async throws {
+    func testAMissingKeyIsResetWithOneNewKeyAndTheFirstSetupFollows() async throws {
         let service = try await serviceAccount()
         let (account, _) = try importedAccount(.paired, service: service)
         let mounted = try await Mounted(account, key: nil)
-        let read = await mounted.snapshots()
-        let titles = Set(read[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? [])
-        XCTAssertTrue(titles.isSuperset(of: ["Published", "Unpublished"]), "\(titles)")
+        let before = await mounted.bookmarkTitles()
+        XCTAssertTrue(Set(before).isSuperset(of: ["Published", "Unpublished"]), "\(before)")
         let started = try await mounted.session.unlockSync()
         XCTAssertEqual(started, .started)
         await mounted.waitFor(.deviceKeyMissing)
         XCTAssertEqual(mounted.feed.state, .deviceKeyMissing)
         XCTAssertEqual(mounted.feed.state.title, "This Mac’s sync key is missing")
+        XCTAssertEqual(mounted.feed.state.detail,
+                       "Nothing is synced. Remove this Mac or reset sync, then set it up again.")
         XCTAssertEqual(mounted.keys.asked, [false], "read once, never created")
         XCTAssertNil(mounted.keys.activeKey)
-        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
+        XCTAssertTrue(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
+        XCTAssertFalse(DataCoreCleanupOffer.setUpAgain(state: mounted.feed.state))
+
         let removal = try await cleanup(mounted, .removeThisDevice)
         XCTAssertEqual(removal, [.lastActiveDevice])
         XCTAssertNil(mounted.keys.activeKey)
+        XCTAssertTrue(mounted.keys.stagedRaw.isEmpty)
+        let reset = try await cleanup(mounted, .resetAccountSyncData)
+        XCTAssertEqual(reset.last, .accountSyncDataDeleted, "\(reset)")
+        let minted = try XCTUnwrap(mounted.keys.activeKey, "the reset's rotation activated a key")
+        XCTAssertEqual(Set(mounted.keys.stagedRaw), [minted.rawRepresentation], "one new key")
+        XCTAssertFalse(mounted.keys.asked.contains(true), "the host created no key of its own")
+        XCTAssertTrue(FakeKeyService.profileIDs.isEmpty, "the account's sync data is deleted")
+
+        let (page, notes) = await setsUp(mounted)
+        XCTAssertEqual(page, .done, "\(notes)")
+        XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, minted.rawRepresentation, "no other key")
+        XCTAssertEqual(FakeKeyService.thisDeviceID, Self.legacyKeyID(minted))
+        _ = try await mounted.session.unlockSync()
+        await mounted.waitFor(.ready)
+        XCTAssertEqual(mounted.feed.state, .ready, "\(FakeKeyService.requests)")
+        let after = await mounted.bookmarkTitles()
+        XCTAssertEqual(after, before, "nothing doubled or lost")
+        await mounted.close()
+    }
+
+    /// No key in the Keychain beside another active device of the account:
+    /// the removal completes (the service revokes exactly this device, and
+    /// the rotation mints one new key that the app activates over the
+    /// absence); the setup row's join by recovery code then pairs with that
+    /// key, the next unlock reaches ready, and nothing is doubled.
+    @MainActor
+    func testAMissingKeyBesideAnotherDeviceIsRemovedAndJoinsWithoutDoubling() async throws {
+        let service = try await serviceAccount()
+        FakeKeyService.addOtherDevice()
+        let (account, _) = try importedAccount(.paired, service: service)
+        let mounted = try await Mounted(account, key: nil)
+        let before = await mounted.bookmarkTitles()
+        let started = try await mounted.session.unlockSync()
+        XCTAssertEqual(started, .started)
+        await mounted.waitFor(.deviceKeyMissing)
+        XCTAssertEqual(mounted.feed.state, .deviceKeyMissing)
+        XCTAssertEqual(mounted.keys.asked, [false])
+        XCTAssertTrue(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
+
+        let removal = try await cleanup(mounted, .removeThisDevice)
+        XCTAssertEqual(removal.last, .deviceRemoved, "\(removal)")
+        XCTAssertEqual(FakeKeyService.revokedIDs, [service.deviceID])
+        let minted = try XCTUnwrap(mounted.keys.activeKey)
+        XCTAssertEqual(Set(mounted.keys.stagedRaw), [minted.rawRepresentation], "one new key")
         XCTAssertFalse(mounted.keys.asked.contains(true))
+
+        let (page, notes) = await tryJoin(mounted, code: service.code)
+        XCTAssertEqual(page, .done, "\(notes)")
+        XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, minted.rawRepresentation)
+        XCTAssertEqual(FakeKeyService.thisDeviceID, Self.legacyKeyID(minted))
+        _ = try await mounted.session.unlockSync()
+        await mounted.waitFor(.ready)
+        XCTAssertEqual(mounted.feed.state, .ready, "\(FakeKeyService.requests)")
+        let after = await mounted.bookmarkTitles()
+        XCTAssertEqual(after, before, "nothing doubled or lost")
         await mounted.close()
     }
 
@@ -815,6 +910,33 @@ final class LegacySyncImportTests: XCTestCase {
         return (flow.page, notes.all)
     }
 
+    /// The first setup of a new account over the mounted store (after a
+    /// reset): the introduction, the new keys' code and its confirmation,
+    /// through the pairing pages. The page it ends on, and the pages that the
+    /// flow logged (no code reaches a log).
+    @MainActor
+    private func setsUp(_ mounted: Mounted) async -> (DataCoreSetupPage, [String]) {
+        let notes = NoteLines()
+        let flow = DataCoreSetupFlow(works: mounted.session, deviceName: "Imported Mac", note: { notes.add($0) })
+        await flow.start()
+        XCTAssertEqual(flow.page, .introduction, "\(notes.all)")
+        await flow.begin()
+        guard case .recoveryCode(let code) = flow.page else { return (flow.page, notes.all) }
+        flow.codeSaved()
+        await flow.confirm(code)
+        for _ in 0..<6 {
+            guard case .pairing(let step, _) = flow.page else { break }
+            if step == .review { await flow.confirmPairing() } else { flow.pairingContinue() }
+        }
+        return (flow.page, notes.all)
+    }
+
+    @MainActor
+    private func eventually(_ seconds: Double, _ condition: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
     /// A cleanup work, sent again while it answers `pending` (as the pane's
     /// Try again and the next mount do), at most three times: its answers.
     private func cleanup(_ mounted: Mounted, _ mode: Phi_Host_V1_SyncCleanupMode) async throws
@@ -850,6 +972,8 @@ final class RecordingKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
     /// `create` of every ask of the active key, in order.
     var asked: [Bool] { lock.withLock { creates } }
     var activeKey: Curve25519.KeyAgreement.PrivateKey? { inner.activeKey }
+    /// Every key that a rotation's STAGE handed over, in order.
+    var stagedRaw: [Data] { inner.stagedRaw }
 
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
         lock.withLock { creates.append(create) }

@@ -301,6 +301,71 @@ final class DeviceManagementTests: XCTestCase {
         XCTAssertTrue(removed.receipt)
     }
 
+    /// The host's ACTIVATE (core `phi_host.proto`, `DeviceKeyRotation`, the
+    /// coordinator's ruling B1 of 2026-12-03): the staged candidate replaces
+    /// the expected old key, which is kept until RETIRE; it takes the place
+    /// of a key that is gone, with nothing to keep, so the old key is
+    /// reported retired at once; and it never replaces another key, which
+    /// stays active with the candidate still staged.
+    func testTheActivationReplacesTheExpectedOrAMissingKeyAndNeverAnotherOne() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cleanup-activate-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = DataCoreCleanupRecord(fileURL: directory.appendingPathComponent("core/sync-cleanup.json"))
+        let old = Curve25519.KeyAgreement.PrivateKey()
+        let candidate = Curve25519.KeyAgreement.PrivateKey()
+        func ask(_ step: Phi_Host_V1_DeviceKeyRotationStep) -> Phi_Host_V1_Effect {
+            var effect = Phi_Host_V1_Effect()
+            effect.deviceKeyRotation.step = step
+            effect.deviceKeyRotation.reference = "op-1"
+            effect.deviceKeyRotation.expectedOld = old.publicKey.rawRepresentation
+            effect.deviceKeyRotation.candidate = candidate.publicKey.rawRepresentation
+            return effect
+        }
+        func effects(_ store: MemoryKeyStore) -> DataCoreCleanupEffects {
+            DataCoreCleanupEffects(record: record, artifacts: DataCoreBranchSyncArtifacts(keys: DataCoreChromiumKeys(notify: {})),
+                                   keys: store, handover: nil, quiesce: {})
+        }
+        let pub = candidate.publicKey.rawRepresentation
+
+        // The expected old key: replaced, kept until RETIRE.
+        let expected = MemoryKeyStore(active: old)
+        try expected.stage(reference: "op-1", raw: candidate.rawRepresentation)
+        var state = effects(expected).answer(ask(.activate)).deviceKeyRotation
+        XCTAssertEqual(state.result, .present)
+        XCTAssertEqual(state.current, pub)
+        XCTAssertFalse(state.oldRetired)
+        XCTAssertEqual(expected.oldCount, 1)
+        state = effects(expected).answer(ask(.retire)).deviceKeyRotation
+        XCTAssertTrue(state.oldRetired)
+        XCTAssertEqual(expected.oldCount, 0)
+
+        // No active key: the candidate becomes active, nothing is kept, and
+        // the old key is answered retired at once; a repeat and RETIRE change
+        // nothing.
+        let missing = MemoryKeyStore(active: nil)
+        try missing.stage(reference: "op-1", raw: candidate.rawRepresentation)
+        state = effects(missing).answer(ask(.activate)).deviceKeyRotation
+        XCTAssertEqual(state.result, .present)
+        XCTAssertTrue(state.hasCurrent_p)
+        XCTAssertEqual(state.current, pub)
+        XCTAssertTrue(state.oldRetired)
+        XCTAssertEqual(missing.activeKey?.rawRepresentation, candidate.rawRepresentation)
+        XCTAssertEqual(missing.oldCount, 0)
+        XCTAssertEqual(effects(missing).answer(ask(.activate)).deviceKeyRotation, state)
+        XCTAssertTrue(effects(missing).answer(ask(.retire)).deviceKeyRotation.oldRetired)
+        XCTAssertEqual(missing.activeKey?.rawRepresentation, candidate.rawRepresentation)
+
+        // Another key: refused, the key stays active and the candidate staged.
+        let another = Curve25519.KeyAgreement.PrivateKey()
+        let foreign = MemoryKeyStore(active: another)
+        try foreign.stage(reference: "op-1", raw: candidate.rawRepresentation)
+        XCTAssertEqual(effects(foreign).answer(ask(.activate)).deviceKeyRotation.result, .unavailable)
+        XCTAssertEqual(foreign.activeKey?.rawRepresentation, another.rawRepresentation)
+        XCTAssertEqual(foreign.candidateCount, 1)
+        XCTAssertEqual(foreign.oldCount, 0)
+    }
+
     /// The account deletion's removal of what an interrupted rotation left:
     /// every candidate and replaced key goes, the active key stays to the
     /// deletion's own removal.

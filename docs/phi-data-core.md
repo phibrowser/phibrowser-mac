@@ -646,12 +646,12 @@ this Mac (`DataCoreDevicesCard`, `DataCoreSyncPaneView.swift`).
 | --- | --- |
 | The list | `AccountDataCore.listDevices` (`listDevices()`): name, platform, status, the time it was added and, for a removed one, removed; "(This Mac)" from `thisDevice`. Read when the pane binds, after every cleanup, when a setup paired this Mac and when the setup sheet closes (`setupPaired`, `closeSetup`; before 2026-11-25 the list did not show this Mac after a setup until the pane was opened again); `listed`, `notSignedIn`, `unavailable` and `busy` each show as a state. No approving, denying or removing of another device |
 | The cleanup's note | The message of the last cleanup stays under the list until a setup pairs this Mac again; `setupPaired` clears it (before 2026-11-25 "This Mac was removed…" stayed beside the three actions of a Mac that syncs again) |
-| The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready (since 2026-12-03 Remove and Reset also at "Sync is off" on a Mac that the account's list shows active: "The sync state of a synced account (M6-4, Mac half)"), each after the app's own alert. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
+| The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready (since 2026-12-03 Remove and Reset also at "This Mac’s sync key is missing" and at "Sync is off" on a Mac that the account's list shows active, never at "needs join": "The sync state of a synced account (M6-4, Mac half)"), each after the app's own alert. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
 | Pending | A `pending` (or `otherPending`) answer keeps its mode in the app's record (`core/sync-cleanup.json`, `DataCoreCleanupRecord.pending`). The same work is sent again at every mount (`AccountDataCore.install` → `resumePendingCleanup`) and by the pane's "Try again"; while it is pending the pane offers nothing else (no actions, no setup) |
 | The barrier (`quiesceSync`) | `DataCoreCleanupEffects` records `{reference, epoch}` in the record first, then drops the Chromium passphrases (`chromiumKeys.dropAll()`, which tells Chromium) and closes the invalidation stream of the mount. While the record holds a barrier — also after a relaunch, and also when the record cannot be read — `refreshChromiumKeys` and `requestSync` do nothing, so no passphrase is held and the app asks for no round. The barrier ends when a new enrollment's unlock reaches `ready`. The core asks the barrier again after a restart; a repeat only rewrites it. A record that cannot be written answers "not quiesced", which ends the work as `pending` |
 | Artifacts (`syncArtifacts`) | Lookup answers which listed artifacts are absent, whether the barrier of the same reference and epoch holds, and whether the app's receipt exists. Removal needs that barrier, removes this branch's instances, then writes the receipt in the record |
 | The account deletion | Also deletes every candidate and replaced key of the account that an interrupted rotation left (`AccountDeletionLocalDataRemoval.removeRotationKeys`, `DataCoreDeviceKeyStore.removeRotationItems`); clear data removes no device key, so it removes none of these either |
-| Key rotation (`deviceKeyRotation`) | `DataCoreKeychainDeviceKeys` keeps the candidate and the replaced key as items of the same service, class and access as the active key (`device-x25519-v1:<account>:candidate:<reference>`, `…:old:<reference>`). Stage takes the key once with `takeDeviceKey(for:_:)`, keeps the first candidate, and wipes its own copy; activate makes it the active key and keeps the old one; retire deletes the old one. The key never reaches a log, a note, the defaults, a file or telemetry |
+| Key rotation (`deviceKeyRotation`) | `DataCoreKeychainDeviceKeys` keeps the candidate and the replaced key as items of the same service, class and access as the active key (`device-x25519-v1:<account>:candidate:<reference>`, `…:old:<reference>`). Stage takes the key once with `takeDeviceKey(for:_:)`, keeps the first candidate, and wipes its own copy; activate makes it the active key and keeps the old one; retire deletes the old one. Activate is accepted only when the active key is the effect's `expected_old` or there is no active key at all (the contract of `DeviceKeyRotation` since core M6-4 fix B, the coordinator's ruling B1 of 2026-12-03; before, an absent key was refused); any other active key is refused (`unavailable`) and stays. Over an absent key nothing is kept, so the answer says the old key is retired at once (the candidate is active and no old key is kept under the reference), which the contract allows; RETIRE then deletes nothing. The key never reaches a log, a note, the defaults, a file or telemetry |
 
 The artifacts of the version-1 allowlist on this branch:
 
@@ -733,7 +733,7 @@ means the same; no legacy view, view model or key code is used.
 | Confirm your recovery code (field, Submit; Back with its hint while this mount's core still holds the code) | After the code page; stage `confirmRecovery` of an earlier mount (typed once, the code is not shown again) | Submit: `confirmRecovery`; a wrong code stays on the page with "Check your recovery code and try again." and sends nothing; Back asks the core for the same code again |
 | Working | Confirmed, then `registerDevice` (name `Host.current().localizedName`, platform `macos`), `reviewPairing`, `confirmPairing()` | `nothingToChoose` is confirmed without choices; `paired` |
 | Sync is set up ("This Mac now syncs with your account.", Done) | `paired`, also stage `paired`, `keysConfirmed` and `pairingStaged` that finish | The app asks the mount to unlock (step A4) |
-| This Mac can’t be set up in this version yet | Since step A5 only a removed Mac (`revoked`) | "Nothing was changed."; the core's device management (step A7). Keys made by another device, an earlier join and an account that holds data of another device go on to the join and the pairing ("Joining an account (step A5)") |
+| (removed 2026-12-03) This Mac can’t be set up in this version yet | Was: a removed Mac (`revoked`), from step A3 until core M6-4 fix A | A removed Mac now goes to the join (the notice and the code page), whose core work runs the removal of this device first; a registration that answers `revoked` after an attempt shows "Something went wrong" with the `notJoinable` text (the coordinator's ruling of 2026-12-03). Keys made by another device, an earlier join and an account that holds data of another device go on to the join and the pairing ("Joining an account (step A5)") |
 | Something went wrong (Try again) | `notSignedIn` ("Sign in again to continue setting up sync."), `unavailable` ("Couldn’t connect to sync…"), a missing or changed device key, `busy`, Profiles not readable, an answer this flow does not expect | Try again asks where the setup stands; a setup that an earlier mount left goes on where it stands |
 
 Cancel closes the sheet at any page; the flow and every page value are dropped. A setup
@@ -787,7 +787,7 @@ round meanwhile does with data of that kind that another client wrote:
 | The sync report (A7a) | Built ("The sync report (step A7a)") |
 | Device management (A7b) | Built ("Device management (step A7b)"). The removal of this Mac and the reset cannot work against the real service until it deploys `PUT /keys/v1/revoke-operations/{operation}` (the owner's decision of 2026-11-22); the reconfiguration needs no service call. Approving, denying and removing another device wait for the join by approval |
 | Backup, import, Phi's Time Machine (open point 17) | Guarded on this branch ("The data folder guards (G)"): browser data is not backed up, imports and restores are refused; the owner's questions are open |
-| Device management of another device | A Mac that a cancelled join left registered stays in the account's devices until it is removed from itself or from another client; a removed Mac (`revoked`) stays on a stop page |
+| Device management of another device | A Mac that a cancelled join left registered stays in the account's devices until it is removed from itself or from another client; a removed Mac (`revoked`) joins again by recovery code, the core running the removal of this device first (since 2026-12-03; before, a stop page) |
 | The app-hosted tests | Converted to the core's fixture or deleted (step T, "The app-hosted tests and the core (step T)"); every file compiles in both configurations, none ran. A run of `PhiBrowserTests` on a machine that may run the app is needed, and it is where assertions that differ under the core's rules show |
 | The legacy store's writers | Removed where nothing called them ("The legacy store's writers"); what still reads or writes legacy rows is the gate's allowlist, each with its guard |
 | The join (A5) | Built since step A5 ("Joining an account"); "use your account's data" (replacing this Mac's data at the pairing) is built since X-Mac ("Use your account's data (X-Mac)"); the windows of the default Space keep their tabs (a decision is open there), and none of it ran. A device of the account that runs a legacy client would still join through the legacy key layer and sync with the legacy engine, two clients of different kinds on one account, which only the coordinated cutover allows; the pre-release notice asks for a test account, and it is removed at the coordinated delivery |
@@ -814,7 +814,7 @@ your Spaces", Back, Continue, Finish; no legacy view, view model or key code).
 | Page | When | Then |
 | --- | --- | --- |
 | This is a pre-release version (Continue) | The account's keys were made by another device: the keys' answer `joinRequired`, a confirmation or registration that answers it (another device made keys meanwhile), stage `joinRequired` (also after a cancelled join) | Once for each join attempt, before anything of the join is sent; Continue opens the code page. A join that an earlier mount left (stages `joined`, `pairingStaged`) goes on without it |
-| Enter your recovery code (field, Submit) | After the notice | `joinWithRecovery`: `joined` registers this Mac and reviews; a wrong code stays on the page with "Check your recovery code and try again." and changes nothing at the service (the core only reads the account's keys); `noAccountKeys` (the account's keys went meanwhile) and `notJoinable` start over from where the setup stands |
+| Enter your recovery code (field, Submit) | After the notice | `joinWithRecovery`: `joined` registers this Mac and reviews; a wrong code stays on the page with "Check your recovery code and try again." and changes nothing at the service (the core only reads the account's keys); `noAccountKeys` (the account's keys went meanwhile) starts over from where the setup stands; `notJoinable` shows "This Mac couldn’t join your account’s sync. Try again later." with Try again (since 2026-12-03; before, it started over, which over an enrollment that ended came back to the notice without a message). Over a paired store whose enrollment ended (a key of another ID, a device the service does not list, imported or native) the core runs the cleanup of the sync setup first and then joins (core M6-4 fix A) |
 | Working | Joined, then `registerDevice`, `reviewPairing` | `nothingToChoose` is confirmed without choices; `choicesRequired` opens the pairing pages |
 | Match your profiles | The review's view | Each Profile of this Mac with the review's proposal, a menu of "Register as new" and the account's Profiles that the evaluation offers it (a fixed row, the default Profile, cannot change); each Profile of the account that no Profile of this Mac stands for with "Not on this Mac", "Add to this Mac" where the core says it can be made here, or a Profile of this Mac that adopts it. Each change asks the core to evaluate (`evaluatePairing`, which writes nothing) |
 | Match your Spaces | When this Mac has Spaces that need a choice | Each with "Add as new" or a Space of the account that the evaluation offers, the evaluation's suggestion taken where the user chose nothing. A value that the flow takes this way is evaluated again as a choice (`DataCoreSetupFlow.evaluate`), so the rows that the page shows as chosen are complete; before 2026-11-25 "Finish" stayed off until the user picked the shown value again (witness `testASuggestedSpaceIsEvaluatedAsAChoiceSoThatTheRowsAreComplete`) |
@@ -822,8 +822,8 @@ your Spaces", Back, Continue, Finish; no legacy view, view model or key code).
 | A page note | The core's answer to Finish | "Choose a match for every row to finish." (`choicesIncomplete`), "That choice isn’t possible…" (`choicesRefused`, also of an evaluation), "Your account changed while you chose…" after `nothingReviewed` or `choicesDiffer` (a staged pairing goes on only with its own choices: the flow cancels it, then reviews again; it never confirms a stale review), "A profile for your account couldn’t be made on this Mac…" after `profileNotCreated` (cancelled and reviewed again) |
 | Sync is set up | `paired` | The mount unlocks (step A4) |
 | Setup was cancelled (Done) | Cancel while a join is staged | See below |
-| This Mac can’t be set up in this version yet | `revoked` | Until the core's device management (step A7); not approximated |
-| Something went wrong (Try again) | `notSignedIn`, `unavailable`, a missing or changed device key, `busy`, Profiles not readable, a Profile creation whose outcome the core cannot tell yet (`profileUnresolved`; Try again reviews again), an unexpected answer | Try again asks where the setup stands |
+| This is a pre-release version, for a removed Mac | Stage `revoked` (since 2026-12-03, the coordinator's ruling; before, the stop page "This Mac can’t be set up in this version yet") | As for `joinRequired`: the notice, then the code page; the core's join runs the removal of this device first (core M6-4 fix A). A registration that answers `revoked` after the join shows "Something went wrong" with "This Mac couldn’t join your account’s sync. Try again later." and never the notice again, which would loop without a word |
+| Something went wrong (Try again) | `notSignedIn`, `unavailable`, a missing or changed device key, `busy`, a join that the core did not admit (`notJoinable`), Profiles not readable, a Profile creation whose outcome the core cannot tell yet (`profileUnresolved`; Try again reviews again), an unexpected answer | Try again asks where the setup stands |
 
 **Cancel.** The sheet's Cancel asks the core where the setup stands. Without a join it only
 closes. With a join (stages `joined`, `pairingStaged`) it cancels the pairing first and then the
@@ -859,8 +859,9 @@ side is a core slice still to come, and the Mac build of the replace waits for i
 
 The stages and answers that step A3 sent to a stop page, now: `joinRequired` (keys, confirmation,
 registration, stage) → the notice and the join; stage `joined` and `pairingStaged` → resumed
-(register, review, the pairing pages); `choicesRequired` → the pairing pages; `revoked` → still a
-stop page (A7).
+(register, review, the pairing pages); `choicesRequired` → the pairing pages; `revoked` → a
+stop page (A7) until 2026-12-03, now the notice and the join (stage) or the problem page
+(registration answer).
 
 ## Use your account's data (X-Mac)
 
@@ -1396,8 +1397,9 @@ user sees today in Settings → Sync and in the window:
 | State after the import | Core | Sync pane (status — detail) | Offered |
 | --- | --- | --- | --- |
 | Active, the Keychain key is the record's | Unlock → ready | "Sync is on" — "Changes are sent and received automatically." | Sync Now; Remove This Mac…, Reset…, Set Up Again… |
-| Active, no key in the Keychain | `DEVICE_KEY_MISSING`; the data is shown | "This Mac’s sync key is missing" — "Nothing is synced until this Mac is set up again." (the report's problem line: "This Mac’s sync key is missing") | Nothing (open finding below): no setup row (the core does not admit a join over the active record) and no Remove or Reset |
-| Active, a key of another ID | `NEEDS_JOIN`, nothing minted, the item untouched | "This Mac isn’t set up for sync" — "Nothing is synced until this Mac is set up again." | "Set up sync on this Mac" (the existing rule, right for a native record): the pre-release notice and the code page, but the core does not admit the join over the active imported record and the flow comes back to the notice without a message; no Remove or Reset (open finding below) |
+| Active, no key in the Keychain | `DEVICE_KEY_MISSING`; the data is shown; the item was read once and nothing was created | "This Mac’s sync key is missing" — "Nothing is synced. Remove this Mac or reset sync, then set it up again." (the report's problem line: "This Mac’s sync key is missing") | "Remove This Mac…" and "Reset…" (no setup row, no Set Up Again…). The removal completes when another device of the account is active (the service revokes this Mac; on the account's only device it answers "This Mac is the last device that syncs with your account, so it can’t be removed. You can reset your account’s sync data instead."); the reset completes when this Mac is the last active device. Either mints one new key, which the app activates over the absence; then "Sync is off" with the setup row: the join by recovery code after a removal, the first setup of a new account after a reset |
+| Active, a key of another ID | `NEEDS_JOIN`, nothing minted, the item untouched; the report asks for a setup | "This Mac isn’t set up for sync" — "Nothing is synced until this Mac is set up again." | "Set up sync on this Mac": the pre-release notice and the code page; the core runs the reconfiguration first and joins with the Keychain's key, then the pairing pages. No Remove or Reset (the core would refuse both with `RECOVERY_REQUIRED` before asking the service), no Set Up Again… |
+| Active, the service revoked this Mac (imported or native) | `NEEDS_JOIN`; the setup stage is `revoked` | "This Mac isn’t set up for sync" — "Nothing is synced until this Mac is set up again." | "Set up sync on this Mac": the pre-release notice and the code page, as for a key of another ID (before 2026-12-03 a stop page, "This Mac can’t be set up in this version yet"); the core runs the removal of this device first, whose rotation mints the key that the join registers. If the service answers the removal otherwise, or the registration answers `revoked` after the join, the setup shows "This Mac couldn’t join your account’s sync. Try again later." (the coordinator's ruling of 2026-12-03). No Remove or Reset, no Set Up Again… |
 | Form A (no enrollment, a cleanup journal, a local reset) | Unlock `NOT_ENROLLED`, no key asked | "Sync is off on this Mac" — "Nothing is synced from or to this Mac." | "Set up sync on this Mac": the introduction, then (the account has keys) the notice and the join by recovery code, admitted; Remove and Reset only when the account's list shows this Mac active |
 | State 5 (the inactive record) | Unlock `NOT_ENROLLED`, no key asked; Reset and Remove admitted by the core | As form A | As form A, and the join is admitted; the account's list shows this Mac active, so "Remove This Mac…" and "Reset…" are offered (the reset, which finishes with a new key, is the way out without the recovery code) |
 
@@ -1406,28 +1408,35 @@ of legacy data" above.
 
 **The cleanup actions (the coordinator's rulings of 2026-12-03).** Before this, the pane offered
 Remove This Mac… and Reset… only at "Sync is on", so a state-5 account whose user lost the recovery
-code had no entry point. Now `DataCoreCleanupOffer.removeAndReset` (`DataCoreSyncStatus.swift`, the
-one place of the rule) offers both at "Sync is on" and at "Sync is off" when the account's device
-list that the pane already reads (`listDevices`, the row with `thisDevice` and status active) shows
-this Mac as a registered device; without a listed answer that case offers nothing. Not at a missing
-key and not at "needs join" (the open finding below). Set Up Again… stays at "Sync is on" only. The
-confirmations, warnings and the messages of the core's answers are unchanged. The pane's rule is
-witnessed hostless (`SyncStatusTests.testTheCleanupActionsAreOfferedWhereTheCoreFinishesThem`); the
-pane itself is not, and is looked at on the device.
+code had no entry point. `DataCoreCleanupOffer.removeAndReset` (`DataCoreSyncStatus.swift`, the one
+place of the rule) offers both at "Sync is on", at "This Mac’s sync key is missing", and at "Sync is
+off" when the account's device list that the pane already reads (`listDevices`, the row with
+`thisDevice` and status active) shows this Mac as a registered device; without a listed answer that
+last case offers nothing. Not at "needs join": there the setup row's join by recovery code is the
+way, and the core admits it directly. Set Up Again… stays at "Sync is on" only. The confirmations,
+warnings and the messages of the core's answers are unchanged. The pane's rule is witnessed
+hostless (`SyncStatusTests.testTheCleanupActionsAreOfferedWhereTheCoreFinishesThem`); the pane
+itself is not, and is looked at on the device.
 
-**Open finding (core defect against rulings R2 and P2, reported 2026-12-03, core `1250ca5`).** In
-plain words: with an imported record whose sync was active, a Keychain key that is missing, or a
-key of another ID, leaves the account's data shown and sync stopped, with no working way out on
-this build. The reset is not offered there, because it would delete the account's sync data at the
-service and then not finish on this Mac. Observed hostless (the real core, the app's cleanup
-effects, keys in memory, the synthetic key service). With a missing key, `resetAccountSyncData`
-sends the service's reset and then answers `pending` at every retry. With a key of another ID, it
-sends the service's reset and then fails with `RECOVERY_REQUIRED`, and the status ends `stopped`. A
-removal answers "last active device" in both cases. The join by recovery code is not admitted with
-a key of another ID, and the setup row, which the host cannot tell from a native record's, leads
-into that silent loop. Nothing local is lost. State 5 (the inactive record with the record's key)
-resets to its end. The core's change is given to a core implementer; when it lands, the rule above
-widens to these two states.
+**The ways out of a missing key or a key of another ID (core M6-4 fix, 2026-12-03).** Until core
+`77d6e86` an imported record whose sync was active had no working way out with a missing Keychain
+key or a key of another ID: the reset deleted the account's sync data at the service and then did
+not finish on this Mac, and the join was not admitted, so the pane offered neither (the finding of
+the Mac half at core `1250ca5`). The core's fix, the coordinator's rulings (A), (B1) and (C) of
+2026-12-03: (A) a join by recovery code over a paired store whose enrollment ended (a key of
+another ID, a device the service does not list, a revoked device; imported or native) runs the
+needed cleanup under the join's ticket and then joins; (C) every new removal or reset first reads
+the host's key once and refuses a key of another ID with `RECOVERY_REQUIRED` before anything is
+sent to the service; (B1) the contract of the rotation's ACTIVATE (no wire or ABI change, 1.58):
+with no active key the candidate becomes active and there is no old key to keep, so a removal or a
+reset over a missing key completes. The Mac follows it in three places: the app's ACTIVATE accepts
+an absent key (Device management, "Key rotation"), the pane offers Remove and Reset at a missing
+key with a detail that says what to do, and the setup flow's `notJoinable` has its own message
+instead of going back to the notice. Nothing local is lost in any of these flows.
+
+What is still not offered, in plain words: a join directly from the missing-key state. The setup
+row does not show there, and the core would not admit the join while the imported record is
+active; the user removes this Mac or resets sync first, then sets it up again.
 
 Witnesses (hostless, `LegacySyncImportTests`, the real core through the binding, the synthetic key
 service of `SyncSetupTests`, keys in memory; the legacy account and its device registration are
@@ -1444,8 +1453,9 @@ answers is absent; the parked registration is absent), comes before the session,
 digest, and is not taken again after a change. Form A (no enrollment) and state 5 unlock to
 "not enrolled" with no key asked, and both join by recovery code; state 5 also resets to its end
 with a new key, and its device list shows this Mac active. A key of another ID ends at "needs
-join" with the item untouched, and its join is not admitted. A missing key ends at "the sync key
-is missing", read once and never created, with the data shown. A bookmark's sync identity without
+join" with the item untouched (its join was not admitted then; changed by the core's fix, below). A
+missing key ends at "the sync key is missing", read once and never created, with the data shown
+(its reset did not finish then; changed by the core's fix, below). A bookmark's sync identity without
 its cursor (class 11) and a Pin cursor of an unknown owner (class 10) need a repair, are not
 repeated by the same build and leave the source untouched. Two earlier witnesses changed with the
 core: a store with `sync/urlrules-cursors.json` and no enrollment is now imported in form A and
@@ -1469,6 +1479,39 @@ control: with the proof kept for an untrusted seal, both untrusted witnesses fai
 file was restored and checked with `cmp`. Ran: the call-site gate (650 files, 0 violations), the pin
 check and its 20 negative controls, the hostless suite whole (293 tests, 0 failures), the unsigned
 Canary Debug build (`** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched).
+
+Witnesses of the ways out (2026-12-03, core `m6` at `77d6e86`, ABI 1.58, re-pinned; hostless, the
+real core through the binding, the app's cleanup effects, keys in memory, the synthetic key
+service).
+- **A key of another ID.** The unlock ends at "needs join", with the item untouched and the report
+  asking for a setup. Remove and Reset are not offered. A reset and a removal are each refused with
+  `RECOVERY_REQUIRED`, and the fake service receives no request. Nothing is staged and the state
+  stays "needs join". The setup flow's join by recovery code then reaches "Sync is set up" with the
+  Keychain's key, which nothing replaced, and the service lists that key as this device. The next
+  unlock reaches ready, and the bookmark rows are the same as before.
+- **A missing key on the account's only device.** The key is read once and nothing is created; the
+  detail names the way out; Remove and Reset are offered. The removal answers "last active device"
+  and changes no key. The reset ends `ACCOUNT_SYNC_DATA_DELETED`, and exactly one staged key is now
+  active, with no create asked. The first setup of the new account then reaches "Sync is set up"
+  with that key. The next unlock reaches ready, and the rows are the same.
+- **A missing key beside another active device.** The removal ends `DEVICE_REMOVED`, and the service
+  revoked exactly this device. One new key is active. The join by recovery code pairs with it, the
+  next unlock reaches ready, and nothing is doubled.
+- **The app's ACTIVATE, directly.** It replaces the expected old key and keeps it until RETIRE. Over
+  a missing key it makes the candidate active, keeps nothing, and answers the old key retired at
+  once. It refuses another key, which stays active with the candidate staged.
+- **Scripted setup flow.** `NOT_JOINABLE` and a registration that answers `revoked` show the
+  not-joinable problem page. Stage `revoked` shows the notice.
+
+Mutation control: with the old ACTIVATE guard (an absent key refused), three tests fail with 11
+failed assertions: the two missing-key witnesses (the work stays `PENDING`) and the direct test. The
+guard was restored and checked with `git diff`.
+
+Ran: the call-site gate (650 files, 0 violations), the pin check's 20 negative controls and the pin
+check (core `77d6e868fa8d`, ABI 1.58), and the hostless suite whole (295 tests, 0 failures). Then
+the unsigned Canary Debug build: `** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched. Not run: the app-hosted tests, the
+pane and the sheet on screen, and the device part (the coordinator's, in the virtual machine). The
+revoked device's join is witnessed only with scripted answers of the core, not on the real path.
 
 ## The removal of the legacy layers (2026-11-22)
 

@@ -21,6 +21,46 @@ final class DevicesSettingViewModel: ObservableObject {
     @Published var reconfigurationError: String?
     @Published var isReconfiguring = false
     var reconfigurationRequired: () -> Bool = { false }
+    /// This Mac's journaled request to start sync over (docs/sync.md, "Starting over from a Mac
+    /// that is not set up for sync"), read from account defaults on every load: no network call.
+    var resetRequestJournal: () -> SyncResetRequestJournal? = { nil }
+    /// Withdraws that request and drops the journal; throws (journal kept) on a transport failure.
+    var cancelResetRequestAction: () async throws -> Void = {}
+    /// Shown as the **Start over pending** row while the journal holds an operation, and as
+    /// **Ready to start over** once its date has passed.
+    @Published private(set) var startOverPending: StartOverPending?
+    struct StartOverPending: Equatable {
+        /// Nil until the server has confirmed the request.
+        let executeAfter: Date?
+        /// The waiting period is over (`now >= execute_after`, the rule the waiting page
+        /// executes by): the row offers **Continue**, which opens setup on the waiting page.
+        /// Nothing runs until the user clicks it.
+        let isReady: Bool
+
+        /// The row for `journal` at `now`; nil when nothing is journaled.
+        init?(journal: SyncResetRequestJournal?, now: Date) {
+            guard let journal else { return nil }
+            executeAfter = journal.executeAfter
+            isReady = journal.executeAfter.map { now >= $0 } ?? false
+        }
+    }
+    /// Whether the pane shows the ordinary **Set up sync on this device** card while this Mac
+    /// is not set up. A pending reconfiguration wins: its card is the only way forward. So
+    /// does a start over request past its date: the ready row says that continuing deletes
+    /// the old sync data, and **Cancel request** brings the card back.
+    var showsOrdinarySetupEntry: Bool {
+        !requiresReconfiguration && startOverPending?.isReady != true
+    }
+    /// The clock the row is evaluated against.
+    var now: () -> Date = { Date() }
+    /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock
+    /// deadline, so a Mac that slept through the date flips on wake. A timer source with
+    /// an explicit leeway, not `asyncAfter`: that one lets the system defer the block by a
+    /// tenth of the delay, up to a minute, and the row would keep a date that has passed.
+    private var startOverReadyTimer: DispatchSourceTimer?
+    private static let startOverReadyLeeway: DispatchTimeInterval = .seconds(1)
+    @Published private(set) var isCancellingStartOver = false
+    @Published private(set) var startOverError: String?
     private var loadGeneration: UInt64 = 0
     private var deviceGeneration: UInt64 = 0
     private var pendingGeneration: UInt64 = 0
@@ -255,12 +295,52 @@ final class DevicesSettingViewModel: ObservableObject {
 
     var isUnlocked: Bool { unlockState == .unlocked }
 
+    /// Reads the journal (every pane load, and after Cancel request) and, while the date is
+    /// still ahead, arms one timer for it. The pane's loads run while it is shown and
+    /// `stopPolling()` cancels the timer when it disappears.
+    private func refreshStartOverPending() {
+        cancelStartOverReadyTimer()
+        let current = now()
+        let pending = StartOverPending(journal: resetRequestJournal(), now: current)
+        startOverPending = pending
+        guard let pending, !pending.isReady, let executeAfter = pending.executeAfter else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
+                       leeway: Self.startOverReadyLeeway)
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.refreshStartOverPending() }
+        }
+        startOverReadyTimer = timer
+        timer.resume()
+    }
+
+    private func cancelStartOverReadyTimer() {
+        startOverReadyTimer?.cancel()
+        startOverReadyTimer = nil
+    }
+
+    /// The **Start over pending** row's **Cancel request**.
+    func cancelStartOver() async {
+        guard startOverPending != nil, !isCancellingStartOver else { return }
+        isCancellingStartOver = true
+        defer { isCancellingStartOver = false }
+        startOverError = nil
+        do {
+            try await cancelResetRequestAction()
+        } catch {
+            AppLogWarn("[phi-sync] start over cancel from Settings failed: \(PhiSyncLog.describe(error))")
+            startOverError = ResetRequestStrings.cancelFailed
+        }
+        refreshStartOverPending()
+    }
+
     func loadAll() async {
         loadGeneration &+= 1
         let generation = loadGeneration
         guard isSignedIn() else {
             stopObservingConnectivity()
             doStopPolling()
+            cancelStartOverReadyTimer()
             unlockedAccountID = nil
             actionError = nil
             pendingLoadError = nil
@@ -269,6 +349,7 @@ final class DevicesSettingViewModel: ObservableObject {
             return
         }
         let account = accountID()
+        refreshStartOverPending()
         // A pane already loaded for this account keeps its content while it reloads, unless the
         // key was discarded since (this device left the account).
         let wasUnlocked = unlockState == .unlocked && unlockedAccountID == .some(account)
@@ -407,6 +488,7 @@ final class DevicesSettingViewModel: ObservableObject {
         awaitingSyncNow = false
         stopObservingConnectivity()
         doStopPolling()
+        cancelStartOverReadyTimer()
     }
 
     private func startPolling() {

@@ -451,6 +451,20 @@ final class KeyLayerViewModelTests: XCTestCase {
         func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
             try await inner.putBoundDomainKey(keyStateId: keyStateId, domain: domain, envelope: envelope)
         }
+        func putResetRequest(operationId: UUID, deviceKeyId: String, publicKey: Data,
+                             name: String, platform: String) async throws -> ResetRequestDTO {
+            try await inner.putResetRequest(operationId: operationId, deviceKeyId: deviceKeyId,
+                                            publicKey: publicKey, name: name, platform: platform)
+        }
+        func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO {
+            try await inner.getResetRequest(operationId: operationId)
+        }
+        func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.cancelResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+        }
+        func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.executeResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+        }
     }
 
     /// A key stack whose account listing hangs forever, with the ARK unlocked so

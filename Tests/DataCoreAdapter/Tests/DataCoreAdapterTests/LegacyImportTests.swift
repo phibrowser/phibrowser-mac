@@ -181,10 +181,14 @@ final class LegacyImportTests: XCTestCase {
 
     private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
                         note: @escaping (String) -> Void = { _ in }) -> DataCoreMigrationDriver {
-        DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
-                                storageID: account.owner.storageID, appBuild: build,
-                                deviceDomain: { [suite = account.suite] in UserDefaults().persistentDomain(forName: suite) },
-                                isStopped: isStopped, note: note)
+        // As the app's first `AccountDataCore.shared(for:)`: the device-level
+        // seal of the device's defaults, once per data root.
+        DataCoreDeviceDefaultsSeal.ensure(
+            dataRoot: DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: account.directory),
+            persistentDomain: { [suite = account.suite] in UserDefaults().persistentDomain(forName: suite) })
+        return DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
+                                       storageID: account.owner.storageID, appBuild: build,
+                                       isStopped: isStopped, note: note)
     }
 
     /// The live preference file of the account.

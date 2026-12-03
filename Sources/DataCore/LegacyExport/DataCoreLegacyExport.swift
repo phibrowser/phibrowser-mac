@@ -531,3 +531,97 @@ enum DataCoreLegacyExport {
         return Export(manifest: manifestBytes, digest: sha256(manifestBytes), chunks: chunkBytes, counts: counts)
     }
 }
+
+/// The device-level seal of the device's listed defaults (M6-4, the
+/// coordinator's ruling of 2026-12-03; docs/phi-data-core.md, "The sync
+/// state of a synced account"). The settings mirror of this branch writes the
+/// mounted store's values (the guest's, another account's) into the same
+/// `UserDefaults` keys that the legacy client kept for the account named by
+/// `phi.sync.cursorAccount`, and this branch never touches that key or the
+/// sidecars. A device's settings therefore count as proven for an account
+/// only from a seal taken before any store of this branch could write them:
+/// once per data root, at the first `AccountDataCore.shared(for:)` of the
+/// process, before any mount. The file is written only when absent and never
+/// rewritten. It is trusted only when no store of this branch was ever
+/// mounted on the device (no `users/*/core/claim.json`; a claim is written
+/// before every mount); an untrusted, unreadable or absent file makes the
+/// export leave `phi.sync.cursorAccount` out, so the core keeps the values
+/// and sidecars as evidence and registers or publishes none of them.
+enum DataCoreDeviceDefaultsSeal {
+    static let fileName = "core-device-defaults.plist"
+    static let cursorAccountKey = "phi.sync.cursorAccount"
+    /// The mark of a per-source seal that was taken from this file (an
+    /// earlier build of the branch took it from the live domain, unmarked).
+    /// The export reads listed keys only, so the mark never leaves.
+    static let sourceMark = "phi.datacore.deviceSeal"
+
+    /// The file in the data root (the directory that holds `users/`).
+    static func url(dataRoot: URL) -> URL { dataRoot.appendingPathComponent(fileName) }
+
+    /// The data root of an account directory (`<root>/users/<ID>`).
+    static func dataRoot(ofAccountDirectory directory: URL) -> URL {
+        directory.deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    /// The app's device defaults: the persistent domain of
+    /// `UserDefaults.standard` (its bundle identifier).
+    static func appPersistentDomain() -> [String: Any]? {
+        guard let domain = Bundle.main.bundleIdentifier else { return nil }
+        return UserDefaults.standard.persistentDomain(forName: domain)
+    }
+
+    /// Whether a store of this branch was ever mounted in `dataRoot`: an
+    /// account's or the guest's claim exists.
+    static func branchMounted(dataRoot: URL, fileManager: FileManager = .default) -> Bool {
+        let users = dataRoot.appendingPathComponent("users", isDirectory: true)
+        let entries = (try? fileManager.contentsOfDirectory(atPath: users.path)) ?? []
+        return entries.contains { entry in
+            fileManager.fileExists(atPath: users.appendingPathComponent(entry)
+                .appendingPathComponent(DataCoreAdmission.directoryName)
+                .appendingPathComponent(DataCoreAdmission.claimFileName).path)
+        }
+    }
+
+    /// Takes the seal unless the file exists: the listed keys of the
+    /// persistent domain and whether they are trusted. Returns whether it
+    /// wrote. A failure writes nothing, which reads as untrusted.
+    @discardableResult
+    static func ensure(dataRoot: URL, persistentDomain: () -> [String: Any]?,
+                       fileManager: FileManager = .default) -> Bool {
+        let file = url(dataRoot: dataRoot)
+        guard !fileManager.fileExists(atPath: file.path) else { return false }
+        let contents: [String: Any] = [
+            "trusted": !branchMounted(dataRoot: dataRoot, fileManager: fileManager),
+            "values": DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: persistentDomain()),
+        ]
+        do {
+            try fileManager.createDirectory(at: dataRoot, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: contents, format: .binary, options: 0)
+                .write(to: file, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The file as the export may use it: its listed values and whether they
+    /// are trusted. An absent, unreadable or malformed file is untrusted and
+    /// holds nothing.
+    static func read(dataRoot: URL) -> (trusted: Bool, values: [String: Any]) {
+        guard let data = try? Data(contentsOf: url(dataRoot: dataRoot)),
+              let object = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let values = object["values"] as? [String: Any] else { return (false, [:]) }
+        return (object["trusted"] as? Bool == true,
+                DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: values))
+    }
+
+    /// The per-source seal of `dataRoot`'s file: its listed values, without
+    /// `phi.sync.cursorAccount` unless the file is trusted, and the mark.
+    static func sourceSeal(dataRoot: URL) -> [String: Any] {
+        let (trusted, values) = read(dataRoot: dataRoot)
+        var seal = values
+        if !trusted { seal[cursorAccountKey] = nil }
+        seal[sourceMark] = true
+        return seal
+    }
+}

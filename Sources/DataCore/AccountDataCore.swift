@@ -52,6 +52,9 @@ final class AccountDataCore: @unchecked Sendable {
 
     private static let registryLock = NSLock()
     private static var registry: [String: AccountDataCore] = [:]
+    /// Whether this process took (or found) the device-level seal of the
+    /// device's defaults; guarded by `registryLock`.
+    private static var deviceSealChecked = false
 
     /// The object of the account's ID.
     static func shared(for account: Account) -> AccountDataCore {
@@ -62,9 +65,22 @@ final class AccountDataCore: @unchecked Sendable {
         }
         // In a process that hosts XCTest the directory is a temporary one
         // (step T, `DataCoreTestIsolation`).
-        let created = AccountDataCore(accountID: account.userID,
-                                      accountDirectory: DataCoreTestIsolation.accountDirectory(
-                                          account.userDataStorage, accountID: account.userID))
+        let directory = DataCoreTestIsolation.accountDirectory(account.userDataStorage, accountID: account.userID)
+        // Before any store of this process mounts, and so before the
+        // settings mirror can write the device's defaults: the device-level
+        // seal that the import of a synced account takes its device's
+        // settings from (M6-4, the coordinator's ruling of 2026-12-03). It is
+        // written once per data root and never rewritten.
+        if !deviceSealChecked {
+            deviceSealChecked = true
+            let root = DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: directory)
+            if DataCoreDeviceDefaultsSeal.ensure(dataRoot: root,
+                                                 persistentDomain: DataCoreDeviceDefaultsSeal.appPersistentDomain) {
+                let trusted = DataCoreDeviceDefaultsSeal.read(dataRoot: root).trusted
+                AppLogInfo("[PhiDataCore] sealed the device's defaults for the import (trusted: \(trusted))")
+            }
+        }
+        let created = AccountDataCore(accountID: account.userID, accountDirectory: directory)
         registry[account.userID] = created
         return created
     }
@@ -1004,8 +1020,7 @@ final class AccountDataCore: @unchecked Sendable {
         importing = Task.detached(priority: .utility) { [weak self] in
             let outcome = DataCoreMigrationDriver(
                 accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,
-                appBuild: build, deviceDomain: DataCoreMigrationDriver.appDeviceDomain,
-                note: { AppLogInfo($0) }).run()
+                appBuild: build, note: { AppLogInfo($0) }).run()
             guard let self else { return }
             let activated: Bool = self.lock.withLock {
                 self.importing = nil

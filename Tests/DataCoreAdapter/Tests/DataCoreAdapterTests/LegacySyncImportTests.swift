@@ -313,12 +313,50 @@ final class LegacySyncImportTests: XCTestCase {
 
     private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
                         note: @escaping (String) -> Void = { _ in }) -> DataCoreMigrationDriver {
-        DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
-                                storageID: account.owner.storageID, appBuild: build,
-                                deviceDomain: { [suite = account.suite] in
-                                    UserDefaults().persistentDomain(forName: suite)
-                                },
-                                isStopped: isStopped, note: note)
+        // As the app's first `AccountDataCore.shared(for:)` of a process.
+        sealDevice(account)
+        return DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
+                                       storageID: account.owner.storageID, appBuild: build,
+                                       isStopped: isStopped, note: note)
+    }
+
+    /// The device-level seal of `account`'s data root, unless it exists.
+    @discardableResult
+    private func sealDevice(_ account: Account) -> Bool {
+        DataCoreDeviceDefaultsSeal.ensure(dataRoot: dataRoot(account),
+                                          persistentDomain: { [suite = account.suite] in
+                                              UserDefaults().persistentDomain(forName: suite)
+                                          })
+    }
+
+    private func dataRoot(_ account: Account) -> URL {
+        DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: account.directory)
+    }
+
+    /// The per-source seal of the device's defaults that the driver made.
+    private func sourceDeviceSeal(_ account: Account) throws -> [String: Any] {
+        let work = account.directory.appendingPathComponent("core/migration")
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: work.path)
+            .first { $0.hasPrefix("device-defaults-") })
+        let data = try Data(contentsOf: work.appendingPathComponent(name))
+        return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    }
+
+    /// A synthetic service account for imports that are not unlocked: the
+    /// enrollment names a fresh key, the mapping a fresh Profile UUID.
+    private func offlineService() -> ServiceAccount {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        return ServiceAccount(key: key, deviceID: Self.legacyKeyID(key), profile: UUID().uuidString.lowercased(),
+                              code: "")
+    }
+
+    /// The layout mode that the mounted imported store holds, if any.
+    @MainActor
+    private func importedLayout(_ account: Account) async throws -> String? {
+        let mounted = try await Mounted(account, key: nil)
+        let settings = await mounted.snapshots()[.settings]?.settings.settings ?? []
+        await mounted.close()
+        return settings.first { $0.key == .layoutMode }?.text
     }
 
     /// A synced legacy account, imported and activated.
@@ -493,9 +531,15 @@ final class LegacySyncImportTests: XCTestCase {
         let seal = work.appendingPathComponent(seals[0])
         let sealed = try PropertyListSerialization.propertyList(from: Data(contentsOf: seal), format: nil)
             as? [String: Any]
-        XCTAssertEqual(Set(sealed.map { Array($0.keys) } ?? []), Set(listed.keys))
+        XCTAssertEqual(Set(sealed.map { Array($0.keys) } ?? []),
+                       Set(listed.keys).union([DataCoreDeviceDefaultsSeal.sourceMark]))
         XCTAssertEqual(sealed?["layoutMode"] as? String, "comfortable")
         XCTAssertNil(try Data(contentsOf: seal).range(of: Data(Self.parkedRegistration.utf8)))
+        // Taken from the device-level seal of the data root, trusted because
+        // no store of this branch was mounted there before.
+        XCTAssertTrue(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(account)).trusted)
+        XCTAssertNil(try Data(contentsOf: DataCoreDeviceDefaultsSeal.url(dataRoot: dataRoot(account)))
+            .range(of: Data(Self.parkedRegistration.utf8)))
 
         // The seal is part of the digest: the source with it differs from
         // the files alone, and its copy in a sealed source digests the same.
@@ -512,6 +556,93 @@ final class LegacySyncImportTests: XCTestCase {
         let resealed = try PropertyListSerialization.propertyList(from: Data(contentsOf: seal), format: nil)
             as? [String: Any]
         XCTAssertEqual(resealed?["layoutMode"] as? String, "comfortable")
+    }
+
+    /// The device-level seal (the coordinator's ruling of 2026-12-03): taken
+    /// once, before any store of the branch could write the settings, so a
+    /// change of the device's defaults afterwards (the settings mirror
+    /// following the guest's store, or a guest session's edit) does not
+    /// reach the account's import; the proven setting is the legacy one.
+    @MainActor
+    func testAChangeAfterTheDeviceSealDoesNotReachTheImport() async throws {
+        let account = try account()
+        try writeStore(account)
+        try writeSyncState(account, service: offlineService(), setup: .paired)
+        writeDeviceDefaults(account)
+        XCTAssertTrue(sealDevice(account))
+        XCTAssertFalse(sealDevice(account), "never rewritten")
+        // The guest's store mounted and its values were written meanwhile.
+        account.device.set("balanced", forKey: "layoutMode")
+        account.device.set(false, forKey: "alwaysShowURLPath")
+        XCTAssertEqual(driver(account).run(), .activated)
+        let layout = try await importedLayout(account)
+        XCTAssertEqual(layout, "comfortable")
+    }
+
+    /// A device where a store of this branch was mounted before the
+    /// device-level seal (an earlier build ran: some `users/*/core/claim.json`
+    /// exists) cannot prove its settings: the seal is untrusted, the
+    /// per-source seal leaves `phi.sync.cursorAccount` out, and the import
+    /// registers none of the device's values (kept as evidence). An
+    /// unreadable device-level seal counts as untrusted too.
+    @MainActor
+    func testAnUntrustedDeviceSealProvesNoSettings() async throws {
+        let account = try account()
+        try writeStore(account)
+        try writeSyncState(account, service: offlineService(), setup: .paired)
+        writeDeviceDefaults(account)
+        let guest = dataRoot(account).appendingPathComponent("users/default-account-id/core", isDirectory: true)
+        try FileManager.default.createDirectory(at: guest, withIntermediateDirectories: true)
+        try Data("{\"no_legacy_source\":true}\n".utf8).write(to: guest.appendingPathComponent("claim.json"))
+        XCTAssertTrue(sealDevice(account))
+        XCTAssertFalse(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(account)).trusted)
+        XCTAssertEqual(driver(account, isStopped: { true }).run(), .stopped)
+        let seal = try sourceDeviceSeal(account)
+        XCTAssertNil(seal[DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        XCTAssertEqual(seal["layoutMode"] as? String, "comfortable", "the values stay as evidence")
+        XCTAssertEqual(driver(account).run(), .activated)
+        let layout = try await importedLayout(account)
+        XCTAssertNotEqual(layout, "comfortable")
+
+        let other = try self.account()
+        let file = DataCoreDeviceDefaultsSeal.url(dataRoot: dataRoot(other))
+        try Data("not a property list".utf8).write(to: file)
+        XCTAssertFalse(sealDevice(other), "an existing file is never rewritten")
+        XCTAssertFalse(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(other)).trusted)
+        XCTAssertNil(DataCoreDeviceDefaultsSeal.sourceSeal(dataRoot: dataRoot(other))[
+            DataCoreDeviceDefaultsSeal.cursorAccountKey])
+    }
+
+    /// A per-source seal that an earlier build of the branch took from the
+    /// live domain (unmarked, with `phi.sync.cursorAccount`) is not trusted:
+    /// with an untrusted device-level seal it is replaced from that seal,
+    /// without the proof, and the import registers none of the device's
+    /// values.
+    @MainActor
+    func testAnEarlierBuildsPerSourceSealIsReplacedFromTheDeviceSeal() async throws {
+        let account = try account()
+        try writeStore(account)
+        try writeSyncState(account, service: offlineService(), setup: .paired)
+        writeDeviceDefaults(account)
+        let files = try DataCoreLegacySource.discover(in: account.directory).digest()
+        let work = account.directory.appendingPathComponent("core/migration", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let earlier = DataCoreLegacyExport.listedDeviceDefaults(
+            persistentDomain: UserDefaults().persistentDomain(forName: account.suite))
+        XCTAssertNotNil(earlier[DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        try PropertyListSerialization.data(fromPropertyList: earlier, format: .binary, options: 0)
+            .write(to: work.appendingPathComponent("device-defaults-\(files.map { String(format: "%02x", $0) }.joined()).plist"))
+        // An earlier build of the branch also mounted a store here.
+        let claimed = dataRoot(account).appendingPathComponent("users/other-account/core", isDirectory: true)
+        try FileManager.default.createDirectory(at: claimed, withIntermediateDirectories: true)
+        try Data("{\"no_legacy_source\":true}\n".utf8).write(to: claimed.appendingPathComponent("claim.json"))
+        XCTAssertEqual(driver(account, isStopped: { true }).run(), .stopped)
+        let seal = try sourceDeviceSeal(account)
+        XCTAssertEqual(seal[DataCoreDeviceDefaultsSeal.sourceMark] as? Bool, true)
+        XCTAssertNil(seal[DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        XCTAssertEqual(driver(account).run(), .activated)
+        let layout = try await importedLayout(account)
+        XCTAssertNotEqual(layout, "comfortable")
     }
 
     /// Form A (no enrollment record): the import activates with the local

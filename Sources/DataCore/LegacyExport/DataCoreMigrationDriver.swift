@@ -121,10 +121,6 @@ final class DataCoreMigrationDriver {
     let backend: String
     let storageID: String
     let appBuild: String
-    /// The device's defaults as their persistent domain holds them (the
-    /// app's: `UserDefaults.standard`'s domain, the bundle identifier), read
-    /// once when a source is first sealed.
-    let deviceDomain: () -> [String: Any]?
     let isStopped: () -> Bool
     /// The app's log (no user content passes through it).
     let note: (String) -> Void
@@ -134,22 +130,14 @@ final class DataCoreMigrationDriver {
     private var fileDigest = Data()
 
     init(accountDirectory: URL, backend: String, storageID: String, appBuild: String,
-         deviceDomain: @escaping () -> [String: Any]?, isStopped: @escaping () -> Bool = { Task.isCancelled },
+         isStopped: @escaping () -> Bool = { Task.isCancelled },
          note: @escaping (String) -> Void = { _ in }) {
         self.note = note
         self.accountDirectory = accountDirectory
         self.backend = backend
         self.storageID = storageID
         self.appBuild = appBuild
-        self.deviceDomain = deviceDomain
         self.isStopped = isStopped
-    }
-
-    /// The app's device defaults: the persistent domain of
-    /// `UserDefaults.standard`.
-    static func appDeviceDomain() -> [String: Any]? {
-        guard let domain = Bundle.main.bundleIdentifier else { return nil }
-        return UserDefaults.standard.persistentDomain(forName: domain)
     }
 
     private var core: URL { accountDirectory.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true) }
@@ -531,7 +519,9 @@ final class DataCoreMigrationDriver {
     /// source exists: the account's as the live preference file
     /// (`AccountUserDefaults`: `defaults/account_defaults.plist`) holds them
     /// now, and the device's as their persistent domain holds them now (the
-    /// coordinator's ruling R8). The first discovery of a source fixes them,
+    /// coordinator's ruling R8), taken from the device-level seal
+    /// (`DataCoreDeviceDefaultsSeal`, ruling of 2026-12-03). The first
+    /// discovery of a source fixes them,
     /// and nothing the app writes afterwards reaches the export. The seals
     /// are named by the digest of the source's files: a changed source (a
     /// legacy client wrote the store since) is a new source and is sealed
@@ -562,9 +552,16 @@ final class DataCoreMigrationDriver {
             try PropertyListSerialization.data(fromPropertyList: listed, format: .binary, options: 0)
                 .write(to: accountSealURL, options: .atomic)
         }
-        if !fileManager.fileExists(atPath: deviceSealURL.path) {
-            let listed = DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: deviceDomain())
-            try PropertyListSerialization.data(fromPropertyList: listed, format: .binary, options: 0)
+        // The device's: from the device-level seal, never from the live
+        // domain. A per-source seal without the mark was taken from the live
+        // domain by an earlier build of the branch and is replaced.
+        let marked = (try? Data(contentsOf: deviceSealURL))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+            .map { $0[DataCoreDeviceDefaultsSeal.sourceMark] as? Bool == true } ?? false
+        if !marked {
+            let seal = DataCoreDeviceDefaultsSeal.sourceSeal(
+                dataRoot: DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: accountDirectory))
+            try PropertyListSerialization.data(fromPropertyList: seal, format: .binary, options: 0)
                 .write(to: deviceSealURL, options: .atomic)
         }
         return deviceSealURL

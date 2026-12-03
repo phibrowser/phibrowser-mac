@@ -1337,11 +1337,40 @@ begun by an earlier build has another digest and is aborted and begun again, as 
 another build is; an activated account is never attempted again, because the claim
 (`imported_migration`) admits it before the driver could run. (b) The values come from the
 persistent domain only (`UserDefaults.standard.persistentDomain(forName:)` of the bundle identifier,
-`DataCoreMigrationDriver.appDeviceDomain`), never from `object(forKey:)`, which also answers the
+`DataCoreDeviceDefaultsSeal.appPersistentDomain`), never from `object(forKey:)`, which also answers the
 registered defaults, the arguments and the global domain: a setting that the user never set is absent
 from the export. (c) The core's lists hold no key of the parked device registration
 (`phi.sync.pendingDeviceRegistration.<device>`, secret material, the core's `SECRET_KEY_PREFIXES`) and
 no presence flag for it, so nothing of it is read, sealed or exported.
+
+**The device-level seal (the coordinator's ruling of 2026-12-03).** The settings mirror of this branch
+writes the bound store's values (the guest's, another account's) into the same `UserDefaults` keys
+that the legacy client kept for the account named by `phi.sync.cursorAccount`, and this branch never
+writes that key or the sidecars. A per-source seal taken from the live domain could therefore hold
+another store's values beside the account's legacy sidecars, and the core would import them as the
+account's unpublished edits and publish them to every device of the account. So a device's settings
+count as proven for an account only from a seal taken before any store of this branch could write
+them. At the first `AccountDataCore.shared(for:)` of the process (under its registry lock, before
+any mount, and so before the mirror exists), `DataCoreDeviceDefaultsSeal.ensure` writes
+`<data root>/core-device-defaults.plist` (beside `users/`, outside every account directory) with the
+listed keys of the persistent domain and the flag `trusted`. It writes atomically, only when the file
+is absent, and never rewrites it. `trusted` is true only when no store of this branch was ever
+mounted in the data root: no `users/*/core/claim.json`, because a claim is written before every
+mount. The coordinator's wording named any `users/*/core` directory; the claim is used instead
+because the legacy-format shell creates `core/legacy-shell` without any mount. The driver's
+per-source device seal is copied from that file, never from the live domain. It carries a mark
+(`phi.datacore.deviceSeal`, which the export never reads). An unmarked one, taken from the live
+domain by an earlier build of the branch, is replaced. When the file is untrusted, unreadable or
+absent, the per-source seal leaves `phi.sync.cursorAccount` out, so the core reads the settings as
+not proven: values and sidecars stay evidence, and nothing is registered or published (ruling R9).
+A device that ran an earlier build of this branch, the test virtual machine included, is untrusted
+for good. Its synced accounts import without their device settings, which keep the account's
+values from the replay.
+
+Accepted limit, in plain words: if the earlier version of Phi runs again on this Mac after the
+device-level seal was taken and changes a setting there, the import still uses the settings as they
+were when this version first started. The earlier version sent its own changes to the account when it
+synced, so only a change it had not sent yet is not carried.
 
 **The closed lists.** The exporter carries listed keys only. A real device's account defaults also
 hold `activeSpaceId`, `cachedProfile`, `cachedUserName`, `loginPhase`, `profileCardStyle`,
@@ -1428,6 +1457,18 @@ sync state still ends `waitsForSyncImport` (`TARGET_NOT_MOUNTABLE`), unchanged. 
 controls (20 refused) and the pin check, and the hostless suite whole (290 tests, 0 failures).
 The unsigned Canary Debug build: `** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched. Not run: the app-hosted tests, the pane on screen, the client, the device part (the
 coordinator's, in the virtual machine).
+
+Witnesses of the device-level seal (2026-12-03, `LegacySyncImportTests`). A change of the device's
+defaults after the seal (as when the mirror follows the guest's store) does not reach the import:
+the proven setting is the legacy one. The seal is never rewritten. With a claim of another store in
+the data root, the seal is untrusted: the per-source seal has no `phi.sync.cursorAccount`, keeps the
+values as evidence, and the imported store registers none of them. An unreadable device seal is
+untrusted. An earlier build's unmarked per-source seal, taken from the live domain with
+`phi.sync.cursorAccount`, is replaced from an untrusted device seal without the proof. Mutation
+control: with the proof kept for an untrusted seal, both untrusted witnesses fail (4 assertions); the
+file was restored and checked with `cmp`. Ran: the call-site gate (650 files, 0 violations), the pin
+check and its 20 negative controls, the hostless suite whole (293 tests, 0 failures), the unsigned
+Canary Debug build (`** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched).
 
 ## The removal of the legacy layers (2026-11-22)
 

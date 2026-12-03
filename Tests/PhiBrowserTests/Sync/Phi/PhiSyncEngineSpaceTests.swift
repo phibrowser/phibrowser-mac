@@ -600,10 +600,12 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
         XCTAssertFalse(client.commits.contains { $0.clientTagHash == PhiSyncEntity.settingsClientTagHash },
                        "settings publication stays refused")
 
-        // A second round under the same key does not re-download the type.
+        // A second round under the same key does not re-download the type: it asks from the
+        // marker the first round left, which this round then moves on.
         let calls = client.getUpdatesCalls.count
+        let markerBefore = try XCTUnwrap(marker.file.marker)
         await engine.pullOnce()
-        XCTAssertEqual(client.getUpdatesCalls[calls].marker, marker.file.marker)
+        XCTAssertEqual(client.getUpdatesCalls[calls].marker, markerBefore)
     }
 
     func testOpeningTheGateWithNoMarkerMovementDoesNotReplay() async throws {
@@ -755,6 +757,10 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
         cursor.deleteRejectRounds = 2
         store.table.cursors["sync-1"] = cursor
         store.table.unreadableTagHashes["h"] = 1
+        // An established device: a marker and a table already known to hold records, so the
+        // round is incremental and arms no drain bookkeeping before its first request.
+        store.table.hadRecords = true
+        defaults.set(Data([0x01]), forKey: PhiSyncEngine.markerStateKey)
 
         let client = FakePhiSyncClient()
         client.throwNotMyBirthdayOnce = true
@@ -1601,6 +1607,7 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
     func testOneConflictDoesNotAbandonTheRestOfTheBatch() async throws {
         let access = FakePhiSpaceAccess()
         access.uuidByProfileId = ["Default": "uuid-a"]
+        access.profileIdByUuid = ["uuid-a": "Default"]
         access.spaces = (1...3).map { i in
             PhiLocalSpace(spaceId: "LOCAL-\(i)", profileId: "Default", name: "S\(i)",
                           colorHex: "#3A6FF8", iconName: "phi:x", sortOrder: i,
@@ -2841,9 +2848,10 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
         let client = FakePhiSyncClient()
         client.seed(tagHash: spaceHash("sync-1"),
                     ciphertext: try ciphertext(spaceEntity("sync-1", name: "Work")), version: 3)
+        // The engine reads the marker once, at init, so it is in place before the engine exists.
+        defaults.set(Data([0xAB]), forKey: PhiSyncEngine.markerStateKey)
         let engine = makeEngine(access: access, store: store, client: client)
         // Keep the gate closed: preview is the only Space-shaped read permitted in this state.
-        defaults.set(Data([0xAB]), forKey: PhiSyncEngine.markerStateKey)
         let tableBefore = store.table
 
         let result = await engine.previewAccountSpaces()
@@ -3209,12 +3217,18 @@ extension PhiSyncEngineSpaceTests {
         var entity = spaceEntity("u1")
         entity.name.updatedAtMs = 9_000_000
         client.seed(tagHash: spaceHash("u1"), ciphertext: try ciphertext(entity), version: 3)
-        let engine = makeEngine(access: access, store: store, client: client)
+        // A wall clock far below the landed stamp, so only the landing can lift logical time
+        // that high.
+        let clock = Clock()
+        clock.nowMs = 1_000
+        let engine = makeEngine(access: access, store: store, client: client, clock: clock)
         await engine.setSpaceSyncEnabled(true)
 
         await engine.pullOnce()
 
-        XCTAssertEqual(hlcMax, 9_000_000)
+        // At least the landed stamp, not equal to it: every snapshot later in the same round
+        // takes a fresh stamp, and each one advances the clock past the last.
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(hlcMax), 9_000_000)
     }
 
     /// `created_at_ms` is NOT a logical stamp: it is a creation instant merged with `min()`, and

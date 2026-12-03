@@ -2893,6 +2893,9 @@ actor PhiSyncEngine {
                 // server no longer re-sends it; the durable record says the row is still gone,
                 // and every pull that finds no replacement counts towards the heal.
                 noteUnusable(.tombstone)
+                // The pull that arms the heal publishes no settings, as when the tombstone
+                // itself arrives in it: with the cursor dropped, `pushSettings` would create.
+                if unreadableSettingsRecord == nil { maySettingsPublish = false }
             } else {
                 tombstoneRounds = 0
             }
@@ -3717,8 +3720,15 @@ actor PhiSyncEngine {
         // the id too, so this guard lets that one create), or the baseline was lost with the
         // process. Committing here would
         // replace the entire entity — every key, including a newer client's — with this
-        // device's snapshot. Rewind the marker so the next pull re-reads the entity and can
-        // re-establish the baseline.
+        // device's snapshot.
+        //
+        // The marker is rewound only for the lost baseline, which leaves no
+        // `unreadableSettingsRecord`: the next pull then re-reads the entity and either
+        // re-establishes the baseline, records it as unreadable, or finds the row gone, so the
+        // rewind happens once. A recorded refusal must not rewind (review A3): the marker is
+        // shared with every other kind, the entity would be refused again, and this guard is
+        // reached on every round whose pull carried no settings entity. The record's own
+        // replay, at the entry of `pull`, re-reads it when the key or the build changes.
         //
         // This returns before `SyncableSettings.snapshot` runs, so a local change made while
         // the entity is unreadable leaves no `<key>.phiSyncTs` sidecar and never sets
@@ -3727,7 +3737,7 @@ actor PhiSyncEngine {
         // lose more than it saves.
         if storedEntityId != nil, storedLastEntity == nil {
             AppLogWarn("[phi-sync] push skipped: no readable baseline for the settings entity the server holds")
-            storedMarker = nil
+            if unreadableSettingsRecord == nil { storedMarker = nil }
             return
         }
 

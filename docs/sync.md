@@ -2920,10 +2920,13 @@ The engine must preserve these persistence, retry and account-isolation rules.
   (`phi.sync.unreadableSettings`: reason, domain-key fingerprint, build); the
   marker advances page by page and the drain finalizes as usual, so Space and
   owned-item publication continue. `pushSettings` keeps refusing through
-  `storedEntityId != nil && storedLastEntity == nil`. The entry of a later
+  `storedEntityId != nil && storedLastEntity == nil`, and rewinds the marker
+  there only when no record exists (a baseline lost without a refusal), so
+  that one re-read restores it. The entry of a later
   pull replays the data type once, marker-first, when the domain key or the
   build has changed; a tombstone heals by the round counter, which now counts
   rounds from the record rather than requiring the tombstone to be re-sent.
+  The pull that arms the heal publishes no settings.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank

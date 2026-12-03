@@ -396,7 +396,7 @@ final class KeyLayerViewModelTests: XCTestCase {
             return try await inner.listProfiles()
         }
 
-        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
             try await inner.putAccount(salt: salt, kdfVersion: kdfVersion,
                                        kdfParams: kdfParams, recoveryEnvelope: recoveryEnvelope)
         }
@@ -447,6 +447,9 @@ final class KeyLayerViewModelTests: XCTestCase {
         func getDomainKey(domain: String) async throws -> DomainKeyDTO? { try await inner.getDomainKey(domain: domain) }
         func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
             try await inner.putDomainKey(domain: domain, envelope: envelope)
+        }
+        func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+            try await inner.putBoundDomainKey(keyStateId: keyStateId, domain: domain, envelope: envelope)
         }
     }
 

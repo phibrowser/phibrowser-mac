@@ -668,7 +668,9 @@ final class KeyLayerViewModel: ObservableObject {
 /// key-layer views without touching the network.
 struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     func listDevices() async throws -> [AccountDeviceDTO] { [] }
-    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool { true }
+    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
+        .created(keyStateId: nil)
+    }
     func getAccount() async throws -> AccountKeyStateDTO? { nil }
     func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
                     keyStateId: String?) async throws {}
@@ -693,6 +695,9 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool { true }
     func getDomainKey(domain: String) async throws -> DomainKeyDTO? { nil }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool { true }
+    func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+        .written
+    }
 }
 
 /// No-op `DeviceKeyProviding` fake used only to drive SwiftUI previews for the

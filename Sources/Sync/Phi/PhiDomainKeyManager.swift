@@ -11,12 +11,22 @@ import Security
 /// mint + seal + PUT; if the PUT loses the first-use race (409) re-GET and adopt
 /// the winner, discarding the key generated here.
 ///
-/// Key state evidence: when an EXISTING key (the first read, or the winner re-read after a
-/// lost race; never a key this call just created) opens with the current ARK and the read
-/// reported the account's current `key_state_id`, that ARK is that key state's ARK. If
-/// `AccountKeyManager` holds the ARK with no key state, it is asked to name it
-/// (`nameKeyState(_:provenFor:)`), off this call's path: naming is best effort and never
-/// delays or fails loading this key.
+/// Key states (`/keys/v1` `key_state_id`, see docs/sync.md "Account key state"):
+/// - Create: when `AccountKeyManager` knows the key state of the ARK, the key is created on the
+///   conditional route bound to it, so a stale ARK cannot write it (`KeyAPIError.keyStateChanged`
+///   is thrown). Without a known key state, and only on an instance that lacks that route
+///   (404), it is created on the unconditional route.
+/// - Evidence: a read reports the key's OWN binding, the key state a named writer created it
+///   under or vouched for. When an existing key (the first read, or the winner re-read after
+///   a lost race; never a key this call just created) is bound to K and opens with the
+///   current ARK, a named device wrote it under K with this ARK, so this ARK is K's. If
+///   `AccountKeyManager` holds this ARK with no key state, it is asked to name it. An unbound
+///   key is no evidence.
+/// - Vouching: when an existing key is unbound, opens with the current ARK, and the manager
+///   holds that ARK with key state K, the same envelope bytes are submitted under K, which
+///   binds the key so the account's unnamed devices can name themselves.
+/// Naming and vouching run off this call's path: best effort, one attempt per key load, any
+/// failure logged and ignored; they never delay or fail loading this key.
 ///
 /// Isolation: `@MainActor`, like every other owner of the M2 key layer
 /// (`SyncKeyController`, `KeyLayerViewModel`, `DevicesSettingViewModel`). That is what
@@ -61,7 +71,7 @@ final class PhiDomainKeyManager {
 
         if let existing = try await api.getDomainKey(domain: Self.domain) {
             let key = try Self.unseal(existing.domainKeyEnvelope, ark: ark)
-            nameKeyStateIfUnnamed(existing.keyStateId, provenFor: ark)
+            useKeyStateEvidence(of: existing, openedWith: ark)
             return cache(key, fingerprint: fingerprint)
         }
 
@@ -69,7 +79,7 @@ final class PhiDomainKeyManager {
         let status = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
         guard status == errSecSuccess else { throw AccountKeyError.randomGenerationFailed(status) }
         let envelope = try ProfileKeyManager.sealProfilePayload(key: key, name: Self.domain, ark: ark)
-        if try await api.putDomainKey(domain: Self.domain, envelope: envelope) {
+        if try await create(envelope, keyStateId: keyStateId(of: ark)) {
             return cache(key, fingerprint: fingerprint)
         }
         // Lost the race: another device escrowed first. Adopt its key and drop ours —
@@ -78,16 +88,53 @@ final class PhiDomainKeyManager {
             throw ProfileKeyManagerError.badEnvelope
         }
         let adopted = try Self.unseal(winner.domainKeyEnvelope, ark: ark)
-        nameKeyStateIfUnnamed(winner.keyStateId, provenFor: ark)
+        useKeyStateEvidence(of: winner, openedWith: ark)
         return cache(adopted, fingerprint: fingerprint)
     }
 
-    /// Called only after `ark` opened an existing domain key read together with `keyStateId`.
-    /// Not awaited: the write runs on its own and `AccountKeyManager` re-checks that it still
-    /// holds `ark` unnamed.
-    private func nameKeyStateIfUnnamed(_ keyStateId: String?, provenFor ark: SymmetricKey) {
-        guard let keyStateId, keyManager.currentKeyStateId == nil else { return }
-        Task { [keyManager] in await keyManager.nameKeyState(keyStateId, provenFor: ark) }
+    /// The key state of `ark` as `AccountKeyManager` knows it, read together with the ARK;
+    /// nil when it is not known or the manager no longer holds `ark`.
+    private func keyStateId(of ark: SymmetricKey) -> String? {
+        guard let held = keyManager.currentARKAndKeyState, held.ark == ark else { return nil }
+        return held.keyStateId
+    }
+
+    /// Writes a new key. Named on the conditional route when the key state is known; on the
+    /// unconditional route when it is not, and when the instance lacks the conditional route
+    /// (404, nothing written). No other outcome falls back. Returns false when another key
+    /// already exists.
+    private func create(_ envelope: Data, keyStateId: String?) async throws -> Bool {
+        if let keyStateId {
+            switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
+            case .written: return true
+            case .conflict: return false
+            case .routeMissing: break
+            }
+        }
+        return try await api.putDomainKey(domain: Self.domain, envelope: envelope)
+    }
+
+    /// Called only after `ark` opened `existing`. A bound key names an unnamed manager; an
+    /// unbound key is vouched for by a named one. Neither is awaited.
+    private func useKeyStateEvidence(of existing: DomainKeyDTO, openedWith ark: SymmetricKey) {
+        if let binding = existing.keyStateId {
+            // `AccountKeyManager` re-checks that it still holds `ark` unnamed.
+            guard keyManager.currentKeyStateId == nil else { return }
+            Task { [keyManager] in await keyManager.nameKeyState(binding, provenFor: ark) }
+            return
+        }
+        guard let keyStateId = keyStateId(of: ark) else { return }
+        let envelope = existing.domainKeyEnvelope
+        Task { [api] in
+            do {
+                switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
+                case .written: AppLogInfo("[phi-sync] vouched for the account's phi key")
+                case .conflict, .routeMissing: AppLogWarn("[phi-sync] could not vouch for the account's phi key")
+                }
+            } catch {
+                AppLogWarn("[phi-sync] could not vouch for the account's phi key (\(PhiSyncLog.describe(error)))")
+            }
+        }
     }
 
     /// Drops the cached key (sign-out, or an ARK change that invalidates it).

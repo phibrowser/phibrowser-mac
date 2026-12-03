@@ -162,6 +162,38 @@ final class DeviceProtocol: URLProtocol {
         do { try await client.approveJoinRequest(id: "r", grantedArkEnvelope: Data([2]), resolvedByDeviceKeyId: "a",
                                                  keyStateId: ks); preconditionFailure("409") }
         catch JoinRequestError.notPending {}
-        print("PASS key states: ids read from account, envelope, domain and join answers (missing/null/empty unnamed); sent only when named; key_state_changed by code only")
+        // PUT /account reports the key state it created; an old instance answers 204.
+        for (status, body, expected) in [(200, #"{"key_state_id":"\#(ks)"}"#, AccountCreation.created(keyStateId: ks)),
+                                         (200, #"{"key_state_id":""}"#, .created(keyStateId: nil)),
+                                         (204, "", .created(keyStateId: nil)),
+                                         (409, #"{"code":"already_initialized"}"#, .alreadyInitialized)] {
+            DeviceProtocol.status = status
+            DeviceProtocol.body = Data(body.utf8)
+            let creation = try await client.putAccount(salt: Data([1]), kdfVersion: "v", kdfParams: Data("{}".utf8),
+                                                       recoveryEnvelope: Data([2]))
+            precondition(creation == expected)
+        }
+
+        // Conditional domain key write.
+        for (status, body, expected) in [(204, "", BoundDomainKeyWrite.written),
+                                         (404, "404 page not found", .routeMissing),
+                                         (409, #"{"code":"already_exists"}"#, .conflict)] {
+            DeviceProtocol.status = status
+            DeviceProtocol.body = Data(body.utf8)
+            let write = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2]))
+            precondition(write == expected)
+        }
+        let bound = DeviceProtocol.requests.last!
+        precondition(bound.httpMethod == "PUT" && bound.url?.path == "/keys/v1/key-states/\(ks)/domains/phi")
+        precondition(sentBody() as NSDictionary == ["domain_key_envelope": "Ag=="] as NSDictionary)
+        DeviceProtocol.status = 409
+        DeviceProtocol.body = Data(#"{"code":"key_state_changed","message":"x"}"#.utf8)
+        do { _ = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2])); preconditionFailure("409") }
+        catch KeyAPIError.keyStateChanged {}
+        DeviceProtocol.status = 500
+        DeviceProtocol.body = Data()
+        do { _ = try await client.putBoundDomainKey(keyStateId: ks, domain: "phi", envelope: Data([2])); preconditionFailure("500") }
+        catch KeyAPIError.http(500, _) {}
+        print("PASS key states: ids read from account, envelope, domain and join answers (missing/null/empty unnamed); sent only when named; key_state_changed by code only; account create id; conditional domain write outcomes")
     }
 }

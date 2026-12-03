@@ -66,11 +66,11 @@ actor JoinAPI: KeyEnvelopeAPI {
             createdAt: old.createdAt, resolvedByDeviceKeyId: nil, grantedKeyStateId: keyStateId)
     }
     func listDevices() async throws -> [AccountDeviceDTO] { [] }
-    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
-        if account != nil { return false }
+    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
+        if account != nil { return .alreadyInitialized }
         account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion, kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1, keyStateId: keyState)
         if loseBootstrapResponse { throw URLError(.networkConnectionLost) }
-        return true
+        return .created(keyStateId: keyState)
     }
     func getAccount() async throws -> AccountKeyStateDTO? { account }
     func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
@@ -122,6 +122,7 @@ actor JoinAPI: KeyEnvelopeAPI {
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool { true }
     func getDomainKey(domain: String) async throws -> DomainKeyDTO? { nil }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool { true }
+    func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite { .written }
 }
 
 @main struct JoinTests {

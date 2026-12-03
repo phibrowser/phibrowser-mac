@@ -75,13 +75,13 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.deviceEnvelopeError = newValue } }
         }
 
-        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
             locked { s in
-                if s.initialized { return false }
+                if s.initialized { return .alreadyInitialized }
                 s.initialized = true
                 s.account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion,
                     kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1)
-                return true
+                return .created(keyStateId: nil)  // as an instance that predates key states (204)
             }
         }
         func getAccount() async throws -> AccountKeyStateDTO? { account }
@@ -345,6 +345,10 @@ final class AccountKeyManagerTests: XCTestCase {
                 s.domainEnvelopes[domain] = envelope
                 return true
             }
+        }
+        /// An instance that predates key states has no conditional route (404).
+        func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+            .routeMissing
         }
     }
 

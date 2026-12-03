@@ -4,7 +4,7 @@ import Security
 
 protocol KeyEnvelopeAPI {
     func listDevices() async throws -> [AccountDeviceDTO]
-    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool
+    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation
     func getAccount() async throws -> AccountKeyStateDTO?
     func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
                     keyStateId: String?) async throws
@@ -24,6 +24,7 @@ protocol KeyEnvelopeAPI {
     func replaceProfileKeyEnvelope(uuid: String, expected: Data, envelope: Data) async throws -> Bool
     func getDomainKey(domain: String) async throws -> DomainKeyDTO?
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool
+    func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite
 }
 extension KeyEnvelopeAPIClient: KeyEnvelopeAPI {}
 
@@ -59,7 +60,8 @@ enum UnlockResult { case unlocked, needsJoin, notSignedIn }
 ///
 /// The entry keeps the key state the parked ARK belongs to, when bootstrap knew it, so the
 /// retry names it as the first attempt would have. An entry without one (written by an older
-/// build, or by a bootstrap that could not learn it) registers unnamed, as before.
+/// build, by a bootstrap that could not learn it, or whose stored id belongs to another
+/// envelope) registers unnamed, as before.
 struct PendingDeviceRegistration: Equatable {
     let envelope: Data
     let keyStateId: String?
@@ -72,23 +74,45 @@ protocol PendingDeviceRegistrationStoring: AnyObject {
 }
 
 /// Default store: `UserDefaults.standard`, one key per device id. The envelope value is
-/// ciphertext, under the same key older builds read; the key state id sits under a sibling
-/// key, so an older build still finds (and finishes) the envelope after a downgrade.
+/// ciphertext, under the same key older builds read, so an older build still finds (and
+/// finishes) it after a downgrade. The key state id sits under a sibling key together with
+/// the SHA-256 of the envelope it belongs to: an older build can replace or remove the envelope
+/// but not the sibling, and a leftover id paired with another envelope would get that envelope
+/// refused as stale and its ARK (possibly the only copy) dropped. The id is therefore used only
+/// while the digest matches the envelope found; otherwise the entry is unnamed and the leftover
+/// is removed.
 final class DefaultsPendingDeviceRegistrationStore: PendingDeviceRegistrationStoring {
     static let keyPrefix = "phi.sync.pendingDeviceRegistration."
     static let keyStateKeyPrefix = "phi.sync.pendingDeviceRegistrationKeyState."
+    private static let digestField = "envelopeSHA256", keyStateField = "keyStateId"
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     private func key(_ deviceKeyId: String) -> String { Self.keyPrefix + deviceKeyId }
     private func keyStateKey(_ deviceKeyId: String) -> String { Self.keyStateKeyPrefix + deviceKeyId }
+    private static func digest(_ envelope: Data) -> Data { Data(SHA256.hash(data: envelope)) }
     func load(deviceKeyId: String) -> PendingDeviceRegistration? {
-        guard let envelope = defaults.data(forKey: key(deviceKeyId)) else { return nil }
-        return PendingDeviceRegistration(envelope: envelope,
-            keyStateId: KeyEnvelopeAPIClient.keyStateId(defaults.string(forKey: keyStateKey(deviceKeyId))))
+        let binding = defaults.dictionary(forKey: keyStateKey(deviceKeyId))
+        guard let envelope = defaults.data(forKey: key(deviceKeyId)) else {
+            if binding != nil { defaults.removeObject(forKey: keyStateKey(deviceKeyId)) }
+            return nil
+        }
+        var keyStateId: String?
+        if let binding {
+            if binding[Self.digestField] as? Data == Self.digest(envelope) {
+                keyStateId = KeyEnvelopeAPIClient.keyStateId(binding[Self.keyStateField] as? String)
+            } else {
+                defaults.removeObject(forKey: keyStateKey(deviceKeyId))
+            }
+        }
+        return PendingDeviceRegistration(envelope: envelope, keyStateId: keyStateId)
     }
     func save(_ registration: PendingDeviceRegistration, deviceKeyId: String) {
-        if let keyStateId = registration.keyStateId { defaults.set(keyStateId, forKey: keyStateKey(deviceKeyId)) }
-        else { defaults.removeObject(forKey: keyStateKey(deviceKeyId)) }
+        if let keyStateId = registration.keyStateId {
+            defaults.set([Self.digestField: Self.digest(registration.envelope), Self.keyStateField: keyStateId],
+                         forKey: keyStateKey(deviceKeyId))
+        } else {
+            defaults.removeObject(forKey: keyStateKey(deviceKeyId))
+        }
         defaults.set(registration.envelope, forKey: key(deviceKeyId))
     }
     func clear(deviceKeyId: String) {
@@ -236,19 +260,25 @@ final class AccountKeyManager {
         let arkBytes = ark.withUnsafeBytes { Data($0) }
         let recoveryEnvelope = try PhiKeyCrypto.sealWithSymmetric(arkBytes, key: recoveryKey)
 
-        let created = try await api.putAccount(salt: salt, kdfVersion: kdfVersion,
+        let creation = try await api.putAccount(salt: salt, kdfVersion: kdfVersion,
             kdfParams: Data("{}".utf8), recoveryEnvelope: recoveryEnvelope)
-        guard created else { throw AccountKeyError.alreadyInitialized }
+        guard case .created(let createdKeyStateId) = creation else { throw AccountKeyError.alreadyInitialized }
 
         // From here the account exists on the server and this process holds the only copy of
         // the ARK outside the recovery envelope (review A8). Nothing below may lose it: the
         // recovery code reaches the caller no matter what, the ARK is cached either way, and a
         // registration that fails is parked locally and finished by `unlockAtStartup()` —
         // never thrown, which would drop both and leave an account that answers 409 to every
-        // retry and has no reset. The one exception is a named registration refused with
-        // `key_state_changed`: the account was reset after this setup created it, so this
-        // ARK and its recovery code open nothing any more.
-        let keyStateId = await keyStateIdOfAccount(createdWith: recoveryEnvelope)
+        // retry and has no reset. The exceptions are evidence that the account was reset after
+        // this setup created it (a read showing another setup's account, or a named
+        // registration refused with `key_state_changed`): this ARK and its recovery code then
+        // open nothing any more, so nothing is registered, parked, cached or shown.
+        let keyStateId: String?
+        if let createdKeyStateId {
+            keyStateId = createdKeyStateId
+        } else {
+            keyStateId = try await keyStateIdOfAccount(createdWith: recoveryEnvelope)
+        }
         do {
             try await registerThisDevice(ark: ark, keyStateId: keyStateId)
         } catch AccountKeyError.keyStateChanged {
@@ -262,20 +292,26 @@ final class AccountKeyManager {
         return display
     }
 
-    /// The key state this bootstrap's `PUT /keys/v1/account` created, or nil when that cannot
-    /// be shown. The account row is this setup's only if it still holds the recovery envelope
+    /// Used only when `PUT /keys/v1/account` reported no key state (an instance that answers
+    /// 204). The account row is this setup's only if it still holds the recovery envelope
     /// sealed here (its nonce is random, so no other setup wrote the same bytes); its
-    /// `key_state_id` is then this ARK's. Any failure or mismatch leaves the ARK unnamed, as
-    /// every ARK was before key states; it never fails the bootstrap.
-    private func keyStateIdOfAccount(createdWith recoveryEnvelope: Data) async -> String? {
+    /// `key_state_id` (nil on such an instance) is then this ARK's. Another envelope, or no
+    /// account at all, means the account was reset after this setup created it: this setup is
+    /// void (`AccountKeyError.keyStateChanged`). A read that fails proves nothing either way:
+    /// the ARK stays unnamed, as every ARK was before key states, and setup continues.
+    private func keyStateIdOfAccount(createdWith recoveryEnvelope: Data) async throws -> String? {
+        let account: AccountKeyStateDTO?
         do {
-            guard let account = try await api.getAccount(),
-                  account.recoveryArkEnvelope == recoveryEnvelope else { return nil }
-            return account.keyStateId
+            account = try await api.getAccount()
         } catch {
             AppLogWarn("[phi-sync] could not read the new account's key state (\(PhiSyncLog.describe(error))); registering unnamed")
             return nil
         }
+        guard let account, account.recoveryArkEnvelope == recoveryEnvelope else {
+            AppLogError("[phi-sync] account was reset while this device set it up; discarding the new account key")
+            throw AccountKeyError.keyStateChanged
+        }
+        return account.keyStateId
     }
 
     /// Seal the ARK to this device's own public key and keep it, with its key state, until

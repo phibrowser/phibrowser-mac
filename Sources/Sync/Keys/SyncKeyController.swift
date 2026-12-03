@@ -142,6 +142,9 @@ final class SyncKeyController {
     /// The Profile deletion journal the reset's no-history check reads. Defaults to the facade's
     /// account-bound store; nil from it means the journal cannot be read.
     private let profileDeletionIntents: @MainActor () -> (any PhiProfileDeletionIntentStore)?
+    /// The shared device item Athena reads (docs/sync.md, "Shared device item"). Nil means
+    /// unwired/test construction. Its calls never throw and nothing here reads a result from them.
+    private let sharedDevice: SharedDeviceItemPublisher?
 
     /// What an announcement says about the two pairing predicates it arrives
     /// with. `false, false` is produced by all three cases and means something
@@ -293,6 +296,7 @@ final class SyncKeyController {
          profileDeletionIntents: @escaping @MainActor () -> (any PhiProfileDeletionIntentStore)? = {
              PhiSpaceSyncState.shared.profileDeletionIntentStore
          },
+         sharedDevice: SharedDeviceItemPublisher? = nil,
          unlockRetryDelay: @escaping (Int) -> Duration = SyncKeyController.defaultUnlockRetryDelay) {
         self.isPairingComplete = isPairingComplete
         self.unlockRetryDelay = unlockRetryDelay
@@ -322,6 +326,7 @@ final class SyncKeyController {
         self.resetRequestJournal = resetRequestJournal
         self.localResetAccess = localResetAccess
         self.profileDeletionIntents = profileDeletionIntents
+        self.sharedDevice = sharedDevice
     }
 
     /// While true, `profileSyncInfo` answers nil for every Profile; setting it
@@ -545,6 +550,8 @@ final class SyncKeyController {
         guard !isRetired, !cleaningLocalState else { throw CancellationError() }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        // Whatever the outcome: the key, enrollment, journal or epoch may have changed.
+        defer { sharedDevice?.publish() }
         let deviceKeyId = try manager.deviceKeyProviderForTesting.deviceKeyId()
         try await profileKeys.revokeDevice(deviceKeyId: deviceKeyId)
         guard !isRetired, isCurrentAccount() else { throw CancellationError() }
@@ -566,6 +573,7 @@ final class SyncKeyController {
         guard !isRetired, !cleaningLocalState else { throw CancellationError() }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        defer { sharedDevice?.publish() }
         let deviceKeyId = try manager.deviceKeyProviderForTesting.deviceKeyId()
         let operationId = markerStore?.load().resetOperationId ?? UUID()
         try journalResetOperation(operationId)
@@ -588,6 +596,7 @@ final class SyncKeyController {
         }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        defer { sharedDevice?.publish() }
         var removingDevice = markerStore?.load().removalPending == true || runtimeRemovalPending()
         if let operationId = markerStore?.load().resetOperationId {
             do {
@@ -652,6 +661,10 @@ final class SyncKeyController {
         try manager.discardLocalRegistration()
         clearResolved()
         if removingDevice { try deviceKeyRotator?.rotateForCurrentAccount() }
+        // Removal, reset and set up again all pass here: from now on this Mac's local sync state
+        // is no longer valid, for Athena too. After the rotation, so the epoch is bound to the
+        // new key and the next publish does not raise it a second time.
+        sharedDevice?.raiseEpoch()
 
         profileKeys.removeAllMappings()
         spaceKeys?.removeAllMappings()
@@ -774,7 +787,8 @@ final class SyncKeyController {
         cancelUnlockRetry()
         switch result {
         case .unlocked:
-            break
+            // The unlock may have sent a parked registration, or rotated a revoked key on the way.
+            sharedDevice?.publish()
         case .needsJoin:
             // The only branch that withdraws keys while the account key is held, so it
             // leaves a trace: nothing in `clearResolved()` logs (acceptance 2026-10-10).

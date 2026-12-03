@@ -305,8 +305,8 @@ does not resurrect a previous account, and removal alone does not request startu
 
 Account deletion (Settings → Account, `AccountDeletionLocalDataRemoval`) is not
 a sync cleanup path. Its finalize deletes the account-scoped device key item
-(`device-x25519-v1:<sub>`) of the account that booked the deletion and makes no
-revoke or reset call. The booking's subject is captured before the request is
+(`device-x25519-v1:<sub>`) of the account that booked the deletion, and its
+mirror (see "Shared device item"), and makes no revoke or reset call. The booking's subject is captured before the request is
 sent and re-checked when the response arrives, before a renewed token is
 reused, before the code is submitted and before the finalize. Under a different
 sign-in each of these refuses before acting and drops the booking; a finalize
@@ -996,6 +996,142 @@ Otherwise a free local Default adopts an account default regardless of name (the
 first by uuid among several), and a known non-default never takes it. Once the
 Default is live-mapped, any other account default is twinned by name or created
 like an ordinary Profile, and its conflict is logged once per uuid.
+
+## Shared device item
+
+Since 2026-12-01 Phi Browser mirrors this Mac's sync device identity and state
+into one Keychain item that Athena reads, so that Phi Browser and Athena on one
+Mac are one device of the account and share its key (design: athena
+`docs/design/athena-sync-design.md`, sections 4.1 to 4.4). Phi Browser keeps its
+own device key item unchanged and is the only writer of the mirror; the
+Keychain cannot make Athena read-only, so that is a rule of Athena's code. The
+names below are a stored format another app reads and must not change.
+
+| Thing | Release | Canary (`NIGHTLY_BUILD`) |
+| --- | --- | --- |
+| Keychain access group | `87DQ3HMK5G.com.phibrowser.sync` | `87DQ3HMK5G.com.phibrowser.canary.sync` |
+| Item | generic password, service `com.phibrowser.sync.shared-device`, account `device-v1:<sub>` | same |
+| Change signal | Darwin notification `com.phibrowser.sync.shared-device.changed` | `com.phibrowser.canary.sync.shared-device.changed` |
+
+The group is listed in `keychain-access-groups` after the existing entry
+(`Resources/PhiBrowser.entitlements`, `Resources/PhiBrowser-Canary.entitlements`),
+so the app's default group, the first entry, does not change. The open-source
+entitlements do not claim it. The item is in the data-protection Keychain, not
+synchronizable, with the class of the device key item
+(`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), and every query names the
+group, because an add without one lands in the default group. Its service is
+not `com.phibrowser.sync.device-key`, so `DeviceKeyStore`'s queries, which name no
+group and so search every group the app claims, never match it.
+
+The value is one UTF-8 JSON object:
+
+```json
+{"v":1,"account":"<sub>","device_key_id":"<id>","x25519_private_key":"<base64 of the 32 raw bytes>","enrolled":true,"setup_complete":true,"epoch":1764576000000}
+```
+
+| Field | Written from |
+| --- | --- |
+| `device_key_id`, `x25519_private_key` | `DeviceKeyStore.deviceKeyId()` and a copy of the device key item, standard base64 |
+| `enrolled` | `sync.pairingEnrollment` is complete for this key (`SyncPairingEligibility.isPaired`) and no registration for this key is parked (`phi.sync.pendingDeviceRegistration.<id>`). There is no persisted "registered" flag; completion persists the identity verified after registration, so this is the closest. A device that verified and chose Finish later reads as not enrolled |
+| `setup_complete` | the same complete enrollment, and sync does not have to be set up again by the rule sync itself goes by (`SyncKeyController.requiresReconfiguration`): `marker.json` on disk (`requiresReconfiguration`, or a journaled `resetOperationId`), or the coordinator's runtime state (`nativeSyncRequiresReconfiguration`: an engine paused in memory, or a confirmed cleanup that has not finished) |
+| `epoch` | `sync.sharedDeviceEpoch` in the account defaults (below) |
+
+`SharedDeviceItem.mirroring` (`Sources/Sync/Keys/SharedDeviceItemPublisher.swift`)
+is the mapping; `SharedDeviceItemStore` (`Sources/Sync/Keys/SharedDeviceItemStore.swift`,
+Foundation and Security only) reads, writes and deletes the item. A write reads
+the item first and does nothing when it already holds the value; otherwise it is
+one `SecItemUpdate`, falling back to `SecItemAdd` only when there is no item
+(never delete-then-add), and then posts the change signal. The item is always
+written from Phi Browser's own state and never read back as state; an item that
+was deleted is written again with the same epoch.
+
+**When it is written.** `SharedDeviceItemPublisher.publish()`, only while its
+account is the signed-in one:
+
+- at the start of sync for a signed-in account and after every enrollment
+  change, through `ProfilePairingGate.pairingObserver`, which the coordinator
+  sets in `buildSyncKeyControllerIfNeeded()` before configuring enrollment
+  (configuration, begin, completion, recovery confirmation, legacy migration).
+  The device key is created or copied from the legacy item at that point too;
+- after a silent unlock that answered `.unlocked`, which may have sent a parked
+  registration or rotated a revoked key;
+- when **Remove this Mac from sync**, **Reset sync** or **Set up sync again**
+  returns, whatever its outcome;
+- when `marker.json` starts or stops requiring that sync be set up again
+  (`PhiSyncMarkerFile.blocksSetup`: `requiresReconfiguration`, or a journaled
+  `resetOperationId`). `FilePhiSyncMarkerStore.onSetupBlockChange` reports the
+  change from the write that made it, and the coordinator publishes on the main
+  actor. This is how the item follows an engine round that pauses on
+  `not_my_birthday`, which changes no enrollment, and how a reset shows as not
+  set up once its operation is journaled, before its request goes out. Added
+  2026-12-01 after review: without it Athena went on reading `setup_complete`
+  true, and kept its key, while Phi Browser was paused.
+
+  A write that asked for the requirement and could not be saved is reported
+  too, but the store keeps nothing about it: the publisher reads the file and
+  the coordinator's runtime state again. So an engine that paused on
+  `not_my_birthday` and could not save it shows as not set up at once (it is
+  paused in memory), a reset whose journal could not be saved changes nothing
+  (the controller throws before its request and sync keeps running), and a
+  cleanup whose first journal write failed stays not set up through a rebuilt
+  controller and its new marker store, because the coordinator keeps
+  `pendingNativeCleanup` until the cleanup completes. Changed 2026-12-02 after
+  a second review: the store used to remember a failed write as a pause of its
+  own, which stopped Athena for a reset that never started, and a rebuilt
+  controller forgot it while the engine it built was paused.
+
+**The epoch** changes after every operation that leaves local sync state no
+longer valid. Its truth is `sync.sharedDeviceEpoch` in the account defaults, a
+JSON record `{v, epoch, deviceKeyID, shownReady}` under its own key:
+`sync.pairingEnrollment` is rebuilt on every write and `marker.json` is deleted
+by the cleanup and on an account switch. `shownReady` says the epoch went out in
+an item with `setup_complete` true, so another app may hold sync state under it.
+Rules:
+
+- Raising is `max(old + 1, now in milliseconds since 1970)`. The shared cleanup
+  (`SyncKeyController.clearLocalSyncState`, behind remove, reset and set up
+  again) raises it right after the device key rotation, synchronously, so it is
+  on disk before the cleanup goes on and bound to the new key.
+- A missing record (first run) starts from now. Builds before this one never
+  write the key.
+- A record whose `deviceKeyID` is not the current key is raised at the next
+  publish: the key changed without this build raising the epoch, as when an
+  older build removed this Mac.
+- An epoch that was shown ready is spent once setup is no longer complete: a
+  publish that finds `setup_complete` false under a `shownReady` record raises
+  it. The raise therefore does not depend on the one write in the cleanup. It
+  is made again at every publish until it is saved, also after a relaunch.
+- An item with `setup_complete` true is written only when its record, with
+  `shownReady` true, is on disk. A raise that could not be saved is owed
+  (in memory): the next publish makes it, and until it is saved no ready item
+  goes out. An item that is not set up is written all the same, under the
+  saved epoch, because Athena has to see that state. Added 2026-12-01 after
+  review: a failed save in the cleanup was only logged, and the next publish
+  showed the old epoch as ready.
+- The epoch must never return to an earlier value. A user-data import that
+  restores an older account defaults file can roll the record back; when the
+  restore predates a removal the key differs and the epoch is raised, but a
+  restore across a set up again that kept the key is not detected. Nor is a
+  set up again during which the account defaults refused every write and Phi
+  Browser was relaunched before one succeeded.
+
+**Failure isolation.** Sync behaves exactly as before whatever happens to the
+item. No sync path waits on, branches on or fails because of it: the
+publisher's calls neither throw nor return anything, and a failed epoch save
+only skips a ready item or holds it back. Every failure (a build not signed into the group gets
+`-34018`, as local ad-hoc, unsigned Debug and open-source builds do; a locked
+Keychain; an unreadable device key) is logged once per launch with its
+`OSStatus`, never with key material, and otherwise ignored. The private key is
+only in the two Keychain items and in memory for the length of one write.
+
+**Deletion.** Only where Phi Browser deletes its own device key item for the
+account: account deletion (`AccountDeletionLocalDataRemoval`). Self-revoke and
+reset rotate the key, and the next publish writes the new one.
+
+**Downgrade.** An older build does not write the item, so it goes stale until a
+current build starts again. If the older build rotated the key, Athena holds a
+key the service has revoked, is refused the envelope and pauses; the current
+build then raises the epoch on its first publish because the key changed.
 
 ## Sync status contract
 

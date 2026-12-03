@@ -26,6 +26,8 @@ protocol KeyEnvelopeAPI {
     func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO?
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws
 }
 extension KeyEnvelopeAPIClient: KeyEnvelopeAPI {}
 
@@ -330,7 +332,7 @@ final class AccountKeyManager {
             return .approved
         case "denied":  return .denied
         case "expired": return .expired
-        default:        return .pending(deadline: dto.createdAt.addingTimeInterval(15 * 60))
+        default:        return .pending(deadline: dto.deadline)
         }
     }
 
@@ -338,6 +340,17 @@ final class AccountKeyManager {
 
     /// This device's key id, which a reset request is journaled and authorized under.
     func currentDeviceKeyId() throws -> String { try deviceKeyProvider.deviceKeyId() }
+
+    /// The verification code of this device's public key (`PhiKeyCrypto.verificationCode`), the
+    /// key a start-over request sends, for a request journaled under `journaledDeviceKeyID`. The
+    /// Mac set up for sync shows the same code before it lets this Mac join (docs/sync.md). Nil
+    /// when this device's key id is another one now (the key was replaced since the request),
+    /// or the key cannot be read: no code is better than one for a key the request does not name.
+    func startOverVerificationCode(journaledDeviceKeyID: String) -> String? {
+        guard let id = try? deviceKeyProvider.deviceKeyId(), id == journaledDeviceKeyID,
+              let key = try? deviceKeyProvider.loadOrCreatePrivateKey() else { return nil }
+        return PhiKeyCrypto.verificationCode(forPublicKey: key.publicKey.rawRepresentation)
+    }
 
     /// `PUT /keys/v1/reset-requests/{operation}` with this device's public key, name and
     /// platform: the same values a join request sends. The caller withdraws outstanding join

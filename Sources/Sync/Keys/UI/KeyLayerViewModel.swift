@@ -82,7 +82,13 @@ private struct PairingLoadTimedOut: Error {}
 /// so the SwiftUI views underneath it stay purely presentational.
 @MainActor
 final class KeyLayerViewModel: ObservableObject {
-    @Published private(set) var phase: KeyLayerPhase = .idle
+    @Published private(set) var phase: KeyLayerPhase = .idle {
+        didSet { refreshStartOverCode() }
+    }
+    /// The verification code of this Mac's own start-over request, shown on the waiting and ready
+    /// pages (docs/sync.md, "Starting over from a Mac that is not set up for sync"). Nil on every
+    /// other page, and when the journaled request was made under another device key.
+    @Published private(set) var startOverCode: String?
     /// Set when a pairing decision fails to apply (surfaced by `ProfilePairingView`
     /// while `phase` stays `.pairingProfiles`); cleared at the start of the next
     /// `submitPairing` call.
@@ -453,6 +459,17 @@ final class KeyLayerViewModel: ObservableObject {
     }
 
     // MARK: - Starting over without the old data (docs/sync.md, "Starting over from a Mac that is not set up for sync")
+
+    /// Computed once when a pending page appears (it reads the device key), dropped elsewhere.
+    private func refreshStartOverCode() {
+        switch phase {
+        case .waitingForReset, .resetReady:
+            guard startOverCode == nil, let journal = resetJournal?.load() else { return }
+            startOverCode = manager.startOverVerificationCode(journaledDeviceKeyID: journal.deviceKeyID)
+        default:
+            if startOverCode != nil { startOverCode = nil }
+        }
+    }
 
     /// The account's `sync.resetRequest` journal. Nil when the flow was built without one
     /// (previews, the pairing wizard's own key model); the third join choice is then hidden.
@@ -1381,6 +1398,8 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     }
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? { nil }
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
 }
 
 /// No-op `DeviceKeyProviding` fake used only to drive SwiftUI previews for the

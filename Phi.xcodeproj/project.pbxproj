@@ -536,6 +536,9 @@
 		E2A0C3B1D4F5061728394A02 /* SyncResetRequestJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */; };
 		E2A0C3B1D4F5061728394A04 /* ResetRequestStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */; };
 		E2A0C3B1D4F5061728394A06 /* ResetRequestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */; };
+		E2A0C3B1D4F5061728394B02 /* SyncResetApprovalCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */; };
+		E2A0C3B1D4F5061728394B04 /* ResetApprovalStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */; };
+		E2A0C3B1D4F5061728394B06 /* SyncResetApprovalAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */; };
 		C1D7A5E0B3F24E6A9C0D1F22 /* PhiLocalDataReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D7A5E0B3F24E6A9C0D1F21 /* PhiLocalDataReset.swift */; };
 		C1EA20261102000100000001 /* BrowserState+ClearTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EA20261102000100000002 /* BrowserState+ClearTabs.swift */; };
 		C49B2B714C01498AA04150DB /* TabArchiveRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */; };
@@ -1447,6 +1450,9 @@
 		E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncResetRequestJournal.swift; sourceTree = "<group>"; };
 		E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetRequestStrings.swift; path = UI/ResetRequestStrings.swift; sourceTree = "<group>"; };
 		E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetRequestViews.swift; path = UI/ResetRequestViews.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncResetApprovalCenter.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetApprovalStrings.swift; path = UI/ResetApprovalStrings.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SyncResetApprovalAlert.swift; path = UI/SyncResetApprovalAlert.swift; sourceTree = "<group>"; };
 		C1D7A5E0B3F24E6A9C0D1F21 /* PhiLocalDataReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiLocalDataReset.swift; sourceTree = "<group>"; };
 		C1EA20261102000100000002 /* BrowserState+ClearTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserState+ClearTabs.swift"; sourceTree = "<group>"; };
 		C4B5F60A8D7C41059A2F2002 /* SidebarSpacePagination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSpacePagination.swift; sourceTree = "<group>"; };
@@ -1773,6 +1779,9 @@
 				E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */,
 				E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */,
 				E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */,
+				E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */,
+				E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */,
+				E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */,
 				72996560FA6510FB58EDDFFF /* PairingWizardViewModel.swift */,
 				6FFFE1C0B7A7B38B0B896CF4 /* PairingWizardView.swift */,
 				3D65DDDE1F39C8D1E868E132 /* PairingStepBar.swift */,
@@ -4454,6 +4463,9 @@
 				E2A0C3B1D4F5061728394A02 /* SyncResetRequestJournal.swift in Sources */,
 				E2A0C3B1D4F5061728394A04 /* ResetRequestStrings.swift in Sources */,
 				E2A0C3B1D4F5061728394A06 /* ResetRequestViews.swift in Sources */,
+				E2A0C3B1D4F5061728394B02 /* SyncResetApprovalCenter.swift in Sources */,
+				E2A0C3B1D4F5061728394B04 /* ResetApprovalStrings.swift in Sources */,
+				E2A0C3B1D4F5061728394B06 /* SyncResetApprovalAlert.swift in Sources */,
 				C1D7A5E0B3F24E6A9C0D1F22 /* PhiLocalDataReset.swift in Sources */,
 				8D2E1AF84824992526795C3F /* PairingWizardViewModel.swift in Sources */,
 				72458E59165A0E8FA89654B5 /* PairingWizardView.swift in Sources */,

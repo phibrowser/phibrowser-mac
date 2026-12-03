@@ -22,17 +22,7 @@ struct WaitingForApprovalView: View {
                 .themedForeground(.textPrimary)
                 .multilineTextAlignment(.center)
 
-            // Deliberately not selectable (no `.textSelection` modifier): it
-            // installs an NSTextView whose mouse-tracking loop is orphaned when the polled
-            // phase change tears this view (and its window) down mid-drag,
-            // hanging the main thread. The code is compared by eye, so there is
-            // nothing to copy.
-            Text(code)
-                .font(.system(.title, design: .monospaced))
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(Color(nsColor: .textBackgroundColor))
-                .cornerRadius(8)
+            VerificationCodeText(code: code)
 
             HStack(spacing: 4) {
                 Text(NSLocalizedString("sync.setup.expiresIn", value: "Expires in", comment: "Approval request time remaining prefix"))
@@ -50,6 +40,28 @@ struct WaitingForApprovalView: View {
         }
         .padding(32)
         .frame(minWidth: 360)
+    }
+}
+
+/// A join verification code as both Macs show it: the ordinary join's waiting page, and a
+/// start-over request's waiting and ready pages and Settings row (docs/sync.md). `compact` is
+/// the Settings row's size.
+struct VerificationCodeText: View {
+    let code: String
+    var compact = false
+
+    var body: some View {
+        // Deliberately not selectable (no `.textSelection` modifier): it
+        // installs an NSTextView whose mouse-tracking loop is orphaned when the polled
+        // phase change tears this view (and its window) down mid-drag,
+        // hanging the main thread. The code is compared by eye, so there is
+        // nothing to copy.
+        Text(code)
+            .font(.system(compact ? .title3 : .title, design: .monospaced))
+            .padding(compact ? 8 : 16)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .textBackgroundColor))
+            .cornerRadius(8)
     }
 }
 

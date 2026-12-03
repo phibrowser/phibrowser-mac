@@ -57,6 +57,25 @@ enum SyncHelpLinks {
         open(startOverURL(), target: target())
     }
 
+    /// The Phi account web page (password, signed-in devices) on this build's account host, the
+    /// host `APIClient` uses. Linked from the warning shown after declining a request to start
+    /// sync over that the user did not make.
+    static var accountPageURL: URL {
+        #if DEBUG
+        URL(string: AuthManager.useStagingAuth0 ? "https://account.stag.phibrowser.com/" : "https://account.phibrowser.com/")!
+        #elseif NIGHTLY_BUILD
+        URL(string: "https://account.stag.phibrowser.com/")!
+        #else
+        URL(string: "https://account.phibrowser.com/")!
+        #endif
+    }
+
+    /// Opens the account page in the default browser. Only called once the alert that offers it
+    /// has closed, so no modal window can hide a Phi tab.
+    static func openAccountPage() {
+        open(accountPageURL, target: .defaultBrowser)
+    }
+
     /// `.defaultBrowser` only when web links are handled by an application
     /// other than this one. When the default browser is this app, or cannot
     /// be determined, the article must not land behind the modal setup

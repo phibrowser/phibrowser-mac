@@ -133925,6 +133925,17 @@
         }
       }
     },
+    "sync.removal.checkingDevices" : {
+      "comment" : "Sync settings - Removal section while the device list is loading; no removal is offered until it loads",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking which devices are set up for sync…"
+          }
+        }
+      }
+    },
     "sync.removal.confirmation.cancel" : {
       "comment" : "Remove this device from sync - confirmation dialog cancel button",
       "localizations" : {
@@ -134098,6 +134109,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要將這部 Mac 從帳號同步中移除嗎？"
+          }
+        }
+      }
+    },
+    "sync.removal.devicesUnknown" : {
+      "comment" : "Sync settings - Removal section while the device list failed to load; no removal is offered until it loads",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t check which devices are set up for sync"
+          }
+        }
+      }
+    },
+    "sync.removal.devicesUnknownHint" : {
+      "comment" : "Sync settings - hint under the Removal row while the device list failed to load",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removal options appear once the device list loads."
           }
         }
       }
@@ -134987,6 +135020,226 @@
         }
       }
     },
+    "sync.resetApproval.approved" : {
+      "comment" : "Shown after the user approved another Mac's request to start sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That Mac can now set up sync. Nothing was deleted."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.banner.approve" : {
+      "comment" : "Settings → Sync - banner button that lets the Mac that asked to start sync over join instead; nothing is deleted",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.banner.decline" : {
+      "comment" : "Settings → Sync - banner button that declines another Mac's request to start sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decline"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.banner.detail" : {
+      "comment" : "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. That Mac can delete it from %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.banner.title" : {
+      "comment" : "Settings → Sync - title of the banner shown while another Mac's request to delete the account's sync data and start over is pending",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Mac asked to start sync over"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.close" : {
+      "comment" : "Button that closes an alert about another Mac's request to start sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.cancel" : {
+      "comment" : "Button of the code step that closes it without answering; the request stays in Settings → Sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.confirm" : {
+      "comment" : "Button of the code step: the requesting Mac shows the same code; lets that Mac join sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Same code, let it join"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.message" : {
+      "comment" : "Text of the code step after Yes on another Mac's request to start sync over; %@ is the requesting Mac's name; the code is shown below the text",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” shows this code on its start-over page or in Settings → Sync. Let it join only if it shows the same code. If the codes are different, cancel, then decline the request in Settings → Sync."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.code.title" : {
+      "comment" : "Title of the step after Yes on another Mac's request to start sync over: compare the verification code with the one that Mac shows",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the code"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.compromise.message" : {
+      "comment" : "Text under the warning shown after the user declined a request to start sync over that they did not make",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change your password and review your signed-in devices."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.compromise.openAccount" : {
+      "comment" : "Button on the warning shown after declining a request to start sync over; opens the Phi account web page",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Account Page"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.compromise.title" : {
+      "comment" : "Shown after the user declined a request to start sync over that they did not make",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Someone may have access to your account."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.listRow.hint" : {
+      "comment" : "Settings → Sync - note on the waiting-for-approval row of a Mac that asked to start sync over; the banner above has the Approve and Decline buttons",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked to start sync over. Answer above."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.ok" : {
+      "comment" : "Button that closes the message shown after answering another Mac's request to start sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.approve" : {
+      "comment" : "Alert button: the request to start sync over was the user's own; approves the requesting Mac so it joins sync and nothing is deleted",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes, let that Mac join"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.decline" : {
+      "comment" : "Alert button: the user did not ask to start sync over; declines the request",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No, it wasn’t me"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.message" : {
+      "comment" : "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. That Mac can delete it from %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.notNow" : {
+      "comment" : "Alert button that closes the start over alert without answering; the request stays in Settings → Sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Now"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.title" : {
+      "comment" : "Alert title on a Mac set up for sync when another Mac has asked to delete the account's sync data and start sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was that you?"
+          }
+        }
+      }
+    },
     "sync.resetRequest.back" : {
       "comment" : "Sync setup - button on the start over pages that returns to the choice of how this Mac joins the account",
       "localizations" : {
@@ -135284,6 +135537,28 @@
         }
       }
     },
+    "sync.resetRequest.settings.approvedDetail" : {
+      "comment" : "Settings → Sync - detail of the request approved row; Continue setup opens sync setup, which finishes joining the account",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish."
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.approvedTitle" : {
+      "comment" : "Settings → Sync - title of the row shown when a Mac set up for sync let this Mac join instead of starting sync over",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Request approved"
+          }
+        }
+      }
+    },
     "sync.resetRequest.settings.continue" : {
       "comment" : "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac",
       "localizations" : {
@@ -135291,6 +135566,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continue"
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.continueSetup" : {
+      "comment" : "Settings → Sync - button on the request approved row; opens sync setup, which finishes joining the account",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue setup"
+          }
+        }
+      }
+    },
+    "sync.resetRequest.settings.dismiss" : {
+      "comment" : "Settings → Sync - button that removes the row of a request to start sync over that ended on the server (declined, ran out or refused)",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss"
           }
         }
       }
@@ -135401,6 +135698,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in with the account you’re setting up sync for."
+          }
+        }
+      }
+    },
+    "sync.resetRequest.verificationCode.hint" : {
+      "comment" : "Shown above the verification code of this Mac's pending request to start sync over, on the setup waiting and ready pages and in Settings → Sync",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Mac set up for sync will ask whether this was you and show this code. Let this Mac join there only if the codes are the same."
           }
         }
       }

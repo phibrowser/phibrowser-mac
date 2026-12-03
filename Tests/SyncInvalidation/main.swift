@@ -461,6 +461,57 @@ struct InvalidationTests {
         print("PASS live HTTP: bearer/header/query contract, streaming frames, status/MIME rejection, redirect refusal, cancellation")
     }
 
+    /// PHI-2002: the SSE `account` event and the fallback cadence hand the owner an account notice
+    /// (the pending reset-request check); neither is a data pull. An older parser ignores the event.
+    @MainActor
+    static func accountNoticeTests() async throws {
+        var parser = PhiSyncInvalidationParser()
+        let wire = "event: account\ndata: {\"kind\":\"reset_requested\"}\n\nevent: account\r\ndata: {\"kind\":\"reset_resolved\"}\r\n\r\n"
+            + "event: account\ndata: {\"kind\":\"future_kind\"}\n\n"
+        try expect(try parser.feed(Data(wire.utf8)) == [.account(.resetRequested), .account(.resetResolved)],
+                   "Account events parse; an unknown kind is ignored")
+        for invalid in ["event: account\ndata: []\n\n", "event: account\ndata: {}\n\n", "event: account\ndata: {\"kind\":1}\n\n"] {
+            var parser = PhiSyncInvalidationParser()
+            do { _ = try parser.feed(Data(invalid.utf8)); throw Failure.assertion("Accepted malformed account event") }
+            catch is PhiSyncInvalidationError { }
+        }
+
+        let transport = Transport()
+        var time: TimeInterval = 100
+        let state = PullState()
+        var notices: [PhiSyncAccountNotice] = []
+        var config = PhiSyncInvalidationCoordinator.Configuration()
+        config.tickInterval = 3600
+        config.coalescingInterval = 0.01
+        config.retryDelay = { _ in 0.01 }
+        let coordinator = PhiSyncInvalidationCoordinator(configuration: config, now: { time },
+            stream: { receive in try await transport.run(receive: receive) },
+            pull: { state.demands.append($0) },
+            accountNotice: { notices.append($0) })
+        defer { coordinator.stop() }
+        coordinator.start()
+        try await eventually("Initial catch-up") {
+            let connections = await transport.count
+            return state.demands.count == 1 && connections == 1
+        }
+        // Unhealthy (no `ready` yet): the 60-second fallback tick also asks for the account notice.
+        time = 160; coordinator.tick()
+        try await eventually("Fallback tick pulls") { state.demands.count == 2 }
+        try expect(notices == [.fallbackPoll], "An unhealthy fallback tick asks for the pending check")
+        try await transport.send("event: ready\ndata: {}\n\n")
+        try await eventually("Ready catch-up") { state.demands.count == 3 }
+        try expect(coordinator.isHealthy, "Stream healthy after ready")
+        try await transport.send("event: account\ndata: {\"kind\":\"reset_requested\"}\n\n")
+        try expect(notices == [.fallbackPoll, .event(.resetRequested)], "An account event reaches the owner at once")
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try expect(state.demands.count == 3, "An account event schedules no data pull")
+        // Healthy: the 300-second tick pulls but does not ask; SSE carries the notice.
+        time = 460; coordinator.tick()
+        try await eventually("Healthy tick pulls") { state.demands.count == 4 }
+        try expect(notices.count == 2, "A healthy tick does not poll for the pending request")
+        print("PASS account notices: account event kinds, malformed payloads, fallback-only polling, no data pull")
+    }
+
     static func main() async {
         do {
             try parserTests()
@@ -470,6 +521,7 @@ struct InvalidationTests {
             try await pairingCatchUpTests()
             try await manualCatchUpTests()
             try await unavailableServerTests()
+            try await accountNoticeTests()
             try await httpTests()
             guard CommandLine.arguments.count == 2 else { throw Failure.assertion("Missing loopback fixture URL") }
             try await liveHTTPTests(baseURL: CommandLine.arguments[1])

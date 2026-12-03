@@ -204,6 +204,30 @@ enum ResetRequestStrings {
         value: "Continue",
         comment: "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac")
 
+    /// The row once the pane's status read found that a Mac set up for sync approved the
+    /// request: setup finishes the join; nothing was deleted.
+    static let settingsApprovedTitle = NSLocalizedString("sync.resetRequest.settings.approvedTitle",
+        value: "Request approved",
+        comment: "Settings → Sync - title of the row shown when a Mac set up for sync let this Mac join instead of starting sync over")
+
+    static let settingsApprovedDetail = NSLocalizedString("sync.resetRequest.settings.approvedDetail",
+        value: "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish.",
+        comment: "Settings → Sync - detail of the request approved row; Continue setup opens sync setup, which finishes joining the account")
+
+    static let settingsContinueSetup = NSLocalizedString("sync.resetRequest.settings.continueSetup",
+        value: "Continue setup",
+        comment: "Settings → Sync - button on the request approved row; opens sync setup, which finishes joining the account")
+
+    static let settingsDismiss = NSLocalizedString("sync.resetRequest.settings.dismiss",
+        value: "Dismiss",
+        comment: "Settings → Sync - button that removes the row of a request to start sync over that ended on the server (declined, ran out or refused)")
+
+    /// Beside the verification code of this Mac's pending request (waiting and ready pages,
+    /// Settings row): the Mac set up for sync shows the same code before it lets this Mac join.
+    static let verificationCodeHint = NSLocalizedString("sync.resetRequest.verificationCode.hint",
+        value: "A Mac set up for sync will ask whether this was you and show this code. Let this Mac join there only if the codes are the same.",
+        comment: "Shown above the verification code of this Mac's pending request to start sync over, on the setup waiting and ready pages and in Settings → Sync")
+
     // MARK: Dates
 
     /// How long after `execute_after` a request nobody finished expires (`PendingExpiry`, fixed

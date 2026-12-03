@@ -13,6 +13,11 @@ final class DevicesSettingViewModel: ObservableObject {
     @Published private(set) var pendingLoadError: String?
     @Published private(set) var devices: [AccountDeviceDTO] = []
     @Published private(set) var devicesLoadError: String?
+    /// Whether `devices` is the account's device list as the server last answered it. False
+    /// until the first list lands and after a failed load: the Removal card offers no action
+    /// while it is false, because an empty or stale list would offer "Remove this Mac from
+    /// sync" on the account's only Mac.
+    @Published private(set) var devicesKnown = false
     @Published private(set) var busyRequestIDs: Set<String> = []
     @Published private(set) var contextSnapshots: [String: SyncContextSnapshot] = [:]
     @Published private(set) var requiredIDs: Set<String> = []
@@ -30,6 +35,7 @@ final class DevicesSettingViewModel: ObservableObject {
     /// **Ready to start over** once its date has passed.
     @Published private(set) var startOverPending: StartOverPending?
     struct StartOverPending: Equatable {
+        let operationId: UUID
         /// Nil until the server has confirmed the request.
         let executeAfter: Date?
         /// The waiting period is over (`now >= execute_after`, the rule the waiting page
@@ -40,6 +46,7 @@ final class DevicesSettingViewModel: ObservableObject {
         /// The row for `journal` at `now`; nil when nothing is journaled.
         init?(journal: SyncResetRequestJournal?, now: Date) {
             guard let journal else { return nil }
+            operationId = journal.operationId
             executeAfter = journal.executeAfter
             isReady = journal.executeAfter.map { now >= $0 } ?? false
         }
@@ -49,8 +56,31 @@ final class DevicesSettingViewModel: ObservableObject {
     /// does a start over request past its date: the ready row says that continuing deletes
     /// the old sync data, and **Cancel request** brings the card back.
     var showsOrdinarySetupEntry: Bool {
-        !requiresReconfiguration && startOverPending?.isReady != true
+        !requiresReconfiguration && !startOverReadyShown
     }
+    /// The row offers **Continue**: the journal's date has passed and the pane's status read
+    /// did not find the request already ended on the server.
+    var startOverReadyShown: Bool { startOverPending?.isReady == true && startOverOutcome == nil }
+    /// Where the server says the journaled request stands, from the pane's one status read per
+    /// load (docs/sync.md, "Starting over from a Mac that is not set up for sync", Settings →
+    /// Sync). Nil while it is pending or unknown (not read yet, or the read failed): the row then
+    /// follows the journal. Set only for the operation the journal still holds.
+    @Published private(set) var startOverOutcome: StartOverOutcome?
+    struct StartOverOutcome: Equatable {
+        enum Kind: Equatable { case approved, declined, blocked, expired }
+        let operationId: UUID
+        let kind: Kind
+    }
+    /// `SyncKeyController.readResetRequestStatus(isCurrent:)`: one `GET` in the exchange turn.
+    var readResetRequestStatus: @MainActor (_ isCurrent: @escaping @MainActor () -> Bool) async -> SyncResetRequestRowStatus? = { _ in nil }
+    /// `SyncKeyController.startOverVerificationCode()`: the code of this Mac's own journaled
+    /// request, shown on the pending and ready row. Read with the journal on every load.
+    var startOverVerificationCode: () -> String? = { nil }
+    @Published private(set) var startOverCode: String?
+    /// `SyncKeyController.dismissResetRequest(operation:)`.
+    var dismissResetRequestAction: @MainActor (UUID) async -> Void = { _ in }
+    /// The status read of the current load, kept so tests can wait for it.
+    private(set) var startOverStatusRead: Task<Void, Never>?
     /// The clock the row is evaluated against.
     var now: () -> Date = { Date() }
     /// Flips the row to ready at `execute_after` while the pane is shown. A wall-clock
@@ -61,10 +91,31 @@ final class DevicesSettingViewModel: ObservableObject {
     private static let startOverReadyLeeway: DispatchTimeInterval = .seconds(1)
     @Published private(set) var isCancellingStartOver = false
     @Published private(set) var startOverError: String?
+    /// Another Mac's pending request to start sync over (docs/sync.md, "Answering a request to
+    /// start over on a Mac that is set up for sync"), shown as the banner above the device list
+    /// until it resolves. Read with the device list on every load and poll.
+    @Published private(set) var resetApprovalRequest: PendingResetRequestDTO?
+    @Published private(set) var isAnsweringResetRequest = false
+    /// `SyncResetApprovalCenter.check(.settings)` on the shared controller; nil when none.
+    var checkResetRequest: () async -> PendingResetRequestDTO? = { nil }
+    /// `SyncResetApprovalCenter.answer(_:to:)`, which also shows the outcome.
+    var answerResetRequest: (SyncResetPromptChoice, PendingResetRequestDTO) async -> Void = { _, _ in }
+    private var resetApprovalGeneration: UInt64 = 0
     private var loadGeneration: UInt64 = 0
     private var deviceGeneration: UInt64 = 0
     private var pendingGeneration: UInt64 = 0
     private var refreshInFlight = false
+    /// A refresh asked for while one was running: the running one makes one more pass, so a
+    /// reload (the pane reappearing, a poll) is never dropped.
+    private var refreshAgain = false
+    /// The banner's read of the shared approval center, which `refresh()` does not hold its
+    /// in-flight flag for: the center's single-flight check may be shared with other triggers.
+    private var resetApprovalReadInFlight = false
+    /// Join rows of requests to start sync over that resolved while the pane showed them
+    /// (answered here or in the alert, withdrawn, expired). Hidden at once and kept out of the
+    /// pending list until a load no longer returns them: between the answer and the next load the
+    /// row would otherwise turn into an ordinary join with a code and **Approve**.
+    private var resolvedResetJoinIDs: Set<String> = []
     /// Finishes a successful pane unlock on the shared controller before requesting sync.
     var resolveMappingsAfterUnlock: () async -> Void = {}
     var syncReport: (_ requestSync: Bool) async -> SyncHelper.Report? = { _ in nil }
@@ -257,26 +308,82 @@ final class DevicesSettingViewModel: ObservableObject {
         let generation = deviceGeneration
         do {
             let rows = try await approvals.listDevices()
-            guard generation == deviceGeneration, isCurrentAccount() else { return }
+            guard generation == deviceGeneration, isCurrentAccount() else {
+                AppLogInfo("[phi-sync] settings device list discarded (superseded load)")
+                return
+            }
             devices = rows.filter { $0.status == "active" && $0.revokedAt == nil }
             devicesLoadError = nil
+            devicesKnown = true
             SyncLaunchAnalytics.recordActiveDeviceCount(SyncLaunchAnalytics.activeDeviceCount(rows))
         } catch {
             guard generation == deviceGeneration, isCurrentAccount() else { return }
             devices = []
             devicesLoadError = Self.requestFailed
+            devicesKnown = false
         }
     }
 
+    /// One pass over status, pending approvals and devices, plus the banner's read. A call that
+    /// arrives while a pass is running is not dropped: the running pass goes round once more,
+    /// with the generation of that later load. The banner's read goes through the approval
+    /// center's shared single-flight check, so it runs beside the pass and does not hold
+    /// `refreshInFlight`: a slow check must not keep later passes (and the device list) out.
     private func refresh(requestSync: Bool = false) async {
-        guard !refreshInFlight, isCurrentAccount() else { return }
-        refreshInFlight = true
-        defer { refreshInFlight = false }
-        async let pendingLoad: Void = refreshPending()
-        async let deviceLoad: Void = refreshDevices()
-        await refreshStatus(requestSync: requestSync)
-        await pendingLoad
-        await deviceLoad
+        guard isCurrentAccount() else { return }
+        let resetRead = startResetApprovalRead()
+        if refreshInFlight {
+            refreshAgain = true
+        } else {
+            refreshInFlight = true
+            repeat {
+                refreshAgain = false
+                async let pendingLoad: Void = refreshPending()
+                async let deviceLoad: Void = refreshDevices()
+                await refreshStatus(requestSync: requestSync)
+                await pendingLoad
+                await deviceLoad
+            } while refreshAgain && isCurrentAccount()
+            refreshInFlight = false
+        }
+        await resetRead?.value
+    }
+
+    /// Starts the banner's read unless one is running; returns it so a load can wait for it.
+    private func startResetApprovalRead() -> Task<Void, Never>? {
+        guard !resetApprovalReadInFlight else { return nil }
+        resetApprovalReadInFlight = true
+        return Task { @MainActor [weak self] in
+            await self?.refreshResetApproval()
+            self?.resetApprovalReadInFlight = false
+        }
+    }
+
+    /// The banner's request: whatever the shared controller's check answers (a failed read keeps
+    /// the last known request there).
+    func refreshResetApproval() async {
+        resetApprovalGeneration &+= 1
+        let generation = resetApprovalGeneration
+        let request = await checkResetRequest()
+        guard generation == resetApprovalGeneration, isCurrentAccount() else { return }
+        if let shown = resetApprovalRequest, shown.joinRequestId != request?.joinRequestId {
+            resolvedResetJoinIDs.insert(shown.joinRequestId)
+            pending.removeAll { $0.id == shown.joinRequestId }
+        }
+        resetApprovalRequest = request
+    }
+
+    /// The banner's **Approve** (`.approve`) and **Decline** (`.decline`). The outcome is shown by
+    /// the center's presenter, as after the alert; the pane then reloads what the answer changed.
+    func answerResetApproval(_ choice: SyncResetPromptChoice) async {
+        guard let request = resetApprovalRequest, !isAnsweringResetRequest, isCurrentAccount() else { return }
+        isAnsweringResetRequest = true
+        defer { isAnsweringResetRequest = false }
+        await answerResetRequest(choice, request)
+        guard isCurrentAccount() else { return }
+        await refreshResetApproval()
+        await refreshPending()
+        await refreshDevices()
     }
 
     private let manager: AccountKeyManager
@@ -301,8 +408,15 @@ final class DevicesSettingViewModel: ObservableObject {
     private func refreshStartOverPending() {
         cancelStartOverReadyTimer()
         let current = now()
-        let pending = StartOverPending(journal: resetRequestJournal(), now: current)
+        let journal = resetRequestJournal()
+        let pending = StartOverPending(journal: journal, now: current)
+        // Read only when the journaled request changes (it reads the device key).
+        if journal?.operationId != startOverPending?.operationId || (journal != nil && startOverCode == nil) {
+            startOverCode = journal == nil ? nil : startOverVerificationCode()
+        }
         startOverPending = pending
+        // An outcome describes one operation; another journal (or none) drops it.
+        if let outcome = startOverOutcome, journal?.operationId != outcome.operationId { startOverOutcome = nil }
         guard let pending, !pending.isReady, let executeAfter = pending.executeAfter else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(wallDeadline: .now() + max(0, executeAfter.timeIntervalSince(current)),
@@ -319,9 +433,46 @@ final class DevicesSettingViewModel: ObservableObject {
         startOverReadyTimer = nil
     }
 
+    /// Asks the server once, per pane load, where the journaled request stands. Only while the
+    /// journal holds one; the answer counts only for the load that asked (a pane that closed or
+    /// reloaded meanwhile gets nothing). A failed read leaves the row as the journal says.
+    private func readStartOverStatus(generation: UInt64) {
+        startOverStatusRead?.cancel()
+        startOverStatusRead = nil
+        guard startOverPending != nil else { return }
+        startOverStatusRead = Task { [weak self] in
+            guard let self else { return }
+            let isCurrent: @MainActor () -> Bool = { [weak self] in
+                guard let self else { return false }
+                return generation == self.loadGeneration && self.isCurrentAccount()
+            }
+            let status = await self.readResetRequestStatus(isCurrent)
+            guard isCurrent(), let status else { return }
+            switch status.outcome {
+            case .pending: self.startOverOutcome = nil
+            case .approved: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .approved)
+            case .denied: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .declined)
+            case .blocked: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .blocked)
+            case .expired: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .expired)
+            case .cleared: self.startOverOutcome = nil
+            }
+            self.refreshStartOverPending()
+        }
+    }
+
+    /// The ended request's **Dismiss**: drops the journal for that operation only.
+    func dismissStartOverOutcome() async {
+        guard let outcome = startOverOutcome, outcome.kind != .approved else { return }
+        await dismissResetRequestAction(outcome.operationId)
+        startOverOutcome = nil
+        refreshStartOverPending()
+    }
+
     /// The **Start over pending** row's **Cancel request**.
     func cancelStartOver() async {
-        guard startOverPending != nil, !isCancellingStartOver else { return }
+        // An ended request offers no Cancel request: a cancel answered `not_pending` would drop
+        // an approved request's journal before setup finished the join.
+        guard startOverPending != nil, startOverOutcome == nil, !isCancellingStartOver else { return }
         isCancellingStartOver = true
         defer { isCancellingStartOver = false }
         startOverError = nil
@@ -350,6 +501,7 @@ final class DevicesSettingViewModel: ObservableObject {
         }
         let account = accountID()
         refreshStartOverPending()
+        readStartOverStatus(generation: generation)
         // A pane already loaded for this account keeps its content while it reloads, unless the
         // key was discarded since (this device left the account).
         let wasUnlocked = unlockState == .unlocked && unlockedAccountID == .some(account)
@@ -441,7 +593,8 @@ final class DevicesSettingViewModel: ObservableObject {
         do {
             let rows = try await approvals.listPendingApprovals()
             guard generation == pendingGeneration, isCurrentAccount() else { return }
-            pending = rows
+            resolvedResetJoinIDs.formIntersection(rows.map(\.id))
+            pending = rows.filter { !resolvedResetJoinIDs.contains($0.id) }
             pendingLoadError = nil
         } catch {
             guard generation == pendingGeneration, isCurrentAccount() else { return }
@@ -485,6 +638,8 @@ final class DevicesSettingViewModel: ObservableObject {
         loadGeneration &+= 1
         deviceGeneration &+= 1
         pendingGeneration &+= 1
+        resetApprovalGeneration &+= 1
+        refreshAgain = false
         awaitingSyncNow = false
         stopObservingConnectivity()
         doStopPolling()

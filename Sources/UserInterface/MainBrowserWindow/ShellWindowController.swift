@@ -255,7 +255,15 @@ final class ShellWindow: NSWindow {
               let hit = contentView?.superview?.hitTest(event.locationInWindow) else { return false }
         let surface = sequence(first: hit as NSResponder, next: { $0.nextResponder })
             .lazy.compactMap { $0 as? any SpaceSwitchBandSurface }.first
-        return surface?.handleSideButtonSpaceSwitch(event) == true
+        if surface?.handleSideButtonSpaceSwitch(event) == true { return true }
+        // Over the page, a back swipe on a link-opened tab with no history
+        // closes it instead of doing nothing. `deltaX > 0` is the back swipe,
+        // the direction `PhiApplication` turns into page Back.
+        if surface == nil, event.type == .swipe, event.deltaX > 0,
+           let state = (windowController as? SpaceSessionController)?.browserState {
+            return MainActor.assumeIsolated { state.closeFocusingTabOpenedFromLinkOnBackSwipe() }
+        }
+        return false
     }
 
     /// Direct touches are hit-tested outside sendEvent. NSApp.currentEvent can

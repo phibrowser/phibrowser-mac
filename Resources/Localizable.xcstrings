@@ -146827,6 +146827,18 @@
           }
         }
       }
+    },
+    "app.viewMenu.groupTabsBySite" : {
+      "comment" : "View menu - Menu item that puts open tabs from the same website into one tab group per site",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Group Tabs by Site"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

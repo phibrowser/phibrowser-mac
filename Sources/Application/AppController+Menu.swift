@@ -474,6 +474,12 @@ extension AppController {
                 toggleReaderItem.target = self
                 submenu.addItem(toggleReaderItem)
 
+                let groupBySiteItem = NSMenuItem(title: NSLocalizedString("app.viewMenu.groupTabsBySite", value: "Group Tabs by Site", comment: "View menu - Menu item that puts open tabs from the same website into one tab group per site"),
+                                                 action: #selector(groupTabsBySite(_:)),
+                                                 keyEquivalent: "")
+                groupBySiteItem.target = self
+                submenu.addItem(groupBySiteItem)
+
                 let libraryItem = NSMenuItem(title: LibraryViewModule.title,
                                              action: #selector(openLibrary(_:)),
                                              keyEquivalent: "")
@@ -1484,6 +1490,13 @@ extension AppController {
             return
         }
         state.toggleReaderView(for: tab, from: .viewMenu)
+    }
+
+    @MainActor
+    @objc func groupTabsBySite(_ sender: Any?) {
+        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState,
+              !state.isIncognito else { return }
+        state.groupTabsBySite()
     }
 
     @MainActor

@@ -2296,13 +2296,13 @@ class BrowserState {
     @discardableResult
     @MainActor
     func moveBookmark(_ bookmark: Bookmark, toSpaceId targetSpaceId: String) -> Bool {
-        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }),
-              moveBookmark(bookmark, to: targetSpace) else {
+        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }) else {
             return false
         }
+        let undo = bookmarkSpaceMoveUndo(roots: [bookmark], to: targetSpaceId, switchesWindow: true)
+        guard moveBookmark(bookmark, to: targetSpace) else { return false }
 
-        recordSpaceMove([bookmarkSpaceMoveUndo(roots: [bookmark], to: targetSpace.spaceId, switchesWindow: true)],
-                        spaceId: targetSpace.spaceId)
+        recordSpaceMove([undo], spaceId: targetSpaceId)
         SpaceManager.shared.activateInFocusedWindow(spaceId: targetSpace.spaceId)
         return true
     }
@@ -2325,12 +2325,12 @@ class BrowserState {
     @MainActor
     func moveBookmarks(bookmarkGuids: [String], toSpaceId targetSpaceId: String) -> Bool {
         guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }),
-              let plan = spaceTransferPlan(tabs: [], bookmarkGuids: Set(bookmarkGuids)),
-              moveBookmarks(bookmarkGuids: bookmarkGuids, to: targetSpace) else {
+              let plan = spaceTransferPlan(tabs: [], bookmarkGuids: Set(bookmarkGuids)) else {
             return false
         }
-        recordSpaceMove([bookmarkSpaceMoveUndo(roots: plan.bookmarkRoots, to: targetSpace.spaceId,
-                                               switchesWindow: false)], spaceId: spaceId)
+        let undo = bookmarkSpaceMoveUndo(roots: plan.bookmarkRoots, to: targetSpaceId, switchesWindow: false)
+        guard moveBookmarks(bookmarkGuids: bookmarkGuids, to: targetSpace) else { return false }
+        recordSpaceMove([undo], spaceId: spaceId)
         return true
     }
 

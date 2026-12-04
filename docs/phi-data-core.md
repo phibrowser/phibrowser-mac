@@ -1260,15 +1260,17 @@ first bind makes a new account look like one with legacy data" is gone with it.
 `noLegacySource = false`: it never claims that it had no legacy source (the core's control records
 the source and its authority is the core's). An unreadable claim is refused.
 
-**Not there:** the attribution of the device-wide settings of an account that
-`phi.sync.cursorAccount` does not prove (question 2; kept as evidence), repairs (question 3), the guest's legacy store (question 7),
-Windows, backup and restore, and an old binary that writes after the import. Not carried: the
+**Not there:** repairs (question 3), Windows, backup and restore, and an old binary that writes
+after the import. The device-wide settings that `phi.sync.cursorAccount` does not prove (question
+2) and the guest's legacy store (question 7) are under "Settings that cannot be attributed, and
+the guest's legacy store" (2026-12-03). Not carried: the
 pre-upgrade backups in `localDB`, entries of `sync/` outside the list, defaults outside the
 closed lists, and the tab archives of format 15 (counted only). The deferred legacy guest import
 (`LoginController.retryPendingGuestDirectoryCleanupIfNeeded`) does nothing on this branch
 (`DataCoreDataGuards.legacyGuestImportMayRun` is false while `Account.localStorage` is the shell,
 which it always is; the coordinator's ruling of 2026-12-02): a pending legacy guest-migration
-journal and the guest's legacy data stay as they are, and their import stays with owner question 7.
+journal and the guest's legacy data stay as they are. The guest's legacy store itself is imported
+into the guest's store (owner question 7, 2026-12-03), never into an account.
 
 Witnesses (hostless, `LegacyImportTests`, with the real core through the binding): a never-synced
 store (the shape the released legacy client leaves: `localDB` with its sidecars and
@@ -1363,10 +1365,11 @@ per-source device seal is copied from that file, never from the live domain. It 
 (`phi.datacore.deviceSeal`, which the export never reads). An unmarked one, taken from the live
 domain by an earlier build of the branch, is replaced. When the file is untrusted, unreadable or
 absent, the per-source seal leaves `phi.sync.cursorAccount` out, so the core reads the settings as
-not proven: values and sidecars stay evidence, and nothing is registered or published (ruling R9).
-A device that ran an earlier build of this branch, the test virtual machine included, is untrusted
-for good. Its synced accounts import without their device settings, which keep the account's
-values from the replay.
+not proven. Since the owner's decision of 2026-12-03 on question 2 this no longer means ruling R9's
+evidence only: see "Settings that cannot be attributed, and the guest's legacy store" below. A
+device that ran an earlier build of this branch, the test virtual machine included, is untrusted
+for good: its synced accounts import their device settings as first values, which the account's
+values replace at the replay.
 
 Accepted limit, in plain words: if the earlier version of Phi runs again on this Mac after the
 device-level seal was taken and changes a setting there, the import still uses the settings as they
@@ -1512,6 +1515,70 @@ check (core `77d6e868fa8d`, ABI 1.58), and the hostless suite whole (295 tests, 
 the unsigned Canary Debug build: `** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched. Not run: the app-hosted tests, the
 pane and the sheet on screen, and the device part (the coordinator's, in the virtual machine). The
 revoked device's join is witnessed only with scripted answers of the core, not on the real path.
+
+### Settings that cannot be attributed, and the guest's legacy store (M6, 2026-12-03)
+
+The owner's decisions of 2026-12-03 (the core's `AGENTS.md`): on question 2, no prompt; values that
+can be attributed belong to that account, values that cannot are set on every account of the
+device, and the old values are not lost; on question 7, the guest's legacy store is imported as the
+core's guest store. The reading of question 2 and the rulings on the design are the coordinator's;
+the choices inside them are the implementer's.
+
+**What the core does** (core `f501097`, the core's `docs/migration-design.md`, "Settings that cannot
+be attributed"). When the export does not prove the account (no `phi.sync.cursorAccount`, another
+account's, or this branch's untrusted seal, which leaves the key out), every ordinary setting of the
+imported store gets the device's value as a derived seed: stamp 0, no intent, the form of the first
+rows that a new store takes from `DataCoreSettings.capture`. A key that the device does not hold, or
+holds with a value that the key does not accept, gets its default. A seed never beats an account's
+value and is never sent: at the join or the replay each key that the account holds replaces it,
+and a key that the account lacks keeps the device's value. Every device entry also stays evidence in
+the core. In the proven path a key without a persistent value now gets its default as a seed too.
+So every imported store has all eleven registers; before, a never-synced import had none, and the
+core refused every later settings edit.
+
+**The Mac's part.** The settings mirror needs no change: at the first delivery of the imported
+store's mount the screen takes the store's values (the device's old ones) and the mirror sends
+nothing, because every register already holds what the screen shows. The device-level seal: when
+`core-device-defaults.plist` is absent (its write failed) or unreadable, the driver's per-source seal
+now takes the listed keys of the live persistent domain (`DataCoreDeviceDefaultsSeal.sourceSeal`,
+`DataCoreMigrationDriver.devicePersistentDomain`), always without `phi.sync.cursorAccount`, instead
+of no values, so that the old values are not replaced by defaults. Those live values may be what
+the mirror wrote for another store; they are never attributed to an account and never sent. An
+untrusted seal is used as before, without the proof.
+
+**The guest's legacy store.** The legacy client in Guest Mode keeps its store in
+`users/default-account-id` (`localDB/LocalStore.sqlite`, `defaults/account_defaults.plist`), the
+directory of the guest's store on this branch. The admission refuses that directory as `legacyData`
+until it is claimed, as an account's, and the bind starts the same driver with the guest's identity
+(`default-account-id`, backend `local`), so the guest's legacy store is imported as a store that
+never synced, under the same seals, the same claim (`imported_migration`) and the same digests; the
+claim admits it at every later bind, so it is never imported twice. This path needed no code change
+on this branch (since M6-6 the bind imported any owner's legacy data); what is new is its witness
+and this record. Nothing moves a guest's data into an account: the legacy guest import stays
+guarded off (`DataCoreDataGuards.legacyGuestImportMayRun`), and an account imports only its own
+directory.
+
+Witnesses (hostless, the real core through the binding, temporary directories, the device's defaults
+a suite of the test): `LegacyImportTests` — a never-synced store whose device names no account
+imports with the device's three values and the defaults for the other eight keys, every register
+stamp 0 and adoption 0 (read from the closed data file); the settings mirror, from a screen that
+shows another store's values, takes exactly those values and sends nothing; an edit afterwards is
+accepted and kept after a remount. The same with `phi.sync.cursorAccount` naming another account,
+whose sidecar stamp is not carried. The guest's legacy store imports under the guest's identity with
+its own bookmark and the device's values, its legacy files unchanged by digest; another run adds
+nothing; a later account's import in the same data root holds none of the guest's rows, the
+guest's store keeps them, and the legacy guest import is refused. `LegacySyncImportTests` — the two
+untrusted-seal witnesses now find the device's value as a seed (they asserted ruling R9's "no
+register" before); without a device-level seal the live values are exported without the proof and
+become first values; the proven account has all eleven registers.
+
+Mutation control: with the fallback of an absent or unreadable device seal giving no values, two
+tests fail with three failed assertions (the untrusted-seal witness's live values and the no-seal
+witness); the line was restored and checked with `git diff`. Ran (core `9af2560`, ABI 1.58,
+re-pinned): the call-site gate (650 files, 0 violations), the pin check's 20 negative controls and
+the pin check, the hostless suite whole (299 tests, 0 failures), and the unsigned Canary Debug build
+(`** BUILD SUCCEEDED **`, never launched). Not run: the app-hosted tests, the client, the device
+part (the coordinator's, in the virtual machine), and a sign-in on screen after a guest's import.
 
 ## The removal of the legacy layers (2026-11-22)
 
@@ -2036,7 +2103,7 @@ data into the account is not M5 work. What follows is how this branch carries it
 | Concern | Rule |
 | --- | --- |
 | Identity | Storage ID `default-account-id`, the account ID that the app already gives the guest's data (`Account.defaultUid`, `DataCoreMountOwner.guestStorageID`), with the backend identity `local`. The ID is a constant, so the store is the same at every launch, and it is no ID that the sign-in service issues. The backend names no sync backend and does not change with the build's backend. `AccountDataCore` asserts that the two names of the guest agree |
-| Files | `users/default-account-id/core/`, beside the accounts' stores, with the same claim and admission as an account (`DataCoreAdmission`). A guest directory that the legacy store wrote before it was ever claimed (every existing install that used Guest Mode) is refused as `legacyData`, as an account is |
+| Files | `users/default-account-id/core/`, beside the accounts' stores, with the same claim and admission as an account (`DataCoreAdmission`). A guest directory that the legacy store wrote before it was ever claimed (every existing install that used Guest Mode) is refused as `legacyData`, as an account is, and its legacy store is imported into the guest's store (owner question 7, 2026-12-03; "Settings that cannot be attributed, and the guest's legacy store") |
 | First rows | As for an account; the owner of the default Space is the Profile of the guest's first normal window, as for the legacy default-Space bootstrap of a guest |
 | No sync | `DataCoreMountOwner.guest` gives the mount an endpoint without a token that never asks the app for one, and a device key source that has no key; the account's token closure (`AccountDataCore.endpoint`) and the Keychain are never reached. Nothing on this branch starts the core's sync for anyone; for the guest nothing ever may. Hostless witness: `GuestTests.swift` |
 | Sign-in | `LoginController.activatePreparedAccount` publishes the account behind the promotion fence; the bind to the account closes the guest's mount (another user) and mounts the account's. The guest's store and the guest's legacy store stay on disk untouched. The windows are rebuilt for the account with their tabs, Profiles and Space IDs as they are (`rebindWindowControllers(to:)`); a window on a Space that the account does not have goes through the existing reconcile of a deleted Space |

@@ -545,8 +545,12 @@ enum DataCoreLegacyExport {
 /// rewritten. It is trusted only when no store of this branch was ever
 /// mounted on the device (no `users/*/core/claim.json`; a claim is written
 /// before every mount); an untrusted, unreadable or absent file makes the
-/// export leave `phi.sync.cursorAccount` out, so the core keeps the values
-/// and sidecars as evidence and registers or publishes none of them.
+/// export leave `phi.sync.cursorAccount` out, so the core attributes none of
+/// the values to the account: it takes them as the store's first values
+/// without a stamp, which never beat an account's value and are never
+/// published, and keeps every entry as evidence (the owner's decision of
+/// 2026-12-03 on question 2). Without a readable file the values come from
+/// the live persistent domain (`sourceSeal`).
 enum DataCoreDeviceDefaultsSeal {
     static let fileName = "core-device-defaults.plist"
     static let cursorAccountKey = "phi.sync.cursorAccount"
@@ -608,19 +612,38 @@ enum DataCoreDeviceDefaultsSeal {
     /// are trusted. An absent, unreadable or malformed file is untrusted and
     /// holds nothing.
     static func read(dataRoot: URL) -> (trusted: Bool, values: [String: Any]) {
+        stored(dataRoot: dataRoot) ?? (false, [:])
+    }
+
+    /// The file's listed values and whether they are trusted; nil when it is
+    /// absent, unreadable or malformed.
+    static func stored(dataRoot: URL) -> (trusted: Bool, values: [String: Any])? {
         guard let data = try? Data(contentsOf: url(dataRoot: dataRoot)),
               let object = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let values = object["values"] as? [String: Any] else { return (false, [:]) }
+              let values = object["values"] as? [String: Any] else { return nil }
         return (object["trusted"] as? Bool == true,
                 DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: values))
     }
 
     /// The per-source seal of `dataRoot`'s file: its listed values, without
     /// `phi.sync.cursorAccount` unless the file is trusted, and the mark.
-    static func sourceSeal(dataRoot: URL) -> [String: Any] {
-        let (trusted, values) = read(dataRoot: dataRoot)
-        var seal = values
-        if !trusted { seal[cursorAccountKey] = nil }
+    /// Without a readable file (its write failed, or it was damaged) the
+    /// device's values are still exported, from the live persistent domain
+    /// `persistentDomain` and never with `phi.sync.cursorAccount`, so that
+    /// the core takes them as the store's first values without a stamp (the
+    /// owner's decision of 2026-12-03 on question 2: the old values are not
+    /// lost; the coordinator's ruling of the same day). The live domain may
+    /// hold what the settings mirror wrote for another store; such values are
+    /// never attributed to an account and never published.
+    static func sourceSeal(dataRoot: URL, persistentDomain: () -> [String: Any]?) -> [String: Any] {
+        var seal: [String: Any]
+        if let file = stored(dataRoot: dataRoot) {
+            seal = file.values
+            if !file.trusted { seal[cursorAccountKey] = nil }
+        } else {
+            seal = DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: persistentDomain())
+            seal[cursorAccountKey] = nil
+        }
         seal[sourceMark] = true
         return seal
     }

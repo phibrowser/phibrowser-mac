@@ -317,7 +317,10 @@ final class LegacySyncImportTests: XCTestCase {
         sealDevice(account)
         return DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
                                        storageID: account.owner.storageID, appBuild: build,
-                                       isStopped: isStopped, note: note)
+                                       isStopped: isStopped, note: note,
+                                       devicePersistentDomain: { [suite = account.suite] in
+                                           UserDefaults().persistentDomain(forName: suite)
+                                       })
     }
 
     /// The device-level seal of `account`'s data root, unless it exists.
@@ -475,6 +478,12 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertEqual(settings.first { $0.key == .layoutMode }?.text, "comfortable",
                        "the proven account's sealed setting: \(settings)")
         XCTAssertEqual(settings.first { $0.key == .alwaysShowURLPath }?.boolean, true)
+        // Every ordinary key has a register; one without a persistent value
+        // holds its default as a derived seed (the coordinator's ruling of
+        // 2026-12-03).
+        XCTAssertEqual(DataCoreSettingRows.registers(snapshots[.settings]?.settings)?.keys,
+                       Set(DataCoreSettingRows.ordinary))
+        XCTAssertEqual(settings.first { $0.key == .theme }?.text, "default")
         XCTAssertEqual(snapshots[.spaces]?.spaces.spaces.first?.appearance.theme, "phi.theme.ocean")
 
         let made = FakeKeyService.requests.count
@@ -589,8 +598,11 @@ final class LegacySyncImportTests: XCTestCase {
     /// device-level seal (an earlier build ran: some `users/*/core/claim.json`
     /// exists) cannot prove its settings: the seal is untrusted, the
     /// per-source seal leaves `phi.sync.cursorAccount` out, and the import
-    /// registers none of the device's values (kept as evidence). An
-    /// unreadable device-level seal counts as untrusted too.
+    /// attributes none of the device's values to the account: they are the
+    /// store's first values without a stamp (derived seeds, the owner's
+    /// decision of 2026-12-03 on question 2), and the sidecar's stamp is not
+    /// carried. An unreadable device-level seal counts as untrusted too, and
+    /// the device's values then come from the live domain, without the proof.
     @MainActor
     func testAnUntrustedDeviceSealProvesNoSettings() async throws {
         let account = try account()
@@ -605,25 +617,65 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertEqual(driver(account, isStopped: { true }).run(), .stopped)
         let seal = try sourceDeviceSeal(account)
         XCTAssertNil(seal[DataCoreDeviceDefaultsSeal.cursorAccountKey])
-        XCTAssertEqual(seal["layoutMode"] as? String, "comfortable", "the values stay as evidence")
+        XCTAssertEqual(seal["layoutMode"] as? String, "comfortable", "the values are exported")
         XCTAssertEqual(driver(account).run(), .activated)
         let layout = try await importedLayout(account)
-        XCTAssertNotEqual(layout, "comfortable")
+        XCTAssertEqual(layout, "comfortable", "the device's value as a first value")
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory)["layoutMode"], [0, 0],
+                       "a derived seed, not the sidecar's stamp")
 
         let other = try self.account()
+        writeDeviceDefaults(other)
         let file = DataCoreDeviceDefaultsSeal.url(dataRoot: dataRoot(other))
         try Data("not a property list".utf8).write(to: file)
         XCTAssertFalse(sealDevice(other), "an existing file is never rewritten")
         XCTAssertFalse(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(other)).trusted)
-        XCTAssertNil(DataCoreDeviceDefaultsSeal.sourceSeal(dataRoot: dataRoot(other))[
-            DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        XCTAssertNil(DataCoreDeviceDefaultsSeal.stored(dataRoot: dataRoot(other)))
+        let live = DataCoreDeviceDefaultsSeal.sourceSeal(dataRoot: dataRoot(other), persistentDomain: {
+            UserDefaults().persistentDomain(forName: other.suite)
+        })
+        XCTAssertNil(live[DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        XCTAssertEqual(live["layoutMode"] as? String, "comfortable", "the live values, without the proof")
+        XCTAssertEqual(live[DataCoreDeviceDefaultsSeal.sourceMark] as? Bool, true)
+        XCTAssertNil(live["phi.sync.pendingDeviceRegistration.DEVICE"])
+    }
+
+    /// An absent device-level seal (its write failed): the import still
+    /// carries the device's values, from the live domain and without
+    /// `phi.sync.cursorAccount`, so they are the store's first values and
+    /// none is lost (the coordinator's ruling of 2026-12-03).
+    @MainActor
+    func testWithoutADeviceSealTheLiveValuesAreFirstValues() async throws {
+        let account = try account()
+        try writeStore(account)
+        try writeSyncState(account, service: offlineService(), setup: .paired)
+        writeDeviceDefaults(account)
+        // No device-level seal is taken (`sealDevice` is not called).
+        func unsealedDriver(stopped: Bool) -> DataCoreMigrationDriver {
+            DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
+                                    storageID: account.owner.storageID, appBuild: "1",
+                                    isStopped: { stopped }, note: { _ in },
+                                    devicePersistentDomain: { [suite = account.suite] in
+                                        UserDefaults().persistentDomain(forName: suite)
+                                    })
+        }
+        XCTAssertEqual(unsealedDriver(stopped: true).run(), .stopped)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: DataCoreDeviceDefaultsSeal.url(dataRoot: dataRoot(account)).path))
+        let seal = try sourceDeviceSeal(account)
+        XCTAssertNil(seal[DataCoreDeviceDefaultsSeal.cursorAccountKey])
+        XCTAssertEqual(seal["layoutMode"] as? String, "comfortable")
+        XCTAssertEqual(unsealedDriver(stopped: false).run(), .activated)
+        let layout = try await importedLayout(account)
+        XCTAssertEqual(layout, "comfortable")
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory)["layoutMode"], [0, 0])
     }
 
     /// A per-source seal that an earlier build of the branch took from the
     /// live domain (unmarked, with `phi.sync.cursorAccount`) is not trusted:
     /// with an untrusted device-level seal it is replaced from that seal,
-    /// without the proof, and the import registers none of the device's
-    /// values.
+    /// without the proof, and the import attributes none of the device's
+    /// values to the account: they are first values without a stamp.
     @MainActor
     func testAnEarlierBuildsPerSourceSealIsReplacedFromTheDeviceSeal() async throws {
         let account = try account()
@@ -648,7 +700,8 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertNil(seal[DataCoreDeviceDefaultsSeal.cursorAccountKey])
         XCTAssertEqual(driver(account).run(), .activated)
         let layout = try await importedLayout(account)
-        XCTAssertNotEqual(layout, "comfortable")
+        XCTAssertEqual(layout, "comfortable")
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory)["layoutMode"], [0, 0])
     }
 
     /// Form A (no enrollment record): the import activates with the local

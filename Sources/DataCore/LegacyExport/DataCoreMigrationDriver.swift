@@ -124,6 +124,9 @@ final class DataCoreMigrationDriver {
     let isStopped: () -> Bool
     /// The app's log (no user content passes through it).
     let note: (String) -> Void
+    /// The device's live defaults, read only when the device-level seal is
+    /// absent or unreadable (`DataCoreDeviceDefaultsSeal.sourceSeal`).
+    let devicePersistentDomain: () -> [String: Any]?
     private let fileManager = FileManager.default
     /// The digest of the source's files without the device defaults' seal:
     /// the name under which this run's seals are kept.
@@ -131,8 +134,10 @@ final class DataCoreMigrationDriver {
 
     init(accountDirectory: URL, backend: String, storageID: String, appBuild: String,
          isStopped: @escaping () -> Bool = { Task.isCancelled },
-         note: @escaping (String) -> Void = { _ in }) {
+         note: @escaping (String) -> Void = { _ in },
+         devicePersistentDomain: @escaping () -> [String: Any]? = DataCoreDeviceDefaultsSeal.appPersistentDomain) {
         self.note = note
+        self.devicePersistentDomain = devicePersistentDomain
         self.accountDirectory = accountDirectory
         self.backend = backend
         self.storageID = storageID
@@ -552,15 +557,18 @@ final class DataCoreMigrationDriver {
             try PropertyListSerialization.data(fromPropertyList: listed, format: .binary, options: 0)
                 .write(to: accountSealURL, options: .atomic)
         }
-        // The device's: from the device-level seal, never from the live
-        // domain. A per-source seal without the mark was taken from the live
-        // domain by an earlier build of the branch and is replaced.
+        // The device's: from the device-level seal; from the live domain only
+        // when that seal is absent or unreadable, and then never with
+        // `phi.sync.cursorAccount`. A per-source seal without the mark was
+        // taken from the live domain by an earlier build of the branch and is
+        // replaced.
         let marked = (try? Data(contentsOf: deviceSealURL))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
             .map { $0[DataCoreDeviceDefaultsSeal.sourceMark] as? Bool == true } ?? false
         if !marked {
             let seal = DataCoreDeviceDefaultsSeal.sourceSeal(
-                dataRoot: DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: accountDirectory))
+                dataRoot: DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: accountDirectory),
+                persistentDomain: devicePersistentDomain)
             try PropertyListSerialization.data(fromPropertyList: seal, format: .binary, options: 0)
                 .write(to: deviceSealURL, options: .atomic)
         }

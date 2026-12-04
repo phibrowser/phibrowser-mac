@@ -37,16 +37,26 @@ final class LegacyImportTests: XCTestCase {
         let owner: DataCoreMountOwner
     }
 
-    private func account() throws -> Account {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("data-core-legacy-import-\(UUID().uuidString)", isDirectory: true)
-        roots.append(root)
-        let directory = root.appendingPathComponent("users/legacy-account", isDirectory: true)
+    /// An account directory `users/<id>` in a new data root, or in the data
+    /// root of `device` with the same device defaults (another user of the
+    /// same Mac). The ID of Guest Mode gives the guest's directory and owner.
+    private func account(id: String = "legacy-account", beside device: Account? = nil) throws -> Account {
+        let root: URL
+        let suite: String
+        if let device {
+            root = DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: device.directory)
+            suite = device.suite
+        } else {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("data-core-legacy-import-\(UUID().uuidString)", isDirectory: true)
+            roots.append(root)
+            suite = "data-core-legacy-import-\(UUID().uuidString)"
+            suites.append(suite)
+        }
+        let directory = root.appendingPathComponent("users/\(id)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let suite = "data-core-legacy-import-\(UUID().uuidString)"
-        suites.append(suite)
         return Account(directory: directory, device: UserDefaults(suiteName: suite)!, suite: suite,
-                       owner: DataCoreMountOwner(accountID: "legacy-account", accountBackend: "staging"))
+                       owner: DataCoreMountOwner(accountID: id, accountBackend: "staging"))
     }
 
     private static func date(_ seconds: Double) -> Date { Date(timeIntervalSinceReferenceDate: 780_000_000 + seconds) }
@@ -83,7 +93,7 @@ final class LegacyImportTests: XCTestCase {
     /// scope row and appearance defaults; text with NUL, non-ASCII and empty
     /// values; with `rule`, one URL rule as the earlier version writes it.
     private func neverSynced(_ account: Account, syncIdentity: Bool = false, dangling: Bool = false,
-                             rule: Bool = false, archives: Bool = false) throws {
+                             rule: Bool = false, archives: Bool = false, extraBookmark: String? = nil) throws {
         try writeStore(account) { context in
             if archives {
                 // The development line's device-local tab archives (format 15).
@@ -136,6 +146,10 @@ final class LegacyImportTests: XCTestCase {
             bookmark.favicon = Data([0, 255, 0, 255])
             if syncIdentity { bookmark.syncId = "bookmark-sync-id" }
             _ = row("empty-title", 2, "", url: "https://例子.example/", space: "default-space", parent: defaultRoot)
+            if let extraBookmark {
+                _ = row(extraBookmark, 2, extraBookmark, url: "https://\(extraBookmark).example/",
+                        space: "default-space", parent: defaultRoot)
+            }
             let left = row("pin-left", 1, "Left", url: "https://left.example/", space: "work")
             let right = row("pin-right", 1, "Right", url: "https://right.example/", space: "work")
             for (pin, partner) in [(left, right), (right, left)] {
@@ -188,7 +202,10 @@ final class LegacyImportTests: XCTestCase {
             persistentDomain: { [suite = account.suite] in UserDefaults().persistentDomain(forName: suite) })
         return DataCoreMigrationDriver(accountDirectory: account.directory, backend: account.owner.backend,
                                        storageID: account.owner.storageID, appBuild: build,
-                                       isStopped: isStopped, note: note)
+                                       isStopped: isStopped, note: note,
+                                       devicePersistentDomain: { [suite = account.suite] in
+                                           UserDefaults().persistentDomain(forName: suite)
+                                       })
     }
 
     /// The live preference file of the account.
@@ -684,4 +701,209 @@ final class LegacyImportTests: XCTestCase {
         let data = try Data(contentsOf: account.directory.appendingPathComponent("core/migration/marker.json"))
         return try JSONDecoder().decode(DataCoreMigrationDriver.Marker.self, from: data)
     }
+
+    // MARK: The device's settings at the import (owner's decisions of 2026-12-03)
+
+    /// The device's settings as the legacy client left them: three values that
+    /// the user set and, with `owner`, `phi.sync.cursorAccount` naming that
+    /// account with its adoption flag and a sidecar stamp of the layout.
+    private func deviceSettings(_ account: Account, owner: String?) {
+        let device = account.device
+        device.set("comfortable", forKey: "layoutMode")
+        device.set(true, forKey: "alwaysShowURLPath")
+        device.set("ocean", forKey: "PhiCurrentThemeId")
+        if let owner {
+            device.set(owner, forKey: "phi.sync.cursorAccount")
+            device.set(true, forKey: "phi.sync.hasAdopted")
+            device.set(7, forKey: "layoutMode.phiSyncTs")
+        }
+    }
+
+    /// The values above, every other ordinary key at the default that the
+    /// legacy client reads for a key it does not hold.
+    private static let deviceValues: [Phi_Host_V1_SettingKey: DataCoreSettingValue] = [
+        .openNewTabPageOnCmdT: .boolean(true), .alwaysShowURLPath: .boolean(true),
+        .alwaysShowBookmarkBar: .boolean(false), .showBookmarkBarOnNewTabPage: .boolean(true),
+        .suppressCloseIncognitoSpaceWarning: .boolean(false), .layoutMode: .text("comfortable"),
+        .autoPictureInPictureMode: .text("normal"), .appearance: .integer(0), .theme: .text("ocean"),
+        .selectionTint: .boolean(true), .newTabsAtTop: .boolean(false),
+    ]
+
+    /// Mounts the imported store as the app does and lets the settings mirror
+    /// follow it from a screen that shows other values (another store's):
+    /// returns what the screen shows after the first delivery. The mirror
+    /// must send nothing: every register holds what the screen takes.
+    @MainActor
+    private func mirroredSettings(_ account: Account) async throws -> [Phi_Host_V1_SettingKey: DataCoreSettingValue] {
+        let request = try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory)
+        let session = try await AccountSession.open(request)
+        let model = DataCoreReadModel(session: session)
+        model.start()
+        await eventually { model.isLoaded(.settings) }
+        let registers = try XCTUnwrap(DataCoreSettingRows.registers(model.settings))
+        XCTAssertEqual(registers.keys, Set(DataCoreSettingRows.ordinary), "every ordinary key has a register")
+        let screen = ScreenSettings()
+        screen.values = Self.deviceValues.mapValues { _ -> DataCoreSettingValue in .text("another store's") }
+        screen.values[.appearance] = .integer(2)
+        let mirror = DataCoreSettingsMirror(cache: screen.cache)
+        mirror.follow(model)
+        XCTAssertTrue(mirror.deliver(registers, from: model).isEmpty, "the mirror writes nothing back")
+        XCTAssertTrue(mirror.cacheChanged().isEmpty)
+        model.end()
+        _ = try await session.close()
+        return screen.values
+    }
+
+    /// Edits one setting of the imported store and reads it back after a
+    /// remount.
+    @MainActor
+    private func editsAndRemounts(_ account: Account, _ key: Phi_Host_V1_SettingKey,
+                                  _ value: DataCoreSettingValue) async throws -> DataCoreSettingValue? {
+        let request = try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory)
+        var session = try await AccountSession.open(request)
+        var model = DataCoreReadModel(session: session)
+        model.start()
+        await eventually { model.isLoaded(.settings) }
+        let outcome = try await DataCoreSpaceWriter(model: model, session: session).editSetting(key, value)
+        guard case .changed? = outcome?.kind else {
+            XCTFail("the edit: \(String(describing: outcome))")
+            return nil
+        }
+        model.end()
+        _ = try await session.close()
+        session = try await AccountSession.open(request)
+        model = DataCoreReadModel(session: session)
+        model.start()
+        await eventually { model.isLoaded(.settings) }
+        let kept = DataCoreSettingRows.registers(model.settings)?.values[key]
+        model.end()
+        _ = try await session.close()
+        return kept
+    }
+
+    /// The owner's decision of 2026-12-03 on question 2 (the coordinator's
+    /// reading): a store that never synced and whose device settings name no
+    /// account takes the device's values as its first values without a stamp
+    /// (derived seeds, all eleven keys, the default where the device holds
+    /// none); the settings mirror shows them and writes nothing back; an edit
+    /// afterwards is accepted and kept.
+    @MainActor
+    func testANeverSyncedStoreTakesTheDeviceSettingsAsItsFirstValues() async throws {
+        let account = try account()
+        try neverSynced(account)
+        deviceSettings(account, owner: nil)
+        XCTAssertEqual(driver(account).run(), .activated)
+        let shown = try await mirroredSettings(account)
+        XCTAssertEqual(shown, Self.deviceValues)
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory),
+                       Dictionary(uniqueKeysWithValues: ordinarySettingNames.map { ($0, [0, 0]) }))
+        let kept = try await editsAndRemounts(account, .selectionTint, .boolean(false))
+        XCTAssertEqual(kept, .boolean(false))
+    }
+
+    /// The same when `phi.sync.cursorAccount` names another account: the
+    /// values are this store's first values too, and that account's sidecar
+    /// stamp is not carried (every register stamp 0, adoption 0).
+    @MainActor
+    func testDeviceSettingsOfAnotherAccountAreFirstValuesWithoutItsStamps() async throws {
+        let account = try account()
+        try neverSynced(account)
+        deviceSettings(account, owner: "someone-else")
+        XCTAssertEqual(driver(account).run(), .activated)
+        let shown = try await mirroredSettings(account)
+        XCTAssertEqual(shown, Self.deviceValues)
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory),
+                       Dictionary(uniqueKeysWithValues: ordinarySettingNames.map { ($0, [0, 0]) }))
+    }
+
+    /// The owner's decision of 2026-12-03 on question 7: the guest's legacy
+    /// store (`users/default-account-id`, written by the legacy client in Guest
+    /// Mode) is imported as the core's guest store, under the guest's identity,
+    /// with its data and the device's values as its first values; its legacy
+    /// files keep their digests; it is not imported twice. A later sign-in
+    /// imports the account's own legacy store into the account's store and
+    /// moves nothing of the guest's (the owner's decision of 2026-11-17); the
+    /// legacy guest import stays guarded off.
+    @MainActor
+    func testTheGuestsLegacyStoreIsImportedAsTheGuestsStoreAndNothingMovesIntoAnAccount() async throws {
+        let guest = try account(id: DataCoreMountOwner.guestStorageID)
+        XCTAssertEqual(guest.owner, .guest)
+        try neverSynced(guest, extraBookmark: "guest-only")
+        deviceSettings(guest, owner: "earlier-account")
+        let before = legacyDigests(guest)
+        XCTAssertThrowsError(try DataCoreAdmission.request(owner: .guest, accountDirectory: guest.directory))
+        XCTAssertEqual(driver(guest).run(), .activated)
+        XCTAssertEqual(legacyDigests(guest), before, "the guest's legacy files are only read")
+        let request = try DataCoreAdmission.request(owner: .guest, accountDirectory: guest.directory)
+        XCTAssertEqual(request.accountStorageID, "default-account-id")
+        XCTAssertEqual(request.backendIdentity, "local")
+        XCTAssertFalse(request.noLegacySource)
+        let titles = try await mountedSnapshots(guest)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
+        XCTAssertTrue(titles.contains("guest-only") && titles.contains("Folder ü"), "\(titles)")
+        let shown = try await mirroredSettings(guest)
+        XCTAssertEqual(shown, Self.deviceValues)
+
+        // Not imported twice: the claim admits the store; another run finds
+        // the import retained and adds nothing.
+        XCTAssertEqual(driver(guest).run(), .activated)
+        let again = try await mountedSnapshots(guest)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
+        XCTAssertEqual(again.sorted(), titles.sorted())
+        XCTAssertEqual(legacyDigests(guest), before)
+
+        // A sign-in on the same Mac afterwards.
+        let signedIn = try account(id: "legacy-account", beside: guest)
+        try neverSynced(signedIn)
+        XCTAssertEqual(driver(signedIn).run(), .activated)
+        let accountTitles = try await mountedSnapshots(signedIn)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
+        XCTAssertFalse(accountTitles.contains("guest-only"), "\(accountTitles)")
+        XCTAssertFalse(DataCoreDataGuards.legacyGuestImportMayRun(
+            localStoreDirectory: DataCoreAdmission.legacyShellDirectory(in: signedIn.directory),
+            accountDirectory: signedIn.directory))
+        let guestAfter = try await mountedSnapshots(guest)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
+        XCTAssertEqual(guestAfter.sorted(), titles.sorted())
+        XCTAssertEqual(legacyDigests(guest), before)
+    }
+}
+
+/// The app's settings as a screen shows them, for the mirror under test.
+@MainActor
+private final class ScreenSettings {
+    var values: [Phi_Host_V1_SettingKey: DataCoreSettingValue] = [:]
+
+    var cache: DataCoreSettingsCache {
+        DataCoreSettingsCache(read: { [unowned self] in self.values[$0] },
+                              store: { [unowned self] written in self.values.merge(written) { _, new in new } })
+    }
+}
+
+/// The wire names of the eleven ordinary settings (`phi_core::settings::Key`).
+let ordinarySettingNames = [
+    "openNewTabPageOnCmdT", "newTabsAtTop", "alwaysShowURLPath", "alwaysShowBookmarkBar",
+    "showBookmarkBarOnNewTabPage", "suppressCloseIncognitoSpaceWarning", "layoutMode",
+    "autoPictureInPictureMode", "PhiUserAppearanceChoice", "PhiCurrentThemeId", "PhiSelectionTintEnabled",
+]
+
+/// The stamp and adoption state of each ordinary setting register of the
+/// store imported into `accountDirectory`, read from its closed data file:
+/// a derived seed is `[0, 0]`.
+func settingRegisterStates(accountDirectory: URL) throws -> [String: [Int64]] {
+    let store = accountDirectory.appendingPathComponent("core/store/data.sqlite")
+    var db: OpaquePointer?
+    guard sqlite3_open_v2(store.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        sqlite3_close(db)
+        throw CocoaError(.fileReadUnknown)
+    }
+    defer { sqlite3_close(db) }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "SELECT key, stamp, adoption_state FROM setting_values", -1, &statement, nil)
+        == SQLITE_OK else { throw CocoaError(.fileReadCorruptFile) }
+    defer { sqlite3_finalize(statement) }
+    var out: [String: [Int64]] = [:]
+    while sqlite3_step(statement) == SQLITE_ROW {
+        let key = String(cString: sqlite3_column_text(statement, 0))
+        if ordinarySettingNames.contains(key) {
+            out[key] = [sqlite3_column_int64(statement, 1), sqlite3_column_int64(statement, 2)]
+        }
+    }
+    return out
 }

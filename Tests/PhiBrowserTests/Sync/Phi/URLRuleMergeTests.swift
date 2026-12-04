@@ -296,6 +296,40 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(liveRows(access).map(\.syncId), ["remote-b"])
     }
 
+    /// A cursor an older build left without a server baseline, whose account entity equals the landed
+    /// baseline byte for byte. The acceptance replay delivers the entity, and although it changes
+    /// nothing locally the cursor takes its bytes as `server`. Without that the row never counts as
+    /// at rest and its duplicate is never merged.
+    func testM2_aReplayedEntityEqualToTheBaselineRestoresAMissingServerBaseline() async throws {
+        var rows: [PhiLocalURLRule] = []
+        var table = PhiOwnedItemTable()
+        seedSettled("a", id: "i-a", accountStamp: 100, rows: &rows, table: &table)
+        seedSettled("b", id: "i-b", sortOrder: 1, accountStamp: 100, rows: &rows, table: &table)
+        let client = FakePhiSyncClient()
+        for identity in ["a", "b"] {
+            let baseline = try XCTUnwrap(table.cursors[identity]?.reconciled)
+            client.seed(tagHash: ruleHash(identity),
+                        ciphertext: try PhiEntityCodec.encrypt(Phi_PhiEntity(serializedBytes: baseline), key: key),
+                        version: 1, entityId: "srv-\(identity)")
+        }
+        table.cursors["a"]?.server = nil        // What the older build left behind
+        let access = FakeURLRuleAccess(rows: rows)
+        let store = MemoryOwnedItemStore()
+        store.table = table
+        // The marker is past both entities; only the replay armed by the older acceptance version
+        // delivers them.
+        let engine = try makeRuleEngine(access, store, client: client, marker: "1", acceptanceVersion: 1)
+        await engine.setSpaceSyncEnabled(true)
+
+        for _ in 0..<5 { await engine.pullOnce() }
+
+        XCTAssertEqual(client.getUpdatesCalls.first?.marker ?? nil, nil, "The first round replays from a nil marker")
+        let cursor = try XCTUnwrap(store.table.cursors["a"])
+        XCTAssertNotNil(cursor.server, "The replayed entity supplies the missing server baseline")
+        XCTAssertEqual(cursor.server, cursor.reconciled)
+        XCTAssertEqual(liveRows(access).compactMap(\.syncId), ["a"], "The duplicate is merged into the smaller identity")
+    }
+
     private func committedRule(_ call: FakePhiSyncClient.CommitCall) throws -> Phi_PhiURLRuleEntity {
         let envelope = try PhiEntityCodec.decrypt(try XCTUnwrap(call.ciphertext), key: key)
         return try XCTUnwrap(URLRuleKind.entity(from: envelope))
@@ -1057,11 +1091,13 @@ final class URLRuleMergeTests: XCTestCase {
     /// Rules-only engine with one page, empty by default to exercise landsEmptyBatch.
     private func makeRuleEngine(_ access: FakeURLRuleAccess, _ store: MemoryOwnedItemStore,
                                 client: FakePhiSyncClient,
-                                drained: Bool = true) throws -> PhiSyncEngine {
+                                drained: Bool = true, marker: String = "0",
+                                acceptanceVersion: Int? = nil) throws -> PhiSyncEngine {
         let spaceStore = MemorySpaceStore()
         spaceStore.table.hasDrainedFullReplay = drained
+        if let acceptanceVersion { spaceStore.table.inboundAcceptanceVersion = acceptanceVersion }
         try silenceOtherSections(spaceStore)
-        return makeEngine(client: client, markerStore: markerStore(marker: "0"),
+        return makeEngine(client: client, markerStore: markerStore(marker: marker),
                           spaceStore: spaceStore,
                           ownedKinds: [.urlRules(access: access, store: store)])
     }

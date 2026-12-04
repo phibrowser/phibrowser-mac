@@ -5853,6 +5853,21 @@ actor PhiSyncEngine {
             cursor.server = server
             table.cursors[identity] = cursor
         }
+        // An arrival equal to the landed baseline produces no step and no rebaselined bytes, so
+        // neither loop above runs for it. A cursor without a server baseline (left by a build
+        // before `pendingServer`; the acceptance replay delivers its entity again) would then
+        // keep none, never count as at rest, and its duplicate would never merge. Take the
+        // arrival's raw bytes for it: they are the account's entity, and nothing is applied.
+        for (identity, server) in output.serverBytes where !outcome.landed.contains(identity) {
+            guard var cursor = table.cursors[identity], cursor.server == nil,
+                  cursor.reconciled != nil, cursor.pendingApply == nil,
+                  !cursor.pendingTombstone, !cursor.pendingDelete, cursor.deletedAtMs == nil,
+                  !outcome.parked.contains(identity), !outcome.refused.contains(identity) else {
+                continue
+            }
+            cursor.server = server
+            table.cursors[identity] = cursor
+        }
         if spaceTableChanged { writeSpaceTable(spaceTable) }
         ownedCounters[registration.label] = counters
         writeOwnedTable(registration, table)

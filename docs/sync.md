@@ -2942,7 +2942,9 @@ The engine must preserve these persistence, retry and account-isolation rules.
   landed on an older build left a cursor with no `server` behind a marker
   that is past the entity. Inbound acceptance version 2 replays the data type
   once for both: the arrival supplies the account's bytes, and a difference
-  from the landed baseline is then published.
+  from the landed baseline is then published. An arrival equal to the landed
+  baseline lands nothing, so it writes `server` only into a cursor that has
+  none; a cursor's existing `server` is never replaced this way.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank

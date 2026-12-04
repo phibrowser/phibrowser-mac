@@ -145,11 +145,15 @@ struct PhiSpaceSyncTable: Codable, Equatable {
     /// Inbound acceptance version (docs/sync.md, "Inbound acceptance version"). Bump it whenever
     /// an inbound refusal predicate of any kind is relaxed, so every entity an older build
     /// refused is pulled once more. A refusal records nothing and the shared data-type-2000
-    /// marker walks past it, so without a bump the entity never lands after an upgrade.
+    /// marker walks past it, so without a bump the entity never lands after an upgrade. Bump it
+    /// also when an older build took an entity in but kept less of it than this build needs,
+    /// and only the entity itself can supply the rest.
     ///
     /// History:
     /// - 1 (2026-10): URL rule hosts of the `app:<bundle id>` form (App rules).
-    static let currentInboundAcceptanceVersion = 1
+    /// - 2 (2026-12): owned-item cursors whose parked payload landed, or is still parked, without
+    ///   the remote bytes for `server` (builds before `PhiOwnedItemCursor.pendingServer`).
+    static let currentInboundAcceptanceVersion = 2
     /// The acceptance version of the build that last replayed data type 2000 for this account.
     /// A table written by an older build lacks the key and decodes as 0, which arms one
     /// marker-first replay (`PhiSyncEngine.armSpaceReplayIfNeeded`). A fresh table starts at the

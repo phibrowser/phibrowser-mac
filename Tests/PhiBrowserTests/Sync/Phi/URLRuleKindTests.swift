@@ -1342,6 +1342,84 @@ final class URLRuleKindTests: XCTestCase {
         assertAppRuleLanded(f)
     }
 
+    /// The acceptance version of the last build that could leave a landed cursor without a server
+    /// baseline (history entry 2).
+    private static let acceptanceVersionBeforeParkedBaselines = 1
+
+    /// (d) A cursor an older build left behind after a parked payload landed: it names the account's
+    /// row and has a baseline but no server baseline, and the marker is past the row. The replay
+    /// delivers the row again and the cursor takes the account's bytes from it, so the normalization
+    /// the landing made (`GitHub.COM` to `github.com`) is published.
+    func testTheAcceptanceReplayRestoresAServerBaselineAnOlderBuildNeverWrote() async throws {
+        let spaceStore = drainedSpaceStore()
+        spaceStore.table.spaceSectionEnabled = true
+        try silenceOtherSections(spaceStore, defaults: defaults)
+        let f = LossFixture(access: FakeURLRuleAccess(rows: [.fixture(id: "i1", syncId: "r1", host: "github.com")]),
+                            store: MemoryOwnedItemStore(), spaceStore: spaceStore,
+                            markerStore: markerStore(marker: nil), client: FakePhiSyncClient())
+        let first = makeLossEngine(f)
+        await first.pullOnce()
+        await first.pullOnce()
+        first.shutdown()
+        let published = try XCTUnwrap(f.store.table.cursors["r1"])
+        XCTAssertEqual(published.server, published.reconciled, "Precondition: the rule is published")
+        XCTAssertEqual(ruleCommits(f.client).count, 1)
+
+        var remote = try XCTUnwrap(committedRule(ruleCommits(f.client)[0]))
+        remote.host.stringValue = "GitHub.COM"
+        f.client.reseed(tagHash: ruleHash("r1"),
+                        ciphertext: try PhiEntityCodec.encrypt(envelope(remote), key: key),
+                        version: published.version)
+        f.store.table.cursors["r1"]?.server = nil
+        f.spaceStore.table.inboundAcceptanceVersion = Self.acceptanceVersionBeforeParkedBaselines
+        let pullsBefore = f.client.getUpdatesCalls.count
+
+        let engine = makeLossEngine(f)
+        for _ in 0..<4 { await engine.pullOnce() }
+
+        XCTAssertEqual(f.client.getUpdatesCalls.dropFirst(pullsBefore).first?.marker ?? nil, nil,
+                       "The first round replays from a nil marker")
+        XCTAssertEqual(f.spaceStore.table.inboundAcceptanceVersion,
+                       PhiSpaceSyncTable.currentInboundAcceptanceVersion)
+        XCTAssertEqual(ruleCommits(f.client).count, 2, "The row is published once more")
+        XCTAssertEqual(ruleCommits(f.client).last.flatMap(committedRule)?.host.stringValue, "github.com")
+        let repaired = try XCTUnwrap(f.store.table.cursors["r1"])
+        XCTAssertNotNil(repaired.server)
+        XCTAssertEqual(repaired.server, repaired.reconciled)
+        XCTAssertEqual(f.access.rows.map(\.host), ["github.com"])
+    }
+
+    /// (e) The same for a payload an older build parked and this build lands: the parked payload
+    /// carries no remote bytes, and the replay's arrival supplies them.
+    func testTheAcceptanceReplayGivesAPayloadParkedByAnOlderBuildItsServerBaseline() async throws {
+        let spaceStore = drainedSpaceStore()
+        spaceStore.table.spaceSectionEnabled = true
+        spaceStore.table.inboundAcceptanceVersion = Self.acceptanceVersionBeforeParkedBaselines
+        try silenceOtherSections(spaceStore, defaults: defaults)
+        let client = FakePhiSyncClient()
+        client.seed(tagHash: ruleHash("r1"),
+                    ciphertext: try PhiEntityCodec.encrypt(envelope(urlRulePayload(uuid: "r1", host: "GitHub.COM")),
+                                                           key: key),
+                    version: 3, entityId: "srv-r1")
+        let store = MemoryOwnedItemStore()
+        var cursor = ownedCursor(entityId: "srv-r1", version: 3, ownerUuid: "su-1")
+        cursor.pendingApply = baselineBytes(urlRulePayload(uuid: "r1", host: "github.com"))
+        store.table.cursors["r1"] = cursor
+        let f = LossFixture(access: FakeURLRuleAccess(rows: []), store: store, spaceStore: spaceStore,
+                            markerStore: markerStore(marker: "5"), client: client)
+
+        let engine = makeLossEngine(f)
+        for _ in 0..<4 { await engine.pullOnce() }
+
+        XCTAssertEqual(f.access.rows.map(\.host), ["github.com"], "The rule lands normalized")
+        XCTAssertEqual(ruleCommits(f.client).count, 1, "The normalization is published once")
+        XCTAssertEqual(ruleCommits(f.client).last.flatMap(committedRule)?.host.stringValue, "github.com")
+        let landed = try XCTUnwrap(f.store.table.cursors["r1"])
+        XCTAssertNil(landed.pendingApply)
+        XCTAssertNotNil(landed.server)
+        XCTAssertEqual(landed.server, landed.reconciled)
+    }
+
     // MARK: - CASE U-24 (explicit Chromium routing refresh after landing, engine coverage)
 
     /// Landing a host-only edit produces exactly one refreshRoutingTable after apply(opCount: 1), and the

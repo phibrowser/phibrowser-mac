@@ -2903,7 +2903,7 @@ The engine must preserve these persistence, retry and account-isolation rules.
 
   | Rule | Behaviour |
   |---|---|
-  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed. The constant's doc comment keeps the version history. |
+  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed, and whenever an older build took an entity in but kept less of it than this build needs (version 2: the remote bytes of a parked owned item). The constant's doc comment keeps the version history. |
   | Older table | A table without the key decodes as 0. A downgrade re-encodes it without the key, so the next upgrade replays again. |
   | Fresh table | Starts at the current version; its first live pull is already a full replay. |
   | Trigger | A version below the current one is a third trigger of `armSpaceReplayIfNeeded`, the gate-opening replay. It persists the nil marker, then latches the version with the drain flags in one table write. |
@@ -2938,7 +2938,11 @@ The engine must preserve these persistence, retry and account-isolation rules.
   a normalization the account does not have, and using it would mark that
   difference as published. `pendingServer` is not a baseline and nothing
   compares against it; a failed landing still writes no baseline. A payload
-  parked before this field existed lands as before, with `server` unchanged.
+  parked before this field existed carries no remote bytes, and one that
+  landed on an older build left a cursor with no `server` behind a marker
+  that is past the entity. Inbound acceptance version 2 replays the data type
+  once for both: the arrival supplies the account's bytes, and a difference
+  from the landed baseline is then published.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank

@@ -279,7 +279,7 @@ class WebContentViewController: NSViewController {
     private var isSubscriptionsSetup = false
     private enum ContentMode: Equatable {
         case nativeNtp
-        case bookmarkManager
+        case nativePage
         case webContent
         case groupOverview(token: String)
     }
@@ -423,7 +423,13 @@ class WebContentViewController: NSViewController {
     }
 
     private var nativeNtpController: NewTabViewController?
-    private var bookmarkManagerController: BookmarkManagerViewController?
+    private var nativePageController: NSViewController?
+    private var nativePageControllerPage: NativeTabPage?
+    /// A blank view in the native page's background kept over the web content until the page it navigated to
+    /// paints, so the tab's previous document (Chromium's own WebUI for the native route) never shows in between.
+    private var nativePageExitCover: NSView?
+    private var nativePageExitObserver: NSObjectProtocol?
+    private var nativePageExitTimeout: DispatchWorkItem?
     private var groupOverviewController: GroupOverviewViewController?
     /// Native renderer crash page, rebuilt per crash (it renders a fixed
     /// `CrashPageData` snapshot). Non-split only; split panes host their own
@@ -446,8 +452,7 @@ class WebContentViewController: NSViewController {
     private lazy var agentAnimationOverlay: EdgeFogOverlayView = {
         let overlay = EdgeFogOverlayView()
         overlay.alphaValue = 0
-        // The overlay owns its corner geometry: it matches the content panel's
-        // continuous curve so the lit edge lands on the same line.
+        // Its corner follows the page's (`updateAgentAnimationOverlayCorners`).
         overlay.hitTestPassthroughHandler = { [weak self, weak overlay] point in
             guard let self, let overlay else { return false }
             return self.shouldPassThroughAgentAnimationOverlayHit(at: point, in: overlay)
@@ -551,6 +556,7 @@ class WebContentViewController: NSViewController {
             applyFills()
             embeddedChatViewController?.hasContentSurface = hasContentSurface
             currentSplitHost?.hasContentSurface = hasContentSurface
+            splitCreationHost?.hasContentSurface = hasContentSurface
         }
     }
 
@@ -690,7 +696,14 @@ class WebContentViewController: NSViewController {
             self?.resyncSplitChatWidthIfNeeded()
         }
     }
-    
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        // A page left aside by a split creation preview would come back
+        // cropped to its half the next time this controller is shown.
+        cancelSplitCreationPreview()
+    }
+
     // MARK: - Focus Management
     
     /// Hosted mode puts every Space's tree in the one shell window, so only
@@ -759,15 +772,15 @@ class WebContentViewController: NSViewController {
             return
         }
 
-        if shouldShowBookmarkManager(for: tab) {
+        if let page = nativePage(for: tab) {
             guard browserState?.groupOverviewState == nil,
                   tab.crashState == nil,
                   browserState?.splitGroup(forTabId: tab.guid) == nil ||
                   browserState?.focusingTab?.guid == tab.guid else {
                 return
             }
-            showBookmarkManager(for: tab)
-            bookmarkManagerController?.focusContent()
+            showNativePage(page, for: tab)
+            focusNativePage()
             return
         }
 
@@ -1032,7 +1045,7 @@ class WebContentViewController: NSViewController {
         splitViewTrailingBottomConstraint?.update(inset: contentLayout.edgeSpacing)
         splitViewContainer.layer?.cornerRadius = contentLayout.containerCornerRadius
         leftContainerView.layer?.cornerRadius = contentLayout.innerCornerRadius
-        agentAnimationOverlay.panelCornerRadius = contentLayout.innerCornerRadius
+        updateAgentAnimationOverlayCorners()
         currentSplitHost?.squaresCorners = contentLayout.squaresCorners
         splitPreviewHost?.squaresCorners = contentLayout.squaresCorners
         // Only a card that meets the sidebar casts the edge shadow, and not
@@ -1430,7 +1443,10 @@ class WebContentViewController: NSViewController {
     /// Sets up the internal layout for the left content container.
     private func setupLeftContainerLayout() {
         leftContainerView.wantsLayer = true
-        leftContainerView.layer?.cornerCurve = .continuous
+        // Circular, as Chromium rounds the page drawn in the content surface:
+        // a continuous clip cuts inside the page's corner, so the operating
+        // mask clipped here would leave a sliver of page outside it.
+        leftContainerView.layer?.cornerCurve = .circular
         leftContainerView.layer?.cornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius
         leftContainerView.layer?.masksToBounds = true
         // Border visibility is updated later based on the current layout mode.
@@ -1495,7 +1511,8 @@ class WebContentViewController: NSViewController {
             make.edges.equalTo(splitViewContainer)
         }
         splitViewContainer.wantsLayer = true
-        splitViewContainer.layer?.cornerCurve = .continuous
+        // Circular like leftContainerView, to match the page's corner.
+        splitViewContainer.layer?.cornerCurve = .circular
         splitViewContainer.layer?.cornerRadius = LiquidGlassCompatible.webContentContainerCornerRadius
         splitViewContainer.layer?.masksToBounds = true
         splitViewContainer.snp.makeConstraints { make in
@@ -1698,18 +1715,22 @@ class WebContentViewController: NSViewController {
             updateLoginRequiredPresentation(for: tab)
             updateHeaderAndBookmarkBarSeparators()
         }
-        let showsBookmarkManager = shouldShowBookmarkManager(for: tab)
-        // Tear down a solo manager as soon as its URL leaves the native route,
+        let page = nativePage(for: tab)
+        let coversNativePageExit = page == nil && isShowingSoloNativePage(for: tab)
+        if page != nil {
+            removeNativePageExitCover()
+        }
+        // Tear down a solo native page as soon as its URL leaves the native route,
         // even if this tab's controller is currently off-window. Background
         // split members defer to the focused host's partner-URL subscription so
         // their pane is replaced atomically instead of being removed in place.
-        if !showsBookmarkManager,
+        if page == nil,
            browserState?.splitGroup(forTabId: tab.guid) == nil {
-            hideBookmarkManagerIfNeeded()
+            hideNativePageIfNeeded()
         }
         if browserState?.groupOverviewState != nil {
-            if !showsBookmarkManager {
-                hideBookmarkManagerIfNeeded()
+            if page == nil {
+                hideNativePageIfNeeded()
             }
             return
         }
@@ -1740,8 +1761,8 @@ class WebContentViewController: NSViewController {
             return
         }
         deferredContentUpdateTabId = nil
-        if !showsBookmarkManager {
-            hideBookmarkManagerIfNeeded()
+        if page == nil {
+            hideNativePageIfNeeded()
         }
         // Crashed renderer takes priority over NTP / web content. When the split
         // host can actually be mounted, the per-pane crash overlay (Task 11)
@@ -1753,12 +1774,15 @@ class WebContentViewController: NSViewController {
             showCrashedPage(for: tab)
         } else {
             teardownCrashedPage()
-            if showsBookmarkManager {
-                showBookmarkManager(for: tab)
+            if let page {
+                showNativePage(page, for: tab)
             } else if shouldShowNativeNtp(for: tab) {
                 showNativeNtp(for: tab)
             } else if let webView = tab.webContentView {
                 showWebContent(webView, tabId: tab.guid)
+                if coversNativePageExit, contentMode == .webContent, activeSplitForCurrentTab() == nil {
+                    coverWebContent(untilPaintOf: tab)
+                }
                 #if DEBUG
                 browserState?.triggerAutoReaderIfRequested(for: tab)
                 #endif
@@ -1897,30 +1921,50 @@ class WebContentViewController: NSViewController {
         return partners.allSatisfy { partner in
             partner.webContentView != nil ||
             partner.usesNativeNTP ||
-            shouldShowBookmarkManager(for: partner)
+            nativePage(for: partner) != nil
         }
     }
 
-    private func shouldShowBookmarkManager(for tab: Tab) -> Bool {
-        guard browserState?.isIncognito != true else { return false }
-        return BookmarkManagerRoute.matches(tab.url)
+    private func nativePage(for tab: Tab) -> NativeTabPage? {
+        guard browserState?.isIncognito != true else { return nil }
+        return NativeTabPage(url: tab.url)
     }
 
-    private func ensureBookmarkManagerController(
+    private func ensureNativePageController(
+        _ page: NativeTabPage,
         state: BrowserState
-    ) -> BookmarkManagerViewController {
-        if let existing = bookmarkManagerController {
+    ) -> NSViewController {
+        if let existing = nativePageController, nativePageControllerPage == page {
             return existing
         }
-        let created = BookmarkManagerViewController(browserState: state)
-        bookmarkManagerController = created
+        hideNativePageIfNeeded()
+        let created: NSViewController
+        switch page {
+        case .bookmarkManager:
+            created = BookmarkManagerViewController(browserState: state)
+        case .history(let initialTab):
+            created = NativeHistoryViewController(browserState: state, initialTab: initialTab) { [weak self] in self?.associatedTab }
+        }
+        nativePageController = created
+        nativePageControllerPage = page
         return created
     }
 
-    private func showBookmarkManager(for tab: Tab) {
+    private func focusNativePage() {
+        switch nativePageController {
+        case let controller as BookmarkManagerViewController:
+            controller.focusContent()
+        case let controller as NativeHistoryViewController:
+            controller.focusContent()
+        default:
+            break
+        }
+    }
+
+    private func showNativePage(_ page: NativeTabPage, for tab: Tab) {
         guard let state = browserState else { return }
 
-        let controller = ensureBookmarkManagerController(state: state)
+        let controller = ensureNativePageController(page, state: state)
         if controller.parent == nil {
             addChild(controller)
         }
@@ -1930,7 +1974,7 @@ class WebContentViewController: NSViewController {
         // `splitPaneContentView()`.
         if let group = activeSplitForCurrentTab() {
             guard view.window != nil else {
-                contentMode = .bookmarkManager
+                contentMode = .nativePage
                 return
             }
             controller.view.snp.removeConstraints()
@@ -1939,7 +1983,7 @@ class WebContentViewController: NSViewController {
                 ownTabId: tab.guid,
                 ownNativeView: controller.view
             )
-            contentMode = .bookmarkManager
+            contentMode = .nativePage
             return
         }
 
@@ -1955,16 +1999,68 @@ class WebContentViewController: NSViewController {
                 make.edges.equalToSuperview()
             }
         }
-        contentMode = .bookmarkManager
+        contentMode = .nativePage
     }
 
-    private func hideBookmarkManagerIfNeeded() {
-        guard let controller = bookmarkManagerController else { return }
-        controller.finishAnalyticsSession()
+    private func isShowingSoloNativePage(for tab: Tab) -> Bool {
+        guard contentMode == .nativePage,
+              browserState?.splitGroup(forTabId: tab.guid) == nil,
+              let pageView = nativePageController?.view else { return false }
+        return pageView.window != nil && pageView.superview === hostView
+    }
+
+    private func coverWebContent(untilPaintOf tab: Tab) {
+        removeNativePageExitCover()
+        let tabId = tab.guid
+        let cover = NSView()
+        cover.wantsLayer = true
+        cover.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
+        hostView.addSubview(cover)
+        cover.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
+        }
+        nativePageExitCover = cover
+        AppLogDebug("[NativePage] exit cover installed for tab \(tabId)")
+        nativePageExitObserver = NotificationCenter.default.addObserver(
+            forName: .browserTabReadyToDisplay, object: browserState, queue: .main) { [weak self] notification in
+            guard notification.userInfo?["tabId"] as? Int == tabId else { return }
+            MainActor.assumeIsolated { [weak tab] in
+                // Before the response the old document is still current: the native route's WebUI paints once its
+                // view is mounted, which is not the destination's first paint.
+                if tab?.webContentWrapper?.loadingState == .waiting {
+                    AppLogDebug("[NativePage] exit cover kept: paint before the response for tab \(tabId)")
+                    return
+                }
+                AppLogDebug("[NativePage] exit cover removed: destination painted for tab \(tabId)")
+                self?.removeNativePageExitCover()
+            }
+        }
+        // A navigation that never paints a new page (a download, a 204) must not leave the snapshot up.
+        let timeout = DispatchWorkItem { [weak self] in
+            AppLogDebug("[NativePage] exit cover timed out for tab \(tabId)")
+            self?.removeNativePageExitCover()
+        }
+        nativePageExitTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+    }
+
+    private func removeNativePageExitCover() {
+        nativePageExitTimeout?.cancel()
+        nativePageExitTimeout = nil
+        if let nativePageExitObserver { NotificationCenter.default.removeObserver(nativePageExitObserver) }
+        nativePageExitObserver = nil
+        nativePageExitCover?.removeFromSuperview()
+        nativePageExitCover = nil
+    }
+
+    private func hideNativePageIfNeeded() {
+        guard let controller = nativePageController else { return }
+        (controller as? BookmarkManagerViewController)?.finishAnalyticsSession()
         controller.view.removeFromSuperview()
         controller.removeFromParent()
-        bookmarkManagerController = nil
-        if contentMode == .bookmarkManager {
+        nativePageController = nil
+        nativePageControllerPage = nil
+        if contentMode == .nativePage {
             contentMode = nil
         }
     }
@@ -2057,6 +2153,13 @@ class WebContentViewController: NSViewController {
            preview.partnerTabId == tabId, preview.joining == nil,
            associatedTab?.devToolsAttached != true {
             installSplitPreview(ownNativeView: contentView)
+            contentMode = .webContent
+            updateLeftContainerStyleForCurrentAIChatState()
+            return
+        }
+        // A page that has made way for a dragged or dropped tab stays there
+        // across content refreshes; the preview's own end puts it back.
+        if isShowingSplitCreationPreview(of: contentView) {
             contentMode = .webContent
             updateLeftContainerStyleForCurrentAIChatState()
             return
@@ -2324,14 +2427,14 @@ class WebContentViewController: NSViewController {
     /// partner borrows their view into its split host.
     func splitPaneContentView() -> NSView? {
         guard let tab = associatedTab else { return nil }
-        if shouldShowBookmarkManager(for: tab), let state = browserState {
-            let controller = ensureBookmarkManagerController(state: state)
+        if let page = nativePage(for: tab), let state = browserState {
+            let controller = ensureNativePageController(page, state: state)
             if controller.parent == nil {
                 addChild(controller)
             }
             return controller.view
         }
-        hideBookmarkManagerIfNeeded()
+        hideNativePageIfNeeded()
         if shouldShowNativeNtp(for: tab), let state = browserState {
             let controller = ensureNativeNtpController(state: state)
             if controller.parent == nil {
@@ -2449,6 +2552,9 @@ class WebContentViewController: NSViewController {
         host.hidesTopMoveHandle = usesWindowDragNotch
         host.squaresCorners = contentLayout.squaresCorners
         mountedSplitPartners = partners
+        // The split a creation preview stood for is here; its host went
+        // with the other leftovers above once the page had moved out of it.
+        removeSplitCreationHost()
 
         // installSplitContent only runs on the focused VC's mount path, so
         // the host's "focused pane" is always the slot that matches ownTabId.
@@ -2489,6 +2595,22 @@ class WebContentViewController: NSViewController {
             state.removeTabFromSplit(tabId: tabId)
         }
         host.onPaneRemove = removePane
+        // A pane released outside the split flies to its row in the sidebar
+        // before it is removed.
+        host.paneExitTarget = { [weak self, weak host] slot in
+            guard let state = self?.browserState, let host,
+                  slot >= 0, slot < movablePaneTabIds.count,
+                  let tab = state.tabs.first(where: { $0.guid == movablePaneTabIds[slot] }),
+                  let split = state.windowController?.mainSplitViewController,
+                  !split.isSidebarCollapsed,
+                  let rowRect = split.sidebarViewController.paneExitRect(for: tab) else {
+                return nil
+            }
+            return host.convert(rowRect, from: nil)
+        }
+        host.onPreviewHoldEnded = { [weak self] in
+            self?.onSplitDropHoldEnded?()
+        }
         // Reaching the sidebar makes the pane a normal tab, and the drag
         // carries on as that tab's, so it can land anywhere in the list.
         host.onPaneDragOffPage = { [weak self] slot, event in
@@ -2580,9 +2702,9 @@ class WebContentViewController: NSViewController {
         splitPreviewHost = nil
     }
 
-    /// See `SplitPaneHostView.setInsertionPreview(slot:)`.
-    func setSplitInsertionPreview(slot: Int?) {
-        currentSplitHost?.setInsertionPreview(slot: slot)
+    /// See `SplitPaneHostView.setInsertionPreview(slot:animated:)`.
+    func setSplitInsertionPreview(slot: Int?, animated: Bool = true) {
+        currentSplitHost?.setInsertionPreview(slot: slot, animated: animated)
     }
 
     /// See `SplitPaneHostView.holdInsertionPreview(slot:)`.
@@ -2590,6 +2712,116 @@ class WebContentViewController: NSViewController {
         currentSplitHost?.holdInsertionPreview(slot: slot)
     }
 
+    // MARK: - Split creation preview
+
+    /// Fires when the preview held for a split drop on this page ends: the
+    /// dropped page arrived, or never did and the hold timed out. The drop
+    /// hint card stays on screen until then.
+    var onSplitDropHoldEnded: (() -> Void)?
+
+    /// Whether this page can move aside for the pane a dragged tab would
+    /// pair it with. Only a plain web page mounted on its own does: docked
+    /// DevTools, a native page or a crash page keeps the whole area.
+    var canPreviewSplitCreation: Bool {
+        guard isViewLoaded, hostView.window != nil, contentMode == .webContent,
+              let tab = associatedTab, let contentView = tab.webContentView,
+              !tab.devToolsAttached, !tab.isInContentFullscreen,
+              crashedPageController == nil,
+              browserState?.pendingSplitPreview == nil,
+              activeSplitForCurrentTab() == nil else { return false }
+        return contentView.superview === hostView || isShowingSplitCreationPreview(of: contentView)
+    }
+
+    /// Previews the pair a dragged tab would form with this page: the page
+    /// slides into the half it would keep, as panes make way for one that
+    /// joins a split. `newPaneIsPrimary` puts the new pane on the left or
+    /// top. A nil `layout` slides the page back. No-op while a drop is held.
+    func setSplitCreationPreview(layout: SplitLayout?, newPaneIsPrimary: Bool = false, animated: Bool = true) {
+        guard splitCreationHost?.isHoldingPreview != true else { return }
+        guard let layout else {
+            endSplitCreationPreview(animated: animated)
+            return
+        }
+        guard canPreviewSplitCreation, let contentView = associatedTab?.webContentView else { return }
+        let host = splitCreationHost ?? mountSplitCreationHost(for: contentView)
+        let rects = SplitPaneHostView.creationPreviewRects(
+            in: host.bounds,
+            layoutMode: PhiPreferences.GeneralSettings.loadLayoutMode(),
+            layout: layout,
+            newPaneIsPrimary: newPaneIsPrimary)
+        host.setCreationPreview(page: rects.page, animated: animated)
+    }
+
+    /// Keeps the page aside until the split a drop asked for arrives.
+    func holdSplitCreationPreview() {
+        splitCreationHost?.holdCreationPreview()
+    }
+
+    /// Puts the page back at once, whatever the preview was doing. For a
+    /// controller about to leave the screen.
+    func cancelSplitCreationPreview() {
+        removeSplitCreationHost()
+    }
+
+    private func isShowingSplitCreationPreview(of contentView: NSView) -> Bool {
+        guard let host = splitCreationHost, host.superview === hostView else { return false }
+        return contentView.isDescendant(of: host)
+    }
+
+    /// Mounts the host that carries the page while it makes way. The page
+    /// moves into it within the window and at its current size, so nothing
+    /// changes on screen until the preview moves it.
+    private func mountSplitCreationHost(for contentView: NSView) -> SplitPaneHostView {
+        let host = SplitPaneHostView(layout: .vertical, fractions: [0.5, 0.5],
+                                     layoutMode: PhiPreferences.GeneralSettings.loadLayoutMode())
+        host.hasContentSurface = hasContentSurface
+        host.squaresCorners = contentLayout.squaresCorners
+        host.translatesAutoresizingMaskIntoConstraints = false
+        hostView.addSubview(host)
+        host.snp.makeConstraints { $0.edges.equalToSuperview() }
+        host.frame = hostView.bounds
+        host.beginCreationPreview(page: contentView)
+        host.onPreviewHoldEnded = { [weak self, weak host] in
+            guard let self else { return }
+            // The split never arrived (or the host left the window): the
+            // page goes back.
+            if let host, host === self.splitCreationHost {
+                self.endSplitCreationPreview(animated: host.window != nil)
+            }
+            self.onSplitDropHoldEnded?()
+        }
+        splitCreationHost = host
+        return host
+    }
+
+    private func endSplitCreationPreview(animated: Bool) {
+        guard let host = splitCreationHost else { return }
+        guard animated, host.window != nil else {
+            removeSplitCreationHost()
+            return
+        }
+        host.setCreationPreview(page: nil, animated: true) { [weak self, weak host] in
+            guard let self, let host, host === self.splitCreationHost else { return }
+            self.removeSplitCreationHost()
+        }
+    }
+
+    /// Takes the creation preview's host down, moving the page back into
+    /// `hostView` first if it is still inside (a same-window move, as in
+    /// `removeSplitPreview(keeping:)`).
+    private func removeSplitCreationHost() {
+        guard let host = splitCreationHost else { return }
+        splitCreationHost = nil
+        if let contentView = associatedTab?.webContentView, contentView.isDescendant(of: host) {
+            hostView.addSubview(contentView)
+            contentView.translatesAutoresizingMaskIntoConstraints = true
+            contentView.autoresizingMask = []
+            contentView.frame = hostView.contentFrame
+        }
+        host.removeFromSuperview()
+    }
+
+    private weak var splitCreationHost: SplitPaneHostView?
     private weak var splitPreviewHost: SplitPaneHostView?
     private lazy var splitPreviewPane = NSView()
 
@@ -2699,6 +2931,15 @@ class WebContentViewController: NSViewController {
     }
 
     private func addWebContentView(_ contentView: NSView, tabId: Int) {
+        // A page waiting, where a drop left it, for a split whose other pane
+        // is not ready yet stays there; the split's arrival or the hold's
+        // timeout moves it. Any other creation preview ends here, its page
+        // moving back into hostView before the sweep below.
+        if isShowingSplitCreationPreview(of: contentView),
+           splitCreationHost?.isHoldingPreview == true {
+            return
+        }
+        removeSplitCreationHost()
         // A page already in hostView stays: taken out to be added back, it
         // would leave the window (see `showWebContent`).
         for subview in hostView.subviews where subview !== contentView {
@@ -2794,6 +3035,8 @@ class WebContentViewController: NSViewController {
             contentSurfaceLender?.reclaimContentSurface()
             contentFullscreenOverlay?.removeFromSuperview()
         }
+        nativePageExitTimeout?.cancel()
+        if let nativePageExitObserver { NotificationCenter.default.removeObserver(nativePageExitObserver) }
     }
 
     /// Hosted mode: the session is leaving the shell's screen (a Space
@@ -3513,10 +3756,7 @@ class WebContentViewController: NSViewController {
             leftContainerInsetConstraint?.update(inset: 0)
         }
 
-        // The operating mask's lit ring rounds its corners more than the panel
-        // while the page fills the frame; a separated card shows its own
-        // corners, which the ring must follow exactly.
-        agentAnimationOverlay.hugsPanelCorners = shouldSeparatePageCard
+        updateAgentAnimationOverlayCorners()
 
         // With the panel docked, splitViewContainer's right edge is an
         // interior boundary meeting the panel's frame fill mid-frame, not
@@ -4046,6 +4286,18 @@ class WebContentViewController: NSViewController {
         } else {
             hideAgentAnimationOverlay()
         }
+    }
+
+    /// Rounds the operating mask with the page's own corner. Chromium rounds
+    /// the page at the largest radius among the clipping views whose corner
+    /// it reaches: while the page fills the frame that includes
+    /// splitViewContainer's outer corner, larger than the panel's; a
+    /// separated card is inset from it and keeps the panel's.
+    private func updateAgentAnimationOverlayCorners() {
+        let layout = contentLayout
+        agentAnimationOverlay.panelCornerRadius = isPageCardSeparated
+            ? layout.innerCornerRadius
+            : max(layout.innerCornerRadius, layout.containerCornerRadius)
     }
 
     private func showAgentAnimationOverlay() {

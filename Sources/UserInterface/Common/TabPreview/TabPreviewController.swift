@@ -30,7 +30,7 @@ enum TabPreviewURLPolicy {
             return true
         }
         guard scheme == "chrome" || scheme == "phi" else { return true }
-        return host != "bookmarks"
+        return host != "bookmarks" && host != "history"
     }
 }
 

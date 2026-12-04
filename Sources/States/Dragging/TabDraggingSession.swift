@@ -112,6 +112,14 @@ final class TabDraggingSession {
     private var cachedOriginalDraggingItems: [(frame: NSRect, provider: DragImageComponentsProvider?)]?
     /// Cached page snapshot image (generated when leaving the window).
     private var cachedTabSnapshotImage: NSImage?
+    /// True while the dragged tab is over its own page, where a drop splits
+    /// it with a new tab: the card under the cursor then shows that new tab
+    /// rather than the page making way for it.
+    private var showsNewTabCard = false
+    private lazy var newTabCardImage: NSImage = Self.makeTabPlaceholderSnapshot(
+        favicon: .phiDefaultFavicon,
+        title: NSLocalizedString("sidebar.newTabRow.title", value: "New Tab", comment: "side bar new tab button text")
+    )
     /// Cached original drag image provided by source (e.g. snapshot of tab cell).
     /// This is the only reliable way to restore the "previous" drag image because AppKit's default drag image
     /// is not guaranteed to be reconstructible after we override it with `setDraggingFrame(..., contents:)`.
@@ -357,6 +365,7 @@ final class TabDraggingSession {
         cachedOriginalDraggingItems = nil
         cachedTabSnapshotImage = nil
         cachedOriginalDragImage = nil
+        showsNewTabCard = false
     }
     
     private func handleDraggingSessionEndOutOfBoundary(_ item: Any?, didPerformDrop: Bool) {
@@ -749,6 +758,23 @@ extension TabDraggingSession {
         restoreOriginalDragImageIfNeeded()
     }
 
+    /// Shows the card under the cursor as a new tab while the dragged tab is
+    /// over its own page (`SplitTabDropContainer`), and as the tab again once
+    /// it leaves. Only the page-snapshot card changes: over the sidebar the
+    /// row being dragged is still the tab.
+    func setDragImageShowsNewTab(_ shows: Bool) {
+        guard showsNewTabCard != shows else { return }
+        showsNewTabCard = shows
+        guard tabDragImageMode == .pageSnapshot,
+              let screenLocation = snapshot.screenLocation else { return }
+        updateSnapshotDragFrame(screenLocation: screenLocation)
+    }
+
+    /// The card shown while the cursor is outside the sidebar.
+    private var pageSnapshotDragImage: NSImage? {
+        showsNewTabCard ? newTabCardImage : cachedTabSnapshotImage
+    }
+
     private func enumerateDraggingItems(_ body: (NSDraggingItem) -> Void) -> Int {
         var count = 0
         withNativeSession { session in
@@ -873,7 +899,7 @@ extension TabDraggingSession {
             cachedTabSnapshotImage = resolveOutsideWindowDragImageWithBadge(for: item)
         }
 
-        guard let snapshotImage = cachedTabSnapshotImage else { return }
+        guard let snapshotImage = pageSnapshotDragImage else { return }
         let targetFrame = snapshotDragFrame(around: screenLocation, size: snapshotImage.size)
 
         let count = enumerateDraggingItems { draggingItem in
@@ -887,7 +913,7 @@ extension TabDraggingSession {
     }
 
     private func updateSnapshotDragFrame(screenLocation: CGPoint) {
-        guard let image = cachedTabSnapshotImage else { return }
+        guard let image = pageSnapshotDragImage else { return }
         let frame = snapshotDragFrame(around: screenLocation, size: image.size)
         _ = enumerateDraggingItems { draggingItem in
             draggingItem.setDraggingFrame(frame, contents: image)

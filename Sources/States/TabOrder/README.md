@@ -269,6 +269,15 @@ defaulting to false. `BrowserState.opensNewTabsAtTop` combines this preference
 with the destination layout. Comfortable always appends without changing the
 stored choice. Toggling the preference does not reorder existing tabs.
 
+Tabs the user opens in, or brings into, a Space follow the same placement
+through the `BrowserState` new-tab position helpers: a Peek opened as a tab,
+unpinned tabs and splits, live tabs moved in from another Space or a Kiosk,
+pages recreated there by URL (cross-profile moves, Kiosk handoffs, URL-rule
+routing) and Show History, Bookmarks or Downloads. Live tabs use
+`placeAtNewTabPosition` or `newTabPositionSlot`; client-created tabs claim
+their `bridgeCreate` arrival with `claimNextCreatedTabForNewTabPosition` (or
+`createTabAtNewTabPosition`).
+
 Only ordinary typed creation is eligible. Pending explicit/group insertion,
 persisted custom IDs, existing group/split membership, and synchronous restore
 replay take precedence. Link children retain opener/descendant placement.
@@ -278,7 +287,8 @@ move. Top mode uses the initial-placement transaction described below.
 Dragging a sidebar bookmark onto another bookmark's page or choosing **Open as
 Split** for selected bookmarks creates a normal split at the preferred end of
 the list. An existing normal tab keeps its position when paired with a bookmark.
-Chromium moves the panes together after it creates the split.
+Once Chromium creates the split, the window resolves `newTabPositionIndex`
+against the current normal tab list and moves the panes together.
 
 The sidebar uses the same effective policy and one stable New Tab item. Top
 mode places it before normal rows and preserves top-edge sticking. Bottom mode

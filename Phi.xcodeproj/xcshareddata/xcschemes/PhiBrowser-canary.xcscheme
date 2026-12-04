@@ -71,6 +71,10 @@
             isEnabled = "NO">
          </CommandLineArgument>
          <CommandLineArgument
+            argument = "--native-history-mock"
+            isEnabled = "NO">
+         </CommandLineArgument>
+         <CommandLineArgument
             argument = "-NSDoubleLocalizedStrings YES"
             isEnabled = "NO">
          </CommandLineArgument>

@@ -62,8 +62,8 @@ class LocalStore {
         Notification.Name("LocalStore.omniboxNativeDataWillChange")
     static let defaultProfileId = "Default"
     static let compatibilityConfiguration = LocalStoreCompatibilityConfiguration(
-        currentStoreFormatVersion: 14,
-        readableStoreFormatVersions: 1...14,
+        currentStoreFormatVersion: 15,
+        readableStoreFormatVersions: 1...15,
         storeFilename: "LocalStore.sqlite"
     )
 
@@ -217,6 +217,9 @@ class LocalStore {
             SpaceModel.self,
             SpaceURLRule.self,
             BrowserDataSettingsModel.self,
+            TabArchiveModel.self,
+            TabArchivePreferenceModel.self,
+            TabArchiveActivityModel.self,
             migrationPlan: TabDataModelMigrationPlan.self,
             configurations: ModelConfiguration(url: storeURL)
         )
@@ -1242,8 +1245,10 @@ extension LocalStore {
     private func bookmarkChangeSnapshot() -> [BookmarkChangeSnapshot]? {
         guard let context = mainContext else { return nil }
         do {
-            return try allBookmarkModels(in: context)
-                .map(BookmarkChangeSnapshot.init)
+            let models = try allBookmarkModels(in: context)
+            let parents = BookmarkParentResolver(models)
+            return models
+                .map { BookmarkChangeSnapshot($0, parentGuid: parents.parentGuid(of: $0)) }
                 .sorted { $0.guid < $1.guid }
         } catch {
             // R12: log only type and domain/code, never row content.
@@ -1292,12 +1297,12 @@ private struct BookmarkChangeSnapshot: Equatable {
     let contentUpdatedDate: Date?
     let locationUpdatedDate: Date?
 
-    init(_ model: TabDataModel) {
+    init(_ model: TabDataModel, parentGuid: String?) {
         syncId = model.syncId
         guid = model.guid
         spaceId = model.spaceId
         profileId = model.profileId ?? model.profile?.profileId
-        parentGuid = model.parent?.guid
+        self.parentGuid = parentGuid
         index = model.index
         type = model.type
         title = model.title
@@ -1420,6 +1425,7 @@ extension LocalStore {
     /// deletion (docs/sync.md, "Profile deletion and rename").
     func deleteProfileRowCascadeThrowing(profileId: String, hiddenSpaceIds: [String]) async throws {
         try await performBackgroundWriteAndWaitThrowing { context in
+            try Self.deleteTabArchiveData(profileId: profileId, in: context)
             for spaceId in hiddenSpaceIds {
                 try self.deleteSpaceCascadeBody(spaceId: spaceId, origin: .retentionPurge, in: context)
             }

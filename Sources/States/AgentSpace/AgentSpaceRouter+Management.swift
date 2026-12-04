@@ -87,7 +87,9 @@ extension AgentSpaceRouter {
 
     /// `agentSpace.spaces.create` — create a normal user Space. `profileId`
     /// accepts a profile id or display name; defaults to the active Space's
-    /// profile (matching the UI's one-click "+" path). `activate: true`
+    /// profile (matching the UI's one-click "+" path). An agent-only profile
+    /// is refused (`profile_agent_only`): a user Space must not be bound to a
+    /// profile the user cannot see. `activate: true`
     /// surfaces the new Space in the focused window — off by default so a
     /// background create never yanks the user's window.
     static func handleSpacesCreate(context: ExtensionMessageContext) -> String? {
@@ -113,18 +115,20 @@ extension AgentSpaceRouter {
             let manager = SpaceManager.shared
             ProfileManager.shared.refresh()
             let profiles = ProfileManager.shared.profiles
+            let userProfiles = ProfileManager.shared.userAssignableProfiles
             let profileId: String
             if !requestedProfile.isEmpty {
                 guard let match = profiles.first(where: {
                     $0.profileId == requestedProfile || $0.displayName == requestedProfile
                 }) else { return failure("unknown_profile") }
+                guard userProfiles.contains(match) else { return failure("profile_agent_only") }
                 profileId = match.profileId
             } else if let active = manager.activeSpaceId,
                       let activeSpace = manager.spaces.first(where: { $0.spaceId == active }),
                       !SpaceManager.isIncognitoSpaceId(active) {
                 profileId = activeSpace.profileId
             } else {
-                profileId = profiles.first?.profileId ?? LocalStore.defaultProfileId
+                profileId = userProfiles.first?.profileId ?? LocalStore.defaultProfileId
             }
             // Every Space owns a pinned theme, as the create panel does; with
             // none requested the new Space keeps the look it would render
@@ -482,7 +486,12 @@ extension AgentSpaceRouter {
     // MARK: - Profiles
 
     /// `agentSpace.profiles.create` — async: bridge round-trip, then reply
-    /// with the new profile id.
+    /// with the new profile id. By default the profile is an ordinary user
+    /// profile (the user asked the agent for one). `agentOnly: true` makes it
+    /// an agent-only profile instead — for an agent that needs an isolated
+    /// browsing environment of its own: it is hidden from every user-facing
+    /// profile list (Settings, pickers, menus) and never synced, and
+    /// `agentSpace.listProfiles` marks it `agentOnly`.
     static func handleProfilesCreate(context: ExtensionMessageContext) {
         let requestId = context.requestId
         guard let obj = json(context.payload),
@@ -494,11 +503,13 @@ extension AgentSpaceRouter {
             }
             return
         }
+        let agentOnly = obj["agentOnly"] as? Bool ?? false
         MainActor.assumeIsolated {
-            ProfileManager.shared.createProfile(displayName: name) { newId in
+            ProfileManager.shared.createProfile(displayName: name, agentOnly: agentOnly) { newId in
                 if let newId {
                     ExtensionMessaging.shared.sendResponse(
-                        encode(["ok": true, "profileId": newId]), requestId: requestId)
+                        encode(["ok": true, "profileId": newId, "agentOnly": agentOnly]),
+                        requestId: requestId)
                 } else {
                     // createProfile fails on empty/duplicate names or a
                     // missing bridge; the name checks are the common case.
@@ -534,6 +545,52 @@ extension AgentSpaceRouter {
                 } else {
                     ExtensionMessaging.shared.sendResponse(
                         failure(error ?? "invalid_or_duplicate_name"), requestId: requestId)
+                }
+            }
+        }
+    }
+
+    /// `agentSpace.profiles.delete` — async: deletes an AGENT-ONLY profile
+    /// (the dedicated agent profile, or one made with `agentOnly: true`) and
+    /// everything in it, so agents can clean up the isolated profiles they
+    /// create. A user profile is refused (`profile_not_agent_only`): deleting
+    /// the user's profiles stays a user-driven UI flow. Refused while an agent
+    /// Space or shadow window still uses the profile (`profile_in_use`) —
+    /// `complete()` / close those first. Agent profiles are never synced, so
+    /// the deletion is local only. Deleting the dedicated agent profile is
+    /// allowed; the next `agentProfile: true` request creates a fresh one.
+    static func handleProfilesDelete(context: ExtensionMessageContext) {
+        let requestId = context.requestId
+        guard let obj = json(context.payload),
+              let profileId = obj["profileId"] as? String, !profileId.isEmpty else {
+            MainActor.assumeIsolated {
+                ExtensionMessaging.shared.sendResponse(invalid(), requestId: requestId)
+            }
+            return
+        }
+        MainActor.assumeIsolated {
+            let reply: (String) -> Void = {
+                ExtensionMessaging.shared.sendResponse($0, requestId: requestId)
+            }
+            let manager = ProfileManager.shared
+            manager.refresh()
+            guard let profile = manager.profile(for: profileId) else {
+                return reply(failure("unknown_profile"))
+            }
+            guard PhiPreferences.AgentSpaces.isAgentProfile(profileId: profile.profileId,
+                                                            displayName: profile.displayName) else {
+                return reply(failure("profile_not_agent_only"))
+            }
+            let shadowInUse = AgentSpaceManager.shared.shadowWindowsByTaskId.values
+                .contains { $0.profileId == profileId }
+            guard !shadowInUse, !SpaceManager.shared.isProfileInUse(profileId) else {
+                return reply(failure("profile_in_use"))
+            }
+            manager.deleteProfile(profileId, sync: .none) { success, error in
+                if success {
+                    reply(encode(["ok": true, "profileId": profileId]))
+                } else {
+                    reply(failure(error?.reasonText ?? "delete_failed"))
                 }
             }
         }
@@ -1150,7 +1207,7 @@ extension AgentSpaceRouter {
 
     /// Resolves an optional profile reference (id or display name) to a
     /// profileId; nil/empty falls back to the active Space's profile, then
-    /// the first profile.
+    /// the first user profile.
     @MainActor
     private static func resolveProfileId(_ requested: String?) -> String? {
         ProfileManager.shared.refresh()
@@ -1166,7 +1223,8 @@ extension AgentSpaceRouter {
            let activeSpace = manager.spaces.first(where: { $0.spaceId == active }) {
             return activeSpace.profileId
         }
-        return profiles.first?.profileId ?? LocalStore.defaultProfileId
+        return ProfileManager.shared.userAssignableProfiles.first?.profileId
+            ?? LocalStore.defaultProfileId
     }
 
     private static func resolvePinnedTabSpaceId(_ requested: String?, profileId: String) -> String {

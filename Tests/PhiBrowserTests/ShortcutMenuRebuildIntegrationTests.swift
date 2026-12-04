@@ -144,6 +144,13 @@ final class ShortcutMenuRebuildIntegrationTests: XCTestCase {
 
             let newTabMenu = try menu(.tab)
             let newHistoryMenu = try menu(.history)
+            let fullHistory = try XCTUnwrap(newHistoryMenu.item(withTag: CommandWrapper.IDC_SHOW_HISTORY.rawValue))
+            let archiveItems = newHistoryMenu.items.filter { $0.action == #selector(AppController.viewArchive(_:)) }
+            XCTAssertEqual(archiveItems.count, 1)
+            let archive = try XCTUnwrap(archiveItems.first)
+            XCTAssertEqual(newHistoryMenu.index(of: archive), newHistoryMenu.index(of: fullHistory) + 1)
+            XCTAssertEqual(archive.isHidden, fullHistory.isHidden)
+            XCTAssertTrue(archive.keyEquivalent.isEmpty)
             XCTAssertFalse(newTabMenu === oldTabMenu)
             XCTAssertFalse(newHistoryMenu === oldHistoryMenu)
             XCTAssertNil(oldTabMenu.delegate)

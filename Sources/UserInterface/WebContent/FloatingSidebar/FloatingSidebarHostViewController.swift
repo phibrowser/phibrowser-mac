@@ -22,7 +22,6 @@ final class FloatingSidebarHostViewController: NSViewController {
     let floatingSidebarTriggerView = MouseTrackingAreaView()
     private(set) var floatingSidebarContainerView: NSView?
     private(set) var floatingSidebarViewController: FloatingSidebarViewController?
-    private var trafficLightStrip: FloatingTrafficLightsView?
     private var sidebarOnRight = false
     private var panelVisualContainer: NSView?
     private var outgoingContent: FloatingSidebarViewController?
@@ -71,22 +70,15 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// Folder and Space previews shown from inside the panel. Each is a
     /// child panel rather than a popover and pins the panel the same way.
     private let panelFolderPreviews = NSHashTable<BookmarkFolderPreview>.weakObjects()
+    /// The Space theme editor opened while the panel was up, from its context
+    /// menu or the menu bar. A child window of the browser window that pins
+    /// the panel the same way.
+    private weak var panelThemeEditor: NSWindow?
     private var popoverObservers: [NSObjectProtocol] = []
     /// The presented Space's content was made the panel's while the panel
     /// was hidden, without activation or layout; `installContent` runs
     /// before the panel next shows or is realized off screen.
     private var needsContentInstall = false
-
-    /// Whether the right-sidebar layout's top band is revealed. See
-    /// `FloatingTrafficLightsView`.
-    var isTrafficLightBandVisible: Bool { trafficLightStrip?.isStripVisible == true }
-
-    /// Shows or hides the native lights on the band. The band overlays the
-    /// window's content rather than pushing it down, so revealing it never
-    /// resizes the page.
-    private func trafficLightBandVisibilityChanged(_ visible: Bool) {
-        browserState?.windowController?.refreshTrafficLightVisibility()
-    }
 
     var isVisible: Bool { floatingSidebarContainerView?.isHidden == false }
 
@@ -109,6 +101,10 @@ final class FloatingSidebarHostViewController: NSViewController {
         }
         overlay.onPointerLeftWindow = { [weak self] event in
             self?.pointerLeftWindow(at: event.locationInWindow)
+        }
+        overlay.visiblePanel = { [weak self] in
+            guard let self, self.isVisible else { return nil }
+            return self.floatingSidebarContainerView
         }
         view = overlay
     }
@@ -164,10 +160,33 @@ final class FloatingSidebarHostViewController: NSViewController {
                 self.panelOverlayDidClose()
             }
         })
+        popoverObservers.append(center.addObserver(forName: .spaceThemeEditorDidShow, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let editor = note.object as? NSWindow,
+                      let window = self.view.window, editor.parent === window,
+                      self.isShownOrShowing else { return }
+                self.panelThemeEditor = editor
+                self.cancelFloatingSidebarHide()
+            }
+        })
+        popoverObservers.append(center.addObserver(forName: .spaceThemeEditorDidClose, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let editor = note.object as? NSWindow,
+                      editor === self.panelThemeEditor else { return }
+                self.panelThemeEditor = nil
+                // The editor closes on a click elsewhere or the app going
+                // inactive; the panel goes with it unless the pointer is on it,
+                // even if the pointer is now outside the window.
+                if !self.isMouseInsideFloatingSidebarVisibleRegion() {
+                    self.pointerTouchedFloatingSidebar = false
+                }
+                self.panelOverlayDidClose()
+            }
+        })
     }
 
     private var hasPanelOverlay: Bool {
-        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty
+        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty || panelThemeEditor != nil
     }
 
     private func panelOverlayDidClose() {
@@ -219,28 +238,6 @@ final class FloatingSidebarHostViewController: NSViewController {
             let previous = floatingSidebarViewController
             previous?.dismissCreateSpaceOverlay()
             browserState = state
-            let bandWasVisible = isTrafficLightBandVisible
-            trafficLightStrip?.removeFromSuperview()
-            let strip = FloatingTrafficLightsView(browserState: state)
-            strip.onStripVisibilityChanged = { [weak self] visible in
-                self?.trafficLightBandVisibilityChanged(visible)
-            }
-            // Over the floating panel in both draw and hit-test order, so the
-            // lights it carries never land on the panel's own header row.
-            strip.wantsLayer = true
-            strip.layer?.zPosition = WebContentContainerViewController.LayerZIndex.floatingSidebar + 1
-            view.addSubview(strip)
-            strip.snp.makeConstraints { make in
-                make.left.right.top.equalToSuperview()
-                make.height.equalTo(FloatingTrafficLightMetrics.bandHeight)
-            }
-            trafficLightStrip = strip
-            // The new Space's band starts from the shown state the outgoing
-            // one left the window in, and re-reads the pointer itself.
-            strip.setStripVisible(bandWasVisible && SidebarPosition.isOnRight && !state.isInFullScreenMode)
-            if bandWasVisible && !strip.isStripVisible {
-                trafficLightBandVisibilityChanged(false)
-            }
             // The panel's border resolves its theme through the window, and a
             // binding resolves its provider only when set or when the view
             // changes window, which it never does here. Re-bind it to the
@@ -1031,11 +1028,7 @@ final class FloatingSidebarHostViewController: NSViewController {
         interactionContainerView.wantsLayer = true
         interactionContainerView.layer?.zPosition = WebContentContainerViewController.LayerZIndex.floatingSidebar
 
-        if let trafficLightStrip {
-            view.addSubview(interactionContainerView, positioned: .below, relativeTo: trafficLightStrip)
-        } else {
-            view.addSubview(interactionContainerView, positioned: .above, relativeTo: nil)
-        }
+        view.addSubview(interactionContainerView, positioned: .above, relativeTo: nil)
         interactionContainerView.snp.makeConstraints { make in
             if sidebarOnRight {
                 floatingSidebarLeadingConstraint = make.right.equalToSuperview().offset(floatingSidebarHiddenLeading).constraint
@@ -1361,6 +1354,9 @@ final class FloatingSidebarHostViewController: NSViewController {
         let previews = panelFolderPreviews.allObjects
         panelFolderPreviews.removeAllObjects()
         previews.forEach { $0.invalidate() }
+        // The theme editor isn't anchored to the panel and stays up; it just
+        // stops pinning a panel that is gone.
+        panelThemeEditor = nil
         visibilityGeneration += 1
         let generation = visibilityGeneration
         floatingSidebarLeadingConstraint?.update(offset: floatingSidebarHiddenLeading)
@@ -1668,7 +1664,7 @@ private final class ColumnMaterialSheetView: NSVisualEffectView {
 /// a fullscreen page the trigger strip and the panel's container only track
 /// the pointer, through their tracking areas, and their clicks (the strip,
 /// the inset left of the glass) reach the page too.
-private final class FloatingSidebarOverlayView: NSView {
+final class FloatingSidebarOverlayView: NSView {
     var isOverFullscreenPage: () -> Bool = { false }
     /// The pointer crossing the window's edge, which the strip and the panel
     /// miss when a fast pointer goes around or past them.
@@ -1697,10 +1693,38 @@ private final class FloatingSidebarOverlayView: NSView {
         onPointerLeftWindow?(event)
     }
 
+    /// The panel while it shows; see `mouseDown(with:)`.
+    var visiblePanel: () -> NSView? = { nil }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         if hit === self { return nil }
         if hit is MouseTrackingAreaView, isOverFullscreenPage() { return nil }
         return hit
+    }
+
+    /// A click on the panel that nothing in it handles, such as one on the
+    /// header beside the sidebar button, comes up the panel's responder chain
+    /// to here. Passed on, AppKit handed it to the page header under the
+    /// panel, and the address bar opened. It ends on the panel instead; a
+    /// click elsewhere passes on as before.
+    override func mouseDown(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard !isOnVisiblePanel(event) else { return }
+        super.mouseUp(with: event)
+    }
+
+    private func isOnVisiblePanel(_ event: NSEvent) -> Bool {
+        guard let panel = visiblePanel(), panel.window === event.window else { return false }
+        return panel.bounds.contains(panel.convert(event.locationInWindow, from: nil))
     }
 }

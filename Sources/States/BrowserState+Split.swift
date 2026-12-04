@@ -395,7 +395,7 @@ extension BrowserState {
         for record in records {
             localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
         }
-        openURLsAsSplit(urls, insertionIndex: insertionIndex, layout: layout)
+        openURLsAsSplit(urls, placement: insertionIndex.map(SplitPlacement.normalIndex), layout: layout)
     }
 
     /// True when one of the tabs in the split is currently the focusing tab.
@@ -553,9 +553,14 @@ extension BrowserState {
 
         // Move the new split as a unit once Chromium finishes creating it.
         // Moving synchronously can trip MoveSplitTo's reentrancy guard.
-        if let targetIndex = pendingSplitMoveToNormalIndexByCreateId.removeValue(forKey: splitId) {
+        if let placement = pendingSplitPlacementByCreateId.removeValue(forKey: splitId) {
             Task { @MainActor [weak self] in
                 guard let self, let liveGroup = self.splitGroup(forId: splitId) else { return }
+                let targetIndex: Int
+                switch placement {
+                case .newTabPosition: targetIndex = self.newTabPositionIndex
+                case .normalIndex(let index): targetIndex = index
+                }
                 self.moveSplitOrderLocally(group: liveGroup, to: targetIndex)
             }
         }
@@ -825,7 +830,7 @@ extension BrowserState {
     /// new split ID on success.
     ///
     /// The split forms at `anchorTabId` (the first pane by default). If an
-    /// insertion index is supplied, the completed split moves there as a unit.
+    /// explicit placement is supplied, the completed split moves there as a unit.
     ///
     /// Chromium pivots the split on whichever of the tabs is already active,
     /// so the active tab never bounces HIDDEN → VISIBLE (which
@@ -833,7 +838,7 @@ extension BrowserState {
     /// previously-focused tab's pane then renders blank).
     @discardableResult
     func createSplit(tabIds: [Int], layout: SplitLayout, anchorTabId: Int? = nil,
-                     insertionIndex: Int? = nil) -> String? {
+                     placement: SplitPlacement? = nil) -> String? {
         guard tabIds.count >= 2, tabIds.count <= SplitGroup.maxPaneCount,
               Set(tabIds).count == tabIds.count,
               let anchor = anchorTabId ?? tabIds.first,
@@ -843,8 +848,8 @@ extension BrowserState {
             anchorTabId: Int64(anchor),
             layout: layout.rawValue,
             windowId: windowId.int64Value)
-        if let splitId, let insertionIndex {
-            pendingSplitMoveToNormalIndexByCreateId[splitId] = insertionIndex
+        if let splitId, let placement {
+            pendingSplitPlacementByCreateId[splitId] = placement
         }
         return splitId
     }
@@ -1277,7 +1282,7 @@ extension BrowserState {
             let activePane = tabs.first { group.contains(tabId: $0.guid) && $0.isActive }
             if let pinnedGuid = primaryGuidInDB ?? secondaryGuidInDB {
                 movePinnedTabOut(pinnedGuid: pinnedGuid,
-                                 to: normalTabs.count,
+                                 to: newTabPositionIndex,
                                  selectAfterMove: activePane?.isActive == true)
             } else {
                 splits[index].isPinned = false
@@ -1757,13 +1762,13 @@ extension BrowserState {
 
     /// Resolve this before detaching any bookmarks. A split made entirely from
     /// closed or hidden bookmarks has no existing normal row to anchor it.
-    func bookmarkSplitInsertionIndex(liveTabs: [Tab]) -> Int? {
+    func bookmarkSplitPlacement(liveTabs: [Tab]) -> SplitPlacement? {
         for tab in liveTabs {
             if !isBookmarkBackedTab(tab) || normalTabs.contains(where: { $0.guid == tab.guid }) {
                 return nil
             }
         }
-        return opensNewTabsAtTop ? 0 : .max
+        return .newTabPosition
     }
 
     /// Forms a split between a bookmark and `partnerTabId`. If the
@@ -1793,7 +1798,7 @@ extension BrowserState {
         // representation IS the partner pane the post-detach lookup would
         // miss and we'd fall through to opening a duplicate URL tab.
         let attachedLiveTab = tabs.first(where: { $0.guidInLocalDB == bookmarkGuid })
-        let insertionIndex = bookmarkSplitInsertionIndex(liveTabs: [partner])
+        let placement = bookmarkSplitPlacement(liveTabs: [partner])
         // Normalize the partner (the split's other pane). Otherwise the
         // resulting split would inherit pinned-ness or a bookmark binding
         // unrelated to the new split — contrary to user intent.
@@ -1810,7 +1815,7 @@ extension BrowserState {
                 ? [attachedLiveTab.guid, partnerTabId]
                 : [partnerTabId, attachedLiveTab.guid]
             return createSplit(tabIds: tabIds, layout: layout, anchorTabId: partnerTabId,
-                               insertionIndex: insertionIndex) != nil
+                               placement: placement) != nil
         }
         // Attached-and-IS-partner: the partner tab was the bookmark's live
         // representation and is now detached above. Opening another tab on
@@ -1822,7 +1827,7 @@ extension BrowserState {
             let oppositeSlot: SplitSlot = (newTabSlot == .left) ? .right : .left
             return openNewTabAsSplit(partnerTabId: partnerTabId,
                                      newTabSlot: oppositeSlot,
-                                     insertionIndex: insertionIndex,
+                                     placement: placement,
                                      layout: layout)
         }
         // Bookmark has no live representation: materialize a fresh unbound
@@ -1830,7 +1835,7 @@ extension BrowserState {
         return openNewTabAsSplit(partnerTabId: partnerTabId,
                                  newTabSlot: newTabSlot,
                                  partnerNavigateURL: URLProcessor.processUserInput(url),
-                                 insertionIndex: insertionIndex,
+                                 placement: placement,
                                  layout: layout)
     }
 
@@ -1984,7 +1989,7 @@ extension BrowserState {
                            partnerNavigateURL: String? = nil,
                            additionalPaneURLs: [String] = [],
                            boundBookmarkGuid: String? = nil,
-                           insertionIndex: Int? = nil,
+                           placement: SplitPlacement? = nil,
                            closePartnerOnTimeout: Bool = false,
                            layout: SplitLayout = .vertical) -> Bool {
         guard splitGroup(forTabId: partnerTabId) == nil else { return false }
@@ -2000,7 +2005,7 @@ extension BrowserState {
                                                  layout: layout),
                                 additionalPaneURLs: additionalPaneURLs,
                                 boundBookmarkGuid: boundBookmarkGuid,
-                                insertionIndex: insertionIndex,
+                                placement: placement,
                                 closePartnerOnTimeout: closePartnerOnTimeout),
             navigateURL: partnerNavigateURL)
     }
@@ -2233,7 +2238,7 @@ extension BrowserState {
                              to: partnerTabId,
                              on: newTabSlot)
             let tabIds = newTabSlot == .left ? [tab.guid, partnerTabId] : [partnerTabId, tab.guid]
-            let createdSplitId = createSplit(tabIds: tabIds, layout: layout, insertionIndex: pending.insertionIndex)
+            let createdSplitId = createSplit(tabIds: tabIds, layout: layout, placement: pending.placement)
             // A wider closed split: the remaining panes join as soon as
             // Chromium has echoed the split back (`handleSplitCreated`).
             if !pending.additionalPaneURLs.isEmpty, let splitId = createdSplitId {
@@ -2369,7 +2374,7 @@ extension BrowserState {
     func openURLsAsSplit(_ urls: [String],
                          bookmarkGuid: String? = nil,
                          groupToken: String? = nil,
-                         insertionIndex: Int? = nil,
+                         placement: SplitPlacement? = nil,
                          layout: SplitLayout = .vertical) {
         guard urls.count >= 2 else { return }
         let pendingGuid = SplitPendingGuid.primary.mint()
@@ -2378,7 +2383,7 @@ extension BrowserState {
             additionalURLs: Array(urls.dropFirst(2).prefix(SplitGroup.maxPaneCount - 2)),
             boundBookmarkGuid: bookmarkGuid,
             groupToken: groupToken,
-            insertionIndex: insertionIndex,
+            placement: placement,
             layout: layout
         )
         createTab(urls[0], customGuid: pendingGuid, focusAfterCreate: true)
@@ -2451,7 +2456,7 @@ extension BrowserState {
                                           partnerNavigateURL: pending.secondaryURL,
                                           additionalPaneURLs: pending.additionalURLs,
                                           boundBookmarkGuid: pending.boundBookmarkGuid,
-                                          insertionIndex: pending.insertionIndex,
+                                          placement: pending.placement,
                                           layout: pending.layout)
         if !requested {
             listPanesNoLongerOpeningBehindBookmark([tab.guid])
@@ -2514,6 +2519,13 @@ struct PendingSplitPreview: Equatable {
     var isCommitted = false
 }
 
+/// A drop has a known index. The new-tab position is resolved against the
+/// destination window's current tab list once all panes are present.
+enum SplitPlacement {
+    case normalIndex(Int)
+    case newTabPosition
+}
+
 /// Stored alongside a pending new-tab request so `consumePendingSplitPartner`
 /// can pair the arriving tab with the right partner on the right side, or
 /// add it to the right split at the right slot.
@@ -2535,9 +2547,8 @@ struct PendingSplitPartner {
     /// marker is cleared. Used by the split-bookmark open flow so the
     /// bookmark cell stays in sync with the open split.
     var boundBookmarkGuid: String? = nil
-    /// Optional destination index (in `normalTabs` space) for the finished
-    /// split. The split moves as a unit after Chromium reports its creation.
-    var insertionIndex: Int? = nil
+    /// Placement to apply after Chromium reports the finished split.
+    var placement: SplitPlacement? = nil
     /// Closes the existing partner if its requested pane never arrives.
     /// Used when that partner is a transient bookmark-group seed rather than
     /// user-owned content that should survive a failed split request.
@@ -2583,10 +2594,8 @@ struct PendingPrimarySplit {
     /// through `consumePendingSplitPartner`'s partner-group lookup, so the
     /// finished split materializes inside the group.
     var groupToken: String? = nil
-    /// Optional destination index (in `normalTabs` space) for the finished
-    /// split. Threaded through to `PendingSplitPartner.insertionIndex` so the
-    /// pair lands at the drop spot instead of the strip's end.
-    var insertionIndex: Int? = nil
+    /// Placement carried through the partner request until the split exists.
+    var placement: SplitPlacement? = nil
     /// Layout to apply once both asynchronously-created panes are available.
     var layout: SplitLayout = .vertical
 }

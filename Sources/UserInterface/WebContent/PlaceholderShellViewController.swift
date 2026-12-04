@@ -106,7 +106,7 @@ final class PlaceholderShellViewController: NSViewController {
             make.edges.equalToSuperview()
         }
         leftContainerView.wantsLayer = true
-        leftContainerView.layer?.cornerCurve = .continuous
+        leftContainerView.layer?.cornerCurve = .circular
         leftContainerView.layer?.cornerRadius =
             LiquidGlassCompatible.webContentInnerComponentsCornerRadius
         leftContainerView.layer?.masksToBounds = true

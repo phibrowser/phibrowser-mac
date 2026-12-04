@@ -944,13 +944,25 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     @objc private func backButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
+        if Self.isCommandClick {
+            browserState?.windowController?.navigateHistoryInNewTab(forward: false)
+            return
+        }
         browserState?.focusingTab?.goBack()
     }
 
     @objc private func forwardButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
+        if Self.isCommandClick {
+            browserState?.windowController?.navigateHistoryInNewTab(forward: true)
+            return
+        }
         browserState?.focusingTab?.goForward()
+    }
+
+    private static var isCommandClick: Bool {
+        NSApp.currentEvent?.modifierFlags.contains(.command) == true
     }
     
     @objc private func refreshButtonClicked() {

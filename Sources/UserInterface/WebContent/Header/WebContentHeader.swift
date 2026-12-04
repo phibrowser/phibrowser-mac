@@ -627,13 +627,25 @@ class WebContentHeader: NSView {
     @objc private func backButtonClicked() {
         if owningBrowserState?.closePeekForBackForwardNavigation() == true { return }
         if owningBrowserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
+        if Self.isCommandClick {
+            owningBrowserState?.windowController?.navigateHistoryInNewTab(forward: false)
+            return
+        }
         owningBrowserState?.focusingTab?.goBack()
     }
 
     @objc private func forwardButtonClicked() {
         if owningBrowserState?.closePeekForBackForwardNavigation() == true { return }
         if owningBrowserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
+        if Self.isCommandClick {
+            owningBrowserState?.windowController?.navigateHistoryInNewTab(forward: true)
+            return
+        }
         owningBrowserState?.focusingTab?.goForward()
+    }
+
+    private static var isCommandClick: Bool {
+        NSApp.currentEvent?.modifierFlags.contains(.command) == true
     }
 
     @objc private func refreshButtonClicked() {

@@ -110,7 +110,13 @@ final class ProfileManager: ObservableObject {
     /// one list every user-facing profile list, picker, and sync draws from;
     /// `profiles` itself is for agents and internal bookkeeping.
     var userAssignableProfiles: [PhiBrowserProfile] {
-        let agentOnly = PhiPreferences.AgentSpaces.agentOnlyProfileIds
+        Self.userAssignableProfiles(in: profiles)
+    }
+
+    static func userAssignableProfiles(
+        in profiles: [PhiBrowserProfile],
+        agentOnly: Set<String> = PhiPreferences.AgentSpaces.agentOnlyProfileIds
+    ) -> [PhiBrowserProfile] {
         let reservedName = PhiPreferences.AgentSpaces.agentFallbackProfileName
         return profiles.filter {
             $0.displayName != reservedName && !agentOnly.contains($0.profileId)

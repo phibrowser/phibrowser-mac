@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Cocoa
+import Combine
 import AuthenticationServices
 import SwiftData
 import CocoaLumberjackSwift
@@ -61,6 +62,10 @@ import PostHog
     /// each flag as off.
     var featureFlagObservation: NSObjectProtocol?
     var applicationActivationObservation: NSObjectProtocol?
+    /// True once `PostHogSDK.shared.setup` has run; false for the whole
+    /// process when the project token or host is missing.
+    var isPostHogConfigured = false
+    var profileSpaceSnapshotObservation: AnyCancellable?
     let applicationOpenedThrottle = ApplicationOpenedThrottle()
 
     // MARK: - Auth0 login gating
@@ -157,6 +162,12 @@ import PostHog
         #endif
         
         #if !PHI_OSS_BUILD
+        // Installed here, not with the other PostHog observers: it takes its
+        // first reading on subscription, and by now the Space registry is
+        // warmed and Chromium has finished launching.
+        if isPostHogConfigured {
+            observeProfileSpaceCountsForAnalytics()
+        }
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         
@@ -331,6 +342,7 @@ import PostHog
                 return event
             }
             PostHogSDK.shared.setup(postHogConfig)
+            isPostHogConfigured = true
             // Flags arrive after setup, over the network. Menus built
             // before then read every flag as off, so a flag-gated row
             // (Folio's File menu entries) would stay missing for the whole

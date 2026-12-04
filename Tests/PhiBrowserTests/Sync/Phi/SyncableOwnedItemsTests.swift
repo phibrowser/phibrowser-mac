@@ -544,9 +544,13 @@ final class SyncableOwnedItemsTests: XCTestCase {
         }
         let second = planned(arrivals, table: table, context: context)
 
-        XCTAssertEqual(second.cycleStampMs, first.cycleStampMs)
-        XCTAssertEqual(landedParent(second, "a"), "h-a")
-        XCTAssertEqual(stepEntity(second, "a")?.parentUuid.updatedAtMs, 301)
+        XCTAssertEqual(landedParent(first, "a"), "h-a")
+        XCTAssertEqual(stepEntity(first, "a")?.parentUuid.updatedAtMs, 301)
+        // The revert is the loser's baseline now and outranks the replayed losing move, so the
+        // replay finds no cycle to break and moves neither folder.
+        XCTAssertEqual(second.cyclesBroken, 0)
+        XCTAssertNil(landedParent(second, "a"),
+                     "the loser already sits where the first landing put it")
         XCTAssertNil(landedParent(second, "b"),
                      "the winner already sits where the first landing put it")
     }
@@ -1071,7 +1075,8 @@ final class SyncableOwnedItemsTests: XCTestCase {
 
     /// Pins follow the same rule: a parked pin owned by a deleted Space is discarded.
     func testAParkedPinOwnedByADeletedSpaceIsDiscarded() {
-        let pin = pinPayload(lineage: "LX", ownerKey: "su-dead")
+        // A lowercase lineage: the pin kind refuses any other spelling before ownership is looked at.
+        let pin = pinPayload(lineage: "lx", ownerKey: "su-dead")
         let identity = PinKind.identity(of: pin)
         var table = PhiOwnedItemTable()
         var cursor = ownedCursor(entityId: "srv-p", version: 2)

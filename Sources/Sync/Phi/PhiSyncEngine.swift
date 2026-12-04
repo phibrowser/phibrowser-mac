@@ -830,6 +830,13 @@ actor PhiSyncEngine {
     /// so a failed retry cannot leave later entity kinds publishing against stale state.
     private var canPublishThisRound = false
 
+    /// Whether this round may publish settings, beside `canPublishThisRound`. A pull clears it
+    /// when it could not read the account's settings entity, and when it armed the tombstone
+    /// heal: the heal drops the entity cursor, after which `pushSettings` would create the
+    /// entity. It is round state rather than a local of `pull` because a round started by a
+    /// local change pulls without publishing and then calls `pushSettings` itself.
+    private var settingsMayPublishThisRound = true
+
     // B-2 round state (M3-4a Task 2b, sections 2.5/2.8), reset by run. cursorSaveFailures counts
     // failures inside writeSpaceTable, writeOwnedTable, persistMarkerState and the applySpaces
     // mapSpace persistFailed catch. Any such failure blocks publication for the entire round
@@ -2370,6 +2377,7 @@ actor PhiSyncEngine {
     /// round. Next round idempotently replays from the last fully persisted page (section 2.7).
     private func pull(thenPush: Bool) async -> Bool {
         canPublishThisRound = false
+        settingsMayPublishThisRound = true
         guard !isStopped else { return false }
         let key: SymmetricKey
         do {
@@ -2502,7 +2510,6 @@ actor PhiSyncEngine {
         var view = RemoteView.absent
         var sawSettingsEntity = false
         var markerSuppression = MarkerSuppression.none
-        var maySettingsPublish = true
         // Always advance the in-memory request marker page by page (R-M3-4a-76). Suppression
         // controls storedMarker persistence, not which page to request next.
         var marker = storedMarker
@@ -2688,7 +2695,7 @@ actor PhiSyncEngine {
                     // read"; a device that had synced before would otherwise keep the baseline
                     // it decrypted at an older version, and the next debounced local change —
                     // or the conflict retry, which reaches the scoped publisher and never sees
-                    // `maySettingsPublish` — would commit over the unreadable entity using the
+                    // `settingsMayPublishThisRound` — would commit over the unreadable entity using the
                     // id and version harvested from it right here. `storedEntityId` survives
                     // (the server always sends a non-empty `id_string`:
                     // internal/chromiumsync/getupdates.go toSyncEntity, from the UUID commit.go
@@ -2696,7 +2703,7 @@ actor PhiSyncEngine {
                     // unreadable-baseline guard either. `apply` re-establishes the baseline as
                     // soon as a pull can read the entity again.
                     storedLastEntity = nil
-                    maySettingsPublish = false
+                    settingsMayPublishThisRound = false
                     noteUnusable(reason)
                 default:
                     break                       // Handle `.absent` at round scope after the loop.
@@ -2893,6 +2900,9 @@ actor PhiSyncEngine {
                 // server no longer re-sends it; the durable record says the row is still gone,
                 // and every pull that finds no replacement counts towards the heal.
                 noteUnusable(.tombstone)
+                // The round that arms the heal publishes no settings, as when the tombstone
+                // itself arrives in it: with the cursor dropped, `pushSettings` would create.
+                if unreadableSettingsRecord == nil { settingsMayPublishThisRound = false }
             } else {
                 tombstoneRounds = 0
             }
@@ -2922,9 +2932,7 @@ actor PhiSyncEngine {
         // push and all conflict-retry publication paths.
         canPublishThisRound = drained && !isStopped && cursorSaveFailures == 0
         if thenPush, canPublishThisRound {
-            if maySettingsPublish {
-                await pushSettings(retryOnConflict: false)
-            }
+            await pushSettings(retryOnConflict: false)
             // Profile entities before Spaces, so a new Profile's entity precedes its Spaces.
             await pushProfiles(retryOnConflict: false)
             await pushSpaces(retryOnConflict: false)
@@ -3707,7 +3715,7 @@ actor PhiSyncEngine {
 
     /// Publishes settings after this round's shared pull prerequisite.
     private func pushSettings(retryOnConflict: Bool) async {
-        guard !isStopped, canPublishThisRound else { return }
+        guard !isStopped, canPublishThisRound, settingsMayPublishThisRound else { return }
 
         // A round that knows the server holds bytes it could not decode must not overwrite
         // them. `storedLastEntity` is the decrypted baseline of what the server has; an entity
@@ -3717,8 +3725,15 @@ actor PhiSyncEngine {
         // the id too, so this guard lets that one create), or the baseline was lost with the
         // process. Committing here would
         // replace the entire entity — every key, including a newer client's — with this
-        // device's snapshot. Rewind the marker so the next pull re-reads the entity and can
-        // re-establish the baseline.
+        // device's snapshot.
+        //
+        // The marker is rewound only for the lost baseline, which leaves no
+        // `unreadableSettingsRecord`: the next pull then re-reads the entity and either
+        // re-establishes the baseline, records it as unreadable, or finds the row gone, so the
+        // rewind happens once. A recorded refusal must not rewind (review A3): the marker is
+        // shared with every other kind, the entity would be refused again, and this guard is
+        // reached on every round whose pull carried no settings entity. The record's own
+        // replay, at the entry of `pull`, re-reads it when the key or the build changes.
         //
         // This returns before `SyncableSettings.snapshot` runs, so a local change made while
         // the entity is unreadable leaves no `<key>.phiSyncTs` sidecar and never sets
@@ -3727,7 +3742,7 @@ actor PhiSyncEngine {
         // lose more than it saves.
         if storedEntityId != nil, storedLastEntity == nil {
             AppLogWarn("[phi-sync] push skipped: no readable baseline for the settings entity the server holds")
-            storedMarker = nil
+            if unreadableSettingsRecord == nil { storedMarker = nil }
             return
         }
 
@@ -5383,6 +5398,7 @@ actor PhiSyncEngine {
                 // than the local tombstone, which would recreate a deleted row next round. Still
                 // harvest its server identity/version for the pending tombstone (A6).
                 if cursor.deletedAtMs == nil || item.version > known {
+                    cursor.pendingServer = item.payload
                     cursor.pendingApply = item.payload
                     cursor.pendingOwnerUuid = registration.owners(item.payload).first
                     cursor.parkedForScope = nil
@@ -5715,6 +5731,7 @@ actor PhiSyncEngine {
             var cursor = table.cursors[identity] ?? PhiOwnedItemCursor()
             harvestServerTriple(into: &cursor, identity)
             cursor.pendingApply = item.payload
+            if let remote = output.serverBytes[identity] { cursor.pendingServer = remote }
             cursor.pendingOwnerUuid = item.pendingOwnerUuid
             cursor.parkedForScope = nil
             cursor.parkReason = item.reason ?? .unknown
@@ -5765,6 +5782,9 @@ actor PhiSyncEngine {
             harvestServerTriple(into: &cursor, identity)
             if let payload = output.plan.steps.first(where: { $0.identity == identity })?.payload {
                 cursor.pendingApply = payload
+            }
+            if cursor.pendingApply != nil, let remote = output.serverBytes[identity] {
+                cursor.pendingServer = remote
             }
             if cursor.pendingApply != nil { cursor.parkReason = outcome.parkReasons[identity] ?? .unknown }
             // Scope-mismatch parking is a dormant copy; any other parking reason is held work.
@@ -5828,6 +5848,21 @@ actor PhiSyncEngine {
                   cursor.pendingApply == nil, !cursor.pendingTombstone,
                   !outcome.parked.contains(identity), !outcome.refused.contains(identity),
                   let server = output.serverBytes[identity], cursor.server != server else {
+                continue
+            }
+            cursor.server = server
+            table.cursors[identity] = cursor
+        }
+        // An arrival equal to the landed baseline produces no step and no rebaselined bytes, so
+        // neither loop above runs for it. A cursor without a server baseline (left by a build
+        // before `pendingServer`; the acceptance replay delivers its entity again) would then
+        // keep none, never count as at rest, and its duplicate would never merge. Take the
+        // arrival's raw bytes for it: they are the account's entity, and nothing is applied.
+        for (identity, server) in output.serverBytes where !outcome.landed.contains(identity) {
+            guard var cursor = table.cursors[identity], cursor.server == nil,
+                  cursor.reconciled != nil, cursor.pendingApply == nil,
+                  !cursor.pendingTombstone, !cursor.pendingDelete, cursor.deletedAtMs == nil,
+                  !outcome.parked.contains(identity), !outcome.refused.contains(identity) else {
                 continue
             }
             cursor.server = server
@@ -6308,6 +6343,7 @@ actor PhiSyncEngine {
             for identity in appliedMinted.keys where !persisted.contains(identity) {
                 guard var cursor = table.cursors[identity] else { continue }
                 cursor.pendingApply = cursor.reconciled
+                cursor.pendingServer = nil
                 cursor.parkedForScope = nil
                 cursor.parkReason = cursor.pendingApply == nil ? nil : .storeError
                 if cursor.ownerUuid == nil { cursor.ownerUuid = snapshot.ownerUuids[identity] }
@@ -7389,6 +7425,7 @@ private func bookmarkPlan(_ input: OwnedPlanInput,
         let spaceUuid = entity.spaceUuid.stringValue
         if !spaceUuid.isEmpty { out.deferredOwners.insert(spaceUuid) }
     }
+    fillServerBytesFromParked(&out, input: input)
     // D10 rule (i) never deletes or discards incoming entities. Include parked payloads in
     // continuous, stateless adoption (section 6.1), allowing accepted identities whose write-back
     // was blocked to reclaim the local row rather than create a duplicate next round.
@@ -8544,6 +8581,7 @@ private func pinPlan(_ input: OwnedPlanInput, access: any PhiPinnedTabLocalAcces
                                          version: item.version))
         out.serverBytes[PinKind.identity(of: entity)] = item.payload
     }
+    fillServerBytesFromParked(&out, input: input)
     var context = OwnedItemPlanContext()
     context.tombstonedIdentities = input.tombstoned
     context.localProjections = pinLocalProjections(
@@ -9341,6 +9379,18 @@ extension OwnedKindRegistration {
     }
 }
 
+/// A payload that lands from the parked channel has no arrival beside it, so the arrivals loop
+/// leaves no server bytes for it and landing would write no `server` baseline. The cursor kept
+/// the remote entity it was parked with (`pendingServer`); hand that to landing instead. The
+/// parked payload itself cannot stand in: one parked by a failed or locked landing is the merge
+/// result, which may carry a local edit or a normalization the account does not have yet.
+private func fillServerBytesFromParked(_ out: inout OwnedPlanOutput, input: OwnedPlanInput) {
+    for identity in input.parked.keys where out.serverBytes[identity] == nil {
+        guard let remote = input.table.cursors[identity]?.pendingServer else { continue }
+        out.serverBytes[identity] = remote
+    }
+}
+
 /// URL-rule outbound snapshot (section 4.2). minted stays empty because insertion already assigned
 /// identity (R-M3-4a-23); scopeMismatch stays false because rules have no scope.
 @MainActor
@@ -9403,6 +9453,7 @@ private func urlRulePlan(_ input: OwnedPlanInput, access: any PhiURLRuleLocalAcc
         let target = entity.targetSpaceUuid.stringValue
         if !target.isEmpty { out.deferredOwners.insert(target) }
     }
+    fillServerBytesFromParked(&out, input: input)
     // Normalize arrivals in place (section 8.1 / R-M3-4a-29). Changed bytes require republication,
     // which the pure planner cannot infer alone.
     let normalized = URLRuleKind.normalizeArrivals(arrivals) {

@@ -146,6 +146,10 @@ final class PhiSyncEngineTests: XCTestCase {
         /// Thrown by the next `getUpdates` call only, then cleared.
         var getUpdatesErrorOnce: Error?
         var commitErrorOnce: Error?
+        /// `commitErrorOnce` scoped to one tag: thrown by the first commit entry carrying this
+        /// `client_tag_hash`, then cleared, so a settings or Space commit earlier in the same round
+        /// cannot consume it. Like `commitErrorOnce`, the throw abandons that whole batch.
+        var commitErrorOnceForTagHash: (hash: String, error: Error)?
         /// Number of upcoming commits that report CONFLICT without touching the store.
         var forcedConflicts = 0
         /// When non-empty, `getUpdates` returns these pages in order instead of reading `stored`.
@@ -356,6 +360,10 @@ final class PhiSyncEngineTests: XCTestCase {
                 if let error = commitErrorOnce {
                     commitErrorOnce = nil
                     throw error
+                }
+                if let scheduled = commitErrorOnceForTagHash, scheduled.hash == clientTagHash {
+                    commitErrorOnceForTagHash = nil
+                    throw scheduled.error
                 }
                 if forceInvalidMessage || refuseCommitsForTagHashes.contains(clientTagHash) {
                     outcomes.append(.invalidMessage)
@@ -873,6 +881,30 @@ final class PhiSyncEngineTests: XCTestCase {
     /// been healed adopted the next readable entity wholesale — silently discarding a local
     /// edit whose debounced push had not run yet. `hasAdopted` survives `clearEntityCursor()`,
     /// so the field-level merge still decides.
+    /// The round that arms the heal publishes no settings whichever driver starts it. A round
+    /// started by a local owned-item change pulls without publishing and then publishes on its
+    /// own, so the pull's decision has to reach that publication too.
+    func testTheHealRoundStartedByALocalOwnedChangePublishesNoSettings() async throws {
+        let key = SymmetricKey(size: .bits256)
+        let client = FakePhiSyncClient()
+        client.seed(ciphertext: try ciphertext(settingEntity(settingKey, true, at: 999), key: key), version: 5)
+        await makeEngine(client, key: key, now: 1_000).pullOnce()
+
+        client.seed(ciphertext: Data(), version: 6, deleted: true)
+        let engine = makeEngine(client, key: key, now: 2_000)
+        await engine.pullOnce()
+        await engine.pullOnce()
+        XCTAssertEqual(defaults.string(forKey: PhiSyncEngine.entityIdStateKey), "srv-seed",
+                       "precondition: the heal has not armed yet")
+
+        await engine.handleLocalOwnedChange(label: "bookmarks")
+
+        XCTAssertNil(defaults.string(forKey: PhiSyncEngine.entityIdStateKey),
+                     "the third consecutive round without the row drops the entity cursor")
+        XCTAssertTrue(client.commits.isEmpty, "no setting changed, so the heal round creates nothing")
+        XCTAssertEqual(client.stored[PhiSyncEntity.settingsClientTagHash]?.deleted, true)
+    }
+
     func testAHealedCursorStillMergesByTimestampInsteadOfAdoptingWholesale() async throws {
         let key = SymmetricKey(size: .bits256)
         let client = FakePhiSyncClient()
@@ -973,6 +1005,34 @@ final class PhiSyncEngineTests: XCTestCase {
 
         XCTAssertTrue(client.commits.isEmpty)
         XCTAssertEqual(client.stored[PhiSyncEntity.settingsClientTagHash]?.ciphertext, foreign)
+    }
+
+    /// An entity id with no baseline and no unreadable record means the baseline was lost, not
+    /// that the entity was refused. Nothing would otherwise re-read the entity, so the push
+    /// guard rewinds the marker, once: the replay restores the baseline and later rounds are
+    /// incremental again. (With a record the marker stays; see
+    /// `testUndecryptableRemoteEntityLeavesLocalSettingsAlone`.)
+    func testALostBaselineIsRestoredByOneReplay() async throws {
+        let key = SymmetricKey(size: .bits256)
+        let client = FakePhiSyncClient()
+        client.seed(ciphertext: try ciphertext(settingEntity(settingKey, true, at: 1_000), key: key), version: 5)
+        defaults.set("srv-seed", forKey: PhiSyncEngine.entityIdStateKey)
+        defaults.set(NSNumber(value: Int64(5)), forKey: PhiSyncEngine.versionStateKey)
+        defaults.set(Data("5".utf8), forKey: PhiSyncEngine.markerStateKey)
+
+        let engine = makeEngine(client, key: key, now: 2_000)
+        await engine.pullOnce()
+        XCTAssertNil(defaults.data(forKey: PhiSyncEngine.markerStateKey), "the incremental round rewinds")
+        XCTAssertNil(defaults.data(forKey: PhiSyncEngine.lastEntityStateKey))
+        XCTAssertTrue(client.commits.isEmpty, "nothing is published over an entity with no baseline")
+
+        await engine.pullOnce()
+        XCTAssertNotNil(defaults.data(forKey: PhiSyncEngine.lastEntityStateKey), "the replay re-read the entity")
+        let restored = try XCTUnwrap(defaults.data(forKey: PhiSyncEngine.markerStateKey))
+
+        await engine.pullOnce()
+        XCTAssertEqual(client.getUpdatesCalls.last?.marker, restored, "no second rewind")
+        XCTAssertEqual(defaults.data(forKey: PhiSyncEngine.markerStateKey), restored)
     }
 
     /// A full replay that carries no settings entity proves the row is gone (a namespace
@@ -1132,7 +1192,9 @@ final class PhiSyncEngineTests: XCTestCase {
         client.reseed(tagHash: PhiSyncEntity.settingsClientTagHash,
                       ciphertext: try ciphertext(settingEntity(settingKey, false, at: 3_000), key: key), version: 6)
 
-        await engine.pushLocalSettings()
+        // The production entry point: it stamps the edit before the preflight pull, so the edit
+        // carries its own time rather than one issued after the newer remote value was seen.
+        await engine.handleLocalDefaultsChange()
 
         XCTAssertFalse(defaults.bool(forKey: settingKey))
         XCTAssertTrue(client.commits.isEmpty, "Preflight must resolve the stale edit before any commit reaches the server")
@@ -1343,9 +1405,13 @@ final class PhiSyncEngineTests: XCTestCase {
         defaults.set(true, forKey: settingKey)
         client.commitErrorOnce = PhiSyncProtocolError.commitRejected(.invalidMessage)
         await engine.pushLocalSettings()
-        XCTAssertEqual(defaults.object(forKey: SyncableSettings.timestampKey(for: settingKey)) as? NSNumber,
-                       NSNumber(value: Int64(2_000)),
-                       "precondition: the refused push still stamped the edit at `now`")
+        // The hybrid clock issues the stamp, so it is `now` or just above it: the earlier
+        // pull's own snapshot already advanced the clock at the same wall time.
+        let editStamp = try XCTUnwrap(
+            (defaults.object(forKey: SyncableSettings.timestampKey(for: settingKey)) as? NSNumber)?.int64Value,
+            "precondition: the refused push still stamped the edit")
+        XCTAssertGreaterThanOrEqual(editStamp, 2_000, "precondition: stamped by this round, at or after `now`")
+        XCTAssertLessThan(editStamp, 4_000, "precondition: stamped before the next engine's round")
 
         // A peer has re-created the account's settings under the same client tag, still
         // carrying the old value, and the next pull finds it.
@@ -1358,7 +1424,7 @@ final class PhiSyncEngineTests: XCTestCase {
         XCTAssertEqual(client.commits.count, 2, "the surviving edit is published to the new row")
         let committed = try decryptSetting(try XCTUnwrap(client.commits[1].ciphertext), key: key)
         XCTAssertEqual(committed.values[settingKey]?.boolValue, true)
-        XCTAssertEqual(committed.values[settingKey]?.updatedAtMs, 2_000,
+        XCTAssertEqual(committed.values[settingKey]?.updatedAtMs, editStamp,
                        "the edit keeps the timestamp it was stamped with, not a fresh one")
     }
 

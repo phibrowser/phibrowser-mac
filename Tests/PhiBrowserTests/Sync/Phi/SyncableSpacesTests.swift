@@ -776,6 +776,14 @@ final class SyncableSpacesTests: XCTestCase {
         var base = Phi_PhiSpaceEntity()
         base.spaceUuid = "u1"
         base.name = lww("Work", 10)
+        // A real snapshot always carries these fields and merge always writes them, so a copy
+        // without them would differ for that reason alone, not because of the unknown field.
+        base.iconName = lww("star", 10)
+        base.colorHex = lww("#336699", 10)
+        base.rank = lww("V", 10)
+        var opacity = Phi_PhiSettingValue(); opacity.updatedAtMs = 10; opacity.intValue = 500
+        base.overlayOpacityLight = opacity
+        base.overlayOpacityDark = opacity
         base.createdAtMs = 1_000
         let server = try Phi_PhiSpaceEntity(serializedBytes: try base.serializedData() + Data([0x58, 0x2A]))
         XCTAssertEqual(SyncableSpaces.merge(local: base, remote: server), server)

@@ -2917,7 +2917,7 @@ The engine must preserve these persistence, retry and account-isolation rules.
 
   | Rule | Behaviour |
   |---|---|
-  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed. The constant's doc comment keeps the version history. |
+  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed, and whenever an older build took an entity in but kept less of it than this build needs (version 2: the remote bytes of a parked owned item). The constant's doc comment keeps the version history. |
   | Older table | A table without the key decodes as 0. A downgrade re-encodes it without the key, so the next upgrade replays again. |
   | Fresh table | Starts at the current version; its first live pull is already a full replay. |
   | Trigger | A version below the current one is a third trigger of `armSpaceReplayIfNeeded`, the gate-opening replay. It persists the nil marker, then latches the version with the drain flags in one table write. |
@@ -2934,10 +2934,31 @@ The engine must preserve these persistence, retry and account-isolation rules.
   (`phi.sync.unreadableSettings`: reason, domain-key fingerprint, build); the
   marker advances page by page and the drain finalizes as usual, so Space and
   owned-item publication continue. `pushSettings` keeps refusing through
-  `storedEntityId != nil && storedLastEntity == nil`. The entry of a later
+  `storedEntityId != nil && storedLastEntity == nil`, and rewinds the marker
+  there only when no record exists (a baseline lost without a refusal), so
+  that one re-read restores it. The entry of a later
   pull replays the data type once, marker-first, when the domain key or the
   build has changed; a tombstone heals by the round counter, which now counts
   rounds from the record rather than requiring the tombstone to be re-sent.
+  The round that arms the heal publishes no settings, whichever driver
+  started it (`settingsMayPublishThisRound`, checked by `pushSettings`).
+- **A parked item that lands gets a server baseline.** An owned item (bookmark,
+  pinned tab, URL rule) whose inbound entity was parked lands in a later round
+  with no arrival beside it, so landing has no remote bytes to write `server`
+  from. The cursor therefore keeps the remote entity it was parked with
+  (`pendingServer`, set and dropped together with `pendingApply`), and landing
+  writes `server` from it. The parked payload cannot stand in: one parked by a
+  failed or locked landing is the merge result, which may carry a local edit or
+  a normalization the account does not have, and using it would mark that
+  difference as published. `pendingServer` is not a baseline and nothing
+  compares against it; a failed landing still writes no baseline. A payload
+  parked before this field existed carries no remote bytes, and one that
+  landed on an older build left a cursor with no `server` behind a marker
+  that is past the entity. Inbound acceptance version 2 replays the data type
+  once for both: the arrival supplies the account's bytes, and a difference
+  from the landed baseline is then published. An arrival equal to the landed
+  baseline lands nothing, so it writes `server` only into a cursor that has
+  none; a cursor's existing `server` is never replaced this way.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank
@@ -3263,8 +3284,11 @@ written" restart window falls on them.
 - Two flags on the shared Space table, `urlRulesHadRecords` and
   `urlRulesReplayedForEmptyTable`, decide whether an empty table is a loss and
   gate the one-shot full replay that repairs it. They are independent of the
-  bookmark and pinned-tab flags. A birthday mismatch preserves both flags until
-  explicit reconfiguration clears the native sync state. The loss criterion is never "local rows still
+  bookmark and pinned-tab flags. A birthday mismatch clears neither flag; only
+  explicit reconfiguration, which clears the native sync state, does. The
+  replay flag is also re-armed by any later load of the cursor table that
+  returns a published cursor, never by a save, so that a second loss can be
+  repaired too. The loss criterion is never "local rows still
   carry a `syncId`": every live rule row carries one, so that test would replay
   the whole type on every round.
 - The local projection is not frozen at the start of a round. The first read

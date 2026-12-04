@@ -7387,6 +7387,7 @@ private func bookmarkPlan(_ input: OwnedPlanInput,
         let spaceUuid = entity.spaceUuid.stringValue
         if !spaceUuid.isEmpty { out.deferredOwners.insert(spaceUuid) }
     }
+    fillServerBytesFromParked(&out, input: input)
     // D10 rule (i) never deletes or discards incoming entities. Include parked payloads in
     // continuous, stateless adoption (section 6.1), allowing accepted identities whose write-back
     // was blocked to reclaim the local row rather than create a duplicate next round.
@@ -8542,6 +8543,7 @@ private func pinPlan(_ input: OwnedPlanInput, access: any PhiPinnedTabLocalAcces
                                          version: item.version))
         out.serverBytes[PinKind.identity(of: entity)] = item.payload
     }
+    fillServerBytesFromParked(&out, input: input)
     var context = OwnedItemPlanContext()
     context.tombstonedIdentities = input.tombstoned
     context.localProjections = pinLocalProjections(
@@ -9339,6 +9341,23 @@ extension OwnedKindRegistration {
     }
 }
 
+/// A payload that lands from the parked channel has no arrival in the same round, so the plan
+/// closures would leave its cursor without a server baseline: the row would never count as
+/// published and at rest, and nothing would ever repair it, since the unkeyed repair needs an
+/// empty entity id and a parked cursor has harvested one. The parked payload is the last copy of
+/// the account entity this device was given, so it becomes the baseline (section 4.5).
+///
+/// Only a cursor with no server baseline is filled. A payload parked by a failed or locked
+/// landing is the merge result rather than the remote bytes; putting it over an existing
+/// baseline could hide a local win that the baseline it replaces still exposes for
+/// republication.
+private func fillServerBytesFromParked(_ out: inout OwnedPlanOutput, input: OwnedPlanInput) {
+    for (identity, item) in input.parked
+    where out.serverBytes[identity] == nil && input.table.cursors[identity]?.server == nil {
+        out.serverBytes[identity] = item.payload
+    }
+}
+
 /// URL-rule outbound snapshot (section 4.2). minted stays empty because insertion already assigned
 /// identity (R-M3-4a-23); scopeMismatch stays false because rules have no scope.
 @MainActor
@@ -9401,6 +9420,7 @@ private func urlRulePlan(_ input: OwnedPlanInput, access: any PhiURLRuleLocalAcc
         let target = entity.targetSpaceUuid.stringValue
         if !target.isEmpty { out.deferredOwners.insert(target) }
     }
+    fillServerBytesFromParked(&out, input: input)
     // Normalize arrivals in place (section 8.1 / R-M3-4a-29). Changed bytes require republication,
     // which the pure planner cannot infer alone.
     let normalized = URLRuleKind.normalizeArrivals(arrivals) {

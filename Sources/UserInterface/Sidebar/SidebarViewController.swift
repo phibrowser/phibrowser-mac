@@ -77,6 +77,15 @@ final class SpacesStripHostingView: ThemedHostingView {
         super.scrollWheel(with: event)
     }
 
+    /// On macOS 14 the hosting view still claims hits while hidden, taking
+    /// clicks from the sidebar buttons and traffic lights in its row.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if #unavailable(macOS 15), isHiddenOrHasHiddenAncestor {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+
     /// Publish the new icon with the old selection before preparation can
     /// block the main thread. Layout alone does not submit its pixels.
     func prepareSpacesSelection(fromSpaceId: String, toSpaceId: String) {

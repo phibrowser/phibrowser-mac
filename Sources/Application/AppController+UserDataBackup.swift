@@ -992,17 +992,8 @@ extension AppController {
             )
         }
 
-        let configuration = ModelConfiguration(
-            url: storeDirectoryURL.appendingPathComponent(LocalStore.compatibilityConfiguration.storeFilename)
-        )
-        let container = try ModelContainer(
-            for: TabDataModel.self,
-            ProfileModel.self,
-            SpaceModel.self,
-            SpaceURLRule.self,
-            BrowserDataSettingsModel.self,
-            migrationPlan: TabDataModelMigrationPlan.self,
-            configurations: configuration
+        let container = try LocalStore.makeModelContainer(
+            storeURL: storeDirectoryURL.appendingPathComponent(LocalStore.compatibilityConfiguration.storeFilename)
         )
         try compatibilityController.markStoreOpenedSuccessfully(openPlan, at: storeDirectoryURL)
         return container

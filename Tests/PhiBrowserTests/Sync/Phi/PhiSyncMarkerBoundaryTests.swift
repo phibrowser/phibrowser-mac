@@ -1775,6 +1775,7 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
                                                       entityId: "srv-b1")], marker: "9")]
         let engine = makeOwnedEngine(client: client, markerStore: markerStore,
                                      spaceStore: drainedSpaceStore(),
+                                     spaceAccess: makeSpaceAccess(["s-1": "su-1", "s-2": "su-2"]),
                                      ownedKinds: [.bookmarks(access: access, store: ownedStore)])
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
@@ -1889,6 +1890,7 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
         let markerStore = markerStore(marker: "1")
         let engine = makeOwnedEngine(client: client, markerStore: markerStore,
                                      spaceStore: drainedSpaceStore(),
+                                     spaceAccess: makeSpaceAccess(["s-1": "su-1", "s-2": "su-2"]),
                                      ownedKinds: [.bookmarks(access: access, store: ownedStore)])
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
@@ -2053,7 +2055,10 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
     /// Entry marker 0 plus remote b0@50 ensures real pull advancement; landing is save 1 and publication save
     /// 2.
     func testAPublishSideCursorWriteFailureStillConverges() async throws {
-        let access = FakeBookmarkAccess(rows: [.fixture(guid: "gl", spaceId: "s-1", title: "Mine")])
+        // The local row lives in a Space b0 does not arrive in: a row minted this round under an owner
+        // with arrivals of its kind is deferred to the next round (section 5.3), and one matching b0's
+        // (folder path, URL) would adopt b0's identity instead of publishing a create.
+        let access = FakeBookmarkAccess(rows: [.fixture(guid: "gl", spaceId: "s-2", title: "Mine")])
         let ownedStore = MemoryOwnedItemStore()
         ownedStore.failSaveOnCallNumber = 2
         let markerStore = markerStore(marker: "0")
@@ -2063,6 +2068,7 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
                     version: 50, entityId: "srv-b0")
         let engine = makeOwnedEngine(client: client, markerStore: markerStore,
                                      spaceStore: drainedSpaceStore(),
+                                     spaceAccess: makeSpaceAccess(["s-1": "su-1", "s-2": "su-2"]),
                                      ownedKinds: [.bookmarks(access: access, store: ownedStore)])
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
@@ -2366,7 +2372,8 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
     }
 
     /// CASE B2-15 positive control: no settings across five pages, drained, startedFromScratch and a prior
-    /// storedEntityId cause exactly one clearEntityCursor, making the key nil.
+    /// storedEntityId cause exactly one clearEntityCursor. Dropping the stale id lets the round's settings
+    /// push create the entity instead, so the stale id is never sent and the key now names the created row.
     func testAFullReplayWithoutASettingsEntityClearsTheStaleEntityCursorOnce() async throws {
         defaults.set("stale-id", forKey: PhiSyncEngine.entityIdStateKey)
         let client = FakePhiSyncClient()
@@ -2382,7 +2389,15 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
 
-        XCTAssertNil(defaults.string(forKey: PhiSyncEngine.entityIdStateKey), "The entity-id key becomes nil")
+        let settingsCommits = client.commits.filter { $0.clientTagHash == PhiSyncEntity.settingsClientTagHash }
+        XCTAssertEqual(settingsCommits.count, 1, "One settings push follows the drained replay")
+        XCTAssertNil(settingsCommits.first?.entityId, "It is a create, not an update of the stale row")
+        XCTAssertEqual(settingsCommits.first?.baseVersion, 0)
+        XCTAssertFalse(client.commits.contains { $0.entityId == "stale-id" }, "The stale id is never sent")
+        let created = client.entityId(forTagHash: PhiSyncEntity.settingsClientTagHash)
+        XCTAssertFalse(created.isEmpty)
+        XCTAssertEqual(defaults.string(forKey: PhiSyncEngine.entityIdStateKey), created,
+                       "The entity-id key names the created row")
         XCTAssertEqual(client.getUpdatesCalls.count, 5)
         XCTAssertNil(defaults.string(forKey: PhiSyncEngine.storeBirthdayStateKey),
                      "An injected marker store prevents all defaults writes")

@@ -3252,8 +3252,11 @@ written" restart window falls on them.
 - Two flags on the shared Space table, `urlRulesHadRecords` and
   `urlRulesReplayedForEmptyTable`, decide whether an empty table is a loss and
   gate the one-shot full replay that repairs it. They are independent of the
-  bookmark and pinned-tab flags. A birthday mismatch preserves both flags until
-  explicit reconfiguration clears the native sync state. The loss criterion is never "local rows still
+  bookmark and pinned-tab flags. A birthday mismatch clears neither flag; only
+  explicit reconfiguration, which clears the native sync state, does. The
+  replay flag is also re-armed by any later load of the cursor table that
+  returns a published cursor, never by a save, so that a second loss can be
+  repaired too. The loss criterion is never "local rows still
   carry a `syncId`": every live rule row carries one, so that test would replay
   the whole type on every round.
 - The local projection is not frozen at the start of a round. The first read

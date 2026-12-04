@@ -455,7 +455,8 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertEqual(landed?.profileId, "Work", "the pin belongs to the Space's Profile, not the default one")
     }
 
-    /// CASE 6.8: publish 250 items per round, in 10 batches of 25.
+    /// CASE 6.8: publish at most 250 items per kind per round, in 10 batches of 25, until every pending
+    /// item has gone out exactly once.
     func testThePublishSliceIsCappedAtTwoHundredAndFiftyPerRound() async throws {
         let spaceAccess = makeSpaceAccess()
         let access = FakeBookmarkAccess(rows: (0..<600).map {
@@ -475,8 +476,24 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertEqual(counters?.pendingPublish, 350)
 
         // commits is private(set), so subtract the previous count instead of clearing it between rounds.
-        await engine.pullOnce()
-        XCTAssertEqual(bookmarkCommits(client).count - firstRound, 350)
+        var rounds = 1
+        var perRound = [firstRound]
+        while bookmarkCommits(client).count < 600, rounds < 10 {
+            let before = bookmarkCommits(client).count
+            await engine.pullOnce()
+            rounds += 1
+            perRound.append(bookmarkCommits(client).count - before)
+            XCTAssertLessThanOrEqual(perRound.last ?? 0, 250, "Round \(rounds) stays capped")
+        }
+        let settled = await engine.lastOwnedRoundCountersForTesting["bookmarks"]
+        XCTAssertEqual(settled?.pendingPublish, 0, "Nothing is left pending")
+        let hashes = bookmarkCommits(client).map(\.clientTagHash)
+        XCTAssertEqual(hashes.count, 600, "Every row is published")
+        XCTAssertEqual(Set(hashes).count, 600, "No identity is committed twice")
+        // Measured: 250, 0, 250, 0, 100. A round that receives this device's own commits back defers
+        // rows newly minted under that owner (best-effort deferral, section 5.3), so every publishing
+        // round is followed by one that publishes nothing.
+        XCTAssertEqual(rounds, 5, "Rounds to publish 600 rows")
     }
 
     /// CASE 6.9: live slices are prefix-closed in topological order. Publishing a child before its deferred
@@ -3209,7 +3226,9 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertFalse(store.deleted, "The file was not deleted")
         XCTAssertEqual(store.table.cursors.count, 2, "The persisted table also has two entries")
         XCTAssertEqual(store.table.cursors["r1"]?.entityId, "srv-r1")
-        XCTAssertTrue(spaceStore.table.urlRulesReplayedForEmptyTable)
+        // The per-kind latch rearms when a load returns published cursors (A2), as r1's does here; that
+        // rearm, not the birthday mismatch, is what clears the consumed latch.
+        XCTAssertFalse(spaceStore.table.urlRulesReplayedForEmptyTable, "The A2 rearm on a successful load")
         XCTAssertTrue(spaceStore.table.urlRulesHadRecords, "Records prior publication by this device; changing stores does not alter it")
     }
 
@@ -4140,9 +4159,9 @@ extension PhiSyncEngineOwnedItemsTests {
 
 extension PhiSyncEngineOwnedItemsTests {
 
-    /// Page 2 throws after page 1 has been consumed by the persisted marker. Routed page-1 create/tombstone
-    /// work must not die with round-local variables; the server will never resend it, leaving a permanently
-    /// missing bookmark and unapplied deletion despite healthy counters.
+    /// Page 2 throws after page 1 has been consumed by the persisted marker. The server will never resend
+    /// page 1, so its create and tombstone must not die with round-local variables: each page lands before
+    /// the marker moves past it, and the interrupted round already holds everything page 1 delivered.
     func testAPullInterruptedAfterTheMarkerMovedKeepsWhatTheEarlierPagesDelivered() async throws {
         let spaceAccess = makeSpaceAccess()
         let access = FakeBookmarkAccess(rows: [
@@ -4153,6 +4172,9 @@ extension PhiSyncEngineOwnedItemsTests {
                                                           entityId: "srv-doomed", version: 3)
         let client = FakePhiSyncClient()
         client.scriptedPages = [
+            // The first round completes the initial drain. An interrupted drain rewinds the marker to
+            // replay from scratch, so only an incremental round can lose pages behind a moved marker.
+            page([], marker: "1"),
             page([
                 remoteEntity(envelope(alignedPayload(uuid: "b-new", title: "\u{5bf9}\u{7aef}\u{5efa}\u{7684}")),
                              tag: bookmarkTag("b-new"), version: 30, entityId: "srv-new",
@@ -4161,33 +4183,35 @@ extension PhiSyncEngineOwnedItemsTests {
                                 entityId: "srv-doomed"),
             ], marker: "31", changesRemaining: true),
         ]
-        client.getUpdatesErrorAfterPages = (pages: 1, error: PhiSyncProtocolError.http(500))
+        client.getUpdatesErrorAfterPages = (pages: 2, error: PhiSyncProtocolError.http(500))
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
-
-        XCTAssertEqual(client.getUpdatesCalls.count, 2, "Precondition: page 1 arrives and page 2 throws")
-        XCTAssertNotNil(defaults.data(forKey: PhiSyncEngine.markerStateKey),
-                        "Precondition: page 1's marker advancement persists")
-        var table = await engine.ownedTableForTesting("bookmarks")
-        XCTAssertNotNil(table.cursors["b-new"]?.pendingApply, "① Park the live entity instead of discarding it")
-        XCTAssertEqual(table.cursors["b-new"]?.entityId, "srv-new", "① Harvest server metadata (A6)")
-        XCTAssertEqual(table.cursors["b-new"]?.pendingOwnerUuid, "su-1")
-        XCTAssertEqual(table.cursors["b-doomed"]?.pendingTombstone, true,
-                       "② Preserve the remote tombstone too")
-        XCTAssertEqual(table.cursors["b-doomed"]?.version, 31, "② Harvest the tombstone version too")
-
-        // Next round receives nothing behind the advanced marker and relies entirely on the two saved cursor
-        // records.
+        XCTAssertEqual(client.getUpdatesCalls.count, 1, "Precondition: the initial drain completes")
         await engine.pullOnce()
 
-        XCTAssertNotNil(access.rows.first { $0.syncId == "b-new" }, "③ The create eventually lands")
-        XCTAssertNil(access.rows.first { $0.guid == "GD" }, "③ The remote deletion eventually applies too")
-        table = await engine.ownedTableForTesting("bookmarks")
-        XCTAssertNil(table.cursors["b-new"]?.pendingApply, "Clear parking only after landing")
+        XCTAssertEqual(client.getUpdatesCalls.count, 3, "Precondition: page 1 arrives and page 2 throws")
+        XCTAssertNotNil(access.rows.first { $0.syncId == "b-new" }, "① Page 1's create landed")
+        XCTAssertNil(access.rows.first { $0.guid == "GD" }, "② Page 1's remote deletion applied too")
+        var table = await engine.ownedTableForTesting("bookmarks")
+        XCTAssertEqual(table.cursors["b-new"]?.entityId, "srv-new", "① Harvest server metadata (A6)")
+        XCTAssertNotNil(table.cursors["b-new"]?.reconciled, "① The landed create has its baseline")
+        XCTAssertNil(table.cursors["b-new"]?.pendingApply, "① Nothing is left waiting to land")
+        XCTAssertEqual(table.cursors["b-doomed"]?.version, 31, "② Harvest the tombstone version too")
+        XCTAssertNotNil(table.cursors["b-doomed"]?.deletedAtMs)
         XCTAssertEqual(table.cursors["b-doomed"]?.pendingTombstone, false)
+
+        // Next round receives nothing behind the advanced marker; what page 1 delivered stays applied.
+        await engine.pullOnce()
+
+        XCTAssertEqual(client.getUpdatesCalls.dropFirst(3).first?.marker, Data("31".utf8),
+                       "Precondition: page 1's marker advancement persisted, so page 1 is never resent")
+        XCTAssertNotNil(access.rows.first { $0.syncId == "b-new" }, "③ The create stays")
+        XCTAssertNil(access.rows.first { $0.guid == "GD" }, "③ The deletion stays applied")
+        table = await engine.ownedTableForTesting("bookmarks")
+        XCTAssertNotNil(table.cursors["b-new"]?.reconciled)
         XCTAssertNotNil(table.cursors["b-doomed"]?.deletedAtMs)
     }
 }
@@ -4415,20 +4439,24 @@ extension PhiSyncEngineOwnedItemsTests {
         let spaceAccess = makeSpaceAccess()
         let access = FakeBookmarkAccess(rows: [
             .fixture(guid: "G1", syncId: "b1", spaceId: "s-1", title: "\u{672c}\u{673a}\u{65b0}\u{6807}\u{9898}",
-                     contentUpdatedDate: Date(timeIntervalSince1970: 500)),
+                     // Later than the peer's content stamp (2_000_000 ms): content is stamped at edit time.
+                     contentUpdatedDate: Date(timeIntervalSince1970: 3_000)),
         ])
         let store = MemoryOwnedItemStore()
         store.table.cursors["b1"] = publishedCursor(alignedPayload(uuid: "b1", title: "\u{65e7}\u{6807}\u{9898}"),
                                                     entityId: "srv-b1", version: 7)
         let client = FakePhiSyncClient()
+        // The account holds the row the page delivers, so the republication can be accepted.
+        client.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 42, entityId: "srv-b1")
         client.scriptedPages = [oneEntityPage(
             bookmarkPayload(uuid: "b1", title: "\u{65e7}\u{6807}\u{9898}", url: "https://peer.example",
                             contentStamp: 2_000_000, createdAtMs: Self.rowCreatedAtMs),
             uuid: "b1", version: 42, entityId: "srv-b1")]
-        client.commitErrorOnce = URLError(.timedOut)
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])
+        // Scoped to the bookmark, so the settings and Space creates in the same round cannot consume it.
+        client.commitErrorOnceForTagHash = (bookmarkHash("b1"), URLError(.timedOut))
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
 
@@ -4452,17 +4480,16 @@ extension PhiSyncEngineOwnedItemsTests {
 
 extension PhiSyncEngineOwnedItemsTests {
 
-    /// F-CX-4 ①: pending remote tombstone plus server != reconciled must not enter publication. An update
-    /// using the tombstone's harvested baseVersion would revive the account entity; later local tombstone
-    /// retry deletes the row, leaving an unclaimed remote ghost. §4.2(3) excludes it from the adapter
-    /// snapshot, and engine liveCandidates/persistent-republish sets also guard it. Assert the outcome
-    /// regardless of which gate blocks it.
-    func testACursorWaitingToLandARemoteTombstoneIsNeverPublished() async throws {
+    /// F-CX-4 ①, after "Edit beats delete": `server != reconciled` ("we won a merge and owe the account a
+    /// republish") is the second disjunct of direction (i)'s yield predicate, so an inbound tombstone
+    /// yields to it instead of parking, even while an import lock holds the Space: yielding writes no
+    /// local row. The row stays, and the republish goes out as an update over the tombstone's version,
+    /// never as a blind create and never parked behind the import.
+    func testADurableRepublicationRequirementYieldsToARemoteTombstoneAndRepublishesOverIt() async throws {
         let spaceAccess = makeSpaceAccess(["space-a": "su-1"])
         let access = FakeBookmarkAccess(rows: [
             .fixture(guid: "G1", syncId: "b1", spaceId: "space-a"),
         ])
-        // An import lock keeps this round's tombstone parked in its cursor.
         access.importingSpaceIds = ["space-a"]
         let store = MemoryOwnedItemStore()
         // An earlier local field win left different server and landed baselines, creating a durable
@@ -4471,6 +4498,9 @@ extension PhiSyncEngineOwnedItemsTests {
         cursor.server = baselineBytes(alignedPayload(uuid: "b1", title: "\u{8d26}\u{6237}\u{4e0a}\u{7684}\u{65e7}\u{6807}\u{9898}"))
         store.table.cursors["b1"] = cursor
         let client = FakePhiSyncClient()
+        // The account holds the tombstone the page delivers, so the republish has a row to update.
+        client.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 8, entityId: "srv-b1",
+                    deleted: true)
         client.scriptedPages = [
             page([remoteTombstone(tag: bookmarkTag("b1"), version: 8, entityId: "srv-b1")],
                  marker: "500"),
@@ -4483,39 +4513,49 @@ extension PhiSyncEngineOwnedItemsTests {
         await engine.pullOnce()
 
         let table = await engine.ownedTableForTesting("bookmarks")
-        XCTAssertEqual(table.cursors["b1"]?.pendingTombstone, true, "Precondition: the deletion is parked")
-        XCTAssertNotEqual(table.cursors["b1"]?.server, table.cursors["b1"]?.reconciled,
-                          "Precondition: a durable republication requirement exists")
-        XCTAssertTrue(bookmarkCommits(client).filter { !$0.deleted }.isEmpty,
-                      "① Publish no live entities, which would resurrect the deleted identity")
+        XCTAssertNotEqual(table.cursors["b1"]?.pendingTombstone, true,
+                          "① The tombstone yields instead of parking behind the import lock")
+        XCTAssertEqual(access.rows.map(\.guid), ["G1"], "① The row survives the remote deletion")
+        let live = bookmarkCommits(client).filter { !$0.deleted }
+        XCTAssertEqual(live.count, 1, "② The yielded item is republished in the same round")
+        XCTAssertEqual(live.first?.entityId, "srv-b1", "② As an update of the account entity")
+        XCTAssertEqual(live.first?.baseVersion, 8, "② Over the tombstone's harvested version")
+        XCTAssertEqual(live.first.flatMap(committedBookmark)?.title.stringValue, "T",
+                       "② Carrying the local side that won the merge")
 
-        // ② The first round after import ends applies the deletion.
+        // ③ Once accepted, nothing is owed and no later round publishes it again.
         access.importingSpaceIds = []
         await engine.pullOnce()
 
         let settled = await engine.ownedTableForTesting("bookmarks")
-        XCTAssertTrue(access.rows.isEmpty, "② The remote deletion eventually applies")
-        XCTAssertNotNil(settled.cursors["b1"]?.deletedAtMs)
-        XCTAssertTrue(bookmarkCommits(client).filter { !$0.deleted }.isEmpty,
-                      "② Neither round publishes any live entity")
+        XCTAssertEqual(access.rows.map(\.guid), ["G1"])
+        XCTAssertEqual(bookmarkCommits(client).filter { !$0.deleted }.count, 1, "③ No second publication")
+        XCTAssertNotNil(settled.cursors["b1"]?.server)
+        XCTAssertEqual(settled.cursors["b1"]?.server, settled.cursors["b1"]?.reconciled,
+                       "③ Acceptance aligns both baselines")
     }
 
-    /// F-CX-4 ②: a local edit during parking must also be blocked. This uses ordinary snapshot-versus-baseline
-    /// diff instead of persistent republication, with the same resurrection risk as ①.
-    func testALocalEditIsNotPublishedWhileARemoteTombstoneIsParked() async throws {
+    /// F-CX-4 ②: rank is not an edit, so an inbound tombstone meeting an unpublished reorder does not
+    /// yield; under an import lock it parks. While it is parked the reordered item must stay out of
+    /// publication: the ordinary snapshot-versus-baseline diff would otherwise send its new rank as an
+    /// update over the harvested tombstone version and resurrect the identity on the account.
+    func testAnUnpublishedReorderIsNotPublishedWhileARemoteTombstoneIsParked() async throws {
         let spaceAccess = makeSpaceAccess(["space-a": "su-1"])
+        // Baseline order is b1 (V) before b2 (k); the user dragged b2 ahead of b1. The snapshot keeps
+        // b1's rank and gives b2 a new one, so b2 is the item with an unpublished rank-only change.
         let access = FakeBookmarkAccess(rows: [
-            // Local title differs from baseline, representing an unpublished edit.
-            .fixture(guid: "G1", syncId: "b1", spaceId: "space-a", title: "\u{672c}\u{673a}\u{65b0}\u{6807}\u{9898}",
-                     contentUpdatedDate: Date(timeIntervalSince1970: 500)),
+            .fixture(guid: "G2", syncId: "b2", spaceId: "space-a", index: 0),
+            .fixture(guid: "G1", syncId: "b1", spaceId: "space-a", index: 1),
         ])
         access.importingSpaceIds = ["space-a"]
         let store = MemoryOwnedItemStore()
-        store.table.cursors["b1"] = publishedCursor(alignedPayload(uuid: "b1", title: "\u{65e7}\u{6807}\u{9898}"),
+        store.table.cursors["b1"] = publishedCursor(alignedPayload(uuid: "b1", rank: "V"),
                                                     entityId: "srv-b1", version: 3)
+        store.table.cursors["b2"] = publishedCursor(alignedPayload(uuid: "b2", rank: "k"),
+                                                    entityId: "srv-b2", version: 4)
         let client = FakePhiSyncClient()
         client.scriptedPages = [
-            page([remoteTombstone(tag: bookmarkTag("b1"), version: 8, entityId: "srv-b1")],
+            page([remoteTombstone(tag: bookmarkTag("b2"), version: 8, entityId: "srv-b2")],
                  marker: "500"),
             page([], marker: "500"),
         ]
@@ -4526,15 +4566,20 @@ extension PhiSyncEngineOwnedItemsTests {
         await engine.pullOnce()
 
         let table = await engine.ownedTableForTesting("bookmarks")
-        XCTAssertEqual(table.cursors["b1"]?.pendingTombstone, true, "Precondition: the deletion is parked")
+        XCTAssertEqual(table.cursors["b2"]?.pendingTombstone, true,
+                       "Precondition: a reorder does not yield, so the deletion parks")
+        XCTAssertNil(table.cursors["b2"]?.deletedAtMs, "Precondition: nothing yielded")
         XCTAssertTrue(bookmarkCommits(client).filter { !$0.deleted }.isEmpty,
-                      "① Do not publish the local edit this round")
+                      "① Do not publish the reorder this round")
 
         access.importingSpaceIds = []
         await engine.pullOnce()
 
-        XCTAssertTrue(access.rows.isEmpty, "② The deletion lands normally next round")
-        XCTAssertTrue(bookmarkCommits(client).filter { !$0.deleted }.isEmpty)
+        XCTAssertEqual(access.rows.map(\.guid), ["G1"], "② The deletion lands normally next round")
+        let settled = await engine.ownedTableForTesting("bookmarks")
+        XCTAssertNotNil(settled.cursors["b2"]?.deletedAtMs)
+        XCTAssertTrue(bookmarkCommits(client).filter { !$0.deleted }.isEmpty,
+                      "② Neither round publishes any live entity")
     }
 }
 

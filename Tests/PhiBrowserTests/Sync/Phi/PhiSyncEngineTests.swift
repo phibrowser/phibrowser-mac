@@ -146,6 +146,10 @@ final class PhiSyncEngineTests: XCTestCase {
         /// Thrown by the next `getUpdates` call only, then cleared.
         var getUpdatesErrorOnce: Error?
         var commitErrorOnce: Error?
+        /// `commitErrorOnce` scoped to one tag: thrown by the first commit entry carrying this
+        /// `client_tag_hash`, then cleared, so a settings or Space commit earlier in the same round
+        /// cannot consume it. Like `commitErrorOnce`, the throw abandons that whole batch.
+        var commitErrorOnceForTagHash: (hash: String, error: Error)?
         /// Number of upcoming commits that report CONFLICT without touching the store.
         var forcedConflicts = 0
         /// When non-empty, `getUpdates` returns these pages in order instead of reading `stored`.
@@ -356,6 +360,10 @@ final class PhiSyncEngineTests: XCTestCase {
                 if let error = commitErrorOnce {
                     commitErrorOnce = nil
                     throw error
+                }
+                if let scheduled = commitErrorOnceForTagHash, scheduled.hash == clientTagHash {
+                    commitErrorOnceForTagHash = nil
+                    throw scheduled.error
                 }
                 if forceInvalidMessage || refuseCommitsForTagHashes.contains(clientTagHash) {
                     outcomes.append(.invalidMessage)

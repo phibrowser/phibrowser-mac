@@ -1069,6 +1069,12 @@ final class URLRuleKindTests: XCTestCase {
         await engine.pullOnce()
 
         assertReplayRebuiltTheCursorByIdentity(f)
+        // Loss was reported at this round's entry and the engine never rearms after a save, so the
+        // replay round itself leaves the latch consumed.
+        XCTAssertTrue(f.spaceStore.table.urlRulesReplayedForEmptyTable, "Still consumed after the replay round")
+
+        await engine.pullOnce()
+
         XCTAssertFalse(f.spaceStore.table.urlRulesReplayedForEmptyTable,
                        "A successful load with a published cursor resets the latch (A2)")
     }
@@ -1166,10 +1172,11 @@ final class URLRuleKindTests: XCTestCase {
     /// (f), R-M3-4a-103: clearing marker succeeds but step ② mutateSpaceTable fails. Disk marker is nil;
     /// R-M3-4a-83 rollback leaves latch false and both drain flags unchanged, with .cursorSaveFailed and zero
     /// commits.
-    /// Next round, nil marker makes guard 1 arm drain at entry (R-M3-4a-89). Replay matches r1 and rebuilds
-    /// the cursor before publication loads it, so loss no longer triggers and no latch is needed. The next
-    /// empty-account case covers the alternative where step ① is an idempotent no-op and step ② retries
-    /// successfully.
+    /// Next round, nil marker makes guard 1 arm drain at entry (R-M3-4a-89) and the replay matches r1 and
+    /// rebuilds the cursor. A loss observed at round entry still stands at publication (docs/sync.md), so
+    /// that round arms the per-kind replay the failed latch write left unconsumed, and the round after it
+    /// drains. The next empty-account case covers the alternative where step ① is an idempotent no-op and
+    /// step ② retries successfully.
     func testAFailedLatchWriteAfterAClearedMarkerStillEndsInAFullReplay() async throws {
         let f = try makeLossFixture(hadRecords: true)
         let engine = makeLossEngine(f)
@@ -1198,6 +1205,10 @@ final class URLRuleKindTests: XCTestCase {
         XCTAssertEqual(second, .ok)
         XCTAssertEqual(secondFailures, 0)
         assertReplayRebuiltTheCursorByIdentity(f)
+        assertLossReplayArmed(f)
+
+        await engine.pullOnce()
+
         XCTAssertTrue(f.spaceStore.table.hasDrainedFullReplay, "Replay drained")
         XCTAssertFalse(f.store.load(hadRecords: true).reportedLoss, "The cursor file is rebuilt and no longer reports loss")
     }
@@ -1650,7 +1661,9 @@ final class URLRuleKindTests: XCTestCase {
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
 
-        XCTAssertTrue(spaceStore.table.urlRulesReplayedForEmptyTable)
+        // The per-kind latch rearms when a load returns published cursors (A2), as r1's does here; that
+        // rearm, not the birthday mismatch, is what clears the consumed latch.
+        XCTAssertFalse(spaceStore.table.urlRulesReplayedForEmptyTable, "The A2 rearm on a successful load")
         XCTAssertTrue(spaceStore.table.urlRulesHadRecords, "Records prior publication by this device; changing stores does not alter it")
         let landed = try XCTUnwrap(store.table.cursors["r1"])
         XCTAssertEqual(landed.entityId, "srv-1")
@@ -2662,7 +2675,8 @@ extension URLRuleKindTests {
         rows[index].value = "c-changed.example"
         let edits = editSet(rows: rows, loaded: loaded, dirty: [rows[index].id: .value], store: store)
         XCTAssertEqual(edits.upserts.map(\.id), [Self.i2])
-        XCTAssertEqual(edits.upserts.first?.spaceId, Self.t11SpaceA)
+        // Field-dirty drafts supply only touched units: a value edit omits the target, which preserves it.
+        XCTAssertNil(edits.upserts.first?.spaceId, "Only the value was edited, so the target is omitted")
         XCTAssertTrue(edits.deletedIds.isEmpty)
         try await apply(edits, to: store)
 
@@ -2673,6 +2687,7 @@ extension URLRuleKindTests {
         XCTAssertEqual(after[Self.i0], before[Self.i0], "Row 1 is unchanged byte for byte")
         XCTAssertEqual(after[Self.i1], before[Self.i1], "Row 2 is unchanged byte for byte")
         XCTAssertEqual(after[Self.i2]?.host, "c-changed.example")
+        XCTAssertEqual(after[Self.i2]?.spaceId, Self.t11SpaceA, "The edited row keeps its target")
     }
 
     // MARK: CASE U-15b (editor does not modify unseen rows)

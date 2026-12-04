@@ -200,9 +200,10 @@ final class URLRuleMergeTests: XCTestCase {
     }
 
     /// ⑤ One transaction: landing failure preserves old syncId and old cursor state (absent here), while the
-    /// new identity parks without baseline. Deleting the old cursor before landing would leave an unchanged
-    /// row without its cursor and permit blind baseVersion 0 publication. Retry parking through the same
-    /// arrivals ∪ parked adoption domain and converge to ①.
+    /// new identity parks without baseline. A land throw parks the batch and still lets the round publish,
+    /// so the never-published row goes out under its own identity as a create; once published it is no
+    /// longer claimable (M-2), the parked arrival lands as a second row, and the two converge through M2
+    /// (1:1 pairing: extra rows wait for M2, §8.4.2).
     func testM1_aFailedLandingLeavesTheRowOnItsOldIdentityAndWritesNoBaseline() async throws {
         let access = FakeURLRuleAccess(rows: [.fixture(id: "i1", syncId: "local-a", host: "github.com")])
         access.failApplyOnce = true
@@ -217,21 +218,28 @@ final class URLRuleMergeTests: XCTestCase {
 
         XCTAssertEqual(access.rows.count, 1)
         XCTAssertEqual(access.rows.first?.syncId, "local-a")
-        XCTAssertNil(store.table.cursors["local-a"], "Never existed and was not created")
         XCTAssertNil(store.table.cursors["remote-b"]?.reconciled, "No baseline")
         XCTAssertNotNil(store.table.cursors["remote-b"]?.pendingApply, "Park the whole batch")
         let first = await counters(engine)
         XCTAssertEqual(first?.parked, 1)
         XCTAssertEqual(first?.applied, 0)
+        let created = ruleCommits(client).filter { $0.clientTagHash == ruleHash("local-a") }
+        XCTAssertEqual(created.count, 1, "The round still publishes the never-published row")
+        XCTAssertNil(created.first?.entityId, "As a create under its own identity")
+        XCTAssertEqual(created.first?.baseVersion, 0)
+        XCTAssertEqual(store.table.cursors["local-a"]?.entityId, client.entityId(forTagHash: ruleHash("local-a")))
 
         await engine.pullOnce()
-        XCTAssertEqual(access.rows.count, 1)
-        XCTAssertEqual(access.rows.first?.id, "i1")
-        XCTAssertEqual(access.rows.first?.syncId, "remote-b", "Parking retry uses the same adoption path")
+        XCTAssertEqual(access.rows.first { $0.id == "i1" }?.syncId, "local-a", "A published row is not claimable")
+        XCTAssertEqual(access.rows.count, 2, "The parked arrival lands as its own row")
         XCTAssertNotNil(store.table.cursors["remote-b"]?.reconciled)
         XCTAssertNil(store.table.cursors["remote-b"]?.pendingApply)
         let second = await counters(engine)
-        XCTAssertEqual(second?.adopted, 1)
+        XCTAssertEqual(second?.adopted, 0)
+
+        // Both are published duplicates of one signature; M2 converges them within three rounds.
+        for _ in 0..<3 { await engine.pullOnce() }
+        XCTAssertEqual(liveRows(access).count, 1, "The duplicates converge through M2")
     }
 
     // MARK: - CASE M-2 (baseline prevents adoption)
@@ -556,7 +564,14 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(other?.syncId, "local-b")
         XCTAssertEqual(other?.id, "i2")
         XCTAssertNil(store.table.cursors["local-a"])
-        XCTAssertNil(store.table.cursors["local-b"], "The unclaimed row had no cursor and none was created")
+        // 1:1 pairing leaves the extra local row to M2 (§8.4.2): the claim does not touch it, and the round
+        // publishes it under its own identity like any never-published rule.
+        let created = ruleCommits(client).filter { $0.clientTagHash == ruleHash("local-b") }
+        XCTAssertEqual(created.count, 1)
+        XCTAssertNil(created.first?.entityId, "A create, not a claim of r-1")
+        XCTAssertEqual(created.first?.baseVersion, 0)
+        XCTAssertEqual(store.table.cursors["local-b"]?.entityId, client.entityId(forTagHash: ruleHash("local-b")),
+                       "Its only cursor is the one its own publication wrote")
     }
 
     // MARK: - CASE M-14 (rows without signatures remain inert)
@@ -731,13 +746,21 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(row?.pendingLocalEdit, false, "Rekey, merged-field landing, renumbering and normalization do not set pending")
     }
 
+    /// The flag must outlive the claim only while the edit is still unpublished, so the row keeps a unit the
+    /// remote does not have (an ask edit newer than remoteStamp) and the round's republication of that win
+    /// fails in transport. Neither §8.4.5 path can then clear it: (b) needs server == reconciled, (a) needs
+    /// an applied publication.
     func testM20_reKeyNeitherClearsAPendingLocalEditNorTouchesTheMergePartner() async throws {
         let access = FakeURLRuleAccess(rows: [
-            .fixture(id: "i1", syncId: "local-a", pendingLocalEdit: true, mergePartnerSyncId: "w"),
+            .fixture(id: "i1", syncId: "local-a", askBeforeRouting: true,
+                     contentUpdatedDate: Date(timeIntervalSince1970: 6_000),
+                     pendingLocalEdit: true, mergePartnerSyncId: "w"),
         ])
         let store = MemoryOwnedItemStore()
         let client = FakePhiSyncClient()
         client.pagesByMarker = [page([ruleEntity(remote(uuid: "remote-b"), version: 7)], marker: "7")]
+        client.seed(tagHash: ruleHash("remote-b"), ciphertext: Data(), version: 7, entityId: "srv-remote-b")
+        client.commitErrorOnceForTagHash = (ruleHash("remote-b"), Boom())
         let engine = makeEngine(client: client, markerStore: markerStore(marker: "0"),
                                 spaceStore: try drainedSpaceStore(),
                                 ownedKinds: [.urlRules(access: access, store: store)])
@@ -748,6 +771,9 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(first?.adopted, 1)
         let row = access.rows.first { $0.id == "i1" }
         XCTAssertEqual(row?.syncId, "remote-b")
+        XCTAssertEqual(row?.askBeforeRouting, true, "Precondition: the local edit won the merge")
+        XCTAssertEqual(ruleCommits(client).filter { $0.clientTagHash == ruleHash("remote-b") }.count, 1,
+                       "Precondition: the republication was attempted and failed")
         XCTAssertEqual(row?.pendingLocalEdit, true, "Preserve the flag; only §8.4.5's two paths clear it (8b-4)")
         XCTAssertEqual(row?.mergePartnerSyncId, "w", "RR10-8: rekey leaves this column unchanged")
     }
@@ -1651,10 +1677,14 @@ final class URLRuleMergeTests: XCTestCase {
         var rows: [PhiLocalURLRule] = []
         var table = PhiOwnedItemTable()
         seedSettled("a", id: "i-a", accountStamp: 100, rows: &rows, table: &table)
-        // The non-anchor already points to the anchor and has an unpublished edit, so it is not still and no
-        // further convergence is possible.
+        // The non-anchor already points to the anchor and is not still, so no further convergence is
+        // possible. A flag alone would not keep it so: its row equals reconciled, and clear (b) drops the
+        // flag on the first round (§8.4.5). An inbound entity parked on an unmapped Space does: it keeps the
+        // row out of the snapshot and out of publication for every round.
         seedSettled("b", id: "i-b", sortOrder: 1, accountStamp: 100, pendingLocalEdit: true,
                     mergePartnerSyncId: "a", rows: &rows, table: &table)
+        table.cursors["b"]?.pendingApply = baselineBytes(urlRulePayload(uuid: "b", targetSpaceUuid: "su-9"))
+        table.cursors["b"]?.pendingOwnerUuid = "su-9"
 
         let access = FakeURLRuleAccess(rows: rows)
         let store = MemoryOwnedItemStore()
@@ -1868,8 +1898,9 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(w.contentUpdatedDate, Date(timeIntervalSince1970: 0.030),
                        "The stamp remains Save's 30, not B's 20")
         XCTAssertTrue(w.pendingLocalEdit)
-        XCTAssertNil(row(access, "b")?.mergePartnerSyncId,
-                     "The singleton clear rule does not write because B's pointer is already nil")
+        // W and B still share a signature, so the group has two published members even though only B is
+        // still. Step 1 points the non-anchor at the anchor every page, independent of stillness (§8.4.3).
+        XCTAssertEqual(row(access, "b")?.mergePartnerSyncId, "a", "B gets the anchor as its pointer")
     }
 
     // MARK: - CASE M2-b (preLandingSignatures uses pre-landing targets per page; RR12-5)
@@ -2979,8 +3010,9 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(cursor?.reconciled, cursor?.server, "R-exec-7: write both baselines")
         XCTAssertEqual(cursor?.pendingDelete, false)
         XCTAssertEqual(cursor?.pendingTombstone, false)
-        // pendingLocalEdit clearing belongs to 8b-4 clearing rule (b), outside this task.
-        XCTAssertTrue(try XCTUnwrap(row(access, "b")).pendingLocalEdit)
+        // Clear (a) (§8.4.5): the applied 3b republication carried exactly the row's projection, so the
+        // edit is on the account and the flag clears in the same round.
+        XCTAssertFalse(try XCTUnwrap(row(access, "b")).pendingLocalEdit)
     }
 
 
@@ -3768,18 +3800,20 @@ final class URLRuleMergeTests: XCTestCase {
     func testM19f_anUnpublishedPureReorderKeepsTheFlag() async throws {
         var rows: [PhiLocalURLRule] = []
         var table = PhiOwnedItemTable()
-        // Baseline ranks R1 V < R2 W, but the user reordered locals to [R2,R1].
+        // Baseline ranks R1 V < R2 W, but the user reordered locals to [R2,R1]. assignRanks keeps the
+        // longest increasing run under (rank, syncId), which is R1 here, and gives R2 a new rank; R2 is
+        // therefore the row whose snapshot bytes carry the unpublished reorder.
         seedSettled("R1", id: "i-1", host: "one.example", sortOrder: 1, accountStamp: 100,
-                    rank: "V", pendingLocalEdit: true, rows: &rows, table: &table)
+                    rank: "V", rows: &rows, table: &table)
         seedSettled("R2", id: "i-2", host: "two.example", sortOrder: 0, accountStamp: 100,
-                    rank: "W", rows: &rows, table: &table)
+                    rank: "W", pendingLocalEdit: true, rows: &rows, table: &table)
         let access = FakeURLRuleAccess(rows: rows)
         let store = MemoryOwnedItemStore()
         store.table = table
         let client = publishingClient(seeding: ["R1", "R2"])
         client.pagesByMarker = [page([], marker: "1"),
-                                page([remoteTombstone(tag: ruleTag("R1"), version: 40,
-                                                      entityId: "srv-R1")], marker: "40")]
+                                page([remoteTombstone(tag: ruleTag("R2"), version: 40,
+                                                      entityId: "srv-R2")], marker: "40")]
         // Fail publication as in M-19(e) to isolate pending clearing.
         client.commitErrorOnce = Boom()
         let engine = try makeRuleEngine(access, store, client: client)
@@ -3789,12 +3823,12 @@ final class URLRuleMergeTests: XCTestCase {
 
         XCTAssertTrue(clearIfUnchangedCalls(access).isEmpty,
                       "Snapshot bytes differ from reconciled, excluding it from candidates")
-        XCTAssertEqual(flag(access, "R1"), true, "Still true")
+        XCTAssertEqual(flag(access, "R2"), true, "Still true")
 
         // The arriving tombstone yields, leaving the row alive.
         await engine.pullOnce()
-        XCTAssertNotNil(row(access, "R1"), "Yielding preserves the row")
-        XCTAssertNil(row(access, "R1")?.deletedDate)
+        XCTAssertNotNil(row(access, "R2"), "Yielding preserves the row")
+        XCTAssertNil(row(access, "R2")?.deletedDate)
         XCTAssertTrue(access.hardDeleteCalls.isEmpty)
     }
 
@@ -3810,8 +3844,11 @@ final class URLRuleMergeTests: XCTestCase {
         rows.append(.fixture(id: "i-lazy", syncId: "lazy", spaceId: "dead-space",
                              host: "lazy.example", pendingLocalEdit: true))
         // ②/③/④ each exercise one pending state.
+        // An unpublished edit makes a retried tombstone yield and republish unless the rule's merge
+        // partner exists but is not at rest, which parks it (§8.4.4). Pointing at the parked "apply"
+        // row keeps "tomb" parked, and out of the snapshot, for every round.
         seedSettled("tomb", id: "i-tomb", host: "tomb.example", sortOrder: 1, accountStamp: 100,
-                    pendingLocalEdit: true, rows: &rows, table: &table)
+                    pendingLocalEdit: true, mergePartnerSyncId: "apply", rows: &rows, table: &table)
         seedSettled("apply", id: "i-apply", host: "apply.example", sortOrder: 2, accountStamp: 100,
                     pendingLocalEdit: true, rows: &rows, table: &table)
         seedSettled("del", id: "i-del", host: "del.example", sortOrder: 3, accountStamp: 100,
@@ -3838,6 +3875,9 @@ final class URLRuleMergeTests: XCTestCase {
             XCTAssertEqual(flag(access, syncId), true, "\(syncId): pending remains set")
         }
         XCTAssertTrue(clearIfUnchangedCalls(access).isEmpty, "All four are excluded from clearing-(b) candidates")
+        let parked = await engine.ownedTableForTesting("urlrules").cursors["tomb"]
+        XCTAssertEqual(parked?.pendingTombstone, true, "tomb: the tombstone stays parked behind its busy partner")
+        XCTAssertNotNil(row(access, "tomb"))
     }
 
     /// (x2) A never-accepted row with nil server must not clear even when snapshot matches reconciled; the

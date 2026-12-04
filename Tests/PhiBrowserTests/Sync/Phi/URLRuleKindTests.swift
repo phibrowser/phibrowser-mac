@@ -464,22 +464,33 @@ final class URLRuleKindTests: XCTestCase {
         XCTAssertEqual(stampedVariant.rank.updatedAtMs, 0)
     }
 
-    // MARK: - CASE U-23 (A9: only target changes cancel local deletion)
+    // MARK: - CASE U-23 (a newer stamp on any merge unit cancels local deletion)
 
-    func testOnlyATargetChangeCancelsALocalDeletion() {
+    /// The cancellation predicate compares the deletion decision with the newest of the location and
+    /// content stamps (docs/sync.md, "`deleteDecidedAtMs` and pending-delete cancellation"), so a newer
+    /// host-only edit cancels too; an edit older than the decision does not.
+    func testANewerEditCancelsALocalDeletionAndAnOlderOneDoesNot() {
         let baseline = urlRulePayload(uuid: "r23", targetSpaceUuid: "su-1", host: "old.com",
                                       contentStamp: 50, targetStamp: 50, rankStamp: 50)
         var table = PhiOwnedItemTable()
         table.cursors["r23"] = pendingDeleteCursor(decidedAtMs: 100, reconciled: baselineBytes(baseline))
 
-        // (a) Host-only edit: content stamp 200 is newer than the deletion decision, but target is unchanged;
-        // local deletion wins.
-        let contentOnly = urlRulePayload(uuid: "r23", targetSpaceUuid: "su-1", host: "new.com",
-                                         contentStamp: 200, targetStamp: 50, rankStamp: 50)
-        let a = planned([arrival(contentOnly)], table: table)
+        // (a) Host-only edit older than the deletion decision (80 < 100): local deletion wins.
+        let olderContent = urlRulePayload(uuid: "r23", targetSpaceUuid: "su-1", host: "new.com",
+                                          contentStamp: 80, targetStamp: 50, rankStamp: 50)
+        let a = planned([arrival(olderContent)], table: table)
         XCTAssertEqual(a.supersededByDelete, 1)
         XCTAssertTrue(a.cancelledDeletes.isEmpty)
         XCTAssertTrue(a.steps.isEmpty)
+
+        // (a2) Host-only edit newer than the deletion decision (200 > 100): the edit cancels the
+        // deletion and lands as an update, with the target unchanged.
+        let newerContent = urlRulePayload(uuid: "r23", targetSpaceUuid: "su-1", host: "new.com",
+                                          contentStamp: 200, targetStamp: 50, rankStamp: 50)
+        let a2 = planned([arrival(newerContent)], table: table)
+        XCTAssertEqual(a2.cancelledDeletes, ["r23"])
+        XCTAssertEqual(a2.supersededByDelete, 0)
+        XCTAssertEqual(a2.steps.map(\.kind), [.update])
 
         // (b) Target edit: stamp 200 > 100 cancels deletion and produces move.
         let retargeted = urlRulePayload(uuid: "r23", targetSpaceUuid: "su-2", host: "old.com",
@@ -933,11 +944,11 @@ final class URLRuleKindTests: XCTestCase {
         access.calls.filter { $0 == .refreshRoutingTable }.count
     }
 
-    /// Wait past debounce plus delivery slack for the main queue, matching
-    /// LocalStoreURLRuleThrowingTests.waitPastDebounceWindow. This helper is synchronous because run(until:)
-    /// cannot be called directly in an async context.
-    private func waitPastDebounceWindow(_ window: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(window + 0.6))
+    /// Wait past debounce plus delivery slack for the main queue. The caller runs on the main actor,
+    /// so the wait must suspend rather than spin a nested run loop: a nested loop inside a main-queue
+    /// job never drains the main queue, where the publisher's receive(on:) and debounce deliver.
+    private func waitPastDebounceWindow(_ window: TimeInterval) async throws {
+        try await Task.sleep(nanoseconds: UInt64((window + 0.6) * 1_000_000_000))
     }
 
     /// A live published cursor with baseline, server metadata and known ownership.
@@ -1587,7 +1598,8 @@ final class URLRuleKindTests: XCTestCase {
         let store = LocalStore(account: Account(userID: "test-user"),
                                storeDirectoryURL: directory,
                                presentsCompatibilityAlerts: false)
-        let window: TimeInterval = 0.02
+        // Wide enough to cover three awaited saves, so the burst lands inside one debounce window.
+        let window: TimeInterval = 0.5
         var received: [String] = []
         var label: String? = OwnedKindRegistration.urlRules(access: FakeURLRuleAccess(),
                                                             store: MemoryOwnedItemStore()).label
@@ -1604,7 +1616,7 @@ final class URLRuleKindTests: XCTestCase {
                                                   spaceId: "space-a")],
                 deletedIds: [])
         }
-        waitPastDebounceWindow(window)
+        try await waitPastDebounceWindow(window)
         XCTAssertEqual(received, ["urlrules"], "Three writes coalesce into one round with the registration label")
 
         // stopPhiSync cancels the subscription, sets it to nil and clears the label.
@@ -1614,7 +1626,7 @@ final class URLRuleKindTests: XCTestCase {
         try await store.applyURLRuleEditsThrowing(
             upserts: [LocalStore.URLRuleDraft(id: "u29-late", host: "late.example", spaceId: "space-a")],
             deletedIds: [])
-        waitPastDebounceWindow(window)
+        try await waitPastDebounceWindow(window)
         XCTAssertEqual(received, ["urlrules"], "No calls after teardown")
         XCTAssertNil(cancellable)
     }
@@ -1936,9 +1948,13 @@ final class URLRuleKindTests: XCTestCase {
         let counters = await engine.lastOwnedRoundCountersForTesting["urlrules"]
         XCTAssertEqual(counters?.tombstones, 3, "②")
         XCTAssertEqual(counters?.pushed, 0, "④ Soft-deleted rows are excluded from the snapshot")
+        // The decision is stamped from the hybrid logical clock, which never runs behind the
+        // injected wall clock but advances on every reading, so the exact value is not Self.now.
+        var decided: [String: Int64] = [:]
         for identity in ["r1", "r2", "r3"] {
             let cursor = try XCTUnwrap(f.store.table.cursors[identity])
-            XCTAssertEqual(cursor.deleteDecidedAtMs, Self.now, "③ The deletion decision timestamp persisted")
+            XCTAssertGreaterThanOrEqual(cursor.deleteDecidedAtMs, Self.now, "③ The deletion decision timestamp persisted")
+            decided[identity] = cursor.deleteDecidedAtMs
             XCTAssertFalse(cursor.pendingDelete, "③ Finalize after applied")
             XCTAssertNotNil(cursor.deletedAtMs)
             XCTAssertNil(cursor.reconciled)
@@ -1950,7 +1966,7 @@ final class URLRuleKindTests: XCTestCase {
         await engine.pullOnce()
         XCTAssertEqual(ruleTombstones(f.client).count, 3)
         for identity in ["r1", "r2", "r3"] {
-            XCTAssertEqual(f.store.table.cursors[identity]?.deleteDecidedAtMs, Self.now, "③ The value is unchanged in round two")
+            XCTAssertEqual(f.store.table.cursors[identity]?.deleteDecidedAtMs, decided[identity], "③ The value is unchanged in round two")
         }
         XCTAssertEqual(f.access.hardDeleteCalls.count, 3, "No further hard deletion in round two")
     }
@@ -2005,9 +2021,13 @@ final class URLRuleKindTests: XCTestCase {
         XCTAssertEqual(f.access.rows.count, 3, "No first-round applied acknowledgement; all three soft-deleted rows remain")
         XCTAssertTrue(f.access.rows.allSatisfy { $0.deletedDate != nil })
         XCTAssertTrue(f.access.hardDeleteCalls.isEmpty, "Exit 1 requires applied acknowledgement")
+        // Stamped from the hybrid logical clock: never behind the injected wall clock, not equal to it.
+        var decided: [String: Int64] = [:]
         for identity in ["r1", "r2", "r3"] {
             XCTAssertEqual(f.store.table.cursors[identity]?.pendingDelete, true, "The deletion decision persisted")
-            XCTAssertEqual(f.store.table.cursors[identity]?.deleteDecidedAtMs, Self.now)
+            let decidedAtMs = try XCTUnwrap(f.store.table.cursors[identity]?.deleteDecidedAtMs)
+            XCTAssertGreaterThanOrEqual(decidedAtMs, Self.now)
+            decided[identity] = decidedAtMs
             XCTAssertNil(f.store.table.cursors[identity]?.deletedAtMs)
         }
         first.shutdown()
@@ -2021,7 +2041,7 @@ final class URLRuleKindTests: XCTestCase {
         XCTAssertTrue(f.access.rows.isEmpty, "Exit 1 hard-deletes after applied")
         XCTAssertEqual(f.access.hardDeleteCalls, ["r1", "r2", "r3"])
         for identity in ["r1", "r2", "r3"] {
-            XCTAssertEqual(f.store.table.cursors[identity]?.deleteDecidedAtMs, Self.now, "Written only once")
+            XCTAssertEqual(f.store.table.cursors[identity]?.deleteDecidedAtMs, decided[identity], "Written only once")
             XCTAssertNotNil(f.store.table.cursors[identity]?.deletedAtMs)
         }
     }
@@ -2088,8 +2108,10 @@ final class URLRuleKindTests: XCTestCase {
         XCTAssertTrue(f.access.rows.isEmpty, "Round two: inbound tombstones hard-delete all three rows")
         let second = await engine.lastOwnedRoundCountersForTesting["urlrules"]
         XCTAssertEqual(second?.applied, 3)
-        XCTAssertEqual(second?.tombstones, 0, "Still no locally emitted tombstones")
-        XCTAssertTrue(ruleTombstones(f.client).isEmpty)
+        // The tombstones counter also counts inbound tombstones, here the three that landed; the
+        // commit log is what shows that this device emitted none.
+        XCTAssertEqual(second?.tombstones, 3, "Only the three inbound tombstones are counted")
+        XCTAssertTrue(ruleTombstones(f.client).isEmpty, "Still no locally emitted tombstones")
         for identity in ["r1", "r2", "r3"] {
             XCTAssertNotNil(f.store.table.cursors[identity]?.deletedAtMs)
         }

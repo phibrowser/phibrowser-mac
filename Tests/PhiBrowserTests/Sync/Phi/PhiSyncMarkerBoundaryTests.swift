@@ -576,7 +576,7 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
 
     // MARK: - CASE 3.4 (stateKeys contraction)
 
-    /// CASE 3.4: stateKeys has exactly five entries and excludes both marker keys; legacyMarkerStateKeys
+    /// CASE 3.4: stateKeys has exactly eight entries and excludes both marker keys; legacyMarkerStateKeys
     /// remains. This specifically detects the forbidden R-M3-4a-18 shape where importing replaces the account
     /// directory but leaves a non-rollback cursor in UserDefaults, even if file-based engine tests otherwise
     /// pass.
@@ -584,10 +584,11 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
         let expected: Set<String> = [
             PhiSyncEngine.entityIdStateKey, PhiSyncEngine.versionStateKey,
             PhiSyncEngine.lastEntityStateKey, PhiSyncEngine.tombstoneRoundsStateKey,
-            PhiSyncEngine.hasAdoptedStateKey,
+            PhiSyncEngine.hasAdoptedStateKey, PhiSyncEngine.unreadableSettingsStateKey,
+            PhiSyncEngine.hlcMaxStateKey, PhiSyncEngine.wallClockOffsetStateKey,
         ]
         XCTAssertEqual(Set(PhiSyncEngine.stateKeys), expected)
-        XCTAssertEqual(PhiSyncEngine.stateKeys.count, 5, "Exactly five entries without duplicates")
+        XCTAssertEqual(PhiSyncEngine.stateKeys.count, 8, "Exactly eight entries without duplicates")
         XCTAssertFalse(PhiSyncEngine.stateKeys.contains(PhiSyncEngine.markerStateKey))
         XCTAssertFalse(PhiSyncEngine.stateKeys.contains(PhiSyncEngine.storeBirthdayStateKey))
         XCTAssertEqual(PhiSyncEngine.legacyMarkerStateKeys,
@@ -2523,7 +2524,9 @@ final class PhiSyncMarkerBoundaryTests: XCTestCase {
         await engine.pullOnce()
 
         XCTAssertNotNil(ownedStore.table.cursors["b1"], "landing still persists the page it received")
-        XCTAssertTrue(client.commits.isEmpty,
+        // Only bookmark commits are in question: the settings section publishes its own first entity
+        // in this round because the account holds none.
+        XCTAssertTrue(client.commits.filter { $0.name == PhiSyncEntity.bookmarkEntityName }.isEmpty,
                       "no cursor-less local row may be published as a create while the tree is unread")
         XCTAssertNil(markerStore.file.marker, "publication armed the replay from the loss seen at entry")
         XCTAssertTrue(spaceStore.table.bookmarksReplayedForEmptyTable, "the per-kind latch is consumed")

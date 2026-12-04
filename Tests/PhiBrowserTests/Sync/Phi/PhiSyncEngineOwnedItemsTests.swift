@@ -560,6 +560,16 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
                 entityId: "srv-\(identity)", version: 5)
         }
         let client = FakePhiSyncClient()
+        // The account holds every row the cursors name, so their tombstones can be accepted. The empty
+        // page keeps the seeded rows from being replayed as inbound arrivals.
+        client.seed(tagHash: bookmarkHash("folder"), ciphertext: Data(), version: 4,
+                    entityId: "srv-folder")
+        for index in 0..<500 {
+            let identity = "d\(String(format: "%03d", index))"
+            client.seed(tagHash: bookmarkHash(identity), ciphertext: Data(), version: 5,
+                        entityId: "srv-\(identity)")
+        }
+        client.scriptedPages = [page([], marker: "m1")]
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])
@@ -961,6 +971,8 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
             remoteEntity(envelope(inbound), tag: bookmarkTag("b1"), version: 42,
                          entityId: "srv-b1", key: key),
         ])]
+        // The account holds the row the page delivers, so the update at version 42 can be accepted.
+        client.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 42, entityId: "srv-b1")
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])
@@ -1824,6 +1836,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         pinStore.table.cursors["lf:pu-1"] = publishedPinCursor(
             pinPayload(lineage: "lf", rank: "Y", splitPartner: "le"), entityId: "srv-p4")
         let client = FakePhiSyncClient()
+        // The account holds the rows the cursors name, so both halves' updates can be accepted. The
+        // empty page keeps the seeded rows from being replayed as inbound arrivals.
+        client.seed(tagHash: pinHash("la"), ciphertext: Data(), version: 1, entityId: "srv-p1")
+        client.seed(tagHash: pinHash("lc"), ciphertext: Data(), version: 1, entityId: "srv-p2")
+        client.scriptedPages = [page([], marker: "m1")]
         let clock = Clock()
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
@@ -1843,8 +1860,10 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
                        "Retained baseline values keep their stamps; this is not a new edit")
         XCTAssertEqual(releasedHalf?.splitPartnerUuid.stringValue, "",
                        "Explicit local unlink publishes empty instead of the baseline's old partner")
-        XCTAssertEqual(releasedHalf?.splitPartnerUuid.updatedAtMs, clock.nowMs,
-                       "Unlink uses this round's now or loses the remote LWW tie to the old link")
+        // The split partner is stamped from the hybrid logical clock: never behind this round's wall
+        // clock, but it advances on every reading, so not necessarily equal to it.
+        XCTAssertGreaterThanOrEqual(releasedHalf?.splitPartnerUuid.updatedAtMs ?? 0, clock.nowMs,
+                                    "Unlink uses this round's now or loses the remote LWW tie to the old link")
         XCTAssertGreaterThan(releasedHalf?.splitPartnerUuid.updatedAtMs ?? 0, baselineStamp)
         XCTAssertNil(commits.first { $0.clientTagHash == pinHash("le") },
                      "An unchanged fully linked pair must not become an edit in the table copy")
@@ -1919,7 +1938,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
             remoteTombstone(tag: bookmarkTag("never-published"), version: 9),
         ])]
 
-        let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
+        // Silence the Space section: publishing the mapped local Space would create a Space cursor
+        // that has nothing to do with the unknown tombstone.
+        let spaceStore = makeSpaceStore()
+        spaceStore.table.unreadableTagHashes[spaceHash("su-1")] = 1
+        let engine = makeEngine(client: client, access: spaceAccess, store: spaceStore,
                                 ownedKinds: [bookmarkKind(access, store)])
         await engine.setSpaceSyncEnabled(true)
         await engine.pullOnce()
@@ -2159,6 +2182,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         acceptedStore.table.cursors["b1"] = publishedCursor(alignedPayload(uuid: "b1"),
                                                             entityId: "srv-b1", version: 3)
         let acceptedClient = FakePhiSyncClient()
+        // The account holds the row the cursor names, so the local tombstone can be accepted. The
+        // empty page keeps the seeded row from being replayed as an inbound arrival.
+        acceptedClient.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 3,
+                            entityId: "srv-b1")
+        acceptedClient.scriptedPages = [page([], marker: "m1")]
         let accepted = makeEngine(client: acceptedClient, access: makeSpaceAccess(),
                                   store: makeSpaceStore(),
                                   ownedKinds: [bookmarkKind(acceptedAccess, acceptedStore)])
@@ -2601,6 +2629,9 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         client.scriptedPages = [oneEntityPage(
             bookmarkPayload(uuid: "b1", title: "remote-old", contentStamp: 2_000_000,
                             createdAtMs: Self.rowCreatedAtMs), uuid: "b1")]
+        // The account holds the row the page delivers (oneEntityPage: srv-b1 at version 30), so the
+        // republication can be accepted rather than rejected as an update of an unknown row.
+        client.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 30, entityId: "srv-b1")
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])
@@ -3273,6 +3304,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         tombstoned.ownerUuid = "pu-1"
         pinStore.table.cursors["lx:pu-1"] = tombstoned
         let client = FakePhiSyncClient()
+        // Remote state is the tombstone the cursor finalized (e-lx/version 42), so the resurrection
+        // update can be accepted. The empty page keeps it from being replayed as an inbound deletion.
+        client.seed(tagHash: pinHash("lx"), ciphertext: Data(), version: 42,
+                    entityId: "e-lx", deleted: true)
+        client.scriptedPages = [page([], marker: "m1")]
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [pinKind(pinAccess, pinStore)])
@@ -3357,6 +3393,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         pinStore.table.cursors["lx:pu-1"] = publishedPinCursor(
             pinPayload(lineage: "lx", ownerKey: "pu-1"), entityId: "e-backup", owner: "pu-1")
         let client = FakePhiSyncClient()
+        // The account holds the row the cursor names, so the local tombstone can be accepted. The
+        // empty page keeps the seeded row from being replayed as an inbound arrival.
+        client.seed(tagHash: pinHash("lx", owner: "su-1"), ciphertext: Data(), version: 1,
+                    entityId: "e-space")
+        client.scriptedPages = [page([], marker: "m1")]
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [pinKind(pinAccess, pinStore)])
@@ -3369,8 +3410,9 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertEqual(tombstones.map(\.entityId), ["e-space"],
                        "① Tombstone the identity without a local row")
         XCTAssertEqual(counters?.tombstones, 1)
-        XCTAssertNil(table.cursors["lx:pu-1"]?.deleteDecidedAtMs,
-                     "② The backup's own identity remains protected from deletion (R-exec-4)")
+        // deleteDecidedAtMs is not optional; 0 means no deletion decision was written.
+        XCTAssertEqual(table.cursors["lx:pu-1"]?.deleteDecidedAtMs, 0,
+                       "② The backup's own identity remains protected from deletion (R-exec-4)")
     }
 
     /// R-exec-11 ②: deleting one of two Space copies tombstones only that complete identity (§7.2). Same
@@ -3391,6 +3433,11 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         pinStore.table.cursors["lx:su-2"] = publishedPinCursor(
             pinPayload(lineage: "lx", ownerKey: "su-2"), entityId: "e-b", owner: "su-2")
         let client = FakePhiSyncClient()
+        // The account holds the row the cursor names, so the local tombstone can be accepted. The
+        // empty page keeps the seeded row from being replayed as an inbound arrival.
+        client.seed(tagHash: pinHash("lx", owner: "su-2"), ciphertext: Data(), version: 1,
+                    entityId: "e-b")
+        client.scriptedPages = [page([], marker: "m1")]
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [pinKind(pinAccess, pinStore)])
@@ -3403,8 +3450,9 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertEqual(tombstones.map(\.entityId), ["e-b"],
                        "① Only the identity whose row is actually gone emits a tombstone")
         XCTAssertEqual(counters?.tombstones, 1)
-        XCTAssertNil(table.cursors["lx:su-1"]?.deleteDecidedAtMs,
-                     "② The identity with a surviving row is unchanged")
+        // deleteDecidedAtMs is not optional; 0 means no deletion decision was written.
+        XCTAssertEqual(table.cursors["lx:su-1"]?.deleteDecidedAtMs, 0,
+                       "② The identity with a surviving row is unchanged")
     }
 
     /// R-exec-11 ③ / §4.5: remote deletion of (LX,space-a) removes only that row without parking while
@@ -3449,8 +3497,9 @@ final class PhiSyncEngineOwnedItemsTests: XCTestCase {
         XCTAssertFalse(table.cursors["lx:su-1"]?.pendingTombstone ?? false,
                        "④ Not parked in the work set")
         XCTAssertNotNil(table.cursors["lx:su-1"]?.deletedAtMs, "⑤ Deletion is finalized")
-        XCTAssertNil(table.cursors["lx:su-2"]?.deleteDecidedAtMs,
-                     "⑥ The identity with a surviving row is unchanged")
+        // deleteDecidedAtMs is not optional; 0 means no deletion decision was written.
+        XCTAssertEqual(table.cursors["lx:su-2"]?.deleteDecidedAtMs, 0,
+                       "⑥ The identity with a surviving row is unchanged")
     }
 
     /// R-exec-11 ④: unresolved backup ownership conservatively protects all cursors of that lineage. Unlike
@@ -4018,9 +4067,11 @@ extension PhiSyncEngineOwnedItemsTests {
     /// silently erasing the user's edit without commits or counters.
     func testAnUnpublishedLocalRenameSurvivesARemoteEditOfAnotherField() async throws {
         let spaceAccess = makeSpaceAccess()
+        // The rename's edit time (3_000_000 ms) is later than the peer's content stamp below
+        // (2_000_000 ms): content is stamped at edit time, so only a later rename wins the title.
         let access = FakeBookmarkAccess(rows: [
             .fixture(guid: "G1", syncId: "b1", spaceId: "s-1", title: "\u{672c}\u{673a}\u{65b0}\u{6807}\u{9898}",
-                     contentUpdatedDate: Date(timeIntervalSince1970: 500)),
+                     contentUpdatedDate: Date(timeIntervalSince1970: 3_000)),
         ])
         let store = MemoryOwnedItemStore()
         // Account and baseline still contain the old title; local rename has not published.
@@ -4056,7 +4107,8 @@ extension PhiSyncEngineOwnedItemsTests {
         let access = FakePinAccess(scope: .profile, account: .profile, rows: [
             .fixture(lineageId: "LX", guid: "P1", spaceId: nil, profileId: "Default",
                      title: "\u{672c}\u{673a}\u{65b0}\u{6807}\u{9898}", createdDate: Date(timeIntervalSince1970: 1_000),
-                     contentUpdatedDate: Date(timeIntervalSince1970: 500)),
+                     // Later than the peer's content stamp (2_000_000 ms): content is stamped at edit time.
+                     contentUpdatedDate: Date(timeIntervalSince1970: 3_000)),
         ])
         let store = MemoryOwnedItemStore()
         store.table.cursors["lx:pu-1"] = publishedPinCursor(
@@ -4301,7 +4353,8 @@ extension PhiSyncEngineOwnedItemsTests {
         var rows: [PhiLocalBookmark] = [
             .fixture(guid: "G-won", syncId: "zz-won", spaceId: "s-1", index: 0,
                      title: "\u{672c}\u{673a}\u{65b0}\u{6807}\u{9898}",
-                     contentUpdatedDate: Date(timeIntervalSince1970: 500)),
+                     // Later than the peer's content stamp (2_000_000 ms): content is stamped at edit time.
+                     contentUpdatedDate: Date(timeIntervalSince1970: 3_000)),
         ]
         let store = MemoryOwnedItemStore()
         store.table.cursors["zz-won"] = publishedCursor(
@@ -4319,6 +4372,14 @@ extension PhiSyncEngineOwnedItemsTests {
         }
         let access = FakeBookmarkAccess(rows: rows)
         let client = FakePhiSyncClient()
+        // The account holds every row the cursors name, so the fillers' updates and the later
+        // republication can be accepted.
+        for index in 0..<260 {
+            let identity = String(format: "f-%03d", index)
+            client.seed(tagHash: bookmarkHash(identity), ciphertext: Data(), version: 2,
+                        entityId: "srv-" + identity)
+        }
+        client.seed(tagHash: bookmarkHash("zz-won"), ciphertext: Data(), version: 42, entityId: "srv-won")
         // The peer edits URL while the local rename remains unpublished, so merge keeps the local title.
         client.scriptedPages = [oneEntityPage(
             bookmarkPayload(uuid: "zz-won", rank: "B", title: "\u{65e7}\u{6807}\u{9898}",
@@ -4820,6 +4881,9 @@ extension PhiSyncEngineOwnedItemsTests {
         client.scriptedPages = [
             page([remoteTombstone(tag: bookmarkTag("b1"), version: 8, entityId: "srv-b1")]),
         ]
+        // The account holds the tombstone the page delivers, so the republish over it can be accepted.
+        client.seed(tagHash: bookmarkHash("b1"), ciphertext: Data(), version: 8,
+                    entityId: "srv-b1", deleted: true)
 
         let engine = makeEngine(client: client, access: spaceAccess, store: makeSpaceStore(),
                                 ownedKinds: [bookmarkKind(access, store)])

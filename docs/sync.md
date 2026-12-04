@@ -2926,15 +2926,19 @@ The engine must preserve these persistence, retry and account-isolation rules.
   pull replays the data type once, marker-first, when the domain key or the
   build has changed; a tombstone heals by the round counter, which now counts
   rounds from the record rather than requiring the tombstone to be re-sent.
-  The pull that arms the heal publishes no settings.
+  The round that arms the heal publishes no settings, whichever driver
+  started it (`settingsMayPublishThisRound`, checked by `pushSettings`).
 - **A parked item that lands gets a server baseline.** An owned item (bookmark,
   pinned tab, URL rule) whose inbound entity was parked lands in a later round
-  with no arrival beside it. If its cursor has no `server` baseline, the parked
-  payload becomes one, so the item counts as published and at rest; without it
-  a duplicate URL rule created behind a failed landing never converged. An
-  existing `server` baseline is kept: a payload parked by a failed or locked
-  landing is the merge result, and replacing the baseline with it could hide a
-  local win that still has to be republished.
+  with no arrival beside it, so landing has no remote bytes to write `server`
+  from. The cursor therefore keeps the remote entity it was parked with
+  (`pendingServer`, set and dropped together with `pendingApply`), and landing
+  writes `server` from it. The parked payload cannot stand in: one parked by a
+  failed or locked landing is the merge result, which may carry a local edit or
+  a normalization the account does not have, and using it would mark that
+  difference as published. `pendingServer` is not a baseline and nothing
+  compares against it; a failed landing still writes no baseline. A payload
+  parked before this field existed lands as before, with `server` unchanged.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank

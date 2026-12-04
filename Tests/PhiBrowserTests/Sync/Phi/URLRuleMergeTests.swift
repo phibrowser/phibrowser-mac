@@ -242,6 +242,65 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(liveRows(access).count, 1, "The duplicates converge through M2")
     }
 
+    /// A payload parked by a failed landing is the merge result, so a local win in it is not on the
+    /// account yet. The baseline it later lands against must be the remote entity, or the win counts
+    /// as published and is never sent.
+    func testM1_aLocalWinInAParkedMergeIsRepublishedOnceItLands() async throws {
+        let access = FakeURLRuleAccess(rows: [
+            .fixture(id: "i1", syncId: "z-local", host: "github.com", askBeforeRouting: true,
+                     contentUpdatedDate: Date(timeIntervalSince1970: 6_000)),
+        ])
+        access.failApplyOnce = true
+        let store = MemoryOwnedItemStore()
+        let client = FakePhiSyncClient()
+        // The account holds remote-b with ask off; its stamp (remoteStamp) is older than the local edit.
+        client.seed(tagHash: ruleHash("remote-b"), ciphertext: Data(), version: 7, entityId: "srv-remote-b")
+        client.pagesByMarker = [page([ruleEntity(remote(uuid: "remote-b"), version: 7)], marker: "7")]
+        let engine = makeEngine(client: client, markerStore: markerStore(marker: "0"),
+                                spaceStore: try drainedSpaceStore(),
+                                ownedKinds: [.urlRules(access: access, store: store)])
+        await engine.setSpaceSyncEnabled(true)
+        for _ in 0..<5 { await engine.pullOnce() }
+
+        let republished = try ruleCommits(client)
+            .filter { $0.clientTagHash == ruleHash("remote-b") && !$0.deleted }
+            .map(committedRule)
+        XCTAssertEqual(republished.last?.ask.boolValue, true, "The account's copy receives the local win")
+        let survivors = liveRows(access)
+        XCTAssertEqual(survivors.map(\.syncId), ["remote-b"], "The duplicates converge on the smaller identity")
+        XCTAssertEqual(survivors.first?.askBeforeRouting, true)
+        XCTAssertEqual(store.table.cursors["remote-b"]?.server, store.table.cursors["remote-b"]?.reconciled,
+                       "Nothing is owed to the account any more")
+    }
+
+    /// The same for normalization: the account's host is not normalized, the landed row's is, and the
+    /// difference has to be sent although the arrival was parked in the round that noticed it.
+    func testM1_aNormalizationInAParkedMergeIsRepublishedOnceItLands() async throws {
+        let access = FakeURLRuleAccess(rows: [.fixture(id: "i1", syncId: "z-local", host: "github.com")])
+        access.failApplyOnce = true
+        let store = MemoryOwnedItemStore()
+        let client = FakePhiSyncClient()
+        client.seed(tagHash: ruleHash("remote-b"), ciphertext: Data(), version: 7, entityId: "srv-remote-b")
+        client.pagesByMarker = [page([ruleEntity(remote(uuid: "remote-b", host: "GitHub.COM"), version: 7)],
+                                     marker: "7")]
+        let engine = makeEngine(client: client, markerStore: markerStore(marker: "0"),
+                                spaceStore: try drainedSpaceStore(),
+                                ownedKinds: [.urlRules(access: access, store: store)])
+        await engine.setSpaceSyncEnabled(true)
+        for _ in 0..<5 { await engine.pullOnce() }
+
+        let republished = try ruleCommits(client)
+            .filter { $0.clientTagHash == ruleHash("remote-b") && !$0.deleted }
+            .map(committedRule)
+        XCTAssertEqual(republished.last?.host.stringValue, "github.com", "The normalized host reaches the account")
+        XCTAssertEqual(liveRows(access).map(\.syncId), ["remote-b"])
+    }
+
+    private func committedRule(_ call: FakePhiSyncClient.CommitCall) throws -> Phi_PhiURLRuleEntity {
+        let envelope = try PhiEntityCodec.decrypt(try XCTUnwrap(call.ciphertext), key: key)
+        return try XCTUnwrap(URLRuleKind.entity(from: envelope))
+    }
+
     // MARK: - CASE M-2 (baseline prevents adoption)
 
     /// Checking only cursor absence could rekey a published row and delete its baseline-bearing old cursor,

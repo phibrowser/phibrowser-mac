@@ -830,6 +830,13 @@ actor PhiSyncEngine {
     /// so a failed retry cannot leave later entity kinds publishing against stale state.
     private var canPublishThisRound = false
 
+    /// Whether this round may publish settings, beside `canPublishThisRound`. A pull clears it
+    /// when it could not read the account's settings entity, and when it armed the tombstone
+    /// heal: the heal drops the entity cursor, after which `pushSettings` would create the
+    /// entity. It is round state rather than a local of `pull` because a round started by a
+    /// local change pulls without publishing and then calls `pushSettings` itself.
+    private var settingsMayPublishThisRound = true
+
     // B-2 round state (M3-4a Task 2b, sections 2.5/2.8), reset by run. cursorSaveFailures counts
     // failures inside writeSpaceTable, writeOwnedTable, persistMarkerState and the applySpaces
     // mapSpace persistFailed catch. Any such failure blocks publication for the entire round
@@ -2370,6 +2377,7 @@ actor PhiSyncEngine {
     /// round. Next round idempotently replays from the last fully persisted page (section 2.7).
     private func pull(thenPush: Bool) async -> Bool {
         canPublishThisRound = false
+        settingsMayPublishThisRound = true
         guard !isStopped else { return false }
         let key: SymmetricKey
         do {
@@ -2502,7 +2510,6 @@ actor PhiSyncEngine {
         var view = RemoteView.absent
         var sawSettingsEntity = false
         var markerSuppression = MarkerSuppression.none
-        var maySettingsPublish = true
         // Always advance the in-memory request marker page by page (R-M3-4a-76). Suppression
         // controls storedMarker persistence, not which page to request next.
         var marker = storedMarker
@@ -2688,7 +2695,7 @@ actor PhiSyncEngine {
                     // read"; a device that had synced before would otherwise keep the baseline
                     // it decrypted at an older version, and the next debounced local change —
                     // or the conflict retry, which reaches the scoped publisher and never sees
-                    // `maySettingsPublish` — would commit over the unreadable entity using the
+                    // `settingsMayPublishThisRound` — would commit over the unreadable entity using the
                     // id and version harvested from it right here. `storedEntityId` survives
                     // (the server always sends a non-empty `id_string`:
                     // internal/chromiumsync/getupdates.go toSyncEntity, from the UUID commit.go
@@ -2696,7 +2703,7 @@ actor PhiSyncEngine {
                     // unreadable-baseline guard either. `apply` re-establishes the baseline as
                     // soon as a pull can read the entity again.
                     storedLastEntity = nil
-                    maySettingsPublish = false
+                    settingsMayPublishThisRound = false
                     noteUnusable(reason)
                 default:
                     break                       // Handle `.absent` at round scope after the loop.
@@ -2893,9 +2900,9 @@ actor PhiSyncEngine {
                 // server no longer re-sends it; the durable record says the row is still gone,
                 // and every pull that finds no replacement counts towards the heal.
                 noteUnusable(.tombstone)
-                // The pull that arms the heal publishes no settings, as when the tombstone
+                // The round that arms the heal publishes no settings, as when the tombstone
                 // itself arrives in it: with the cursor dropped, `pushSettings` would create.
-                if unreadableSettingsRecord == nil { maySettingsPublish = false }
+                if unreadableSettingsRecord == nil { settingsMayPublishThisRound = false }
             } else {
                 tombstoneRounds = 0
             }
@@ -2925,9 +2932,7 @@ actor PhiSyncEngine {
         // push and all conflict-retry publication paths.
         canPublishThisRound = drained && !isStopped && cursorSaveFailures == 0
         if thenPush, canPublishThisRound {
-            if maySettingsPublish {
-                await pushSettings(retryOnConflict: false)
-            }
+            await pushSettings(retryOnConflict: false)
             // Profile entities before Spaces, so a new Profile's entity precedes its Spaces.
             await pushProfiles(retryOnConflict: false)
             await pushSpaces(retryOnConflict: false)
@@ -3710,7 +3715,7 @@ actor PhiSyncEngine {
 
     /// Publishes settings after this round's shared pull prerequisite.
     private func pushSettings(retryOnConflict: Bool) async {
-        guard !isStopped, canPublishThisRound else { return }
+        guard !isStopped, canPublishThisRound, settingsMayPublishThisRound else { return }
 
         // A round that knows the server holds bytes it could not decode must not overwrite
         // them. `storedLastEntity` is the decrypted baseline of what the server has; an entity
@@ -5393,6 +5398,7 @@ actor PhiSyncEngine {
                 // than the local tombstone, which would recreate a deleted row next round. Still
                 // harvest its server identity/version for the pending tombstone (A6).
                 if cursor.deletedAtMs == nil || item.version > known {
+                    cursor.pendingServer = item.payload
                     cursor.pendingApply = item.payload
                     cursor.pendingOwnerUuid = registration.owners(item.payload).first
                     cursor.parkedForScope = nil
@@ -5725,6 +5731,7 @@ actor PhiSyncEngine {
             var cursor = table.cursors[identity] ?? PhiOwnedItemCursor()
             harvestServerTriple(into: &cursor, identity)
             cursor.pendingApply = item.payload
+            if let remote = output.serverBytes[identity] { cursor.pendingServer = remote }
             cursor.pendingOwnerUuid = item.pendingOwnerUuid
             cursor.parkedForScope = nil
             cursor.parkReason = item.reason ?? .unknown
@@ -5775,6 +5782,9 @@ actor PhiSyncEngine {
             harvestServerTriple(into: &cursor, identity)
             if let payload = output.plan.steps.first(where: { $0.identity == identity })?.payload {
                 cursor.pendingApply = payload
+            }
+            if cursor.pendingApply != nil, let remote = output.serverBytes[identity] {
+                cursor.pendingServer = remote
             }
             if cursor.pendingApply != nil { cursor.parkReason = outcome.parkReasons[identity] ?? .unknown }
             // Scope-mismatch parking is a dormant copy; any other parking reason is held work.
@@ -6318,6 +6328,7 @@ actor PhiSyncEngine {
             for identity in appliedMinted.keys where !persisted.contains(identity) {
                 guard var cursor = table.cursors[identity] else { continue }
                 cursor.pendingApply = cursor.reconciled
+                cursor.pendingServer = nil
                 cursor.parkedForScope = nil
                 cursor.parkReason = cursor.pendingApply == nil ? nil : .storeError
                 if cursor.ownerUuid == nil { cursor.ownerUuid = snapshot.ownerUuids[identity] }
@@ -9341,20 +9352,15 @@ extension OwnedKindRegistration {
     }
 }
 
-/// A payload that lands from the parked channel has no arrival in the same round, so the plan
-/// closures would leave its cursor without a server baseline: the row would never count as
-/// published and at rest, and nothing would ever repair it, since the unkeyed repair needs an
-/// empty entity id and a parked cursor has harvested one. The parked payload is the last copy of
-/// the account entity this device was given, so it becomes the baseline (section 4.5).
-///
-/// Only a cursor with no server baseline is filled. A payload parked by a failed or locked
-/// landing is the merge result rather than the remote bytes; putting it over an existing
-/// baseline could hide a local win that the baseline it replaces still exposes for
-/// republication.
+/// A payload that lands from the parked channel has no arrival beside it, so the arrivals loop
+/// leaves no server bytes for it and landing would write no `server` baseline. The cursor kept
+/// the remote entity it was parked with (`pendingServer`); hand that to landing instead. The
+/// parked payload itself cannot stand in: one parked by a failed or locked landing is the merge
+/// result, which may carry a local edit or a normalization the account does not have yet.
 private func fillServerBytesFromParked(_ out: inout OwnedPlanOutput, input: OwnedPlanInput) {
-    for (identity, item) in input.parked
-    where out.serverBytes[identity] == nil && input.table.cursors[identity]?.server == nil {
-        out.serverBytes[identity] = item.payload
+    for identity in input.parked.keys where out.serverBytes[identity] == nil {
+        guard let remote = input.table.cursors[identity]?.pendingServer else { continue }
+        out.serverBytes[identity] = remote
     }
 }
 

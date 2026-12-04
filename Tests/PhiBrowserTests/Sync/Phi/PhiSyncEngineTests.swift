@@ -881,6 +881,30 @@ final class PhiSyncEngineTests: XCTestCase {
     /// been healed adopted the next readable entity wholesale — silently discarding a local
     /// edit whose debounced push had not run yet. `hasAdopted` survives `clearEntityCursor()`,
     /// so the field-level merge still decides.
+    /// The round that arms the heal publishes no settings whichever driver starts it. A round
+    /// started by a local owned-item change pulls without publishing and then publishes on its
+    /// own, so the pull's decision has to reach that publication too.
+    func testTheHealRoundStartedByALocalOwnedChangePublishesNoSettings() async throws {
+        let key = SymmetricKey(size: .bits256)
+        let client = FakePhiSyncClient()
+        client.seed(ciphertext: try ciphertext(settingEntity(settingKey, true, at: 999), key: key), version: 5)
+        await makeEngine(client, key: key, now: 1_000).pullOnce()
+
+        client.seed(ciphertext: Data(), version: 6, deleted: true)
+        let engine = makeEngine(client, key: key, now: 2_000)
+        await engine.pullOnce()
+        await engine.pullOnce()
+        XCTAssertEqual(defaults.string(forKey: PhiSyncEngine.entityIdStateKey), "srv-seed",
+                       "precondition: the heal has not armed yet")
+
+        await engine.handleLocalOwnedChange(label: "bookmarks")
+
+        XCTAssertNil(defaults.string(forKey: PhiSyncEngine.entityIdStateKey),
+                     "the third consecutive round without the row drops the entity cursor")
+        XCTAssertTrue(client.commits.isEmpty, "no setting changed, so the heal round creates nothing")
+        XCTAssertEqual(client.stored[PhiSyncEntity.settingsClientTagHash]?.deleted, true)
+    }
+
     func testAHealedCursorStillMergesByTimestampInsteadOfAdoptingWholesale() async throws {
         let key = SymmetricKey(size: .bits256)
         let client = FakePhiSyncClient()

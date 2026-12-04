@@ -760,7 +760,7 @@ final class SpaceManager: ObservableObject {
     /// `AppController.scheduleForwardOpenURLsToChromium`: forwarding earlier
     /// on a cold launch would resolve the URL against a routing table pushed
     /// without the persisted rules and silently bypass Space URL routing.
-    private(set) var hasLoadedURLRules = false
+    @Published private(set) var hasLoadedURLRules = false
 
     /// Loaded once per bind from `AccountUserDefaults.slotsRestoreSnapshot`.
     /// Each entry describes one user-perceived slot at the moment of the
@@ -6241,6 +6241,8 @@ final class SpaceManager: ObservableObject {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
             return
         }
+        // The OS request is bound to this window's WebContents until completion.
+        guard (sourceState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // A Kiosk carries the default Space id only as a BrowserState placeholder;
         // it does not belong to that Space. Keep the ordinary same-Space no-op,
         // but let Kiosk transfer into the real default Space.

@@ -43,24 +43,27 @@ enum KioskWindowFramePersistence {
     }
 }
 
-struct KioskWindowPresentationRequest: Equatable {
-    private static let cursorZoomKind = "cursorZoom"
-
-    let anchorInScreen: NSPoint
+enum KioskWindowPresentationRequest: Equatable {
+    case cursorZoom(NSPoint)
+    case webAuthenticationSession
 
     init?(bridgeContext: [String: Any]?) {
+        if bridgeContext?["kind"] as? String == "webAuthenticationSession" {
+            self = .webAuthenticationSession
+            return
+        }
         guard let bridgeContext,
-              bridgeContext["kind"] as? String == Self.cursorZoomKind,
+              bridgeContext["kind"] as? String == "cursorZoom",
               let anchorX = bridgeContext["anchorX"] as? NSNumber,
               let anchorY = bridgeContext["anchorY"] as? NSNumber,
               anchorX.doubleValue.isFinite,
               anchorY.doubleValue.isFinite else {
             return nil
         }
-        anchorInScreen = NSPoint(
+        self = .cursorZoom(NSPoint(
             x: anchorX.doubleValue,
             y: anchorY.doubleValue
-        )
+        ))
     }
 }
 
@@ -201,7 +204,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
             windowId: windowId,
             localStore: account.localStorage,
             profileId: profileId,
-            isIncognito: browserType == .kioskIncognito
+            isIncognito: browserType == .kioskIncognito,
+            isWebAuthenticationSession: presentationRequest == .webAuthenticationSession
         )
         super.init(
             window: window,
@@ -218,8 +222,10 @@ final class KioskBrowserWindowController: SpaceSessionController {
             presentationRequest: presentationRequest
         )
         configureKioskActions()
-        claimReturnApplicationForFirstTab()
-        observeFocusForReturnApplication(of: window)
+        if !state.isWebAuthenticationSession {
+            claimReturnApplicationForFirstTab()
+            observeFocusForReturnApplication(of: window)
+        }
     }
 
     @MainActor
@@ -277,7 +283,6 @@ final class KioskBrowserWindowController: SpaceSessionController {
     func switchProfile(to targetProfileId: String) {
         guard targetProfileId != profileId,
               pendingProfileId == nil,
-              window?.styleMask.contains(.fullScreen) != true,
               ProfileManager.shared.userAssignableProfiles.contains(where: {
                   $0.profileId == targetProfileId
               }),
@@ -285,6 +290,26 @@ final class KioskBrowserWindowController: SpaceSessionController {
             return
         }
 
+        if (browserState as? KioskBrowserState)?.isWebAuthenticationSession == true {
+            guard ApplicationState.shared.canOpenExternalLinksInKiosk,
+                  let restart = bridge.switchAuthenticationProfile else { return }
+            pendingProfileId = targetProfileId
+            restart(Int64(windowId), targetProfileId) { [weak self] switched in
+                guard let self else { return }
+                self.pendingProfileId = nil
+                if !switched, self.window?.isVisible == true {
+                    OverlayToastCenter.shared.show(
+                        title: NSLocalizedString(
+                            "kiosk.authentication.switchFailed", value: "Couldn't switch Profile",
+                            comment: "Authentication window - Shown when the selected Profile cannot open the sign-in page"
+                        ),
+                        in: self.browserState
+                    )
+                }
+            }
+            return
+        }
+        guard window?.styleMask.contains(.fullScreen) != true else { return }
         let currentURL = browserState.focusingTab?.url
             .flatMap { $0.isEmpty ? nil : $0 }
             ?? "about:blank"
@@ -741,7 +766,9 @@ final class KioskBrowserWindowController: SpaceSessionController {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.animationBehavior = .none
-        if let zoomButton = window.standardWindowButton(.zoomButton) {
+        if presentationRequest == .webAuthenticationSession {
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+        } else if let zoomButton = window.standardWindowButton(.zoomButton) {
             zoomButton.target = self
             zoomButton.action = #selector(openFocusedTabInDefaultSpace(_:))
         }
@@ -752,8 +779,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
         trafficLightPositioner = positioner
         positioner.start()
 
-        if let presentationRequest {
-            placeAtCursor(window, request: presentationRequest)
+        if case let .cursorZoom(anchor) = presentationRequest {
+            placeAtCursor(window, anchor: anchor)
         } else {
             placeOnPresentationScreen(window)
         }
@@ -831,15 +858,15 @@ final class KioskBrowserWindowController: SpaceSessionController {
 
     private func placeAtCursor(
         _ window: NSWindow,
-        request: KioskWindowPresentationRequest
+        anchor: NSPoint
     ) {
         let screen = NSScreen.screens.first {
-            $0.frame.contains(request.anchorInScreen)
+            $0.frame.contains(anchor)
         } ?? window.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? window.frame
         let targetFrame = KioskWindowPresentationGeometry.finalFrame(
             size: window.frame.size,
-            centeredAt: request.anchorInScreen,
+            centeredAt: anchor,
             constrainedTo: visibleFrame
         )
 
@@ -976,29 +1003,33 @@ final class KioskBrowserWindowController: SpaceSessionController {
     /// must not hand focus away from.
     @MainActor
     private func moveTabToSpace(_ tab: Tab, spaceId: String) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         returnApplication = nil
         SpaceManager.shared.moveTab(tab, toSpaceId: spaceId)
     }
 
     @MainActor
     private func configureKioskActions() {
-        (contentViewController as? KioskBrowserContentViewController)?
-            .configureActions(
-                onProfileSelection: { [weak self] profileId in
-                    self?.switchProfile(to: profileId)
-                },
-                onSpaceSelection: { [weak self] spaceId in
-                    guard let self,
-                          !self.browserState.isIncognito,
-                          let tab = self.browserState.focusingTab else {
-                        return
-                    }
-                    self.moveTabToSpace(tab, spaceId: spaceId)
-                },
-                onOmniBoxRequest: { [weak self] in
-                    self?.presentCurrentTabOmniBoxCentered()
+        guard let content = contentViewController as? KioskBrowserContentViewController else { return }
+        let selectProfile: (String) -> Void = { [weak self] in self?.switchProfile(to: $0) }
+        if (browserState as? KioskBrowserState)?.isWebAuthenticationSession == true {
+            content.configureActions(onProfileSelection: selectProfile)
+            return
+        }
+        content.configureActions(
+            onProfileSelection: selectProfile,
+            onSpaceSelection: { [weak self] spaceId in
+                guard let self,
+                      !self.browserState.isIncognito,
+                      let tab = self.browserState.focusingTab else {
+                    return
                 }
-            )
+                self.moveTabToSpace(tab, spaceId: spaceId)
+            },
+            onOmniBoxRequest: { [weak self] in
+                self?.presentCurrentTabOmniBoxCentered()
+            }
+        )
     }
 
     @MainActor

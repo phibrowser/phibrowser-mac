@@ -157,7 +157,7 @@ class LoginController {
     }
     
     @MainActor
-    func showLoginWindow() {
+    func showLoginWindow(activatingApp: Bool = false) {
         guard PhiBuildCapabilities.supportsAuthentication else {
             ApplicationState.shared.enterGuestMode()
             GuestModePreferences.disableAI()
@@ -188,8 +188,14 @@ class LoginController {
         }
 
         loginWindowController?.fitToScreen()
-        loginWindowController?.window?.makeKeyAndOrderFront(nil)
-        loginWindowController?.window?.center()
+        if let window = loginWindowController?.window {
+            if activatingApp {
+                activateLoginWindow(window)
+            } else {
+                window.makeKeyAndOrderFront(nil)
+            }
+            window.center()
+        }
         loginWindowController?.recordCurrentStepViewed()
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: loginWindowController?.window, queue: nil) { [weak self] _ in
             AppLogDebug("🔐 [Login] Login window will close notification received")
@@ -386,17 +392,26 @@ class LoginController {
         return .enteredGuestMode
     }
 
-    /// Returns `true` when onboarding still needs to be shown.
     @MainActor
-    func orderFrontLoginWindowIfNeeded() -> Bool {
-        if ApplicationState.shared.canUseBrowser {
-            return false
+    func orderFrontLoginWindowIfNeeded() {
+        guard PhiBuildCapabilities.supportsAuthentication,
+              ApplicationState.shared.browserAccessState == .loginRequired,
+              !ApplicationState.shared.isGuestMigrationRecoveryInProgress else { return }
+        let recoverable = auth0Manager.hasRecoverableLoginSession()
+        guard LoginWindowGate.shouldShowLoginWindow(hasRecoverableSession: recoverable,
+                                                    accountPhase: recoverable ? phase : nil) else { return }
+        if let window = loginWindowController?.window {
+            activateLoginWindow(window)
+        } else {
+            showLoginWindow(activatingApp: true)
         }
-        let hasRecoverableSession = auth0Manager.hasRecoverableLoginSession()
-        return LoginWindowGate.shouldShowLoginWindow(
-            hasRecoverableSession: hasRecoverableSession,
-            accountPhase: hasRecoverableSession ? phase : nil
-        )
+    }
+
+    @MainActor
+    private func activateLoginWindow(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Answers a request to present onboarding with the ordinary "Continue as

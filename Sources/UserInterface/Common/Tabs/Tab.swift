@@ -23,6 +23,10 @@ struct TabSecurityInfo {
     let certificates: [SecCertificate]
     let raw: [String: Any]
 
+    var locationOrigin: String? {
+        raw["committedOrigin"] as? String
+    }
+
     init(isSecure: Bool, certificates: [SecCertificate], raw: [String: Any]) {
         self.isSecure = isSecure
         self.certificates = certificates

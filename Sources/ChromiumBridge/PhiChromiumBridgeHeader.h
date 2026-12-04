@@ -202,6 +202,12 @@ typedef NS_ENUM(NSUInteger, BrowserType) {
     BrowserTypeDia
 };
 
+typedef NS_ENUM(NSInteger, PhiAuthenticationKioskDecision) {
+    PhiAuthenticationKioskDecisionProceed,
+    PhiAuthenticationKioskDecisionCanceled,
+    PhiAuthenticationKioskDecisionUnavailable,
+};
+
 /// Loading state mapped from Chromium TabNetworkState.
 typedef NS_ENUM(NSInteger, PhiTabLoadingState) {
     PhiTabLoadingStateNone = 0,
@@ -639,6 +645,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// On the UI thread, resolve the starting URL once. A nil profile uses
+/// Chromium's normal profile selection. Incognito Space supplies its synthetic
+/// profile ID with incognito set. A declined request must not navigate.
+/// Clients implementing this callback also host the read-only authentication Kiosk.
+- (void)resolveAuthenticationKioskWithCommittedOriginForURL:(NSURL *)url
+                               requestID:(NSUUID *)requestID
+                              completion:(void (^)(PhiAuthenticationKioskDecision decision, NSString * _Nullable profileId, BOOL incognito))completion
+    NS_SWIFT_NAME(resolveAuthenticationKiosk(for:requestID:completion:));
+- (void)cancelAuthenticationKioskSelection:(NSUUID *)requestID
+    NS_SWIFT_NAME(cancelAuthenticationKioskSelection(_:));
+
 /// A companion app's page action was chosen in the web-content right-click
 /// menu (the list `setPageActionContextMenu:` pushed). The Mac client sends
 /// `pageActions.invoked` to the channel `channelId` that registered
@@ -870,9 +887,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
             restoredFromWindowId:(int64_t)restoredFromWindowId
                  restoredSpaceId:(NSString * _Nullable)restoredSpaceId
           restoredClosedWindowId:(int64_t)restoredClosedWindowId;
-/// Presentation-aware variant of the above. `presentationContext` is present
-/// only for user-triggered Kiosk opens that native UI should animate. Current
-/// keys are kind (`cursorZoom`) and the screen-coordinate anchorX / anchorY.
+/// Kiosk presentation context. The cursorZoom kind carries screen-coordinate
+/// anchorX / anchorY. The webAuthenticationSession kind requests a read-only
+/// location indicator for the lifetime of the window.
 - (void)mainBrowserWindowCreated:(NSWindow *)window
                             type:(ChromiumBrowserType)browserType
                        profileId:(NSString *)profileId
@@ -2326,7 +2343,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Get security state and certificate chain for a tab.
 /// @param tabId The tab ID. Pass <= 0 to use active tab in the window.
 /// @param windowId The window ID. Pass <= 0 to use the active window.
-/// @return Dictionary containing security_state/SSLStatus fields and cert chain
+/// @return Dictionary containing the serialized committedOrigin (opaque: "null"),
+///         security_state/SSLStatus fields and cert chain
 ///         DER encoded as Base64 strings.
 - (NSDictionary<NSString *, id> * _Nullable)getTabSecurityInfo:(int64_t)tabId
                                                        windowId:(int64_t)windowId;
@@ -2775,6 +2793,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setUserReclaimedTabs:(NSArray<NSNumber *> *)tabIds;
 
 @optional
+
+/// Restarts the existing OS request at its original URL in the selected Profile.
+/// A failed switch leaves the current authorization page active.
+- (void)switchAuthenticationWindow:(int64_t)windowId
+                         toProfile:(NSString *)profileId
+                        completion:(void (^)(BOOL switched))completion
+    NS_SWIFT_NAME(switchAuthenticationProfile(windowId:profileId:completion:));
 
 /// Phi auth session state changed on the Mac side (login, logout, token
 /// renewal completion, reauthentication required). No payload by design:

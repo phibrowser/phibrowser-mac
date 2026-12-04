@@ -260,6 +260,117 @@ final class DeviceManagementTests: XCTestCase {
         await device.close()
     }
 
+    /// Unlocks the device and waits until the unlock reaches `state`.
+    @MainActor
+    private func unlocks(_ device: SyncDevice, until state: DataCoreSyncState) async throws {
+        let feed = DataCoreSyncStatusFeed()
+        feed.begin(mount: 1)
+        device.session.onSyncStatus { feed.take($0, mount: 1) }
+        _ = try await device.session.unlockSync()
+        await eventually(15) { feed.state == state }
+        XCTAssertEqual(feed.state, state, "\(FakeKeyService.requests)")
+    }
+
+    /// The key service's requests since `count`.
+    private func keyRequests(since count: Int) -> [String] {
+        FakeKeyService.requests.dropFirst(count).filter { $0.contains("/keys/") }
+    }
+
+    /// The pages that the flow logged, by name.
+    private func pages(_ notes: CleanupNotes) -> [String] {
+        notes.all.compactMap { line in line.range(of: "[DataCoreSetup] page ").map { String(line[$0.upperBound...]) } }
+    }
+
+    /// Core open point 63, the device run of 2026-12-02: this Mac removed
+    /// itself, then another device reset the account. The setup's code
+    /// appears only after the core admitted the keys, nothing is created at
+    /// the service before the code, and the setup ends set up and syncing.
+    @MainActor
+    func testARemovedMacSetsUpTheAccountThatAnotherDeviceReset() async throws {
+        FakeKeyService.reset()
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        let removal = try await device.session.removeThisDevice()
+        XCTAssertEqual(removal.outcome, .deviceRemoved, "\(device.notes.all)")
+        FakeKeyService.resetElsewhere()
+        let notes = CleanupNotes()
+        let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac", note: { notes.add($0) })
+        await setup.start()
+        XCTAssertEqual(setup.page, .introduction)
+        let before = FakeKeyService.requests.count
+        await setup.begin()
+        guard case .recoveryCode(let code) = setup.page else { return XCTFail("\(setup.page) \(notes.all)") }
+        XCTAssertEqual(keyRequests(since: before), ["GET /keys/v1/account"])
+        XCTAssertFalse(FakeKeyService.holdsAccountKeys)
+        setup.codeSaved()
+        await setup.confirm(code)
+        XCTAssertEqual(setup.page, .done, "\(notes.all)")
+        XCTAssertTrue(FakeKeyService.holdsAccountKeys)
+        XCTAssertFalse(pages(notes).contains { $0.hasPrefix("problem") }, "\(pages(notes))")
+        try await unlocks(device, until: .ready)
+        await device.close()
+    }
+
+    /// A Mac that the account lost (another device revoked it), reopened
+    /// and told so at its unlock (stage revoked).
+    @MainActor
+    private func revokedDevice() async throws -> SyncDevice {
+        let device = try await readyDevice()
+        FakeKeyService.addOtherDevice()
+        FakeKeyService.revokeThisDevice()
+        let key = try XCTUnwrap(device.keys.activeKey)
+        await device.close(keepingFiles: true)
+        let reopened = try await SyncDevice(names: [("Default", "Person 1")], key: key, reopening: device)
+        try await unlocks(reopened, until: .needsJoin)
+        return reopened
+    }
+
+    /// Ruling R5 with the account then reset: the setup asks the core's keys
+    /// first, the core reconfigures (no request but the read of the account)
+    /// and hands out the code; no notice and no problem page on the way, and
+    /// the setup ends set up and syncing with the same key.
+    @MainActor
+    func testARevokedMacOverAnAccountWithoutKeysGoesStraightToTheCode() async throws {
+        FakeKeyService.reset()
+        let device = try await revokedDevice()
+        let key = try XCTUnwrap(device.keys.activeKey)
+        FakeKeyService.resetElsewhere()
+        let notes = CleanupNotes()
+        let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac", note: { notes.add($0) })
+        let before = FakeKeyService.requests.count
+        await setup.start()
+        guard case .recoveryCode(let code) = setup.page else { return XCTFail("\(setup.page) \(notes.all)") }
+        XCTAssertEqual(keyRequests(since: before), ["GET /keys/v1/account"])
+        XCTAssertEqual(pages(notes), ["checking", "working", "recoveryCode"])
+        setup.codeSaved()
+        await setup.confirm(code)
+        XCTAssertEqual(setup.page, .done, "\(notes.all)")
+        XCTAssertEqual(device.keys.activeKey?.rawRepresentation, key.rawRepresentation)
+        XCTAssertFalse(pages(notes).contains { $0.hasPrefix("problem") || $0 == "joinNotice" }, "\(pages(notes))")
+        try await unlocks(device, until: .ready)
+        await device.close()
+    }
+
+    /// Ruling R5 with an account that has keys: the notice, after the read of
+    /// the account alone; no code and no problem page flash first, nothing is
+    /// created or cleaned up, and the account's keys stay.
+    @MainActor
+    func testARevokedMacOverAnAccountWithKeysGetsTheNoticeWithoutADetour() async throws {
+        FakeKeyService.reset()
+        let device = try await revokedDevice()
+        let notes = CleanupNotes()
+        let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac", note: { notes.add($0) })
+        let before = FakeKeyService.requests.count
+        await setup.start()
+        XCTAssertEqual(setup.page, .joinNotice, "\(notes.all)")
+        XCTAssertEqual(keyRequests(since: before), ["GET /keys/v1/account"])
+        XCTAssertEqual(pages(notes), ["checking", "working", "joinNotice"])
+        XCTAssertTrue(FakeKeyService.holdsAccountKeys)
+        let state = try await device.session.inspectSetup()
+        XCTAssertEqual(state.stage, .revoked)
+        await device.close()
+    }
+
     /// The barrier is recorded before anything is stopped, and then the
     /// passphrases go; a removal of the artifacts without the barrier of the
     /// same reference is refused and removes nothing.

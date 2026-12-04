@@ -65,6 +65,26 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     }
     /// The next request whose path starts with `prefix` gets no answer.
     static func dropNext(_ prefix: String) { lock.withLock { dropOnce.append(prefix) } }
+    /// Another device reset the account (core open point 63): the service
+    /// holds no keys, no Profile key and no device.
+    static func resetElsewhere() {
+        lock.withLock {
+            held = [:]
+            profiles = []
+            device = nil
+            others = []
+            revoked = []
+            revokeOutcomes = [:]
+        }
+    }
+    /// Another device removed this one, as the legacy client can.
+    static func revokeThisDevice() {
+        lock.withLock {
+            if let id = device?["device_key_id"] as? String { revoked.insert(id) }
+        }
+    }
+    /// Whether the service holds the account's keys.
+    static var holdsAccountKeys: Bool { lock.withLock { held["/keys/v1/account"] != nil } }
     static var profileIDs: [String] { lock.withLock { profiles } }
     static var bodies: [Data] { lock.withLock { Array(held.values) } }
 
@@ -583,6 +603,9 @@ final class SyncSetupFlowTests: XCTestCase {
             works.stage = .pairingStaged
             works.pairingCancellation = .cancelled
             works.deviceRegistered = stays
+            // The account that was being joined has keys (core open point 63:
+            // the next start asks them first).
+            works.keys = .joinRequired
             works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
             let setup = flow(works)
             await setup.start()
@@ -624,16 +647,31 @@ final class SyncSetupFlowTests: XCTestCase {
             (.recoveryCode, .recoveryCode("ABCDE-FGHJK-MNPQR-STVWX")),
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)),
             (.keysConfirmed, .done), (.pairingStaged, .done), (.paired, .done), (.joined, .done),
-            // A revoked Mac joins again: the core's join runs the removal first.
+            // An ended enrollment asks the core's keys first (core open point
+            // 63, ruling R5): an account with keys gives the notice, and a
+            // revoked Mac joins again (the core's join runs the removal first).
             (.joinRequired, .joinNotice), (.revoked, .joinNotice),
             (.unspecified, .problem(.failed)),
         ]
         for (stage, page) in cases {
             let works = ScriptedSetupWorks()
             works.stage = stage
+            if stage == .joinRequired || stage == .revoked { works.keys = .joinRequired }
             let setup = flow(works)
             await setup.start()
             XCTAssertEqual(setup.page, page, "\(stage)")
+        }
+        // An ended enrollment over an account without keys: the core hands
+        // out the code of new keys, and the notice is never shown.
+        for stage in [Phi_Host_V1_SetupStage.joinRequired, .revoked] {
+            let works = ScriptedSetupWorks()
+            works.stage = stage
+            let notes = Lines()
+            let setup = flow(works, notes: notes)
+            await setup.start()
+            XCTAssertEqual(setup.page, .recoveryCode(works.code), "\(stage)")
+            XCTAssertEqual(works.calls, ["inspect", "createKeys"], "\(stage)")
+            XCTAssertFalse(notes.all.contains { $0.contains("joinNotice") }, "\(notes.all)")
         }
         let busy = ScriptedSetupWorks()
         busy.busy = true
@@ -719,6 +757,7 @@ final class SyncSetupFlowTests: XCTestCase {
         for (outcome, page) in joins {
             let works = ScriptedSetupWorks()
             works.stage = .joinRequired
+            works.keys = .joinRequired
             works.joinAnswer = outcome
             let setup = flow(works)
             await setup.start()
@@ -731,6 +770,7 @@ final class SyncSetupFlowTests: XCTestCase {
         // notice again (the coordinator's ruling of 2026-12-03).
         let revoked = ScriptedSetupWorks()
         revoked.stage = .revoked
+        revoked.keys = .joinRequired
         revoked.registration = .revoked
         let again = flow(revoked)
         await again.start()

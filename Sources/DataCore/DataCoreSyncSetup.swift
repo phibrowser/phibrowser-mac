@@ -332,11 +332,14 @@ final class DataCoreSetupFlow: ObservableObject {
             case .recoveryCode: await createKeys()
             case .confirmRecovery: show(.confirmCode(wrongCode: false, canShowAgain: false))
             case .keysConfirmed, .joined, .pairingStaged: await finish()
-            // The service revoked this Mac: the core's join runs the removal
-            // of this device first and then joins (core M6-4 fix A), so it is
-            // offered as for `joinRequired` (the coordinator's ruling of
-            // 2026-12-03; until then a stop page).
-            case .joinRequired, .revoked: show(.joinNotice)
+            // An enrollment that ended (this Mac must join again, or the
+            // service revoked it): the core reads the account first. One with
+            // keys answers `joinRequired`, and the notice shows as before
+            // (the core's join runs the cleanup it needs, core M6-4 fix A);
+            // for one without keys the core runs the reconfiguration and
+            // hands out the code of new keys (core open point 63, the
+            // coordinator's ruling R5 of 2026-12-03).
+            case .joinRequired, .revoked: await createKeys()
             case .paired: paired()
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }

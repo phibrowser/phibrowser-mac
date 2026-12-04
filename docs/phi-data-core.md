@@ -822,7 +822,7 @@ your Spaces", Back, Continue, Finish; no legacy view, view model or key code).
 | A page note | The core's answer to Finish | "Choose a match for every row to finish." (`choicesIncomplete`), "That choice isn’t possible…" (`choicesRefused`, also of an evaluation), "Your account changed while you chose…" after `nothingReviewed` or `choicesDiffer` (a staged pairing goes on only with its own choices: the flow cancels it, then reviews again; it never confirms a stale review), "A profile for your account couldn’t be made on this Mac…" after `profileNotCreated` (cancelled and reviewed again) |
 | Sync is set up | `paired` | The mount unlocks (step A4) |
 | Setup was cancelled (Done) | Cancel while a join is staged | See below |
-| This is a pre-release version, for a removed Mac | Stage `revoked` (since 2026-12-03, the coordinator's ruling; before, the stop page "This Mac can’t be set up in this version yet") | As for `joinRequired`: the notice, then the code page; the core's join runs the removal of this device first (core M6-4 fix A). A registration that answers `revoked` after the join shows "Something went wrong" with "This Mac couldn’t join your account’s sync. Try again later." and never the notice again, which would loop without a word |
+| This is a pre-release version, for a removed Mac | Stage `revoked` (since 2026-12-03, the coordinator's ruling; before, the stop page "This Mac can’t be set up in this version yet"); since core open point 63 only when the account has keys | As for `joinRequired`: the start asks `createAccountKeys` first; an account with keys answers `joinRequired` and the notice shows, then the code page; an account without keys goes to the recovery code of new keys (see "A first setup after an enrollment ended" below); the core's join runs the removal of this device first (core M6-4 fix A). A registration that answers `revoked` after the join shows "Something went wrong" with "This Mac couldn’t join your account’s sync. Try again later." and never the notice again, which would loop without a word |
 | Something went wrong (Try again) | `notSignedIn`, `unavailable`, a missing or changed device key, `busy`, a join that the core did not admit (`notJoinable`), Profiles not readable, a Profile creation whose outcome the core cannot tell yet (`profileUnresolved`; Try again reviews again), an unexpected answer | Try again asks where the setup stands |
 
 **Cancel.** The sheet's Cancel asks the core where the setup stands. Without a join it only
@@ -861,7 +861,9 @@ The stages and answers that step A3 sent to a stop page, now: `joinRequired` (ke
 registration, stage) → the notice and the join; stage `joined` and `pairingStaged` → resumed
 (register, review, the pairing pages); `choicesRequired` → the pairing pages; `revoked` → a
 stop page (A7) until 2026-12-03, now the notice and the join (stage) or the problem page
-(registration answer).
+(registration answer). Since core open point 63 (2026-12-03) the stages `joinRequired` and
+`revoked` ask `createAccountKeys` first: the notice for an account with keys, the code of new keys
+for an account without.
 
 ## Use your account's data (X-Mac)
 
@@ -1579,6 +1581,46 @@ re-pinned): the call-site gate (650 files, 0 violations), the pin check's 20 neg
 the pin check, the hostless suite whole (299 tests, 0 failures), and the unsigned Canary Debug build
 (`** BUILD SUCCEEDED **`, never launched). Not run: the app-hosted tests, the client, the device
 part (the coordinator's, in the virtual machine), and a sign-in on screen after a guest's import.
+
+### A first setup after an enrollment ended (core open point 63, 2026-12-03)
+
+The core's open point 63 (the owner's decision of 2026-12-03 that it is a bug; the coordinator's
+rulings R1 to R5 of the same day on the core implementer's design): a Mac that removed itself,
+or that the account revoked or lost, and whose account another device then reset, could not make
+the account's keys again; the setup showed a code and then "Couldn't save sync setup on this
+device." The core now admits the new keys after any completed cleanup of the sync setup, checks
+that before it shows a code, and over an enrollment that ended reads the account first (core
+`5e8e92b`, ABI 1.58 unchanged, re-pinned from `9af2560`).
+
+The Mac's part is ruling R5, in `DataCoreSetupFlow.start()`: the stages `joinRequired` and
+`revoked` ask `createAccountKeys` first instead of showing the join notice at once. The core
+answers `joinRequired` when the account has keys (only `GET /keys/v1/account`, nothing changed),
+and the notice shows as before; when the account has none, the core reconfigures the sync setup
+(no request to the service, the device key kept) and hands out the code of new keys. The pages
+between are "checking" and "working" only: no code page and no problem page flash before the
+notice. The removed Mac of the device run (stage `notBegun`) needed no Mac change.
+
+Witnesses (hostless, the real core through the binding, the synthetic key service):
+`DeviceManagementTests` — a Mac that removed itself, the account then reset elsewhere: the
+introduction, the code only after the core's admission with `GET /keys/v1/account` as the only
+request before it and no keys at the service, then the confirmation, the setup done and the unlock
+ready; a revoked Mac over an account without keys: from the start straight to the code (pages
+checking, working, recoveryCode; the same request alone; the same device key), set up and ready;
+a revoked Mac over an account with keys: the notice (pages checking, working, joinNotice), the
+same request alone, the account's keys kept and the stage still `revoked`. `SyncSetupFlowTests`
+(scripted): each stage's page with the core's answer to the keys; the ended stages over an account
+without keys go to the code and never to the notice; the scripted join and cancellation tests now
+answer the keys as the core does for an account that has them.
+
+Mutation control: with the old `case .joinRequired, .revoked: show(.joinNotice)`, three tests
+fail (the two revoked-Mac witnesses and the stage table, 9 failed assertions); the line was
+restored and compared byte for byte.
+
+Ran (core `5e8e92b`, ABI 1.58, re-pinned): the call-site gate (650 files, 0 violations), the pin
+check's 20 negative controls and the pin check, the hostless suite whole (302 tests, 0 failures),
+and the unsigned Canary Debug build (`** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never
+launched). Not run: the app-hosted tests, the sheet on screen, and the device part (the
+coordinator's, in the virtual machine).
 
 ## The removal of the legacy layers (2026-11-22)
 

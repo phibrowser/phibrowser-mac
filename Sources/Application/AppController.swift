@@ -499,6 +499,9 @@ import PostHog
             // match that profile — reopening on the default Space instead
             // of the one the user closed. See
             // `SpaceManager.reopenOnPersistedSpaceIfWindowless`.
+            if SpaceManager.shared.deferReopenDuringHiddenClose() {
+                return false
+            }
             if SpaceManager.shared.reopenOnPersistedSpaceIfWindowless() {
                 return true
             }

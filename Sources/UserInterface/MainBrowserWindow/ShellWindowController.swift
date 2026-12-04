@@ -651,6 +651,23 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Takes the closing shell off screen while its sessions are still being
+    /// torn down; `show()` brings it back. Flushed because the hide otherwise
+    /// reaches the screen only once the main thread is idle again, which is
+    /// after the teardown.
+    func hideAheadOfTeardown() {
+        window.orderOut(nil)
+        CATransaction.flush()
+    }
+
+    /// Takes the closing shell off screen for good, ahead of the teardown
+    /// `closeForTeardown()` still has to finish.
+    func hideForTeardown() {
+        allowsClose = true
+        window.delegate = nil
+        hideAheadOfTeardown()
+    }
+
     /// Closes the shell for good. Only the slot calls this, after its
     /// sessions have drained.
     func closeForTeardown() {

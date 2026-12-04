@@ -94,6 +94,18 @@ final class SpaceSwitchTiming: @unchecked Sendable {
     }
 }
 
+/// One close of a shell window by the user (its close button, ⇧⌘W): the id
+/// and start time its `[WindowClose]` log lines share.
+struct ShellCloseTrace {
+    let id = String(UUID().uuidString.prefix(8))
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+
+    func log(_ message: @autoclosure () -> String) {
+        let elapsed = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
+        AppLogInfo(String(format: "[WindowClose] %@ +%.0fms ", id, elapsed) + message())
+    }
+}
+
 /// App-scoped owner of the Space list and per-window-group active-space
 /// selection.
 ///
@@ -1338,12 +1350,12 @@ final class SpaceManager: ObservableObject {
     /// its last controller closes (see `SpaceWindowSlot.unregisterWindow`),
     /// `SpaceSessionControllersManager.removeEmptyDanglingSlots`, and
     /// `reclaimMintedSlot` below when a mint's window never arrived.
-    func removeSlot(_ slot: SpaceWindowSlot) {
+    func removeSlot(_ slot: SpaceWindowSlot, shellClose: ShellCloseTrace? = nil) {
         // Resolved before the reattach binding below is dropped — it is the
         // binding that scopes the park set to this slot's entries.
         let parkedGhosts = parkedGhostEntries(for: slot)
         slots.removeAll { $0 === slot }
-        slot.closeShellIfPresent()
+        slot.closeShellIfPresent(hidingFirstFor: shellClose)
         // Paired with the mint line in `createSlot`: the two together are what
         // let a log bundle tell "the registry drained" from "one slot stayed
         // behind", which is the whole of the windowless-reopen predicate.
@@ -1593,6 +1605,39 @@ final class SpaceManager: ObservableObject {
         return spawnPersistedSpaceWindow()
     }
 
+    /// A Dock click that found only shells already off screen for their
+    /// close; answered once the last of them is gone.
+    private var hasReopenDeferredDuringHiddenClose = false
+
+    /// Holds a Dock reopen back while every browser window left belongs to a
+    /// shell hidden ahead of its teardown (`isShellHiddenForClose`). Those
+    /// slots still hold windows, so the windowless reopen would refuse and
+    /// Chromium's handler would open a window of its own.
+    func deferReopenDuringHiddenClose() -> Bool {
+        guard slots.contains(where: { $0.isShellHiddenForClose }),
+              !slots.contains(where: {
+                  !$0.isShellHiddenForClose
+                      && (!$0.windowsBySpaceId.isEmpty || $0.hasSpawnInFlight)
+              }),
+              !liveNonShadowWindows.contains(where: {
+                  $0.slot?.isShellHiddenForClose != true
+              }) else { return false }
+        hasReopenDeferredDuringHiddenClose = true
+        AppLogInfo("[SpaceManager] reopen deferred: the windows left are shells hidden for their close")
+        return true
+    }
+
+    func answerReopenDeferredDuringHiddenClose() {
+        guard hasReopenDeferredDuringHiddenClose,
+              !slots.contains(where: { $0.isShellHiddenForClose }) else { return }
+        hasReopenDeferredDuringHiddenClose = false
+        // A turn later: the window whose close ended the wait is still in the
+        // window registry here.
+        DispatchQueue.main.async { [weak self] in
+            _ = self?.reopenOnPersistedSpaceIfWindowless()
+        }
+    }
+
     /// True when the app has no browser window but has hosted a slot window this
     /// session, or is still in its silent launch — the state a Dock reopen or
     /// an external-link open handles.
@@ -1676,13 +1721,15 @@ final class SpaceManager: ObservableObject {
     /// expression, not two: a second spelling of the same rule would drift
     /// from the predicate, and the drifted line would misattribute the refusal
     /// — the one thing that line exists to say.
-    private var liveNonShadowWindowCount: Int {
+    private var liveNonShadowWindowCount: Int { liveNonShadowWindows.count }
+
+    private var liveNonShadowWindows: [SpaceSessionController] {
         SpaceSessionControllersManager.shared.getAllWindows()
             .filter {
                 $0.browserType != .shadow
                     && $0.browserType != .kiosk
                     && $0.browserType != .kioskIncognito
-            }.count
+            }
     }
 
     /// Opens a single plain window on the persisted last-active Space — the
@@ -9562,6 +9609,16 @@ final class SpaceWindowSlot: ObservableObject {
     /// screen (a background Space's `beforeunload` prompt, or a vetoed
     /// cascade's survivor) to take that tree out.
     private var cascadeClosedPresented: SpaceSessionController?
+    /// Set while a close started by `shellRequestedClose` is in flight.
+    private var shellCloseTrace: ShellCloseTrace?
+    /// That close took the shell off screen before its sessions drained.
+    private var hidShellAheadOfTeardown = false
+    private var memberCountAtLastVetoPoll: Int?
+
+    /// The shell is off screen for a close whose sessions are still draining.
+    var isShellHiddenForClose: Bool {
+        hidShellAheadOfTeardown && shell?.window.isVisible == false
+    }
 
     /// True while a window-driven close is cascading this slot's windows
     /// shut. Read by `SpaceManager.handleSpacesUpdate`'s reconciliation so a
@@ -10473,13 +10530,75 @@ final class SpaceWindowSlot: ObservableObject {
         return NSRect(origin: origin, size: size)
     }
 
+    /// Why a closing shell stays on screen until its teardown is done: AppKit
+    /// owns the way out of a fullscreen Space, and a miniaturized shell is
+    /// not on screen to begin with.
+    private func earlyHideSkipReason(for shell: ShellWindowController) -> String? {
+        if shellFullScreenTransitionTarget != nil { return "fullscreen transition" }
+        if fullscreenTargetDisplayId != nil { return "display move" }
+        if shell.window.styleMask.contains(.fullScreen) { return "fullscreen" }
+        if shell.window.isMiniaturized { return "miniaturized" }
+        return nil
+    }
+
+    /// Takes the shell off screen once no member's close is waiting on the
+    /// user any more — each is past its beforeunload phase (`.unloading`) or
+    /// delete-scheduled (`.gone`) — rather than once the last of them has
+    /// been torn down. A member a prompt is holding is not there yet, so a
+    /// close that can still be vetoed keeps its shell.
+    private func hideShellIfCloseIsCommitted() {
+        guard let shellClose = shellCloseTrace, isCascadingSlotClose,
+              !hidShellAheadOfTeardown, !hasSpawnInFlight,
+              let shell, earlyHideSkipReason(for: shell) == nil,
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              !windowsBySpaceId.isEmpty else { return }
+        var unloading = 0
+        for controller in windowsBySpaceId.values {
+            switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
+            case .gone: break
+            case .unloading: unloading += 1
+            default: return
+            }
+        }
+        hidShellAheadOfTeardown = true
+        shell.hideAheadOfTeardown()
+        shellClose.log("early hide: no member waits on the user, remaining=\(windowsBySpaceId.count) unloading=\(unloading)")
+    }
+
+    /// The members answer their beforeunload round trips on their own time,
+    /// with nothing reported back, so the close asks again at this interval.
+    /// Past the duration only an unanswered prompt is left, and each member
+    /// that unregisters asks once more.
+    private static let earlyHideCheckInterval: TimeInterval = 0.015
+    private static let earlyHideCheckDuration: TimeInterval = 3
+
+    private func scheduleEarlyHideCheck(for closeId: String, until deadline: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.earlyHideCheckInterval) { [weak self] in
+            guard let self, self.shellCloseTrace?.id == closeId,
+                  !self.hidShellAheadOfTeardown,
+                  ProcessInfo.processInfo.systemUptime < deadline else { return }
+            self.hideShellIfCloseIsCommitted()
+            self.scheduleEarlyHideCheck(for: closeId, until: deadline)
+        }
+    }
+
     /// Closes the shell for good. Called when the slot leaves the registry;
     /// without a shell only the observers and dormant sessions are dropped.
-    func closeShellIfPresent() {
+    func closeShellIfPresent(hidingFirstFor shellClose: ShellCloseTrace? = nil) {
         // The sidebar-width subscription retains the shell's sidebar host
         // view, whose resident strips retain this slot: without the explicit
         // teardown neither is ever released.
         invalidate()
+        // A close the user asked for leaves the screen before the dormant
+        // trees are taken apart, not after.
+        if let shellClose, let shell, !isShellHiddenForClose {
+            if let reason = earlyHideSkipReason(for: shell) {
+                shellClose.log("early hide skipped: \(reason)")
+            } else {
+                shell.hideForTeardown()
+                shellClose.log("orderOut/flush returned")
+            }
+        }
         discardDormantSessions()
         guard let shell else { return }
         self.shell = nil
@@ -11436,6 +11555,10 @@ final class SpaceWindowSlot: ObservableObject {
         guard !isCascadingSlotClose else { return false }
         manager?.flushPendingSlotsSnapshotPersist()
         AppLogInfo("[SpaceWindowSlot] shell close requested; cascading \(windowsBySpaceId.count) session(s) via Chromium")
+        let trace = ShellCloseTrace()
+        shellCloseTrace = trace
+        let tabCount = windowsBySpaceId.values.reduce(0) { $0 + $1.browserState.tabs.count }
+        trace.log("begin live=\(windowsBySpaceId.count) tabs=\(tabCount) dormant=\(dormantSessionsBySpaceId.count)")
         isCascadingSlotClose = true
         windowCloseGhosts = SpaceManager.sendWindowCloseRecord(
             UUID().uuidString,
@@ -11443,7 +11566,13 @@ final class SpaceWindowSlot: ObservableObject {
             frontWindowId: visibleController?.windowId,
             parkedGhosts: manager?.windowCloseGhosts(for: self) ?? [],
             bridge: ChromiumLauncher.sharedInstance().bridge)
+        hidShellAheadOfTeardown = false
+        memberCountAtLastVetoPoll = nil
         cascadeCloseRemainingWindows()
+        hideShellIfCloseIsCommitted()
+        scheduleEarlyHideCheck(
+            for: trace.id,
+            until: ProcessInfo.processInfo.systemUptime + Self.earlyHideCheckDuration)
         scheduleCascadeVetoRecovery()
         return false
     }
@@ -13311,10 +13440,17 @@ final class SpaceWindowSlot: ObservableObject {
             } else if controller.isHosted {
                 cascadeClosedPresented = controller
             }
+            shellCloseTrace?.log("session unregistered windowId=\(controller.windowId) remaining=\(windowsBySpaceId.count)")
             if windowsBySpaceId.isEmpty {
                 isCascadingSlotClose = false
                 cascadeClosedPresented = nil
-                manager?.removeSlot(self)
+                let shellClose = shellCloseTrace
+                shellCloseTrace = nil
+                manager?.removeSlot(self, shellClose: shellClose)
+                shellClose?.log("slot removed, outcome=drained")
+                manager?.answerReopenDeferredDuringHiddenClose()
+            } else {
+                hideShellIfCloseIsCommitted()
             }
             return
         }
@@ -13394,7 +13530,7 @@ final class SpaceWindowSlot: ObservableObject {
             if let bridge = ChromiumLauncher.sharedInstance().bridge {
                 for controller in self.windowsBySpaceId.values {
                     switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
-                    case .attemptingClose: attempting += 1
+                    case .attemptingClose, .unloading: attempting += 1
                     case .gone: gone += 1
                     case .notAttempting: kept += 1
                     @unknown default: attempting += 1
@@ -13407,7 +13543,17 @@ final class SpaceWindowSlot: ObservableObject {
                 attempting = self.windowsBySpaceId.count
             }
             guard attempting == 0, gone == 0 else {
-                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))")
+                let closeId = self.shellCloseTrace.map { " close=\($0.id)" } ?? ""
+                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))\(closeId)")
+                // No member left since the last poll: the wait goes back on
+                // screen, where it was before the early hide.
+                if self.isShellHiddenForClose,
+                   self.memberCountAtLastVetoPoll == self.windowsBySpaceId.count {
+                    self.shellCloseTrace?.log("early hide undone: no member left in \(Self.cascadeVetoRecoveryDelay)s")
+                    self.shell?.show()
+                    self.manager?.answerReopenDeferredDuringHiddenClose()
+                }
+                self.memberCountAtLastVetoPoll = self.windowsBySpaceId.count
                 self.scheduleCascadeVetoRecovery()
                 return
             }
@@ -13416,6 +13562,9 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     private func recoverFromVetoedCascade() {
+        shellCloseTrace?.log("outcome=vetoed survivors=\(windowsBySpaceId.count)")
+        shellCloseTrace = nil
+        hidShellAheadOfTeardown = false
         isCascadingSlotClose = false
         // The survivors no longer close with the Window that was announced;
         // a later close of one of them must come back on its own.

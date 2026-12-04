@@ -249,6 +249,9 @@ typedef NS_ENUM(NSInteger, PhiWindowCloseState) {
     PhiWindowCloseStateAttemptingClose = 1,
     /// Alive with the attempting flag cleared — the user kept this window.
     PhiWindowCloseStateNotAttempting = 2,
+    /// Past the beforeunload phase: every tab agreed to close and the unload
+    /// handlers are running. Nothing is waiting on the user from here.
+    PhiWindowCloseStateUnloading = 3,
 };
 
 /// What a `materializeGhostWindow:` attempt did. The two refusals are told

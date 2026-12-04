@@ -282,8 +282,11 @@ empty during bootstrap. A committed opaque document displays `null`.
 Authorization links that open a new browsing context get their own window.
 Chromium preserves the page's opener policy and closes these windows with the
 parent. Only the original WebContents handles the OS callback. The native
-window disables the omnibox, Profile changes and transfers to a Space for
-its lifetime, including account migration.
+window displays the active Profile beside the origin. Choosing another Profile
+restarts the original sign-in URL with that Profile's cookies and closes the
+previous page and its popups. The OS request and its ephemeral preference
+survive the switch. Dismissing the Profile menu leaves the page in place.
+The omnibox and transfers to a Space stay disabled, including across account migration.
 
 The framework checks for the native resolver that supports committed origins.
 When that resolver is unavailable, Chromium presents its own read-only popup.

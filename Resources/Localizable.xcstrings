@@ -48912,6 +48912,30 @@
         }
       }
     },
+    "kiosk.authentication.privateProfile" : {
+      "comment" : "Authentication toolbar - Name of the Profile used for a private sign-in",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Incognito)"
+          }
+        }
+      }
+    },
+    "kiosk.authentication.switchFailed" : {
+      "comment" : "Authentication window - Shown when the selected Profile cannot open the sign-in page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't switch Profile"
+          }
+        }
+      }
+    },
     "kiosk.toolbar.openInSpace" : {
       "comment" : "Kiosk toolbar - Prefix before the active Space name in the primary open action",
       "extractionState" : "extracted_with_value",

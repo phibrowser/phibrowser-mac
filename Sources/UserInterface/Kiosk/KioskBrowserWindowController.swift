@@ -244,8 +244,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
             window,
             presentationRequest: presentationRequest
         )
+        configureKioskActions()
         if !state.isWebAuthenticationSession {
-            configureKioskActions()
             claimReturnApplicationForFirstTab()
             observeFocusForReturnApplication(of: window)
         }
@@ -304,10 +304,8 @@ final class KioskBrowserWindowController: SpaceSessionController {
 
     @MainActor
     func switchProfile(to targetProfileId: String) {
-        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true,
-              targetProfileId != profileId,
+        guard targetProfileId != profileId,
               pendingProfileId == nil,
-              window?.styleMask.contains(.fullScreen) != true,
               ProfileManager.shared.userAssignableProfiles.contains(where: {
                   $0.profileId == targetProfileId
               }),
@@ -315,6 +313,26 @@ final class KioskBrowserWindowController: SpaceSessionController {
             return
         }
 
+        if (browserState as? KioskBrowserState)?.isWebAuthenticationSession == true {
+            guard ApplicationState.shared.canOpenExternalLinksInKiosk,
+                  let restart = bridge.switchAuthenticationProfile else { return }
+            pendingProfileId = targetProfileId
+            restart(Int64(windowId), targetProfileId) { [weak self] switched in
+                guard let self else { return }
+                self.pendingProfileId = nil
+                if !switched, self.window?.isVisible == true {
+                    OverlayToastCenter.shared.show(
+                        title: NSLocalizedString(
+                            "kiosk.authentication.switchFailed", value: "Couldn't switch Profile",
+                            comment: "Authentication window - Shown when the selected Profile cannot open the sign-in page"
+                        ),
+                        in: self.browserState
+                    )
+                }
+            }
+            return
+        }
+        guard window?.styleMask.contains(.fullScreen) != true else { return }
         let currentURL = browserState.focusingTab?.url
             .flatMap { $0.isEmpty ? nil : $0 }
             ?? "about:blank"
@@ -1074,29 +1092,33 @@ final class KioskBrowserWindowController: SpaceSessionController {
     /// must not hand focus away from.
     @MainActor
     private func moveTabToSpace(_ tab: Tab, spaceId: String) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         returnApplication = nil
         SpaceManager.shared.moveTab(tab, toSpaceId: spaceId)
     }
 
     @MainActor
     private func configureKioskActions() {
-        (contentViewController as? KioskBrowserContentViewController)?
-            .configureActions(
-                onProfileSelection: { [weak self] profileId in
-                    self?.switchProfile(to: profileId)
-                },
-                onSpaceSelection: { [weak self] spaceId in
-                    guard let self,
-                          !self.browserState.isIncognito,
-                          let tab = self.browserState.focusingTab else {
-                        return
-                    }
-                    self.moveTabToSpace(tab, spaceId: spaceId)
-                },
-                onOmniBoxRequest: { [weak self] in
-                    self?.presentCurrentTabOmniBoxCentered()
+        guard let content = contentViewController as? KioskBrowserContentViewController else { return }
+        let selectProfile: (String) -> Void = { [weak self] in self?.switchProfile(to: $0) }
+        if (browserState as? KioskBrowserState)?.isWebAuthenticationSession == true {
+            content.configureActions(onProfileSelection: selectProfile)
+            return
+        }
+        content.configureActions(
+            onProfileSelection: selectProfile,
+            onSpaceSelection: { [weak self] spaceId in
+                guard let self,
+                      !self.browserState.isIncognito,
+                      let tab = self.browserState.focusingTab else {
+                    return
                 }
-            )
+                self.moveTabToSpace(tab, spaceId: spaceId)
+            },
+            onOmniBoxRequest: { [weak self] in
+                self?.presentCurrentTabOmniBoxCentered()
+            }
+        )
     }
 
     @MainActor

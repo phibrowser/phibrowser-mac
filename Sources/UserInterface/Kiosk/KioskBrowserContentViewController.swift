@@ -62,8 +62,8 @@ final class KioskBrowserContentViewController: NSViewController {
 
     func configureActions(
         onProfileSelection: @escaping (String) -> Void,
-        onSpaceSelection: @escaping (String) -> Void,
-        onOmniBoxRequest: @escaping () -> Void
+        onSpaceSelection: ((String) -> Void)? = nil,
+        onOmniBoxRequest: (() -> Void)? = nil
     ) {
         toolbarView.configureActions(
             onProfileSelection: onProfileSelection,

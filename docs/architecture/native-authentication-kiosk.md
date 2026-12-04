@@ -33,8 +33,13 @@ location field. The root starts with a fresh WebContents. The field stays empty
 until the first main-frame commit. A blob inherits its document origin, and a
 committed opaque origin, including an opaque `about:blank` at history index
 zero, displays as `null`. The native controller keeps
-the field read-only and disables identity changes and Space transfers after
-account migration as well.
+the field read-only across account migration. The root toolbar shows its actual
+Profile and marks private sessions. Choosing another Profile starts at the
+original request URL in a new root using that Profile's cookie store. Chromium
+transfers ownership of the same OS request before closing the old root and its
+children. A failed Profile load leaves the old page usable, and a pending
+selection cannot revive a canceled request. A requested ephemeral session
+continues to use private storage. Space transfers stay disabled.
 
 The optional Objective-C resolver selector identifies clients supporting this
 location contract and the distinction between cancellation and unavailability.

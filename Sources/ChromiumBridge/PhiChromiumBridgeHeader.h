@@ -2512,6 +2512,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// Restarts the existing OS request at its original URL in the selected Profile.
+/// A failed switch leaves the current authorization page active.
+- (void)switchAuthenticationWindow:(int64_t)windowId
+                         toProfile:(NSString *)profileId
+                        completion:(void (^)(BOOL switched))completion
+    NS_SWIFT_NAME(switchAuthenticationProfile(windowId:profileId:completion:));
+
 /// Phi auth session state changed on the Mac side (login, logout, token
 /// renewal completion, reauthentication required). No payload by design:
 /// Chromium re-reads the session via GetAuth0AccessTokenSyncly() and

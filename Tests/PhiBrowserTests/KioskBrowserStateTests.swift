@@ -441,10 +441,11 @@ final class KioskBrowserStateTests: XCTestCase {
         )
     }
 
-    func testAuthenticationKioskShowsOnlyTheReadOnlyOrigin() throws {
+    func testAuthenticationKioskShowsProfileMenuBesideReadOnlyOrigin() throws {
         XCTAssertEqual(KioskWindowPresentationRequest(bridgeContext: ["kind": "webAuthenticationSession"]),
                        .webAuthenticationSession)
         let toolbar = KioskBrowserToolbar(state: try makeState(isWebAuthenticationSession: true))
+        XCTAssertTrue(toolbar.subviews.contains { $0.identifier?.rawValue == "authenticationProfileMenu" })
         let info = TabSecurityInfo(dictionary: ["url": "blob:https://login.example.test:8443/id",
                                                 "committedOrigin": "https://login.example.test:8443"])
         toolbar.updateAddress(with: nil, committedOrigin: info.locationOrigin)

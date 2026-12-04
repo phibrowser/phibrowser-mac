@@ -705,16 +705,32 @@ class WebContentHeader: NSView {
 /// highlighted. A pointer on a view the window puts above the header counts
 /// as outside it; see `isPointerCovered(by:)`.
 final class WebContentHeaderHostingView: ZeroSafeAreaHostingView<AnyView> {
+    /// Forwarding MouseMoved events to `mouseEntered`/`mouseExited` makes
+    /// SwiftUI read `NSEvent.trackingArea`, which throws on macOS 14. Only
+    /// macOS 27+ filters covered hover; earlier systems keep stock behavior.
+    private static let tracksCoveringViews: Bool = {
+        if #available(macOS 27, *) { return true }
+        return false
+    }()
+
     /// Whether the last pointer event fell on a view above the header.
     private var isPointerCovered = false
 
     override func mouseEntered(with event: NSEvent) {
+        guard Self.tracksCoveringViews else {
+            super.mouseEntered(with: event)
+            return
+        }
         isPointerCovered = isPointerCovered(by: event)
         guard !isPointerCovered else { return }
         super.mouseEntered(with: event)
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard Self.tracksCoveringViews else {
+            super.mouseMoved(with: event)
+            return
+        }
         let wasCovered = isPointerCovered
         isPointerCovered = isPointerCovered(by: event)
         switch (wasCovered, isPointerCovered) {
@@ -731,6 +747,10 @@ final class WebContentHeaderHostingView: ZeroSafeAreaHostingView<AnyView> {
     }
 
     override func mouseExited(with event: NSEvent) {
+        guard Self.tracksCoveringViews else {
+            super.mouseExited(with: event)
+            return
+        }
         let wasCovered = isPointerCovered
         isPointerCovered = false
         guard !wasCovered else { return }

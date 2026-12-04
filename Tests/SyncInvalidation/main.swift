@@ -105,16 +105,44 @@ struct InvalidationTests {
         func hint(_ namespace: String, _ types: [Int] = [5]) -> PhiSyncInvalidation {
             PhiSyncInvalidation(namespace: namespace, dataTypes: types, sourceClientID: "cache-guid")
         }
-        let mapped: Set = ["u-default", "u-work"]
+        let uDefault = "0a6f1c52-3d2e-4b7a-9c41-5e8d7f6a1b01", uWork = "1b7e2d63-4e3f-4c8b-8d52-6f9e8a7b2c02"
+        let uSealed = "2c8f3e74-5f40-4d9c-9e63-7a0f9b8c3d03", uNew = "3d904f85-6a51-4ead-af74-8b1a0c9d4e04"
+        let uOther = "4ea15a96-7b62-4fbe-b085-9c2b1dae5f05"
+        let mapped: Set = [uDefault, uWork]
         let find = { (hints: [PhiSyncInvalidation]) in
-            PhiSyncInvalidation.unmappedProfileUUID(in: hints, mapped: mapped, ignoring: ["u-sealed"])
+            PhiSyncInvalidation.unmappedProfileUUID(in: hints, mapped: mapped, ignoring: [uSealed])
         }
-        try expect(find([hint("chromium:phi", [2000]), hint("chromium:u-default"), hint("chromium:u-work")]) == nil,
+        try expect(find([hint("chromium:phi", [2000]), hint("chromium:\(uDefault)"), hint("chromium:\(uWork)")]) == nil,
                    "A mapped Profile or Phi hint read as a new account Profile")
-        try expect(find([hint("chromium:u-sealed")]) == nil, "An undecryptable account Profile triggers a pass on every commit")
-        try expect(find([hint("chromium:phi", [2001]), hint("chromium:u-default"), hint("chromium:u-new"), hint("chromium:u-other")]) == "u-new",
+        try expect(find([hint("chromium:\(uSealed)")]) == nil, "An undecryptable account Profile triggers a pass on every commit")
+        try expect(find([hint("chromium:phi", [2001]), hint("chromium:\(uDefault)"), hint("chromium:\(uNew)"), hint("chromium:\(uOther)")]) == uNew,
                    "A newly registered account Profile was not found")
         print("PASS unmapped Profile hint: only a namespace with no mapping and an envelope that opens here counts")
+    }
+
+    /// Every device of the account receives the hints of every namespace. A namespace whose
+    /// segment is not a UUID belongs to another product: its hint is well formed, so the
+    /// stream stays open, and it names no Profile, so nothing is forwarded to Chromium and
+    /// no mapping repair pass starts.
+    static func foreignNamespaceHintTests() throws {
+        let profile = "3d904f85-6a51-4ead-af74-8b1a0c9d4e04"
+        let foreign = ["folio", "phi-agent", "phi", "\(profile)-x", String(profile.dropLast()), profile.replacingOccurrences(of: "-", with: "")]
+        for segment in foreign {
+            let hint = PhiSyncInvalidation(namespace: "chromium:\(segment)", dataTypes: [2000], sourceClientID: "peer")
+            try expect(hint.isValid, "A hint for chromium:\(segment) was rejected as malformed")
+            try expect(hint.profileUUID == nil, "chromium:\(segment) was read as a Profile namespace")
+            try expect(PhiSyncInvalidation.unmappedProfileUUID(in: [hint], mapped: [], ignoring: []) == nil,
+                       "chromium:\(segment) was read as a newly registered account Profile")
+        }
+        for segment in [profile, profile.uppercased()] {
+            let hint = PhiSyncInvalidation(namespace: "chromium:\(segment)", dataTypes: [5], sourceClientID: "peer")
+            try expect(hint.profileUUID == segment, "A Profile namespace was not recognized: \(segment)")
+        }
+        var parser = PhiSyncInvalidationParser()
+        let frame = "event: invalidate\ndata: {\"namespace\":\"chromium:folio\",\"data_types\":[2000],\"source_client_id\":\"peer\"}\n\n"
+        try expect(try parser.feed(Data(frame.utf8)) == [.invalidate(PhiSyncInvalidation(namespace: "chromium:folio", dataTypes: [2000], sourceClientID: "peer"))],
+                   "A hint for another product's namespace closed the stream")
+        print("PASS foreign namespace hint: well formed, names no Profile, starts no repair pass")
     }
 
     @MainActor
@@ -437,6 +465,7 @@ struct InvalidationTests {
         do {
             try parserTests()
             try unmappedProfileHintTests()
+            try foreignNamespaceHintTests()
             try await schedulerTests()
             try await pairingCatchUpTests()
             try await manualCatchUpTests()

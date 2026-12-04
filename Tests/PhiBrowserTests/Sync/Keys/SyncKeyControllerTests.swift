@@ -109,7 +109,7 @@ final class SyncKeyControllerTests: XCTestCase {
         let arkBytes = mgrA.currentARK!.withUnsafeBytes { Data($0) }
         let sealed = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: providerB.loadOrCreatePrivateKey().publicKey)
         try await api.postDevice(deviceKeyId: providerB.deviceKeyId(), publicKey: providerB.loadOrCreatePrivateKey().publicKey.rawRepresentation,
-                                 name: "B", platform: "macos", arkEnvelope: sealed)
+                                 name: "B", platform: "macos", arkEnvelope: sealed, keyStateId: nil)
         _ = mgrBSeed // silence unused
         let (c, _) = makeController(api: api, provider: providerB, locals: [("Default", "Default")])
         await c.silentUnlockAndResolve()

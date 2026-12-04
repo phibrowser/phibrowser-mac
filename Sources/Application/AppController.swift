@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Cocoa
+import Combine
 import AuthenticationServices
 import SwiftData
 import CocoaLumberjackSwift
@@ -20,6 +21,8 @@ import PostHog
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
     
+    @MainActor lazy var tabArchiveCoordinator = TabArchiveCoordinator()
+
     var settingsWindowController: SettingsWindowController?
     private var allDownloadsWindowController: AllDownloadsWindowController?
     /// The application the settings window took the foreground from, so
@@ -59,6 +62,10 @@ import PostHog
     /// each flag as off.
     var featureFlagObservation: NSObjectProtocol?
     var applicationActivationObservation: NSObjectProtocol?
+    /// True once `PostHogSDK.shared.setup` has run; false for the whole
+    /// process when the project token or host is missing.
+    var isPostHogConfigured = false
+    var profileSpaceSnapshotObservation: AnyCancellable?
     let applicationOpenedThrottle = ApplicationOpenedThrottle()
 
     // MARK: - Auth0 login gating
@@ -145,6 +152,7 @@ import PostHog
         
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
+        MainActor.assumeIsolated { tabArchiveCoordinator.start() }
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {
@@ -154,12 +162,18 @@ import PostHog
         #endif
         
         #if !PHI_OSS_BUILD
+        // Installed here, not with the other PostHog observers: it takes its
+        // first reading on subscription, and by now the Space registry is
+        // warmed and Chromium has finished launching.
+        if isPostHogConfigured {
+            observeProfileSpaceCountsForAnalytics()
+        }
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
-        #if !PHI_OSS_BUILD
+        #if !PHI_OSS_BUILD && !DEBUG
         setupSparkle()
         #endif
         setupKinfisherCache()
@@ -328,6 +342,7 @@ import PostHog
                 return event
             }
             PostHogSDK.shared.setup(postHogConfig)
+            isPostHogConfigured = true
             // Flags arrive after setup, over the network. Menus built
             // before then read every flag as off, so a flag-gated row
             // (Folio's File menu entries) would stay missing for the whole
@@ -369,6 +384,7 @@ import PostHog
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { tabArchiveCoordinator.stop() }
         crashFeedbackCoordinator?.stop()
         coldOpenURLForwardWorkItem?.cancel()
         coldOpenURLForwardWorkItem = nil
@@ -442,6 +458,13 @@ import PostHog
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Phi's own Launch Services activation after a sign-in callback
+        // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
+        // login window, open a browser window or renew credentials.
+        if CallbackForegroundReturn.consumeReopenSuppression() {
+            AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
+            return false
+        }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
         if !canUseBrowser {
@@ -1293,6 +1316,7 @@ import PostHog
     @MainActor
     @objc func phiWillTryToTerminateApplicationNotification(_ notification: Notification) {
         crashFeedbackCoordinator?.suspendForTermination()
+        tabArchiveCoordinator.stop()
         // Posted (synchronously, main thread) by phi_app_controller_mac.mm's
         // -tryToTerminateApplication once the quit is past the confirm sheet and
         // the in-progress-downloads prompt, BEFORE chrome::CloseAllBrowsers()
@@ -1317,6 +1341,7 @@ import PostHog
         // pending and lands with the next write.
         SpaceManager.shared.clearTerminating()
         crashFeedbackCoordinator?.resumeAfterCancelledTermination()
+        tabArchiveCoordinator.start()
     }
 
     /// Re-applies `SaveForLaterService.featureEnabled` once it may have

@@ -19,12 +19,16 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
         /// B-2 needs precise failures such as the derived-flag write at round end.
         var failSaveOnCallNumber: Int?
         private(set) var saveCalls = 0
+        /// Called on the engine's thread after a successful save, before the engine queues its
+        /// main-actor cache refresh.
+        var onSaved: (() -> Void)?
         func load() -> PhiSpaceSyncTable { table }
         @discardableResult
         func save(_ table: PhiSpaceSyncTable) -> Bool {
             saveCalls += 1
             guard !failNextSave, failSaveOnCallNumber != saveCalls else { return false }
             self.table = table
+            onSaved?()
             return true
         }
     }
@@ -3164,6 +3168,46 @@ final class PhiSyncEngineSpaceTests: XCTestCase {
 
         XCTAssertEqual(store.saveCalls, 2, "Rollback keeps the guard correct and permits a second write attempt")
         XCTAssertGreaterThanOrEqual(counter.calls, 1, "Positive control: successful persistence refreshes caches")
+    }
+
+    /// A round that passed the write guard just before a sign-out still saves its table and queues
+    /// the cache refresh. The teardown resets the caches for the next account in the same
+    /// main-actor turn that calls `shutdown()`, so a refresh that runs after it must be dropped:
+    /// it would put this account's table back, or over the next account's once that is loaded.
+    /// The main actor is held from the save to the shutdown, which is where the sign-out sits.
+    /// Same round as CASE 2a.9, whose second half is the positive control.
+    func testACacheRefreshQueuedBeforeShutdownIsDroppedAfterIt() async throws {
+        let access = FakePhiSpaceAccess()
+        let store = MemorySpaceStore()
+        var hidden = PhiSpaceCursor()
+        hidden.entityId = "srv-h"
+        hidden.version = 1
+        hidden.hidden = true
+        hidden.deletedAtMs = 1
+        store.table.cursors["sync-hidden"] = hidden
+        let saved = DispatchSemaphore(value: 0)
+        store.onSaved = { saved.signal() }
+        let client = FakePhiSyncClient()
+        client.scriptedPages = [page([remoteSettingsEntity(key: "theme.dark", value: "on",
+                                                           version: 10, key: key)],
+                                     marker: "m1")]
+        let counter = LookupCounter()
+        PhiSpaceSyncState.shared.localSpaceIdLookup = { _ in counter.bump(); return nil }
+
+        let engine = makeEngine(access: access, store: store, client: client)
+        let round = Task.detached { await engine.pullOnce() }
+        XCTAssertTrue(Self.waitWithoutYielding(for: saved), "The round writes the Space table")
+        engine.shutdown()
+        await round.value
+        for _ in 0..<8 { await Task.yield() }
+
+        XCTAssertEqual(store.saveCalls, 1)
+        XCTAssertEqual(counter.calls, 0, "A stopped engine's table never reaches the main-thread caches")
+    }
+
+    /// Blocks the calling thread, so a main-actor test keeps the main actor while it waits.
+    private nonisolated static func waitWithoutYielding(for semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now() + 10) == .success
     }
 
     /// CASE 2a.10(a): early return for nil spaceStore is not failure. A settings-only

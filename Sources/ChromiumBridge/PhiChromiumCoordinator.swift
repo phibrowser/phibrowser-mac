@@ -333,8 +333,46 @@ import SwiftUI
         let localResetMarker = SyncPairingLocalResetMarkerStore(
             readData: { account.userDefaults.object(forKey: SyncPairingLocalResetMarkerStore.defaultsKey) as? Data },
             writeData: { account.userDefaults.set($0, forKey: SyncPairingLocalResetMarkerStore.defaultsKey) })
-        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches").
-        ProfilePairingGate.shared.pairingObserver = { SyncLaunchAnalytics.recordPaired($0) }
+        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
+        // so user-data import rolls them back together. Create it before engine construction: self-revocation
+        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
+        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
+        let markerStore = FilePhiSyncMarkerStore(
+            fileURL: syncDirectory.appendingPathComponent("marker.json"))
+        // The item's `setup_complete` goes by what sync itself goes by (`SyncKeyController
+        // .requiresReconfiguration`): the journal on disk, and this coordinator's runtime state,
+        // which outlives a rebuilt controller and its new marker store. That is an engine paused
+        // in memory and a confirmed cleanup that is not finished, whose first journal write may
+        // have failed with the enrollment still in place.
+        let sharedDevice = Self.makeSharedDevicePublisher(
+            account: account, markerStore: markerStore,
+            runtimeRequiresReconfiguration: { [weak self] in self?.nativeSyncRequiresReconfiguration == true })
+        // The engine pausing on `not_my_birthday`, a journaled reset and the confirmed cleanup all
+        // change marker.json without changing the enrollment, so they publish from here: Athena
+        // must stop counting on this Mac's sync state when Phi Browser does. The engine writes
+        // from its own actor; the publisher belongs to the main actor.
+        markerStore.onSetupBlockChange = { [weak sharedDevice] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { sharedDevice?.publish() }
+            } else {
+                DispatchQueue.main.async { sharedDevice?.publish() }
+            }
+        }
+        // The reset-request journal (docs/sync.md, "Starting over from a Mac that is not set up
+        // for sync"): account-scoped, beside `sync.pairingEnrollment`; sign-out keeps it. It
+        // writes only while this sign-in is the current one: a later write would save this
+        // session's whole copy of the account defaults over the next session's.
+        let resetRequestJournal = SyncResetRequestJournalStore(
+            readData: { account.userDefaults.object(forKey: SyncResetRequestJournalStore.defaultsKey) as? Data },
+            writeData: { account.userDefaults.set($0, forKey: SyncResetRequestJournalStore.defaultsKey) },
+            mayWrite: { AccountController.shared.account === account },
+            exchanges: .shared(forAccountID: account.userID))
+        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches"), and
+        // the shared device item after every enrollment change, the configuration below included.
+        ProfilePairingGate.shared.pairingObserver = {
+            SyncLaunchAnalytics.recordPaired($0)
+            sharedDevice.publish()
+        }
         // Bind the fail-closed prerequisite before any unlock callback can start sync.
         do {
             let deviceID = try stack.manager.deviceKeyProviderForTesting.deviceKeyId()
@@ -370,7 +408,6 @@ import SwiftUI
         // Create these stores here, before `buildPhiSyncEngine`: self-revocation (§9.1) must delete their
         // files even when unavailable device keys prevent engine construction. Both paths must share these
         // objects.
-        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
         let bookmarkAccess = AccountPhiBookmarkAccess(account: account)
         let bookmarkStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("bookmarks-cursors.json"))
@@ -381,11 +418,6 @@ import SwiftUI
         // closure below (§4.4, final two paragraphs).
         let urlRuleStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("urlrules-cursors.json"))
-        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
-        // so user-data import rolls them back together. Create it before engine construction: self-revocation
-        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
-        let markerStore = FilePhiSyncMarkerStore(
-            fileURL: syncDirectory.appendingPathComponent("marker.json"))
         syncKeyController = SyncKeyController(
             manager: stack.manager, approvals: stack.approvals, profileKeys: profileKeys,
             spaceKeys: spaceKeys,
@@ -463,7 +495,9 @@ import SwiftUI
                     && self?.pendingNativeCleanup?.removingDevice == true
             },
             localResetMarker: localResetMarker,
-            localResetAccess: Self.pairingResetLocalAccess(account: account))
+            resetRequestJournal: resetRequestJournal,
+            localResetAccess: Self.pairingResetLocalAccess(account: account),
+            sharedDevice: sharedDevice)
 
         // The main-thread facade: read-only caches plus the no-engine fallback. Cleared in
         // `invalidateSyncKeyController()` — the store and the two closures are bound to THIS
@@ -510,7 +544,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.localSpaceProfileIds = {
             account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) }
         }
-        PhiSpaceSyncState.shared.refreshCaches(from: spaceStateStore.load())
+        PhiSpaceSyncState.shared.loadCaches(from: spaceStateStore.load(), for: account.userID)
         ProfilePairingGate.shared.modalHost = AppModalPairingHost()
         ProfilePairingGate.shared.start(controller: syncKeyController)
         // Re-resolve when the profile list changes (keyed by profile ids so a
@@ -599,6 +633,28 @@ import SwiftUI
             scheduleLegacyEnrollmentRetries()
         }
         return syncKeyController
+    }
+
+    /// The shared device item for `account` (docs/sync.md, "Shared device item"), written from the
+    /// same state sync itself reads: the device key item, `sync.pairingEnrollment`, the parked
+    /// registration, `marker.json` with the coordinator's runtime pause, and the epoch in the
+    /// account defaults.
+    @MainActor
+    private static func makeSharedDevicePublisher(
+        account: Account, markerStore: FilePhiSyncMarkerStore,
+        runtimeRequiresReconfiguration: @escaping () -> Bool) -> SharedDeviceItemPublisher {
+        let deviceKeys = DeviceKeyStore(accountId: account.userID)
+        let parkedRegistrations = DefaultsPendingDeviceRegistrationStore()
+        return SharedDeviceItemPublisher(
+            store: SharedDeviceItemStore(accountId: account.userID, failureLog: .app),
+            deviceKeyId: { try deviceKeys.deviceKeyId() },
+            privateKey: { try deviceKeys.loadOrCreatePrivateKey().rawRepresentation },
+            enrollmentRecord: { account.userDefaults.object(forKey: ProfilePairingGate.enrollmentDefaultsKey) as? Data },
+            isRegistrationParked: { parkedRegistrations.load(deviceKeyId: $0) != nil },
+            requiresReconfiguration: { markerStore.load().blocksSetup || runtimeRequiresReconfiguration() },
+            readEpoch: { account.userDefaults.object(forKey: SharedDeviceEpoch.defaultsKey) as? Data },
+            writeEpoch: { account.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) },
+            isCurrentAccount: { AccountController.shared.account === account })
     }
 
     /// Local data access for the pairing reset (docs/sync.md, "Replacing this Mac's data at
@@ -1574,7 +1630,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.syncUuidLookup = nil
         SpaceManager.shared.ruleTieBreakKeyResolver = { _ in nil }
         PhiSpaceSyncState.shared.localSpaceProfileIds = nil
-        PhiSpaceSyncState.shared.refreshCaches(from: PhiSpaceSyncTable())
+        PhiSpaceSyncState.shared.resetCaches(leavingSync: nativeSyncCleanupInProgress)
         ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?()
     }
 
@@ -1804,8 +1860,8 @@ import SwiftUI
         var pause = SyncProfileMappingPause.notPaused
         if prerequisitesMet, enumerated, let controller {
             let syncable = profiles.filter {
-                !PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0.profileId,
-                                                                    displayName: $0.displayName)
+                !PhiPreferences.AgentSpaces.isAgentProfile(profileId: $0.profileId,
+                                                            displayName: $0.displayName)
             }.map(\.profileId)
             pause = SyncProfileMappingPause.evaluate(
                 syncableProfileIds: syncable,
@@ -2779,6 +2835,25 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func mainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, restoredClosedWindowId: Int64, presentationContext: [String: Any]?) {
+        // Framework built before the window-close fields were added.
+        mainBrowserWindowCreated(
+            window,
+            type: browserType,
+            profileId: profileId,
+            windowId: windowId,
+            restoredFromWindowId: restoredFromWindowId,
+            restoredSpaceId: restoredSpaceId,
+            restoredClosedWindowId: restoredClosedWindowId,
+            presentationContext: presentationContext,
+            windowCloseId: nil,
+            isWindowCloseFront: false
+        )
+    }
+
+    func mainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, restoredClosedWindowId: Int64, presentationContext: [String: Any]?, windowCloseId: String?, isWindowCloseFront: Bool) {
+        if let windowCloseId {
+            AppLogInfo("🌐 [Chromium] window \(windowId) is a member of window close \(windowCloseId) (front=\(isWindowCloseFront))")
+        }
         // The undo stack rebuilt the whole window saved as
         // `restoredClosedWindowId`, and Chromium dropped its parked record for
         // that id before making this call. Retire this side's half first, so
@@ -2802,6 +2877,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             windowId: windowId,
             restoredFromWindowId: restoredFromWindowId,
             restoredSpaceId: restoredSpaceId,
+            windowCloseId: windowCloseId,
             presentationContext: presentationContext
         )
     }
@@ -2814,8 +2890,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             windowId: windowId,
             restoredFromWindowId: restoredFromWindowId,
             restoredSpaceId: restoredSpaceId,
+            windowCloseId: nil,
             presentationContext: nil
         )
+    }
+
+    /// Undo Close has brought back every member of the window close
+    /// `windowCloseId` (ADR 0013); no later window joins its Window.
+    @objc func windowCloseSetDidSettle(_ windowCloseId: String) {
+        SpaceManager.shared.windowCloseSetDidSettle(windowCloseId)
     }
 
     /// How long after discarding a window on a profile no Space uses the app
@@ -2833,24 +2916,34 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// would re-enter a Browser still under construction. Chromium's
     /// post-construction `Show()` runs in that gap, which is why the window
     /// is made transparent first rather than ordered out.
-    private func discardWindowOnProfileWithoutSpace(_ window: NSWindow, windowId: Int64, profileId: String) {
+    ///
+    /// A member of a window close (`recordsNothing`) is closed without going
+    /// back on the recently-closed list: its Space is gone (ADR 0013).
+    private func discardWindowOnProfileWithoutSpace(_ window: NSWindow, windowId: Int64, profileId: String,
+                                                    recordsNothing: Bool) {
         AppLogWarn("🌐 [Chromium] No Space is bound to profile \(profileId); closing window \(windowId) instead of presenting it as another profile's Space")
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
-        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
-        DispatchQueue.main.async {
-            if let bridge = ChromiumLauncher.sharedInstance().bridge {
-                bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
-            } else {
-                window.close()
-            }
-        }
+        discardWindow(window, windowId: windowId, recordsNothing: recordsNothing)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.discardedWindowReplacementDelay) {
             SpaceManager.shared.openPersistedSpaceIfDiscardLeftNoWindow()
         }
     }
 
-    private func handleMainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, presentationContext: [String: Any]?) {
+    /// Keeps a window that gets no slot off screen, registers it as
+    /// unmanaged and closes it through Chromium a turn later; see
+    /// `discardWindowOnProfileWithoutSpace` for why each step is needed.
+    private func discardWindow(_ window: NSWindow, windowId: Int64, recordsNothing: Bool) {
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+        DispatchQueue.main.async {
+            if !SpaceManager.closeDiscardedWindow(windowId: windowId, recordsNothing: recordsNothing,
+                                                  bridge: ChromiumLauncher.sharedInstance().bridge) {
+                window.close()
+            }
+        }
+    }
+
+    private func handleMainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, windowCloseId: String?, presentationContext: [String: Any]?) {
         AppLogInfo("🌐 [Chromium] mainBrowserWindowCreated called - windowId: \(windowId), restoredFrom: \(restoredFromWindowId), restoredSpace: \(restoredSpaceId ?? "nil"), type: \(browserType.rawValue)")
         // This callback runs synchronously inside Browser::Create; hosted
         // sessions defer their activation push to Chromium while it is set.
@@ -2907,9 +3000,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // and the two can disagree.
         let resolvedSlot: SpaceWindowSlot?
         let spaceId: String
-        // Tracks whether this window came back through Chromium session restore
-        // — the only path that surfaces several windows into one slot, and so
-        // the only one that needs the post-restore visibility reconcile below.
+        // Tracks whether this window came back as one of several windows of a
+        // group — through Chromium session restore, or Undo Close of a Window
+        // that closed as a whole — the paths that surface several windows into
+        // one slot, and so the ones that need the sibling concealment below.
         var isRestoredWindow = false
         var waitsForChromiumShow = true
         // Incognito Space windows take the same slot-resolution path as
@@ -2932,7 +3026,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // A window Chromium opened on its own, on a profile no Space
                 // is bound to. Every branch below would pair it with a Space
                 // of another profile, so it is never given a slot.
-                discardWindowOnProfileWithoutSpace(window, windowId: windowId, profileId: profileId)
+                discardWindowOnProfileWithoutSpace(window, windowId: windowId, profileId: profileId,
+                                                   recordsNothing: windowCloseId != nil)
+                return
+            } else if SpaceManager.shared.discardsWindowCloseMember(
+                restoredSpaceId: restoredSpaceId, profileId: profileId, windowCloseId: windowCloseId) {
+                // A member of a Window Undo Close is bringing back whose Space
+                // was deleted or moved to another Profile since, or is an
+                // Agent Space (ADR 0013). Every branch below would put its
+                // tabs into another Space; it goes instead, recording nothing,
+                // and the rest of the Window comes back without it.
+                AppLogInfo("🌐 [Chromium] window \(windowId) of window close \(windowCloseId ?? "") has no Space to return to (\(restoredSpaceId ?? "nil")); closing it without recording")
+                discardWindow(window, windowId: windowId, recordsNothing: true)
                 return
             } else if let restoredSpace = SpaceManager.shared.restoredSpaceTarget(
                 restoredSpaceId, profileId: profileId) {
@@ -2947,8 +3052,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // register this window as a non-active sibling Space and hide
                 // it, so the reopen would look like nothing happened. Its own
                 // slot opens on the restored Space and is visible.
+                //
+                // Members of one Window that closed as a whole (ADR 0013)
+                // share that new slot: the first to arrive — the front one,
+                // which Chromium re-creates first — mints it on its Space, the
+                // rest join it as concealed siblings, the way session restore
+                // puts a saved group back.
                 spaceId = restoredSpace
-                resolvedSlot = SpaceManager.shared.createSlot(initialSpaceId: spaceId)
+                resolvedSlot = SpaceManager.shared.slotForTabRestoredWindow(
+                    spaceId: spaceId, windowCloseId: windowCloseId)
+                isRestoredWindow = windowCloseId != nil
             } else if let restored = SpaceManager.shared.claimRestoredWindow(
                 forRestoredFromWindowId: Int(restoredFromWindowId),
                 profileId: profileId,
@@ -3575,6 +3688,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
+
+        // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
+        // count is taken at launch, before the login refresh lets the sync wiring be built.
+        MainActor.assumeIsolated {
+            PhiSpaceSyncState.shared.dataAccountID = { AccountController.shared.localDataAccount?.userID }
+            PhiSpaceSyncState.shared.storedHiddenSpaceIds = {
+                guard let account = AccountController.shared.localDataAccount else { return [] }
+                return SpaceSyncMappingManager.hiddenSpaceIds(storedIn: account.userDefaults)
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .phiAuthSessionDidChange, object: nil, queue: .main

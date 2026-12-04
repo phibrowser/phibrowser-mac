@@ -161,10 +161,12 @@ extension PhiPreferences {
         case sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory
         case sidebarBottomBarShowsFeedback
+        case sidebarBottomBarShowsChat
         case topBarShowsProfile // Comfortable layout top bar entries the user can toggle from the tab strip context menu
         case topBarShowsDownloads
         case topBarShowsMemory
         case topBarShowsFeedback
+        case topBarShowsChat
         case showOpenTabIndicators // Show dots on inactive open pinned tabs and bookmarks
         case showUnloadedTabIndicators // Show dashed outlines and smaller icons for unloaded or discarded tabs
         case keepPinnedTabsLoaded // Keep opened Pinned tabs in memory instead of letting them be unloaded; per-Mac, not synced
@@ -219,10 +221,12 @@ extension PhiPreferences {
                  .sidebarBottomBarShowsDownloads,
                  .sidebarBottomBarShowsMemory,
                  .sidebarBottomBarShowsFeedback,
+                 .sidebarBottomBarShowsChat,
                  .topBarShowsProfile,
                  .topBarShowsDownloads,
                  .topBarShowsMemory,
-                 .topBarShowsFeedback:
+                 .topBarShowsFeedback,
+                 .topBarShowsChat:
                 return true
             case .showOpenTabIndicators:
                 return false
@@ -283,6 +287,29 @@ extension PhiPreferences {
             defaults.string(forKey: peekPanelSizeKey).flatMap(PeekPanelSize.init(rawValue:)) ?? .large
         }
 
+        static let kioskAutoArchiveIntervalKey = "kioskAutoArchiveInterval"
+        static let kioskAutoArchiveEnabledAtKey = "kioskAutoArchiveEnabledAt"
+
+        static func loadKioskArchivePreference(from defaults: UserDefaults = .standard) -> KioskArchivePreference {
+            let interval = KioskArchivePreference.Interval(rawValue: defaults.integer(forKey: kioskAutoArchiveIntervalKey)) ?? .off
+            guard interval != .off else { return KioskArchivePreference() }
+            return KioskArchivePreference(interval: interval,
+                                          enabledAt: defaults.object(forKey: kioskAutoArchiveEnabledAtKey) as? Date)
+        }
+
+        /// Turning it on starts the idle clock now, so Kiosks already idle are not closed at once.
+        static func saveKioskAutoArchiveInterval(_ interval: KioskArchivePreference.Interval,
+                                                 now: Date = Date(), to defaults: UserDefaults = .standard) {
+            let previous = loadKioskArchivePreference(from: defaults).interval
+            if interval == .off {
+                defaults.removeObject(forKey: kioskAutoArchiveEnabledAtKey)
+            } else if previous == .off {
+                defaults.set(now, forKey: kioskAutoArchiveEnabledAtKey)
+            }
+            defaults.set(interval.rawValue, forKey: kioskAutoArchiveIntervalKey)
+            NotificationCenter.default.post(name: KioskArchivePreference.didChange, object: nil)
+        }
+
         static let autoPictureInPictureModeKey = "autoPictureInPictureMode"
 
         static func loadAutoPictureInPictureMode(
@@ -319,6 +346,13 @@ extension PhiPreferences {
             to defaults: UserDefaults = .standard
         ) {
             defaults.set(enabled, forKey: pictureInPictureOnFullscreenDesktopsKey)
+        }
+
+        static let sidebarSpaceStripPositionKey = "sidebarSpaceStripPosition"
+
+        static func loadSidebarSpaceStripPosition(from defaults: UserDefaults = .standard) -> SidebarSpaceStripPosition {
+            defaults.string(forKey: sidebarSpaceStripPositionKey)
+                .flatMap(SidebarSpaceStripPosition.init(rawValue:)) ?? .top
         }
 
         static let sidebarPositionKey = "sidebarPosition"
@@ -483,6 +517,7 @@ extension PhiPreferences {
         private static let userSpaceOperationsKey = "PhiAgentUserSpaceOperationsEnabled"
         private static let disallowedAgentProfilesKey = "PhiAgentDisallowedProfileIds"
         private static let agentFallbackProfileKey = "PhiAgentFallbackProfileId"
+        private static let agentOnlyProfileIdsKey = "PhiAgentOnlyProfileIds"
         private static let unstyledOperatingPageKey = "PhiAgentUnstyledOperatingPage"
 
         /// Master gate for the developer surfaces — the Developer settings tab
@@ -551,15 +586,15 @@ extension PhiPreferences {
             !disallowedAgentProfileIds.contains(profileId)
         }
 
-        /// Reserved display name of the agent's fallback profile. Deliberately
-        /// one a user would not normally pick, so identifying the profile by
-        /// name never hides a user's own profile.
+        /// Reserved display name of the agent's dedicated profile (see
+        /// `AgentSpaceManager.ensureAgentProfile`). Deliberately one a user
+        /// would not normally pick, so identifying the profile by name never
+        /// hides a user's own profile.
         static let agentFallbackProfileName = "Phi Agent (reserved)"
 
-        /// Profile the app auto-created as the agent's fallback (see
-        /// `AgentSpaceManager.ensureAgentFallbackProfile`), recorded so it can
-        /// still be identified after a rename — that profile belongs to the
-        /// agent. nil when no fallback has been created.
+        /// The agents' dedicated profile (see `AgentSpaceManager.ensureAgentProfile`),
+        /// recorded so it can still be found after a rename. nil until it is
+        /// first created. Always part of `agentOnlyProfileIds`.
         static var agentFallbackProfileId: String? {
             get { UserDefaults.standard.string(forKey: agentFallbackProfileKey) }
             set {
@@ -571,13 +606,46 @@ extension PhiPreferences {
             }
         }
 
-        /// THE single source of truth for "is this the agent's fallback
-        /// profile" — by reserved name or recorded id. Everything that lists
-        /// profiles for the user to choose from filters on this so the agent
-        /// profile never appears in a user picker.
-        static func isAgentFallbackProfile(profileId: String, displayName: String) -> Bool {
+        /// Profiles that belong to agents rather than the user, by profileId:
+        /// the dedicated agent profile and every profile an agent created with
+        /// `agentSpace.profiles.create { agentOnly: true }`. They are hidden from
+        /// every user-facing profile list and never synced
+        /// (`ProfileManager.userAssignableProfiles`). Keyed by profileId, so a
+        /// rename keeps the mark; the profile's deletion drops it.
+        static var agentOnlyProfileIds: Set<String> {
+            var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
+            if let dedicated = agentFallbackProfileId { ids.insert(dedicated) }
+            return ids
+        }
+
+        /// Records `profileId` as agent-only.
+        static func markAgentOnlyProfile(_ profileId: String) {
+            guard !profileId.isEmpty else { return }
+            var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
+            guard ids.insert(profileId).inserted else { return }
+            UserDefaults.standard.set(Array(ids).sorted(), forKey: agentOnlyProfileIdsKey)
+        }
+
+        /// Drops the agent-only mark once `profileId` no longer exists.
+        static func forgetAgentOnlyProfile(_ profileId: String) {
+            if agentFallbackProfileId == profileId { agentFallbackProfileId = nil }
+            var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
+            guard ids.remove(profileId) != nil else { return }
+            if ids.isEmpty {
+                UserDefaults.standard.removeObject(forKey: agentOnlyProfileIdsKey)
+            } else {
+                UserDefaults.standard.set(Array(ids).sorted(), forKey: agentOnlyProfileIdsKey)
+            }
+        }
+
+        /// THE single source of truth for "does this profile belong to agents"
+        /// — the dedicated agent profile's reserved name, or a recorded
+        /// agent-only id. Everything that lists profiles for the user to choose
+        /// from filters on this, so an agent profile never appears in a user
+        /// picker, in Settings, or in sync.
+        static func isAgentProfile(profileId: String, displayName: String) -> Bool {
             displayName == agentFallbackProfileName
-                || (!profileId.isEmpty && profileId == agentFallbackProfileId)
+                || (!profileId.isEmpty && agentOnlyProfileIds.contains(profileId))
         }
 
         /// When `true`, a successfully completed agent Space that the user never

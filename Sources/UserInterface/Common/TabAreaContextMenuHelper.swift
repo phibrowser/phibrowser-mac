@@ -24,7 +24,7 @@ final class TabAreaContextMenuHelper: NSObject {
 
         menu.addItem(NSMenuItem(
             title: NSLocalizedString("common.tabAreaContextMenu.reopenClosedTabAction", value: "Reopen Closed Tab", comment: "Tab area context menu - Reopen the last closed tab"),
-            action: #selector(reopenClosedTab),
+            action: canReopenClosedTab ? #selector(reopenClosedTab) : nil,
             keyEquivalent: "t"
         ).configured { $0.keyEquivalentModifierMask = [.command, .shift]; $0.target = self })
 
@@ -52,7 +52,6 @@ final class TabAreaContextMenuHelper: NSObject {
         )
         layoutItem.submenu = buildLayoutSubmenu()
         menu.addItem(layoutItem)
-        #if DEBUG || NIGHTLY_BUILD
         if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
             menu.addItem(NSMenuItem(
                 title: SidebarPosition.isOnRight
@@ -61,7 +60,6 @@ final class TabAreaContextMenuHelper: NSObject {
                 action: #selector(moveSidebar), keyEquivalent: ""
             ).configured { $0.target = self })
         }
-        #endif
 
         appendActiveSpaceItems(to: menu, includesEditTheme: true)
 
@@ -142,6 +140,21 @@ final class TabAreaContextMenuHelper: NSObject {
 
     @objc private func newTab() {
         browserState?.windowController?.newBrowserTab(nil)
+    }
+
+    /// Mirrors the menu bar's File > Reopen Closed Tab: enabled only while the
+    /// window's profile has something to restore. Off-the-record profiles keep
+    /// no restore history, so Chromium reports it disabled in incognito
+    /// windows and the Incognito Space.
+    private var canReopenClosedTab: Bool {
+        guard let state = browserState else { return false }
+        guard let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.isCommandEnabled(_:windowId:))) else {
+            // An older framework without the query: keep the item enabled.
+            return true
+        }
+        return bridge.isCommandEnabled(Int32(CommandWrapper.IDC_RESTORE_TAB.rawValue),
+                                       windowId: Int64(state.windowId))
     }
 
     @objc private func reopenClosedTab() {
@@ -236,6 +249,12 @@ final class TabAreaContextMenuHelper: NSObject {
         if !ApplicationState.shared.isGuest {
             entries.append((isHorizontalLayout ? Setting.topBarShowsFeedback : .sidebarBottomBarShowsFeedback,
                             NSLocalizedString("common.tabAreaContextMenu.bottomButtons.feedback", value: "Feedback", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the feedback button")))
+        }
+        // Balanced shows Chat in the page's toolbar, not in the sidebar bottom bar.
+        let barHostsChat = isHorizontalLayout || browserState?.layoutMode == .performance
+        if phiAIEnabled, browserState?.isIncognito != true, barHostsChat {
+            entries.append((isHorizontalLayout ? Setting.topBarShowsChat : .sidebarBottomBarShowsChat,
+                            NSLocalizedString("common.tabAreaContextMenu.bottomButtons.chat", value: "Chat", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the AI chat button")))
         }
 
         return buildToggleSubmenu(entries)

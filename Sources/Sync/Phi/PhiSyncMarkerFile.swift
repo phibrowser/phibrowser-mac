@@ -45,6 +45,11 @@ struct PhiSyncMarkerFile: Codable, Equatable {
     /// while the engine still runs, so the engine carries it forward from disk on every save
     /// rather than from its mirror (`PhiSyncEngine.saveMarkerFile`).
     var resetOperationId: UUID?
+
+    /// Sync has to be set up again before this Mac's sync state counts: a `not_my_birthday`, a
+    /// confirmed cleanup under way, or a journaled account reset. The shared device item mirrors
+    /// it as `setup_complete` false (docs/sync.md, "Shared device item").
+    var blocksSetup: Bool { requiresReconfiguration == true || resetOperationId != nil }
 }
 
 /// Class-bound like PhiOwnedItemStateStore: the engine retains one instance across rounds and must observe
@@ -73,6 +78,16 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
     /// both the controller and the engine today; a per-URL lock keeps `update` atomic even if a second
     /// instance for the same file appears later.
     private let lock: NSLock
+    /// Called after a write that changed `blocksSetup` on disk, and after one that asked for it
+    /// and could not be saved: on the writer's thread (the engine actor or the main actor), after
+    /// the file's lock is released. Set once, before the engine exists. The shared device item is
+    /// written from here, so another app stops counting on this Mac's sync state as soon as the
+    /// engine pauses or a reset is journaled, not at the next unrelated publish. The store keeps
+    /// no state of its own about a failed write: the listener reads the file and the writer's
+    /// runtime state again, which is what Phi Browser itself goes by. An engine that could not
+    /// save its pause is still paused in memory, while a reset whose journal could not be saved
+    /// is not started at all.
+    var onSetupBlockChange: (() -> Void)?
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -108,17 +123,33 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
     @discardableResult
     func save(_ file: PhiSyncMarkerFile) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        return saveLocked(file)
+        let blockedOnDisk = loadLocked().blocksSetup
+        let saved = saveLocked(file)
+        lock.unlock()
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved) {
+            onSetupBlockChange?()
+        }
+        return saved
     }
 
     @discardableResult
     func update(_ mutate: (inout PhiSyncMarkerFile) -> Void) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
         var file = loadLocked()
+        let blockedOnDisk = file.blocksSetup
         mutate(&file)
-        return saveLocked(file)
+        let saved = saveLocked(file)
+        lock.unlock()
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: file.blocksSetup, saved: saved) {
+            onSetupBlockChange?()
+        }
+        return saved
+    }
+
+    /// A saved write changed the file's `blocksSetup`, or a write that would have raised it failed.
+    /// A failed write that would have lowered it changes nothing anyone goes by.
+    private static func setupBlockMayHaveChanged(onDiskBefore: Bool, wanted: Bool, saved: Bool) -> Bool {
+        saved ? onDiskBefore != wanted : (wanted && !onDiskBefore)
     }
 
     private func loadLocked() -> PhiSyncMarkerFile {
@@ -148,12 +179,19 @@ final class FilePhiSyncMarkerStore: PhiSyncMarkerStore {
 
     func deleteFile() {
         lock.lock()
-        defer { lock.unlock() }
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: fileURL)
-        } catch {
-            AppLogWarn("[phi-sync] marker delete failed (\(PhiSyncLog.describe(error)))")
+        let blockedOnDisk = loadLocked().blocksSetup
+        var deleted = true
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            do {
+                try FileManager.default.removeItem(at: fileURL)
+            } catch {
+                deleted = false
+                AppLogWarn("[phi-sync] marker delete failed (\(PhiSyncLog.describe(error)))")
+            }
+        }
+        lock.unlock()
+        if Self.setupBlockMayHaveChanged(onDiskBefore: blockedOnDisk, wanted: false, saved: deleted) {
+            onSetupBlockChange?()
         }
     }
 }

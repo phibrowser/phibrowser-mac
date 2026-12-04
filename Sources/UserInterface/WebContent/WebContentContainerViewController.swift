@@ -357,6 +357,7 @@ class WebContentContainerViewController: NSViewController {
                 self.addPanePreviewController?.setSplitInsertionPreview(slot: nil)
             }
             self.addPanePreviewController = slot == nil ? nil : current
+            self.addPanePreviewSlot = slot
             current?.setSplitInsertionPreview(slot: slot)
         }
         view.onAddPaneCommitted = { [weak self] slot in
@@ -385,6 +386,13 @@ class WebContentContainerViewController: NSViewController {
 
     /// The controller whose split is showing the add-a-pane preview.
     private weak var addPanePreviewController: WebContentViewController?
+
+    /// The slot a tab dragged over the focused split would join at, while the
+    /// drag is on an add-a-pane zone. Kept here, like `splitCreationPreview`,
+    /// so the preview follows a focus change made during the drag: the drag
+    /// hands focus back to the split and asks for the space in the same turn,
+    /// before the split's controller is the current one (PHI-2304).
+    private var addPanePreviewSlot: Int?
 
     /// The pair a tab dragged over the page would create, while the page
     /// previews it. Kept here so the preview follows a focus change made
@@ -423,7 +431,7 @@ class WebContentContainerViewController: NSViewController {
     private lazy var pageAreaBackdrop: NSView = {
         let view = NSView()
         view.wantsLayer = true
-        view.layer?.cornerCurve = .continuous
+        view.layer?.cornerCurve = .circular
         view.layer?.cornerRadius = contentLayout.containerCornerRadius
         view.phiLayer?.setBackgroundColor(ThemedColor.extensionSurfaceBackground)
         return view
@@ -466,6 +474,8 @@ class WebContentContainerViewController: NSViewController {
         static let contentOuterBorder: CGFloat = 1000
         /// Reader and Peek cover the page, below the floating sidebar.
         static let pageOverlay: CGFloat = 1050
+        /// The edge-to-edge hover notch stays reachable over Reader and Peek.
+        static let windowDragNotch: CGFloat = 1075
         /// Floating sidebar slides in above the content area; must sit above
         /// `contentOuterBorder` so the outer-border stroke doesn't render on
         /// top of the panel.
@@ -484,6 +494,28 @@ class WebContentContainerViewController: NSViewController {
     /// those overlays stack above the page when performance mode hides its header.
     private let windowDragNotch = WindowDragNotchView()
     private var titleAwareAreaHeightConstraint: Constraint?
+
+    /// Page overlays stack below this view; nil lets them take the top.
+    var pageOverlayCeiling: NSView? {
+        windowDragNotch.usesHoverNotch ? windowDragNotch : nil
+    }
+
+    func isWindowDragHandle(at locationInWindow: NSPoint) -> Bool {
+        windowDragNotch.isRevealedHandle(at: locationInWindow)
+    }
+
+    private var windowDragNotchHorizontalConstraints: [Constraint] = []
+
+    /// The hover notch draws above page overlays, so it stays over the page
+    /// area instead of reaching across a docked side panel or transcript.
+    private func updateWindowDragNotchHorizontalConstraints() {
+        windowDragNotchHorizontalConstraints.forEach { $0.deactivate() }
+        let anchor: NSView = windowDragNotch.usesHoverNotch ? contentContainer : view
+        windowDragNotchHorizontalConstraints = windowDragNotch.snp.prepareConstraints { make in
+            make.leading.trailing.equalTo(anchor)
+        }
+        windowDragNotchHorizontalConstraints.forEach { $0.activate() }
+    }
     
     /// Only standalone windows mount this host. Hosted sessions use the
     /// shell's persistent floating sidebar through `floatingSidebarHost`.
@@ -689,11 +721,12 @@ class WebContentContainerViewController: NSViewController {
         // Add titlebar aware area
         view.addSubview(windowDragNotch)
         windowDragNotch.snp.makeConstraints { make in
-            make.leading.trailing.top.equalToSuperview()
+            make.top.equalToSuperview()
             titleAwareAreaHeightConstraint = make.height.equalTo(
                 contentLayout.titleAwareAreaHeight
             ).constraint
         }
+        updateWindowDragNotchHorizontalConstraints()
         
         // Observe configuration changes
         setupConfigObserver()
@@ -1257,6 +1290,9 @@ class WebContentContainerViewController: NSViewController {
             : nil
 
         let path = CGMutablePath()
+        let visibleTabsX = isComfortableLayout
+            ? tabStripBarController?.normalZoneVisibleXRange(in: view)
+            : nil
 
         if let af = activeFrame,
            af.minX - invR > leftX + cornerR,
@@ -1300,6 +1336,18 @@ class WebContentContainerViewController: NSViewController {
             )
             path.addLine(to: rightApex)
             path.closeSubpath()
+            // Where the strip hides part of the tab, its outline is masked
+            // away; carry the content frame's top edge across that part.
+            if let visibleTabsX {
+                let notch = (af.minX - invR)...(af.maxX + invR)
+                for (startX, endX) in [
+                    (notch.lowerBound, min(notch.upperBound, visibleTabsX.lowerBound)),
+                    (max(notch.lowerBound, visibleTabsX.upperBound), notch.upperBound)
+                ] where endX > startX {
+                    path.move(to: CGPoint(x: startX, y: topY))
+                    path.addLine(to: CGPoint(x: endX, y: topY))
+                }
+            }
         } else {
             // Closed rounded rect outline (no active tab gap).
             path.move(to: CGPoint(x: leftX + cornerR, y: topY))
@@ -1339,8 +1387,9 @@ class WebContentContainerViewController: NSViewController {
         CATransaction.setDisableActions(!shouldAnimate)
         outerBorderLayer.path = drawsContentFrame ? path : nil
         outerBorderLayer.strokeColor = ThemedColor.border.resolve(in: view).cgColor
+        clipToVisibleTabs(outerBorderLayer, visibleX: visibleTabsX, keepingBelow: topY)
 
-        updateGroupBoundaryLayers(apexY: topY, invR: invR, activeTab: activeTabForBorder)
+        updateGroupBoundaryLayers(apexY: topY, invR: invR, activeTab: activeTabForBorder, visibleTabsX: visibleTabsX)
 
         CATransaction.commit()
         contentOuterBorderDidUpdateForTesting?(path)
@@ -1356,7 +1405,12 @@ class WebContentContainerViewController: NSViewController {
     ///
     /// Single path means the seam at the inverse-curve apex no longer
     /// exists by construction — stroke is one continuous shape.
-    private func updateGroupBoundaryLayers(apexY: CGFloat, invR: CGFloat, activeTab: Tab?) {
+    private func updateGroupBoundaryLayers(
+        apexY: CGFloat,
+        invR: CGFloat,
+        activeTab: Tab?,
+        visibleTabsX: ClosedRange<CGFloat>?
+    ) {
         let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
         guard traditionalLayout,
               let geometries = tabStripBarController?.groupGeometries(in: view,
@@ -1459,6 +1513,7 @@ class WebContentContainerViewController: NSViewController {
             }
 
             layer.path = path
+            clipToVisibleTabs(layer, visibleX: visibleTabsX)
             // `NSColor(resource:).cgColor` resolves against
             // `NSAppearance.currentDrawing()`, which isn't pinned here
             // — `updateGroupBoundaryLayers` runs from `viewDidLayout`,
@@ -1469,6 +1524,30 @@ class WebContentContainerViewController: NSViewController {
                 layer.strokeColor = group.color.nsColor.cgColor
             }
         }
+    }
+
+    /// Hides what `layer` draws outside the span where normal tabs show, so
+    /// a tab scrolled under the new-tab button or past the pinned tabs
+    /// doesn't leave its outline there. Below `apexY` (the strip's bottom
+    /// edge) the content frame stays whole.
+    private func clipToVisibleTabs(_ layer: CAShapeLayer, visibleX: ClosedRange<CGFloat>?, keepingBelow apexY: CGFloat? = nil) {
+        guard let visibleX else {
+            layer.mask = nil
+            return
+        }
+        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let bounds = view.bounds.insetBy(dx: -TabStripMetrics.Tab.idealWidth, dy: -TabStripMetrics.Tab.idealWidth)
+        mask.frame = bounds
+        let path = CGMutablePath()
+        path.addRect(CGRect(x: visibleX.lowerBound, y: bounds.minY,
+                            width: visibleX.upperBound - visibleX.lowerBound, height: bounds.height))
+        if let apexY {
+            path.addRect(CGRect(x: bounds.minX, y: bounds.minY,
+                                width: bounds.width, height: apexY + 0.5 - bounds.minY))
+        }
+        var toMask = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+        mask.path = path.copy(using: &toMask)
+        layer.mask = mask
     }
 
     private func clearGroupBoundaryLayers() {
@@ -1790,7 +1869,8 @@ class WebContentContainerViewController: NSViewController {
         // frame would otherwise fill the card's corners square until
         // Chromium draws its own rounded one.
         hostingView.wantsLayer = true
-        hostingView.layer?.cornerCurve = .continuous
+        // Circular, as Chromium rounds the pages inside it.
+        hostingView.layer?.cornerCurve = .circular
         hostingView.layer?.cornerRadius = contentLayout.containerCornerRadius
     }
 
@@ -2448,6 +2528,13 @@ class WebContentContainerViewController: NSViewController {
         // self.view) returns a stale rect, and the path gets drawn at the
         // previous size until the next viewDidLayout corrects it.
         view.layoutSubtreeIfNeeded()
+        if let slot = addPanePreviewSlot, addPanePreviewController !== controller {
+            // After the sweep: the panes are pinned at the size they have
+            // now. Without the slide, as above.
+            addPanePreviewController?.setSplitInsertionPreview(slot: nil)
+            addPanePreviewController = controller
+            controller.setSplitInsertionPreview(slot: slot, animated: false)
+        }
         updateContentOuterBorder()
         if let pending = pendingPageMount, pending.tabId == controller.associatedTab?.guid {
             pendingPageMount = nil
@@ -2496,7 +2583,14 @@ class WebContentContainerViewController: NSViewController {
         let layout = contentLayout
         let usesHoverNotch = layout.layoutMode == .performance && layout.edgeToEdgeEnabled
             && !layout.isFullScreen && browserState?.isKioskWindow == false
+        let hoverNotchChanged = windowDragNotch.usesHoverNotch != usesHoverNotch
         windowDragNotch.usesHoverNotch = usesHoverNotch
+        windowDragNotch.layer?.zPosition = usesHoverNotch ? LayerZIndex.windowDragNotch : 0
+        if hoverNotchChanged {
+            updateWindowDragNotchHorizontalConstraints()
+            // Top-down, so each overlay lands below the higher-ranked one already placed.
+            view.subviews.compactMap { $0 as? PageOverlayView }.reversed().forEach(installPageOverlay)
+        }
         currentWebContentController?.usesWindowDragNotch = usesHoverNotch
         titleAwareAreaHeightConstraint?.update(
             offset: usesHoverNotch ? WindowDragNotchView.hoverBandHeight : layout.titleAwareAreaHeight

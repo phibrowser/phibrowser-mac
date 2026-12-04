@@ -87,6 +87,14 @@ final class ContentSurfaceHosting {
     /// After AppKit's flush observer, so the views are laid out.
     private static let observerOrder = CFIndex.max
 
+    /// How much wider a page is rounded at a corner it shares with the agent
+    /// operating mask (`EdgeFogOverlayView`). The mask is clipped by AppKit
+    /// and the page rounded by Chromium, each anti-aliasing the same arc on
+    /// its own, so the arc's outermost pixel lets a trace of page through
+    /// just outside the mask's ring. Rounded this much wider, the page's arc
+    /// sits inside the mask's, and the gap left falls under the 2pt ring.
+    static let agentMaskCornerOutset: CGFloat = 2
+
     init(container: NSView, surfaceView: NSView, browserState: BrowserState?,
          hostedTabs: @escaping () -> [Tab]) {
         self.container = container
@@ -364,10 +372,16 @@ final class ContentSurfaceHosting {
             visible = visible.intersection(clipping)
             clips.append((clip, clipping))
         }
+        // Corners the page shares with the agent operating mask: the mask
+        // fills the clipping view that hosts it, so they are the corners
+        // the page reaches on that view.
+        var maskTopLeft = false, maskTopRight = false
+        var maskBottomLeft = false, maskBottomRight = false
         for (clip, clipping) in clips where !visible.isEmpty {
             guard let layer = clip.layer, layer.cornerRadius > 0 else {
                 continue
             }
+            let hostsAgentMask = clip.subviews.contains { $0 is EdgeFogOverlayView }
             let rect = clip.convert(visible, from: nil)
             let bounds = clip.convert(clipping, from: nil)
             let atMinX = abs(rect.minX - bounds.minX) < 0.5
@@ -388,7 +402,23 @@ final class ContentSurfaceHosting {
             hosting.topRight = max(hosting.topRight, flipped ? maxXMinY : maxXMaxY)
             hosting.bottomLeft = max(hosting.bottomLeft, flipped ? minXMaxY : minXMinY)
             hosting.bottomRight = max(hosting.bottomRight, flipped ? maxXMaxY : maxXMinY)
+            if hostsAgentMask {
+                let (top, bottom) = flipped ? (atMinY, atMaxY) : (atMaxY, atMinY)
+                maskTopLeft = maskTopLeft || (atMinX && top)
+                maskTopRight = maskTopRight || (atMaxX && top)
+                maskBottomLeft = maskBottomLeft || (atMinX && bottom)
+                maskBottomRight = maskBottomRight || (atMaxX && bottom)
+            }
         }
+        // Only a rounded corner: a square one (fullscreen, under the address
+        // bar) has no arc to seam.
+        func outset(_ radius: CGFloat, _ shared: Bool) -> CGFloat {
+            shared && radius > 0 ? radius + agentMaskCornerOutset : radius
+        }
+        hosting.topLeft = outset(hosting.topLeft, maskTopLeft)
+        hosting.topRight = outset(hosting.topRight, maskTopRight)
+        hosting.bottomLeft = outset(hosting.bottomLeft, maskBottomLeft)
+        hosting.bottomRight = outset(hosting.bottomRight, maskBottomRight)
         // As -[RenderWidgetHostViewCocoa sendViewBoundsInWindowToHost] reports
         // a view's bounds: window coordinates flipped by the window's height.
         func fromTop(_ rect: CGRect) -> CGRect {

@@ -234,12 +234,13 @@ struct ThemePalette: Codable, Equatable {
         case analogous
         case complementary
         case splitComplementary
+        case analogousThree
 
         var colorCount: Int {
             switch self {
             case .single: return 1
             case .analogous, .complementary: return 2
-            case .splitComplementary: return 3
+            case .splitComplementary, .analogousThree: return 3
             }
         }
 
@@ -253,52 +254,92 @@ struct ThemePalette: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, hue, saturation, brightness, colorCount, harmony
+        case version, hue, saturation, brightness, opacity, intensity, colorCount, harmony, colorSaturation
+        case presetLightness, preservesPresetLightness, noise
     }
 
-    private let version = 3
+    private let version = 7
+    /// Through 2.19, `saturation` was an HSB field radius rather than a lightness position.
+    private static let lastHSBVersion = 3
     private(set) var hue: Double
     private(set) var saturation: Double
     private(set) var brightness: Double
+    private(set) var colorSaturation: Double
+    private(set) var opacity: Double
+    private(set) var noise: Double = 0
     private(set) var harmony: Harmony
+    private var presetLightness: Double?
+    private var preservesPresetLightness = false
     var colorCount: Int { harmony.colorCount }
 
-    init(hue: Double, saturation: Double, brightness: Double = 1, colorCount: Int = 1) {
-        self.init(hue: hue, saturation: saturation, brightness: brightness, harmony: Harmony(colorCount: colorCount))
+    init(hue: Double, saturation: Double, brightness: Double = 1, opacity: Double = 0.5, colorSaturation: Double = 1, colorCount: Int = 1) {
+        self.init(hue: hue, saturation: saturation, brightness: brightness, opacity: opacity, colorSaturation: colorSaturation, harmony: Harmony(colorCount: colorCount))
     }
 
-    init(hue: Double, saturation: Double, brightness: Double = 1, harmony: Harmony) {
+    init(hue: Double, saturation: Double, brightness: Double = 1, opacity: Double = 0.5, colorSaturation: Double = 1, harmony: Harmony) {
         self.hue = Self.wrappedHue(hue)
         self.saturation = Self.unit(saturation)
         self.brightness = Self.unit(brightness)
+        self.opacity = Self.unit(opacity)
+        self.colorSaturation = Self.unit(colorSaturation)
         self.harmony = harmony
     }
 
+    /// A preset supplies the selected color and the range used by later drags.
+    init(presetColor: NSColor) {
+        let color = Self.hslComponents(of: presetColor)
+        let range = Self.presetRange(around: color.lightness)
+        self.init(hue: color.hue, saturation: (color.lightness - range.lowerBound) / (range.upperBound - range.lowerBound),
+                  colorSaturation: color.saturation)
+        presetLightness = color.lightness
+        preservesPresetLightness = !range.contains(color.lightness)
+    }
+
     init(color: NSColor, appearance: Appearance) {
-        let color = color.usingColorSpace(.sRGB) ?? .white
-        let lower = appearance.isDark ? 0.12 : 0.65
-        let saturation: Double
-        if appearance.isDark {
-            let colorSaturation = min(Double(color.saturationComponent), Self.darkInnerSaturation)
-            // Invert the squared smoothstep used by the inner field.
-            let innerMix = sqrt(colorSaturation / Self.darkInnerSaturation)
-            let innerRadius = Self.darkInnerRadius * (0.5 - sin(asin(1 - 2 * innerMix) / 3))
-            let outerRadius = Self.unit(Self.darkInnerRadius + (1 - Self.darkInnerRadius)
-                * sqrt((Self.darkInnerSaturation - colorSaturation) / (Self.darkInnerSaturation - Self.darkOuterSaturation)))
-            // Two radii can share a saturation. Prefer the outer one when it can
-            // represent the input brightness; otherwise use the neutral-center branch.
-            saturation = colorSaturation >= Self.darkOuterSaturation - 0.000001
-                && Double(color.brightnessComponent) <= 0.36 + 0.54 * outerRadius + 0.000001
-                ? outerRadius : innerRadius
-        } else {
-            saturation = Self.unit(Double(color.saturationComponent) / 0.52)
+        let color = Self.hslComponents(of: color)
+        let range = Self.lightnessRange(for: appearance)
+        self.init(hue: color.hue, saturation: (color.lightness - range.lowerBound) / (range.upperBound - range.lowerBound),
+                  colorSaturation: color.saturation)
+    }
+
+    private static func hslComponents(of color: NSColor) -> (hue: Double, saturation: Double, lightness: Double) {
+        let color = color.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        let upper = Double(max(color.redComponent, color.greenComponent, color.blueComponent))
+        let lower = Double(min(color.redComponent, color.greenComponent, color.blueComponent))
+        let lightness = (upper + lower) / 2
+        let chroma = upper - lower
+        let saturation = chroma == 0 ? 0 : chroma / (1 - abs(2 * lightness - 1))
+        return (Double(color.hueComponent), saturation, lightness)
+    }
+
+    /// Rebuilds a pre-2.20 palette so its light backdrop composites as before: HSB
+    /// (hue, radius × 0.52, 0.65 + brightness × 0.35) at the fixed overlay alpha.
+    /// Dark resolves through the new range from the same selection.
+    private init(hsbHue hue: Double, radius: Double, brightness: Double, harmony: Harmony) {
+        let radius = Self.unit(radius)
+        let brightness = Self.unit(brightness)
+        let backdrop = NSColor(hue: CGFloat(Self.wrappedHue(hue)), saturation: CGFloat(radius * 0.52),
+                               brightness: CGFloat(0.65 + brightness * 0.35), alpha: 1).usingColorSpace(.sRGB)
+        // Light resolves to alpha + 0.5 × (1 − alpha) once alpha ≥ 0.5, so this lands on the legacy alpha.
+        let legacyAlpha = Double(ThemeColorAdjustment.defaultOverlayAlpha)
+        let alpha = 2 * legacyAlpha - 1
+        // `resolvedColor` blends the selection over a white underlay; invert that blend.
+        func selection(_ channel: CGFloat?) -> CGFloat {
+            CGFloat(Self.unit((legacyAlpha * Double(channel ?? 1) - (legacyAlpha - alpha)) / alpha))
         }
-        let span = appearance.isDark ? 0.24 + 0.54 * saturation : 0.35
-        self.init(
-            hue: Double(color.hueComponent),
-            saturation: saturation,
-            brightness: (Double(color.brightnessComponent) - lower) / span
-        )
+        self.init(color: NSColor(srgbRed: selection(backdrop?.redComponent), green: selection(backdrop?.greenComponent),
+                                 blue: selection(backdrop?.blueComponent), alpha: 1),
+                  appearance: .light)
+        self.hue = Self.wrappedHue(hue)
+        self.brightness = brightness
+        self.harmony = harmony
+        opacity = Self.unit((alpha - 0.2) / 0.55)
+        // 2.19 derived the accent from the hue for any off-center handle. Keep migrated handles
+        // clear of the center snap and the accent's saturation floor so they still do.
+        if radius > 0 {
+            saturation = max(saturation, Self.centerSnapRadius * 1.1 / Self.fieldRadius)
+            colorSaturation = max(colorSaturation, Self.accentSaturationFloor.nextUp)
+        }
     }
 
     init(from decoder: Decoder) throws {
@@ -308,14 +349,29 @@ struct ThemePalette: Codable, Equatable {
         let storedHarmony = try values.decodeIfPresent(String.self, forKey: .harmony)
         let harmony = storedHarmony.flatMap(Harmony.init(rawValue:))
             ?? Harmony(colorCount: storedColorCount)
+        let hue = try values.decode(Double.self, forKey: .hue)
+        let saturation = try values.decode(Double.self, forKey: .saturation)
+        // The removed editor slider finishes at its rightmost endpoint.
+        // Upgrade older saved palettes before any window resolves them.
+        let brightness = storedVersion < 2 ? 1 : try values.decode(Double.self, forKey: .brightness)
+        if storedVersion <= Self.lastHSBVersion {
+            self.init(hsbHue: hue, radius: saturation, brightness: brightness, harmony: harmony)
+            return
+        }
         self.init(
-            hue: try values.decode(Double.self, forKey: .hue),
-            saturation: try values.decode(Double.self, forKey: .saturation),
-            // The removed editor slider finishes at its rightmost endpoint.
-            // Upgrade older saved palettes before any window resolves them.
-            brightness: storedVersion < 2 ? 1 : try values.decode(Double.self, forKey: .brightness),
+            hue: hue,
+            saturation: saturation,
+            brightness: brightness,
+            opacity: try values.decodeIfPresent(Double.self, forKey: .opacity)
+                ?? values.decodeIfPresent(Double.self, forKey: .intensity).map { 0.35 + 0.65 * Self.unit($0) * Self.unit($0) }
+                ?? 0.5,
+            colorSaturation: try values.decodeIfPresent(Double.self, forKey: .colorSaturation) ?? 1,
             harmony: harmony
         )
+        presetLightness = try values.decodeIfPresent(Double.self, forKey: .presetLightness)
+            .map(Self.unit)
+        preservesPresetLightness = try values.decodeIfPresent(Bool.self, forKey: .preservesPresetLightness) ?? false
+        noise = try values.decodeIfPresent(Double.self, forKey: .noise).map(Self.unit) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -324,8 +380,13 @@ struct ThemePalette: Codable, Equatable {
         try values.encode(hue, forKey: .hue)
         try values.encode(saturation, forKey: .saturation)
         try values.encode(brightness, forKey: .brightness)
+        try values.encode(opacity, forKey: .opacity)
+        try values.encode(colorSaturation, forKey: .colorSaturation)
         try values.encode(colorCount, forKey: .colorCount)
         try values.encode(harmony, forKey: .harmony)
+        try values.encodeIfPresent(presetLightness, forKey: .presetLightness)
+        if preservesPresetLightness { try values.encode(true, forKey: .preservesPresetLightness) }
+        if noise > 0 { try values.encode(noise, forKey: .noise) }
     }
 
     func hue(at index: Int) -> Double {
@@ -335,8 +396,9 @@ struct ThemePalette: Codable, Equatable {
     private func hueOffset(at index: Int) -> Double {
         switch harmony {
         case .single: return 0
-        case .analogous: return Double(index) * 45 / 360
+        case .analogous: return Double(index) * 40 / 360
         case .complementary: return Double(index) / 2
+        case .analogousThree: return index == 0 ? 0 : (index == 1 ? 40 : -40) / 360
         case .splitComplementary:
             switch index {
             case 1: return 150 / 360
@@ -357,30 +419,63 @@ struct ThemePalette: Codable, Equatable {
         return sample.resolvedColor(hue: sample.hue, appearance: appearance)
     }
 
-    private static let darkInnerRadius = 0.4
-    private static let darkInnerSaturation = 0.9
-    private static let darkOuterSaturation = 0.45
+    /// Arc 1.173.1's explicit appearance ranges, recovered from SpaceStyleEditor.
+    private static func lightnessRange(for appearance: Appearance) -> ClosedRange<Double> {
+        appearance.isDark ? 0.02...0.425 : 0.575...0.97
+    }
 
-    private var darkSaturation: Double {
-        if saturation <= Self.darkInnerRadius {
-            let progress = saturation / Self.darkInnerRadius
-            let smooth = progress * progress * (3 - 2 * progress)
-            return Self.darkInnerSaturation * smooth * smooth
+    private static func presetRange(around lightness: Double) -> ClosedRange<Double> {
+        max(0.01, lightness - 0.25)...min(0.97, lightness + 0.25)
+    }
+
+    private func selectedLightness(for appearance: Appearance) -> Double {
+        // White, black, and very pale swatches start at their catalog color.
+        // The first radial edit brings them into the draggable range.
+        if preservesPresetLightness, let presetLightness { return presetLightness }
+        let range = presetLightness.map(Self.presetRange) ?? Self.lightnessRange(for: appearance)
+        return range.lowerBound + saturation * (range.upperBound - range.lowerBound)
+    }
+
+    /// Arc's intensity controls the color layer and a separate neutral underlay.
+    /// Return their combined alpha for Phi's existing single backdrop layer.
+    func resolvedOpacity(for appearance: Appearance) -> Double {
+        let alpha = 0.2 + 0.55 * opacity
+        let underlayAlpha = min(alpha, 0.5) * (appearance.isDark ? 0.35 : 1)
+        return alpha + underlayAlpha * (1 - alpha)
+    }
+
+    func selectionColors(for appearance: Appearance) -> [NSColor] {
+        let lightness = selectedLightness(for: appearance)
+        return (0..<colorCount).map {
+            Self.hslColor(hue: hue(at: $0), saturation: colorSaturation, lightness: lightness)
         }
-        let progress = (saturation - Self.darkInnerRadius) / (1 - Self.darkInnerRadius)
-        return Self.darkInnerSaturation
-            - (Self.darkInnerSaturation - Self.darkOuterSaturation) * progress * progress
+    }
+
+    private static func hslColor(hue: Double, saturation: Double, lightness: Double) -> NSColor {
+        let upper = lightness <= 0.5 ? lightness * (1 + saturation)
+            : lightness + saturation - lightness * saturation
+        let lower = 2 * lightness - upper
+        func channel(_ offset: Double) -> CGFloat {
+            let hue = wrappedHue(hue + offset)
+            if hue < 1 / 6 { return CGFloat(lower + (upper - lower) * 6 * hue) }
+            if hue < 0.5 { return CGFloat(upper) }
+            if hue < 2 / 3 { return CGFloat(lower + (upper - lower) * (2 / 3 - hue) * 6) }
+            return CGFloat(lower)
+        }
+        return NSColor(srgbRed: channel(1 / 3), green: channel(0), blue: channel(-1 / 3), alpha: 1)
     }
 
     private func resolvedColor(hue: Double, appearance: Appearance) -> NSColor {
-        NSColor(
-            hue: CGFloat(hue),
-            saturation: CGFloat(appearance.isDark ? darkSaturation : saturation * 0.52),
-            brightness: CGFloat(appearance.isDark
-                ? 0.12 + brightness * (0.24 + saturation * 0.54)
-                : 0.65 + brightness * 0.35),
-            alpha: ThemeColorAdjustment.defaultOverlayAlpha
-        )
+        let lightness = selectedLightness(for: appearance)
+        let rgb = Self.hslColor(hue: hue, saturation: colorSaturation, lightness: lightness)
+        let alpha = 0.2 + 0.55 * opacity
+        let combinedAlpha = resolvedOpacity(for: appearance)
+        let underlay = appearance.isDark ? 0.0 : 1.0
+        func channel(_ value: CGFloat) -> CGFloat {
+            CGFloat((Double(value) * alpha + underlay * (combinedAlpha - alpha)) / combinedAlpha)
+        }
+        return NSColor(srgbRed: channel(rgb.redComponent), green: channel(rgb.greenComponent),
+                       blue: channel(rgb.blueComponent), alpha: CGFloat(combinedAlpha))
     }
 
     func settingColorCount(_ count: Int) -> ThemePalette {
@@ -388,21 +483,44 @@ struct ThemePalette: Codable, Equatable {
     }
 
     func settingHarmony(_ value: Harmony) -> ThemePalette {
-        ThemePalette(hue: hue, saturation: saturation, brightness: brightness, harmony: value)
+        var palette = self
+        palette.harmony = value
+        return palette
     }
 
     func settingBrightness(_ value: Double) -> ThemePalette {
-        ThemePalette(hue: hue, saturation: saturation, brightness: value, harmony: harmony)
+        var palette = self
+        palette.brightness = Self.unit(value)
+        return palette
     }
 
-    /// The supplied Figma field has nonuniform angular color stops. Map hue
-    /// through those same stops so the handles track the displayed spectrum.
-    private static let spectrumHues: [Double] = [0, 1.0 / 12, 1.0 / 6, 1.0 / 3, 0.5, 2.0 / 3, 5.0 / 6, 1]
-    private static let spectrumAngles: [Double] = [0, 0.149, 0.332, 0.486, 0.620, 0.784, 0.880, 1]
-    private static let fieldRadius = 0.42
+    func settingOpacity(_ value: Double) -> ThemePalette {
+        var palette = self
+        palette.opacity = Self.unit(value)
+        return palette
+    }
+
+    func settingNoise(_ value: Double) -> ThemePalette {
+        var palette = self
+        palette.noise = Self.unit(value)
+        return palette
+    }
+
+    func settingRadialPosition(_ value: Double) -> ThemePalette {
+        var palette = self
+        palette.saturation = Self.unit(value)
+        palette.preservesPresetLightness = false
+        return palette
+    }
+
+    // Arc normalizes the pad to -1...1 and clamps its radial reach at 0.99.
+    private static let fieldRadius = 0.495
+    // About 6 points in the 244-point field.
+    private static let centerSnapRadius = 0.025
+    private static let accentSaturationFloor = 0.01
 
     func handlePosition(at index: Int) -> CGPoint {
-        let angle = Self.interpolate(hue(at: index), from: Self.spectrumHues, to: Self.spectrumAngles) * 2 * .pi - .pi / 4
+        let angle = hue(at: index) * 2 * .pi
         let radius = saturation * Self.fieldRadius
         return CGPoint(x: 0.5 + cos(angle) * radius, y: 0.5 + sin(angle) * radius)
     }
@@ -411,31 +529,22 @@ struct ThemePalette: Codable, Equatable {
         let x = Double(point.x) - 0.5
         let y = Double(point.y) - 0.5
         let radius = hypot(x, y)
-        // Interaction snaps within about 6 points in the 244-point field.
-        // Color sampling keeps the continuous mapping by leaving this disabled.
-        if snappingToCenter, radius <= 0.025 {
-            return ThemePalette(hue: hue, saturation: 0, brightness: brightness, harmony: harmony)
+        // Color sampling keeps the continuous mapping by leaving the snap disabled.
+        if snappingToCenter, radius <= Self.centerSnapRadius {
+            return settingRadialPosition(0)
         }
-        // Retain the hue at the white center, where angle is undefined.
-        let angle = Self.wrappedHue((atan2(y, x) + .pi / 4) / (2 * .pi))
-        let movedHue = radius < 0.0001 ? hue(at: index)
-            : Self.interpolate(angle, from: Self.spectrumAngles, to: Self.spectrumHues)
-        return ThemePalette(
-            hue: movedHue - hueOffset(at: index),
-            saturation: radius / Self.fieldRadius,
-            brightness: brightness,
-            harmony: harmony
-        )
+        // Retain the hue at the neutral center, where angle is undefined.
+        let angle = Self.wrappedHue(atan2(y, x) / (2 * .pi))
+        let movedHue = radius < 0.0001 ? hue(at: index) : angle
+        var palette = settingRadialPosition(radius / Self.fieldRadius)
+        palette.hue = Self.wrappedHue(movedHue - hueOffset(at: index))
+        return palette
     }
 
     func rotatingHue(by delta: Double) -> ThemePalette {
-        ThemePalette(hue: hue + delta, saturation: saturation, brightness: brightness, harmony: harmony)
-    }
-
-    private static func interpolate(_ value: Double, from source: [Double], to target: [Double]) -> Double {
-        let index = (1..<source.count).first { value <= source[$0] } ?? source.count - 1
-        let fraction = (value - source[index - 1]) / (source[index] - source[index - 1])
-        return target[index - 1] + fraction * (target[index] - target[index - 1])
+        var palette = self
+        palette.hue = Self.wrappedHue(hue + delta)
+        return palette
     }
 
     private static func wrappedHue(_ value: Double) -> Double {
@@ -447,10 +556,9 @@ struct ThemePalette: Codable, Equatable {
         value.isFinite ? min(max(value, 0), 1) : 0
     }
 
-    /// The neutral center shows no hue, so it uses the default accent rather
-    /// than one derived from the hue retained before snapping.
+    /// Achromatic selections and centered handles use the default accent.
     var accentColor: ColorPair {
-        guard saturation > 0 else { return DefaultColors.themeColor }
+        guard colorSaturation > Self.accentSaturationFloor, saturation > 0 else { return DefaultColors.themeColor }
         return ColorPair(
             light: NSColor(hue: CGFloat(hue), saturation: 0.65, brightness: 0.6, alpha: 1),
             dark: NSColor(hue: CGFloat(hue), saturation: 0.5, brightness: 0.85, alpha: 1)
@@ -458,7 +566,7 @@ struct ThemePalette: Codable, Equatable {
     }
 
     var accentHoverColor: ColorPair {
-        guard saturation > 0 else { return DefaultColors.themeColorOnHover }
+        guard colorSaturation > Self.accentSaturationFloor, saturation > 0 else { return DefaultColors.themeColorOnHover }
         let accent = accentColor
         return ColorPair(
             light: accent.light.adjustingBrightness(percent: -5),
@@ -508,6 +616,11 @@ public class Theme: NSObject {
     /// blend of two palettes, so the ramp stores the blended colors directly.
     /// Never persisted: only the ramp's transient themes carry it.
     var blendedNavigationColors: [ColorPair]?
+    var blendedNavigationNoise: Double?
+
+    var navigationNoise: Double {
+        blendedNavigationNoise ?? navigationPalette?.noise ?? 0
+    }
 
     /// The navigation gradient's stops as resolved colors: the blend set by a
     /// Space-switch ramp, else the palette's colors. Nil for a theme that
@@ -536,6 +649,9 @@ public class Theme: NSObject {
         let pair = colorPalette[role] ?? DefaultColors.colorPair(for: role)
         switch role {
         case .windowOverlayBackground:
+            // Custom palettes own their opacity. Legacy themes retain the
+            // standard overlay alpha, but must not override the editor slider.
+            if navigationPalette != nil { return pair }
             return ColorPair(
                 light: pair.light.withAlphaComponent(
                     ThemeColorAdjustment.defaultOverlayAlpha
@@ -571,6 +687,7 @@ public class Theme: NSObject {
         let copy = Theme(id: id, name: name, colorPalette: colorPalette)
         copy.navigationPalette = navigationPalette
         copy.blendedNavigationColors = blendedNavigationColors
+        copy.blendedNavigationNoise = blendedNavigationNoise
         return copy
     }
 
@@ -654,16 +771,18 @@ enum ThemeColorAdjustment {
     static let defaultSaturation: CGFloat = 0.40
     static let defaultPureSliderValue: Double = 50
 
-    /// Returns a palette copy with the fixed V2 alpha contract applied:
-    /// overlay colors are always 0.8 and window backgrounds are always 1.0.
+    /// Standardizes legacy overlay alpha and neutral content backgrounds.
+    /// Custom navigation palettes retain the opacity owned by their editor.
     static func applyingStandardAlpha(to base: Theme) -> Theme {
         let derived = base.duplicating()
-        let overlayPair = derived.colorPair(for: .windowOverlayBackground)
-        derived.setColor(
-            light: overlayPair.light.withAlphaComponent(defaultOverlayAlpha),
-            dark: overlayPair.dark.withAlphaComponent(defaultOverlayAlpha),
-            for: .windowOverlayBackground
-        )
+        if derived.navigationPalette == nil {
+            let overlayPair = derived.colorPair(for: .windowOverlayBackground)
+            derived.setColor(
+                light: overlayPair.light.withAlphaComponent(defaultOverlayAlpha),
+                dark: overlayPair.dark.withAlphaComponent(defaultOverlayAlpha),
+                for: .windowOverlayBackground
+            )
+        }
 
         let windowBackgroundPair = derived.colorPair(for: .windowBackground)
         derived.setColor(

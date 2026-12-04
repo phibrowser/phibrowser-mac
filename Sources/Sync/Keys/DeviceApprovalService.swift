@@ -37,13 +37,17 @@ final class DeviceApprovalService {
         }
     }
 
+    /// Grants the ARK together with the key state it belongs to, when this device knows it, so
+    /// the service can refuse a grant from before an account reset (`KeyAPIError.keyStateChanged`;
+    /// the request stays pending) and the joiner can name it when it registers. With no known
+    /// key state the grant is unnamed, as before.
     func approve(_ approval: PendingApproval) async throws {
-        guard let ark = keyManager.currentARK else { throw DeviceApprovalError.notUnlocked }
+        guard let (ark, keyStateId) = keyManager.currentARKAndKeyState else { throw DeviceApprovalError.notUnlocked }
         let arkBytes = ark.withUnsafeBytes { Data($0) }
         let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: approval.requestingPublicKey)
         let envelope = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: recipient)
         try await api.approveJoinRequest(id: approval.id, grantedArkEnvelope: envelope,
-            resolvedByDeviceKeyId: try deviceKeyProvider.deviceKeyId())
+            resolvedByDeviceKeyId: try deviceKeyProvider.deviceKeyId(), keyStateId: keyStateId)
     }
 
     func deny(_ approval: PendingApproval) async throws {

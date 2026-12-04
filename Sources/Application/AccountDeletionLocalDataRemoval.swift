@@ -90,6 +90,7 @@ enum AccountDeletionLocalDataRemoval {
         // removeSafeStorageKeychainItem()
         BitwardenSessionStore.clear()
         removeSyncDeviceKey(auth0Sub: auth0Sub)
+        removeSharedSyncDeviceItem(auth0Sub: auth0Sub)
         UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
     }
 
@@ -163,6 +164,16 @@ enum AccountDeletionLocalDataRemoval {
         } catch {
             AppLogWarn("🗑️ [AccountDeletion] Failed to remove the sync device key")
         }
+    }
+
+    /// Deletes the account's shared device item (docs/sync.md, "Shared device item"), the mirror of
+    /// the device key removed just above, so Athena is not left holding a copy of a key whose
+    /// device row the account purge removes. Its failures are logged once inside the store and
+    /// never stop the finalize. Separate from `removeSyncDeviceKey` so that function's tests,
+    /// which point at a throwaway service, never reach the shared group.
+    private static func removeSharedSyncDeviceItem(auth0Sub: String?) {
+        guard let auth0Sub, !auth0Sub.isEmpty else { return }
+        SharedDeviceItemStore(accountId: auth0Sub, failureLog: .app).delete()
     }
 
     /// Deletes the "Phi Safe Storage" keychain item (Chromium's profile

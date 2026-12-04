@@ -21,8 +21,14 @@ enum Offline: Error { case unavailable }
         }
     }
 }
+/// Counts shared device item publishes (docs/sync.md, "Shared device item").
+@MainActor final class SharedDevicePublishes {
+    var count = 0
+    func publish() { count += 1 }
+}
 @MainActor final class SyncKeyController {
     let manager = Manager()
+    let sharedDevice: SharedDevicePublishes? = SharedDevicePublishes()
     var isRetired = false
     var resolutions = 0
     var clears = 0
@@ -140,6 +146,7 @@ enum Offline: Error { case unavailable }
         precondition(coordinator.enumerations == 0 && coordinator.requests == 0)
         await eventually { c.resolutions == 1 }
         precondition(c.manager.calls == 2 && c.unlockRetryTask == nil)
+        precondition(c.sharedDevice?.count == 1, "an unlock publishes the shared device item; a failed one does not")
         coordinator.syncHelper?.stop()
         c.retire()
         print("PASS: locked manual request recovers before helper eligibility")

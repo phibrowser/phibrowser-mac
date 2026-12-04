@@ -1452,7 +1452,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     
     private func updateFavoriteHeight(_ newHeight: CGFloat, isDragging: Bool = false) {
         let clampedHeight: CGFloat
-        if newHeight < 20 && pinnedTabViewController.isEmptyDropZoneRevealed {
+        if newHeight < 100 && pinnedTabViewController.isEmptyDropZoneRevealed {
             clampedHeight = 100
         } else {
             clampedHeight = newHeight

@@ -6754,8 +6754,20 @@ actor PhiSyncEngine {
             cursorSaveFailures += 1
             return false
         }
-        Task { @MainActor in PhiSpaceSyncState.shared.refreshCaches(from: table) }
+        refreshSpaceCaches(from: table)
         return true
+    }
+
+    /// Hands a saved table to the main-thread caches. The stop is read again on the main actor:
+    /// `shutdown()` is called there, by the teardown that then resets those caches for the next
+    /// account, and the write guard was passed on this actor before the hop. Without the second
+    /// read a refresh queued by this engine could land after that reset, or after the next
+    /// account's table was loaded, and show this account's table as the next one's.
+    private func refreshSpaceCaches(from table: PhiSpaceSyncTable) {
+        Task { @MainActor [stopSignal] in
+            guard !stopSignal.isStopped else { return }
+            PhiSpaceSyncState.shared.refreshCaches(from: table)
+        }
     }
 
     /// Apply fresh deltas to sync.phiSpaces. Marker-derived state must persist per page and before
@@ -6808,7 +6820,7 @@ actor PhiSyncEngine {
         var table = spaceStore.load()
         guard table.recordLocalDeletion(spaceId: uuid), !stopSignal.isStopped,
               spaceStore.save(table) else { return }
-        Task { @MainActor in PhiSpaceSyncState.shared.refreshCaches(from: table) }
+        refreshSpaceCaches(from: table)
     }
 
     // MARK: - Hybrid logical clock (C2 / R2.1)

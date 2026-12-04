@@ -21,6 +21,9 @@ protocol DataCoreSetupWorks: DataCoreReplaceWorks {
     func confirmPairing(choices: Phi_Host_V1_PairingChoices?) async throws -> Phi_Host_V1_PairingOutcome
     func cancelPairing() async throws -> Phi_Host_V1_PairingCancellationOutcome
     func cancelJoin() async throws -> Phi_Host_V1_JoinCancellation
+    /// The join by approval (ABI 1.59).
+    func joinByApproval(name: String, platform: String) async throws -> Phi_Host_V1_JoinApproval
+    func checkJoinApproval() async throws -> Phi_Host_V1_JoinApproval
 }
 
 extension AccountSession: DataCoreSetupWorks {}
@@ -43,6 +46,8 @@ enum DataCoreSetupProblem: Equatable, Sendable {
     case deviceKeyChanged
     /// Another work of the setup runs.
     case busy
+    /// Too many requests to join wait in the account (`TOO_MANY_PENDING`).
+    case tooManyPending
     /// The core did not admit the join by recovery code (`NOT_JOINABLE`):
     /// a cleanup of another kind waits, the service refused the removal that
     /// the join ran first, or the store holds a way into the account that has
@@ -98,6 +103,16 @@ enum DataCoreSetupPage: Equatable, Sendable {
     /// The account's recovery code, to join it. `wrongCode` after a code that
     /// opens nothing.
     case joinCode(wrongCode: Bool)
+    /// How this Mac joins, as the legacy client asks: a request that another
+    /// device approves, or the account's recovery code (ABI 1.59).
+    case joinMethod
+    /// The request waits for another device: the code that the user compares
+    /// there (no secret), and when the request stops waiting in milliseconds
+    /// since 1970, 0 while it is not known.
+    case waitingForApproval(code: String, expiresMs: Int64)
+    /// Another device denied the request, or nobody approved it in time.
+    case approvalDenied
+    case approvalExpired
     /// The pairing with choices; the rows are `DataCoreSetupFlow.pairing`.
     case pairing(DataCorePairingStep, note: DataCorePairingNote?)
     /// The sync method (the legacy wizard's step): merge, or use the
@@ -130,6 +145,10 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .confirmCode(let wrong, _): wrong ? "confirmCode(wrong)" : "confirmCode"
         case .joinNotice: "joinNotice"
         case .joinCode(let wrong): wrong ? "joinCode(wrong)" : "joinCode"
+        case .joinMethod: "joinMethod"
+        case .waitingForApproval: "waitingForApproval"
+        case .approvalDenied: "approvalDenied"
+        case .approvalExpired: "approvalExpired"
         case .pairing(let step, let note): "pairing(\(step), \(note.map { "\($0)" } ?? "-"))"
         case .method: "method"
         case .confirmReplace(_, let changed): changed ? "confirmReplace(planChanged)" : "confirmReplace"
@@ -291,10 +310,20 @@ final class DataCoreSetupFlow: ObservableObject {
     /// The core answered `REPLACED` (the record says so): the pairing takes
     /// the replace's choices.
     private var replaced = false
+    /// The read of a waiting request every `approvalInterval` (3 seconds, as
+    /// the legacy client polls), while the waiting page shows. A loop ends
+    /// when its generation is no longer the current one or the page changed;
+    /// it is never cancelled from inside, so a read that approved goes on to
+    /// the registration in the same task.
+    private var approvalPolling = false
+    private var approvalGeneration = 0
+    private let approvalInterval: Duration
 
     init(works: DataCoreSetupWorks, deviceName: String, platform: String = "macos",
          replace: DataCoreReplaceContext? = nil,
-         note: @escaping (String) -> Void = { _ in }, onPaired: @escaping () -> Void = {}) {
+         note: @escaping (String) -> Void = { _ in }, onPaired: @escaping () -> Void = {},
+         approvalInterval: Duration = .seconds(3)) {
+        self.approvalInterval = approvalInterval
         self.works = works
         self.deviceName = deviceName
         self.platform = platform
@@ -341,6 +370,11 @@ final class DataCoreSetupFlow: ObservableObject {
             // coordinator's ruling R5 of 2026-12-03).
             case .joinRequired, .revoked: await createKeys()
             case .paired: paired()
+            // A request to join waits for another device (ABI 1.59): its page
+            // again, and one read at once.
+            case .awaitingApproval:
+                show(.waitingForApproval(code: state.verificationCode, expiresMs: 0))
+                await checkApproval()
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {
@@ -388,10 +422,123 @@ final class DataCoreSetupFlow: ObservableObject {
         }
     }
 
-    /// The notice's Continue: the page for the account's recovery code.
+    /// The notice's Continue: the choice of how this Mac joins.
     func noticeAccepted() {
         guard page == .joinNotice else { return }
+        show(.joinMethod)
+    }
+
+    /// "Enter a recovery code" on the method page or after a request ended.
+    func chooseRecoveryCode() {
+        guard [.joinMethod, .approvalDenied, .approvalExpired].contains(page) else { return }
         show(.joinCode(wrongCode: false))
+    }
+
+    /// "Request approval from another device": the core asks the service, or
+    /// goes on with the request that it holds.
+    func requestApproval() async {
+        guard [.joinMethod, .approvalDenied, .approvalExpired].contains(page) else { return }
+        show(.working)
+        do {
+            await take(try await works.joinByApproval(name: deviceName, platform: platform))
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// One read of the waiting request.
+    func checkApproval() async {
+        guard case .waitingForApproval = page else { return }
+        do {
+            await take(try await works.checkJoinApproval())
+        } catch {
+            stopApprovalPoll()
+            fail(error)
+        }
+    }
+
+    /// The waiting page's Cancel: the core withdraws the request.
+    func cancelRequest() async {
+        guard case .waitingForApproval = page else { return }
+        if await withdraw() { show(.joinMethod) }
+    }
+
+    /// The waiting page's "Use a recovery code": the request is withdrawn
+    /// first, so that the join with the code is admitted.
+    func useRecoveryCode() async {
+        guard case .waitingForApproval = page else { return }
+        if await withdraw() { show(.joinCode(wrongCode: false)) }
+    }
+
+    /// Withdraws the waiting request; false when a problem page shows.
+    private func withdraw() async -> Bool {
+        stopApprovalPoll()
+        show(.working)
+        do {
+            switch try await works.cancelJoin().outcome {
+            case .cancelled, .nothingStaged: return true
+            case .paired: paired()
+            case .busy: show(.problem(.busy))
+            // The core never opens the request now; its withdrawal at the
+            // service is finished by the next cancel or request.
+            case .unavailable: show(.problem(.unavailable))
+            case .pairingStaged, .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
+            }
+        } catch {
+            fail(error)
+        }
+        return false
+    }
+
+    /// What a request or a read answered.
+    private func take(_ answer: Phi_Host_V1_JoinApproval) async {
+        let waiting: Bool
+        if case .waitingForApproval = page { waiting = true } else { waiting = false }
+        switch answer.outcome {
+        case .waiting:
+            var expires = answer.expiresMs
+            if expires == 0, case .waitingForApproval(_, let known) = page { expires = known }
+            show(.waitingForApproval(code: answer.verificationCode, expiresMs: expires))
+            startApprovalPoll()
+        case .approved:
+            stopApprovalPoll()
+            await finish()
+        case .denied: stopApprovalPoll(); show(.approvalDenied)
+        case .expired: stopApprovalPoll(); show(.approvalExpired)
+        case .cancelled, .nothingStaged, .refused: stopApprovalPoll(); show(.joinMethod)
+        // While the page waits, a read that went unanswered or met another
+        // work is tried again by the next poll.
+        case .unavailable where waiting, .busy where waiting: startApprovalPoll()
+        case .tooManyPending: stopApprovalPoll(); show(.problem(.tooManyPending))
+        case .notJoinable: stopApprovalPoll(); show(.problem(.notJoinable))
+        case .notSignedIn: stopApprovalPoll(); show(.problem(.notSignedIn))
+        case .unavailable: stopApprovalPoll(); show(.problem(.unavailable))
+        case .deviceKeyMissing: stopApprovalPoll(); show(.problem(.deviceKeyMissing))
+        case .deviceKeyChanged: stopApprovalPoll(); show(.problem(.deviceKeyChanged))
+        case .busy: stopApprovalPoll(); show(.problem(.busy))
+        case .unspecified, .UNRECOGNIZED(_): stopApprovalPoll(); show(.problem(.failed))
+        }
+    }
+
+    private func startApprovalPoll() {
+        guard !approvalPolling else { return }
+        approvalPolling = true
+        approvalGeneration += 1
+        let generation = approvalGeneration
+        let interval = approvalInterval
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: interval)
+                guard let self, self.approvalGeneration == generation,
+                      case .waitingForApproval = self.page else { return }
+                await self.checkApproval()
+            }
+        }
+    }
+
+    private func stopApprovalPoll() {
+        approvalPolling = false
+        approvalGeneration += 1
     }
 
     /// Joins the account with its recovery code; the code enters the core
@@ -504,7 +651,8 @@ final class DataCoreSetupFlow: ObservableObject {
     /// core requires. Answers whether the sheet can close at once; after a
     /// cancelled join the page says what stays at the service.
     func cancel() async -> Bool {
-        let joinedStages: Set<Phi_Host_V1_SetupStage> = [.joined, .pairingStaged]
+        stopApprovalPoll()
+        let joinedStages: Set<Phi_Host_V1_SetupStage> = [.joined, .pairingStaged, .awaitingApproval]
         guard let state = try? await works.inspectSetup(), joinedStages.contains(state.stage) else {
             pairing = nil
             return true
@@ -523,6 +671,7 @@ final class DataCoreSetupFlow: ObservableObject {
                 return true
             case .paired: paired()
             case .busy: show(.problem(.busy))
+            case .unavailable: show(.problem(.unavailable))
             case .pairingStaged, .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {

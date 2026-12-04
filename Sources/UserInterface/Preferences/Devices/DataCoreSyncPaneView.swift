@@ -46,6 +46,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
 
     @Published private(set) var devices: Devices = .loading
 
+    /// The requests of other devices that wait for this Mac's approval (ABI
+    /// 1.60), read every 3 seconds while the pane is open and this Mac's sync
+    /// is ready, as the legacy pane polls.
+    @Published private(set) var requests: [Phi_Host_V1_PendingJoinRequest] = []
+    @Published private(set) var busyRequests: Set<String> = []
+    @Published private(set) var requestMessage: String?
+    private var requestPoll: Task<Void, Never>?
+
     /// The account's devices when the list was read, else nil.
     var listedDevices: [Phi_Host_V1_AccountDevice]? {
         if case .listed(let list) = devices { return list }
@@ -68,6 +76,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Binds the pane to the current account's core and follows account changes.
     func start() {
         bind()
+        startRequestPolling()
         guard accountObserver == nil else { return }
         accountObserver = NotificationCenter.default.addObserver(
             forName: .mainAccountChanged, object: nil, queue: .main
@@ -77,6 +86,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
     }
 
     func stop() {
+        requestPoll?.cancel()
+        requestPoll = nil
         observation?.cancel()
         observation = nil
         reportObservation?.cancel()
@@ -124,6 +135,53 @@ final class DataCoreSyncPaneModel: ObservableObject {
         guard setup != nil else { return }
         setup = nil
         Task { await refreshDevices() }
+    }
+
+    private func startRequestPolling() {
+        guard requestPoll == nil else { return }
+        requestPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshRequests()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    /// Reads the waiting requests again; none while this Mac's sync is not
+    /// ready, because only then can it approve.
+    func refreshRequests() async {
+        guard state == .ready, let core = boundCore else {
+            requests = []
+            return
+        }
+        guard let answer = await core.listJoinRequests() else { return }
+        switch answer.outcome {
+        case .listed: requests = answer.requests
+        case .notSignedIn: requests = []
+        // Unanswered or busy: the rows stay until the next read.
+        case .unavailable, .busy, .unspecified, .UNRECOGNIZED(_): break
+        }
+    }
+
+    /// Approve, with the code that the row showed and the user compared.
+    func approve(_ request: Phi_Host_V1_PendingJoinRequest) async {
+        await decide(request) { core in
+            await core.approveJoinRequest(request.requestID, code: request.verificationCode)
+        }
+    }
+
+    func deny(_ request: Phi_Host_V1_PendingJoinRequest) async {
+        await decide(request) { core in await core.denyJoinRequest(request.requestID) }
+    }
+
+    private func decide(_ request: Phi_Host_V1_PendingJoinRequest,
+                        _ work: (AccountDataCore) async -> Phi_Host_V1_JoinRequestDecisionOutcome?) async {
+        guard let core = boundCore, !busyRequests.contains(request.requestID) else { return }
+        busyRequests.insert(request.requestID)
+        defer { busyRequests.remove(request.requestID) }
+        requestMessage = DataCoreJoinRequestText.message(await work(core))
+        await refreshRequests()
+        await refreshDevices()
     }
 
     /// Sync now: asks the mount for a round.
@@ -379,11 +437,43 @@ struct DataCoreSyncPaneView: View {
     }
 }
 
+/// What a decision on another device's request to join says (ABI 1.60); nil
+/// when it needs no words.
+enum DataCoreJoinRequestText {
+    static func message(_ outcome: Phi_Host_V1_JoinRequestDecisionOutcome?) -> String? {
+        switch outcome {
+        case .approved?, .denied?, .alreadyResolved?: nil
+        case .expired?:
+            NSLocalizedString("sync.devices.error.requestExpired", value: "That request already expired.",
+                              comment: "Devices settings - error shown when approving a request that already expired")
+        case .changed?:
+            NSLocalizedString("sync.core.devices.requestChanged",
+                              value: "This request changed. Compare the code on the other device again.",
+                              comment: "Devices settings - the request to join no longer matches the code that was shown")
+        case .notReady?:
+            NSLocalizedString("sync.core.devices.notReady", value: "Sync on this Mac isn’t ready yet. Try again in a moment.",
+                              comment: "Devices settings - a request to join cannot be approved before this Mac's sync is ready")
+        case .notEnrolled?:
+            NSLocalizedString("sync.core.devices.notEnrolled", value: "This Mac can’t approve devices for this account.",
+                              comment: "Devices settings - the sync service does not take this Mac as an approver")
+        case .notSignedIn?:
+            NSLocalizedString("sync.status.pause.failure.signInExpired", value: "Your sign-in needs to be renewed.",
+                              comment: "Sync status - the sync service refused the sign-in")
+        case .unavailable?, .busy?, .unspecified?, .UNRECOGNIZED(_)?, nil:
+            NSLocalizedString("sync.settings.requestFailed",
+                              value: "Couldn’t load sync information. Check your connection and retry.",
+                              comment: "Sync settings request failed")
+        }
+    }
+}
+
 /// The account's devices and the three actions on this Mac (step A7b): the
 /// list from the core, "This Mac" marked, and the removal of this Mac, the
 /// reset of the account's sync data and the reconfiguration, each after the
 /// app's own confirmation. While a cleanup is pending only its retry is
-/// offered. No approving, denying or removing of another device.
+/// offered. Above them, the requests of other devices that wait for an
+/// approval, with Approve and Deny (ABI 1.60). No removing of another device
+/// (the coordinator's ruling R7 of 2026-12-04).
 struct DataCoreDevicesCard: View {
     @ObservedObject var model: DataCoreSyncPaneModel
 
@@ -393,6 +483,8 @@ struct DataCoreDevicesCard: View {
                 Text(NSLocalizedString("sync.devices.title", value: "Devices", comment: "Devices settings - section title"))
                     .font(.system(size: 13, weight: .semibold))
                     .themedForeground(.textPrimary)
+                if !model.requests.isEmpty { requestRows }
+                if let message = model.requestMessage { note(message) }
                 switch model.devices {
                 case .loading:
                     ProgressView().controlSize(.small)
@@ -469,6 +561,50 @@ struct DataCoreDevicesCard: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(name).font(.system(size: 13)).themedForeground(.textPrimary)
             Text(detail).font(.system(size: 11)).themedForeground(.textTertiary)
+        }
+    }
+
+    /// The requests that wait, as the legacy pane shows them: name and
+    /// platform, the expiry, the code to compare, Approve and Deny.
+    private var requestRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NSLocalizedString("sync.core.devices.waiting", value: "Waiting for approval",
+                                   comment: "Devices settings - heading of the devices that ask to join"))
+                .font(.system(size: 12, weight: .semibold))
+                .themedForeground(.textPrimary)
+            ForEach(model.requests, id: \.requestID) { request in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: NSLocalizedString("sync.devices.pendingRequestTitle", value: "%1$@ · %2$@",
+                                                          comment: "Devices settings - a device waiting to join; %1$@ is the device name, %2$@ its platform, such as macOS"),
+                                request.name, request.platform))
+                        .font(.system(size: 13)).themedForeground(.textPrimary)
+                    // Not selectable (no `.textSelection`): the 3-second poll
+                    // can remove the row mid-drag, as in the legacy pane.
+                    Text(String(format: NSLocalizedString("sync.devices.expiresAt", value: "Expires: %@",
+                                                          comment: "Devices settings - when a pending join request expires; %@ is the time"),
+                                Date(timeIntervalSince1970: Double(request.expiresMs) / 1000)
+                                    .formatted(date: .omitted, time: .shortened)))
+                        .font(.system(size: 11)).themedForeground(.textTertiary)
+                    Text(String(format: NSLocalizedString("sync.devices.verifyCode", value: "Verify this code matches the other device: %@",
+                                                          comment: "Devices settings - asks to compare a join request's code with the other device; %@ is the code"),
+                                request.verificationCode))
+                        .font(.system(size: 12, design: .monospaced)).themedForeground(.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        action(NSLocalizedString("sync.devices.approve", value: "Approve",
+                                                 comment: "Devices settings - button that approves a device waiting to join")) {
+                            Task { await model.approve(request) }
+                        }
+                        action(NSLocalizedString("sync.devices.deny", value: "Deny",
+                                                 comment: "Devices settings - button that denies a device waiting to join")) {
+                            Task { await model.deny(request) }
+                        }
+                        if model.busyRequests.contains(request.requestID) { ProgressView().controlSize(.small) }
+                    }
+                    .disabled(model.busyRequests.contains(request.requestID))
+                }
+            }
+            Divider()
         }
     }
 

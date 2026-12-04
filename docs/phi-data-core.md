@@ -637,6 +637,33 @@ after the core's scope conversion in a window), and every converted test's run. 
 compare stored URLs keep the legacy spelling; whether the core's normalization keeps it is
 unverified until a run.
 
+## The join by approval, the asking Mac (core ABI 1.59, 2026-12-04)
+
+Pinned to core `4349788` (core `m6` with the join by approval, ABI 1.60; the coordinator's re-pin
+of 2026-12-04, in the same commit as these pages, because the setup switches over the core's setup
+stages and join cancellation outcomes, which gained cases). Hostless witnesses: the flow over
+scripted works (`JoinByApprovalSetupTests`) and both sides on real sessions against the synthetic
+service with the join routes of sync-service `8c5b3d8` (`JoinByApprovalSessionTests`: a Mac on the
+core asks and a legacy device approves with the legacy envelope; a cancel while waiting, a deny and
+an expiry; a legacy device asks and a ready Mac on the core lists it with the legacy code, refuses
+another code and approves the compared one, and denies a second request).
+
+The owner decided on 2026-12-03 that the join by approval is built before the coordinated
+delivery; the core's design and the coordinator's rulings of 2026-12-04 are in the core's
+`docs/sync-design.md` and `docs/m6-plan.md`. After the pre-release notice the setup shows the
+legacy client's choice (`joinMethod`: "Request approval from another device" or "Enter a
+recovery code"). A request (`joinByApproval`) shows the legacy waiting page
+(`waitingForApproval`: "Waiting for approval", the instruction to open Settings → Sync on an
+authorized device and compare the code, the code in a monospaced box that cannot be selected,
+"Expires: …" when the core knows the expiry, "Use a recovery code" and Cancel). The flow reads the
+request every 3 seconds (`checkJoinApproval`) while the page shows; an approval goes on to the
+registration and the pairing as a join with the code does; a denial or an expiry shows the legacy
+pages with "Try again" and "Enter a recovery code"; too many waiting requests shows the legacy
+message. A request that the core holds (`SETUP_STAGE_AWAITING_APPROVAL`) shows the waiting page
+again at the next start. Cancel and "Use a recovery code" withdraw the request (`cancelJoin`); a
+withdrawal that went unanswered shows "Couldn't connect", and the core never opens that request.
+Closing the sheet keeps the request: the next setup shows its page again.
+
 ## Device management (step A7b)
 
 Core ABI 1.42 and 1.43. The Sync pane lists the account's devices and offers three actions on
@@ -644,7 +671,8 @@ this Mac (`DataCoreDevicesCard`, `DataCoreSyncPaneView.swift`).
 
 | Part | Rule |
 | --- | --- |
-| The list | `AccountDataCore.listDevices` (`listDevices()`): name, platform, status, the time it was added and, for a removed one, removed; "(This Mac)" from `thisDevice`. Read when the pane binds, after every cleanup, when a setup paired this Mac and when the setup sheet closes (`setupPaired`, `closeSetup`; before 2026-11-25 the list did not show this Mac after a setup until the pane was opened again); `listed`, `notSignedIn`, `unavailable` and `busy` each show as a state. No approving, denying or removing of another device |
+| The list | `AccountDataCore.listDevices` (`listDevices()`): name, platform, status, the time it was added and, for a removed one, removed; "(This Mac)" from `thisDevice`. Read when the pane binds, after every cleanup, when a setup paired this Mac and when the setup sheet closes (`setupPaired`, `closeSetup`; before 2026-11-25 the list did not show this Mac after a setup until the pane was opened again); `listed`, `notSignedIn`, `unavailable` and `busy` each show as a state. No removing of another device (the coordinator's ruling R7 of 2026-12-04) |
+| Requests to join (core ABI 1.60, 2026-12-04) | While the pane is open the model reads `AccountDataCore.listJoinRequests` every 3 seconds, as the legacy pane polls, and only while this Mac's sync is ready (none otherwise). Each row shows, as the legacy pane does, the name and platform, "Expires: …" and "Verify this code matches the other device: XXXX-XXXX", with Approve and Deny; the text is not selectable, because the poll can remove a row mid-drag. Approve sends the row's code, which the core compares with the request it reads again before it seals the account key inside the core; a legacy asking device and one on the core alike. `DataCoreJoinRequestText` says what an outcome needs (expired, changed, not ready, not an approver, signed out, unavailable); approved, denied and resolved elsewhere need no words |
 | The cleanup's note | The message of the last cleanup stays under the list until a setup pairs this Mac again; `setupPaired` clears it (before 2026-11-25 "This Mac was removed…" stayed beside the three actions of a Mac that syncs again) |
 | The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready (since 2026-12-03 Remove and Reset also at "This Mac’s sync key is missing" and at "Sync is off" on a Mac that the account's list shows active, never at "needs join": "The sync state of a synced account (M6-4, Mac half)"), each after the app's own alert. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
 | Pending | A `pending` (or `otherPending`) answer keeps its mode in the app's record (`core/sync-cleanup.json`, `DataCoreCleanupRecord.pending`). The same work is sent again at every mount (`AccountDataCore.install` → `resumePendingCleanup`) and by the pane's "Try again"; while it is pending the pane offers nothing else (no actions, no setup) |

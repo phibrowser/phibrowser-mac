@@ -86,6 +86,34 @@ struct DataCoreSetupView: View {
             }
         case .joinCode(let wrongCode):
             joinPage(wrongCode: wrongCode)
+        case .joinMethod:
+            page(NSLocalizedString("sync.setup.joinMethod.title", value: "Add this device to your account",
+                                   comment: "Sync setup - title of the page that asks how this device joins the account"),
+                 NSLocalizedString("sync.setup.joinMethod.explanation", value: "Choose how to set up sync on this device.",
+                                   comment: "Sync setup - explanation under the join method title")) {
+                Button(NSLocalizedString("sync.setup.joinMethod.requestApproval", value: "Request approval from another device",
+                                         comment: "Sync setup - option that asks another signed-in device to approve this one")) {
+                    Task { await flow.requestApproval() }
+                }
+                .buttonStyle(.borderedProminent)
+                Button(NSLocalizedString("sync.setup.joinMethod.useRecoveryCode", value: "Enter a recovery code",
+                                         comment: "Sync setup - option that joins this device with a saved recovery code")) {
+                    flow.chooseRecoveryCode()
+                }
+                .buttonStyle(.bordered)
+            }
+        case .waitingForApproval(let code, let expiresMs):
+            waitingPage(code: code, expiresMs: expiresMs)
+        case .approvalDenied:
+            requestEndedPage(NSLocalizedString("sync.setup.joinDenied.title", value: "Request denied",
+                                               comment: "Sync setup - title shown when another device denied this device's join request"),
+                             NSLocalizedString("sync.setup.joinDenied.message", value: "The other device denied this request.",
+                                               comment: "Sync setup - message shown when another device denied this device's join request"))
+        case .approvalExpired:
+            requestEndedPage(NSLocalizedString("sync.setup.joinExpired.title", value: "Request expired",
+                                               comment: "Sync setup - title shown when this device's join request timed out"),
+                             NSLocalizedString("sync.setup.joinExpired.message", value: "This request timed out. You can try again.",
+                                               comment: "Sync setup - message shown when this device's join request timed out"))
         case .pairing(let step, let note):
             if let draft = flow.pairing {
                 DataCorePairingPages(flow: flow, draft: draft, step: step, note: note)
@@ -149,6 +177,59 @@ struct DataCoreSetupView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+        }
+    }
+
+    /// The request waits for another device (the legacy client's page): the
+    /// code to compare there, when the request stops waiting, Cancel and the
+    /// recovery code instead.
+    private func waitingPage(code: String, expiresMs: Int64) -> some View {
+        page(NSLocalizedString("sync.setup.waiting.title", value: "Waiting for approval",
+                               comment: "Sync setup - title while waiting for another device to approve this one"),
+             NSLocalizedString("sync.setup.approvalInstructions",
+                               value: "On an authorized device, open Settings → Sync and approve this request. Make sure this code matches:",
+                               comment: "Instructions for approving another device")) {
+            // Not selectable, as in the legacy page: the polled page change
+            // can tear the view down mid-drag. The code is compared by eye.
+            Text(code)
+                .font(.system(.title, design: .monospaced))
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
+                .cornerRadius(8)
+            if expiresMs > 0 {
+                Text(String(format: NSLocalizedString("sync.devices.expiresAt", value: "Expires: %@",
+                                                      comment: "Devices settings - when a pending join request expires; %@ is the time"),
+                            Date(timeIntervalSince1970: Double(expiresMs) / 1000)
+                                .formatted(date: .omitted, time: .shortened)))
+                    .font(.callout)
+                    .themedForeground(.textPrimary)
+            }
+            ProgressView().controlSize(.small)
+            Button(NSLocalizedString("sync.setup.useRecovery", value: "Use a recovery code",
+                                     comment: "Switch from approval to recovery code")) {
+                Task { await flow.useRecoveryCode() }
+            }
+            Button(NSLocalizedString("sync.setup.waiting.cancel", value: "Cancel",
+                                     comment: "Sync setup - button that cancels the pending join request")) {
+                Task { await flow.cancelRequest() }
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    /// A request that another device denied, or that expired.
+    private func requestEndedPage(_ title: String, _ message: String) -> some View {
+        page(title, message) {
+            Button(NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button")) {
+                Task { await flow.requestApproval() }
+            }
+            .buttonStyle(.borderedProminent)
+            Button(NSLocalizedString("sync.setup.joinMethod.useRecoveryCode", value: "Enter a recovery code",
+                                     comment: "Sync setup - option that joins this device with a saved recovery code")) {
+                flow.chooseRecoveryCode()
+            }
+            .buttonStyle(.bordered)
         }
     }
 
@@ -341,6 +422,10 @@ struct DataCoreSetupView: View {
         case .busy:
             NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
                               comment: "Sync setup - error when another step of the setup still runs")
+        case .tooManyPending:
+            NSLocalizedString("sync.setup.tooManyJoinRequests",
+                              value: "Too many pending requests. Try again later or use a recovery code.",
+                              comment: "Sync setup error shown when the account already has too many pending requests to join from a new device")
         case .notJoinable:
             NSLocalizedString("sync.core.setup.problem.notJoinable",
                 value: "This Mac couldn’t join your account’s sync. Try again later.",

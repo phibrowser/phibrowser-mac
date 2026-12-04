@@ -314,6 +314,26 @@ final class AccountDataCore: @unchecked Sendable {
         return try? await session.listDevices()
     }
 
+    /// The requests of other devices that wait for an approval (ABI 1.60);
+    /// nil without a mount that may sync.
+    func listJoinRequests() async -> Phi_Host_V1_JoinRequests? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        return try? await session.listJoinRequests()
+    }
+
+    /// Approves a request after the user compared `code` (ABI 1.60); the
+    /// account key never leaves the core. nil when the work did not run.
+    func approveJoinRequest(_ id: String, code: String) async -> Phi_Host_V1_JoinRequestDecisionOutcome? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        return try? await session.approveJoinRequest(id, verificationCode: code)
+    }
+
+    /// Denies a request (ABI 1.60). nil when the work did not run.
+    func denyJoinRequest(_ id: String) async -> Phi_Host_V1_JoinRequestDecisionOutcome? {
+        guard syncAllowed, let session = try? await session() else { return nil }
+        return try? await session.denyJoinRequest(id)
+    }
+
     /// Sends a cleanup work (ABI 1.43) and keeps a `pending` answer's mode in
     /// the record, so that the next mount sends the same work again; any
     /// other answer of that mode clears it. Nil without a mount that may sync.

@@ -955,6 +955,7 @@ final class LegacySyncImportTests: XCTestCase {
         if flow.page == .introduction { await flow.begin() }
         XCTAssertEqual(flow.page, .joinNotice)
         flow.noticeAccepted()
+        flow.chooseRecoveryCode()
         await flow.join(code)
         for _ in 0..<6 {
             guard case .pairing(let step, _) = flow.page else { break }

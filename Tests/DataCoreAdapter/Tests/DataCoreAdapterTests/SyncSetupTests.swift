@@ -28,6 +28,12 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var revoked: Set<String> = []
     nonisolated(unsafe) private static var revokeOutcomes: [String: [String: Any]] = [:]
     nonisolated(unsafe) private static var dropOnce: [String] = []
+    /// The account's join requests (core ABI 1.59/1.60), legacy and
+    /// operation-bound in one list, as sync-service `8c5b3d8` keeps them:
+    /// `request_id`, `requesting_public_key`, `name`, `platform`, `status`,
+    /// `created_at`, `granted_ark_envelope`, `resolved_by_device_key_id`,
+    /// `operation`, `operation_cancelled`.
+    nonisolated(unsafe) private static var joins: [[String: Any]] = []
     private static let created = "2026-11-22T10:00:00Z"
 
     /// The first pull of an account that holds nothing: no entity, no more
@@ -47,6 +53,7 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             revoked = []
             revokeOutcomes = [:]
             dropOnce = []
+            joins = []
             Self.offline = offline
         }
     }
@@ -83,6 +90,49 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             if let id = device?["device_key_id"] as? String { revoked.insert(id) }
         }
     }
+    /// A legacy client asks to join: `POST /keys/v1/join-requests`.
+    static func addJoinRequest(publicKey: Data, name: String = "Old Mac") -> String {
+        lock.withLock {
+            let id = "join-request-\(joins.count + 1)"
+            joins.append(["request_id": id, "requesting_public_key": publicKey.base64EncodedString(),
+                          "name": name, "platform": "macos", "status": "pending", "created_at": nowText(),
+                          "granted_ark_envelope": "", "operation_cancelled": false])
+            return id
+        }
+    }
+    static var joinRequests: [[String: Any]] { lock.withLock { joins } }
+    /// A join request is made now: the core that approves compares its
+    /// expiry with the clock.
+    private static func nowText() -> String { ISO8601DateFormatter().string(from: Date()) }
+    /// The request stops waiting, as the service reads it after 15 minutes.
+    static func expireJoinRequest(_ id: String) {
+        lock.withLock {
+            if let index = joins.firstIndex(where: { $0["request_id"] as? String == id }) {
+                joins[index]["status"] = "expired"
+            }
+        }
+    }
+    /// The approve or deny of a legacy client (`resolvedBy` nil: deny);
+    /// answers the service's status.
+    static func resolveJoinRequest(_ id: String, envelope: Data?, by resolvedBy: String?) -> Int {
+        lock.withLock {
+            guard let index = joins.firstIndex(where: { $0["request_id"] as? String == id }),
+                  joins[index]["status"] as? String == "pending",
+                  joins[index]["operation_cancelled"] as? Bool != true else { return 409 }
+            if let envelope {
+                joins[index]["status"] = "approved"
+                joins[index]["granted_ark_envelope"] = envelope.base64EncodedString()
+                joins[index]["resolved_by_device_key_id"] = resolvedBy
+            } else {
+                joins[index]["status"] = "denied"
+                joins[index]["resolved_by_device_key_id"] = ""
+            }
+            return 204
+        }
+    }
+    /// This device's registration body, as the service holds it.
+    static var thisDevice: [String: Any]? { lock.withLock { device } }
+
     /// Whether the service holds the account's keys.
     static var holdsAccountKeys: Bool { lock.withLock { held["/keys/v1/account"] != nil } }
     static var profileIDs: [String] { lock.withLock { profiles } }
@@ -130,7 +180,74 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             }
             let missing = (404, Data("{}".utf8))
             let profilePrefix = "/keys/v1/profiles/"
+            func object(_ body: Data) -> [String: Any]? {
+                (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+            }
+            func json(_ value: Any) -> Data { try! JSONSerialization.data(withJSONObject: value) }
             switch (method, path) {
+            // The join requests (the list's query is not part of `path`).
+            case ("GET", "/keys/v1/join-requests"):
+                let waiting = joins.filter {
+                    $0["status"] as? String == "pending" && $0["operation_cancelled"] as? Bool != true
+                }
+                return (200, json(waiting.map { item in
+                    item.filter { ["request_id", "requesting_public_key", "name", "platform", "status",
+                                   "created_at"].contains($0.key) }
+                }))
+            case ("PUT", let path) where path.hasPrefix("/keys/v1/join-operations/"):
+                let operation = String(path.dropFirst("/keys/v1/join-operations/".count))
+                guard let sent = object(body), let key = sent["requesting_public_key"] as? String,
+                      let name = sent["name"] as? String, let platform = sent["platform"] as? String,
+                      let cancel = sent["cancel"] as? Bool else { return (400, Data("{}".utf8)) }
+                if let index = joins.firstIndex(where: { $0["operation"] as? String == operation }) {
+                    guard joins[index]["requesting_public_key"] as? String == key,
+                          joins[index]["name"] as? String == name else {
+                        return (409, Data(#"{"code":"join_operation_conflict"}"#.utf8))
+                    }
+                    if cancel {
+                        joins[index]["operation_cancelled"] = true
+                        if joins[index]["status"] as? String == "pending" { joins[index]["status"] = "denied" }
+                    }
+                    return (200, json(["operation_id": operation, "request_id": joins[index]["request_id"]!,
+                                       "cancelled": joins[index]["operation_cancelled"]!]))
+                }
+                let id = "join-request-\(joins.count + 1)"
+                joins.append(["request_id": id, "requesting_public_key": key, "name": name, "platform": platform,
+                              "status": cancel ? "denied" : "pending", "created_at": nowText(),
+                              "granted_ark_envelope": "", "operation": operation, "operation_cancelled": cancel])
+                return (200, json(["operation_id": operation, "request_id": id, "cancelled": cancel]))
+            case ("GET", let path) where path.hasPrefix("/keys/v1/join-requests/"):
+                let id = String(path.dropFirst("/keys/v1/join-requests/".count))
+                guard let item = joins.first(where: { $0["request_id"] as? String == id }) else {
+                    return (404, Data(#"{"code":"join_not_found"}"#.utf8))
+                }
+                var shown = item
+                shown.removeValue(forKey: "operation")
+                return (200, json(shown))
+            case ("POST", let path) where path.hasPrefix("/keys/v1/join-requests/"):
+                let rest = path.dropFirst("/keys/v1/join-requests/".count).split(separator: "/")
+                guard rest.count == 2, let index = joins.firstIndex(where: { $0["request_id"] as? String == String(rest[0]) })
+                else { return (409, Data(#"{"code":"join_not_pending"}"#.utf8)) }
+                if rest[1] == "approve" {
+                    guard let sent = object(body), let envelope = sent["granted_ark_envelope"] as? String,
+                          let by = sent["resolved_by_device_key_id"] as? String,
+                          activeIDs().contains(by) else { return (400, Data(#"{"code":"invalid_request"}"#.utf8)) }
+                    guard joins[index]["status"] as? String == "pending",
+                          joins[index]["operation_cancelled"] as? Bool != true else {
+                        return (409, Data(#"{"code":"join_not_pending"}"#.utf8))
+                    }
+                    joins[index]["status"] = "approved"
+                    joins[index]["granted_ark_envelope"] = envelope
+                    joins[index]["resolved_by_device_key_id"] = by
+                    return (204, Data())
+                }
+                guard joins[index]["status"] as? String == "pending",
+                      joins[index]["operation_cancelled"] as? Bool != true else {
+                    return (409, Data(#"{"code":"join_not_pending"}"#.utf8))
+                }
+                joins[index]["status"] = "denied"
+                joins[index]["resolved_by_device_key_id"] = ""
+                return (204, Data())
             case ("POST", let path) where path.hasPrefix("/chromium-sync/"):
                 return (200, emptyPull)
             case ("GET", "/keys/v1/profiles"):
@@ -418,6 +535,39 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
         return pairingCancellation
     }
 
+    /// The join by approval (ABI 1.59): the answers in order; the last one
+    /// repeats.
+    var approvals: [Phi_Host_V1_JoinApproval] = [ScriptedSetupWorks.approval(.waiting)]
+    private var approvalAnswers = 0
+
+    static func approval(_ outcome: Phi_Host_V1_JoinApprovalOutcome, code: String = "K7QP-3M2A",
+                         expiresMs: Int64 = 1_796_379_972_345) -> Phi_Host_V1_JoinApproval {
+        var answer = Phi_Host_V1_JoinApproval()
+        answer.outcome = outcome
+        if outcome == .waiting {
+            answer.verificationCode = code
+            answer.expiresMs = expiresMs
+        }
+        return answer
+    }
+
+    private func nextApproval() -> Phi_Host_V1_JoinApproval {
+        defer { approvalAnswers += 1 }
+        return approvals[min(approvalAnswers, approvals.count - 1)]
+    }
+
+    func joinByApproval(name: String, platform: String) async throws -> Phi_Host_V1_JoinApproval {
+        calls.append("joinByApproval")
+        return nextApproval()
+    }
+
+    func checkJoinApproval() async throws -> Phi_Host_V1_JoinApproval {
+        calls.append("checkJoinApproval")
+        let answer = nextApproval()
+        if answer.outcome == .approved { stage = .joined }
+        return answer
+    }
+
     func cancelJoin() async throws -> Phi_Host_V1_JoinCancellation {
         calls.append("cancelJoin")
         var answer = Phi_Host_V1_JoinCancellation()
@@ -506,6 +656,7 @@ final class SyncSetupFlowTests: XCTestCase {
         await setup.join(works.joinCode)
         XCTAssertFalse(works.calls.contains("join"))
         setup.noticeAccepted()
+        setup.chooseRecoveryCode()
         XCTAssertEqual(setup.page, .joinCode(wrongCode: false))
         await setup.join("WRONG")
         XCTAssertEqual(setup.page, .joinCode(wrongCode: true))
@@ -550,6 +701,7 @@ final class SyncSetupFlowTests: XCTestCase {
         await setup.start()
         await setup.begin()
         setup.noticeAccepted()
+        setup.chooseRecoveryCode()
         await setup.join(works.joinCode)
         XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
         let draft = try XCTUnwrap(setup.pairing)
@@ -762,6 +914,7 @@ final class SyncSetupFlowTests: XCTestCase {
             let setup = flow(works)
             await setup.start()
             setup.noticeAccepted()
+            setup.chooseRecoveryCode()
             await setup.join(works.joinCode)
             XCTAssertEqual(setup.page, page, "join \(outcome)")
         }
@@ -776,6 +929,7 @@ final class SyncSetupFlowTests: XCTestCase {
         await again.start()
         XCTAssertEqual(again.page, .joinNotice)
         again.noticeAccepted()
+        again.chooseRecoveryCode()
         await again.join(revoked.joinCode)
         XCTAssertEqual(again.page, .problem(.notJoinable))
     }
@@ -960,6 +1114,7 @@ final class SyncSetupSessionTests: XCTestCase {
         // Only the read that found the account's keys.
         XCTAssertEqual(Array(FakeKeyService.requests.dropFirst(before)), ["GET /keys/v1/account"])
         join.noticeAccepted()
+        join.chooseRecoveryCode()
         let beforeWrong = FakeKeyService.requests.count
         await join.join("not the code")
         XCTAssertEqual(join.page, .joinCode(wrongCode: true))
@@ -982,6 +1137,7 @@ final class SyncSetupSessionTests: XCTestCase {
         await join.start()
         XCTAssertEqual(join.page, .joinNotice)
         join.noticeAccepted()
+        join.chooseRecoveryCode()
         await join.join(code)
         XCTAssertEqual(join.page, .pairing(.profiles, note: nil))
         // An interrupted pairing: a new flow goes on from the core's stage.
@@ -1034,5 +1190,273 @@ final class SyncSetupSessionTests: XCTestCase {
         await setup.begin()
         XCTAssertEqual(setup.page, .problem(.unavailable))
         await device.close()
+    }
+}
+
+/// The asking side of the join by approval (ABI 1.59) over scripted works:
+/// the method page after the notice, the waiting page with its code, the
+/// 3-second reads, approval, denial, expiry, the request that the core holds
+/// at a new start, and the withdrawal.
+@MainActor
+final class JoinByApprovalSetupTests: XCTestCase {
+    private func flow(_ works: ScriptedSetupWorks, paired: @escaping () -> Void = {}) -> DataCoreSetupFlow {
+        DataCoreSetupFlow(works: works, deviceName: "Synthetic Mac", onPaired: paired,
+                          approvalInterval: .milliseconds(10))
+    }
+
+    func testANewMacAsksWaitsWithItsCodeAndJoinsWhenApproved() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        works.approvals = [ScriptedSetupWorks.approval(.waiting), ScriptedSetupWorks.approval(.waiting),
+                           ScriptedSetupWorks.approval(.approved)]
+        var pairedCount = 0
+        let setup = flow(works, paired: { pairedCount += 1 })
+        await setup.start()
+        await setup.begin()
+        XCTAssertEqual(setup.page, .joinNotice)
+        setup.noticeAccepted()
+        XCTAssertEqual(setup.page, .joinMethod)
+        await setup.requestApproval()
+        XCTAssertEqual(setup.page, .waitingForApproval(code: "K7QP-3M2A", expiresMs: 1_796_379_972_345))
+        // The reads every interval; the approval goes on to the registration
+        // and the pairing as after a join with the code.
+        await waitUntil(seconds: 5) { setup.page == .done }
+        XCTAssertEqual(setup.page, .done)
+        XCTAssertEqual(pairedCount, 1)
+        XCTAssertEqual(works.calls.filter { $0 == "checkJoinApproval" }.count, 2)
+        XCTAssertFalse(works.calls.contains("join"))
+    }
+
+    func testADeniedOrExpiredRequestOffersBothWaysAgain() async {
+        for (outcome, page) in [(Phi_Host_V1_JoinApprovalOutcome.denied, DataCoreSetupPage.approvalDenied),
+                                (.expired, .approvalExpired)] {
+            let works = ScriptedSetupWorks()
+            works.keys = .joinRequired
+            works.approvals = [ScriptedSetupWorks.approval(.waiting), ScriptedSetupWorks.approval(outcome)]
+            let setup = flow(works)
+            await setup.start()
+            await setup.begin()
+            setup.noticeAccepted()
+            await setup.requestApproval()
+            await waitUntil(seconds: 5) { setup.page == page }
+            XCTAssertEqual(setup.page, page, "\(outcome)")
+            setup.chooseRecoveryCode()
+            XCTAssertEqual(setup.page, .joinCode(wrongCode: false))
+        }
+    }
+
+    func testAFullAccountSaysSoAndNothingWaits() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        works.approvals = [ScriptedSetupWorks.approval(.tooManyPending)]
+        let setup = flow(works)
+        await setup.start()
+        await setup.begin()
+        setup.noticeAccepted()
+        await setup.requestApproval()
+        XCTAssertEqual(setup.page, .problem(.tooManyPending))
+    }
+
+    func testARequestThatTheCoreHoldsShowsItsPageAgainAtAStart() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .awaitingApproval
+        works.approvals = [ScriptedSetupWorks.approval(.waiting, expiresMs: 0)]
+        let setup = flow(works)
+        await setup.start()
+        XCTAssertEqual(setup.page, .waitingForApproval(code: "K7QP-3M2A", expiresMs: 0))
+        XCTAssertEqual(works.calls, ["inspect", "checkJoinApproval"])
+        // Cancel withdraws it and shows the choice again.
+        works.joinCancellation = .cancelled
+        await setup.cancelRequest()
+        XCTAssertEqual(setup.page, .joinMethod)
+        XCTAssertTrue(works.calls.contains("cancelJoin"))
+    }
+
+    func testAWithdrawalThatWentUnansweredSaysSo() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .awaitingApproval
+        let setup = flow(works)
+        await setup.start()
+        works.joinCancellation = .unavailable
+        await setup.useRecoveryCode()
+        XCTAssertEqual(setup.page, .problem(.unavailable))
+    }
+}
+
+/// The legacy client's device envelope (`PhiKeyCrypto` of the legacy Mac:
+/// HPKE Curve25519/SHA-256/ChaChaPoly, info "phibrowser-sync-hpke-v1",
+/// `[0x01][encapsulated key][ciphertext]`), for the legacy device of the
+/// witnesses below.
+enum LegacyEnvelope {
+    private static let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
+    private static let info = Data("phibrowser-sync-hpke-v1".utf8)
+
+    static func seal(_ plain: Data, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+        var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+        let sealed = try sender.seal(plain)
+        return Data([1]) + sender.encapsulatedKey + sealed
+    }
+
+    static func open(_ envelope: Data, with key: Curve25519.KeyAgreement.PrivateKey) throws -> Data {
+        let body = envelope.dropFirst()
+        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: suite, info: info,
+                                           encapsulatedKey: Data(body.prefix(32)))
+        return try recipient.open(Data(body.dropFirst(32)))
+    }
+}
+
+/// The join by approval on real sessions against the synthetic service
+/// (core ABI 1.59/1.60): a Mac on the core asks and a legacy device approves,
+/// denies or lets it expire, or the asking Mac cancels; a legacy device asks
+/// and a Mac on the core whose sync is ready approves it.
+final class JoinByApprovalSessionTests: XCTestCase {
+    /// A first Mac makes the account's keys and pairs; returns it with its
+    /// device key and the account key that the service holds for it.
+    @MainActor
+    private func firstMac() async throws -> (SyncDevice, Curve25519.KeyAgreement.PrivateKey, Data) {
+        FakeKeyService.reset()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let first = try await SyncDevice(names: [("Default", "Person 1")], key: key)
+        let made = DataCoreSetupFlow(works: first.session, deviceName: "First Mac")
+        await made.start()
+        await made.begin()
+        guard case .recoveryCode(let code) = made.page else { throw XCTSkip("\(made.page)") }
+        made.codeSaved()
+        await made.confirm(code)
+        XCTAssertEqual(made.page, .done, "\(FakeKeyService.requests)")
+        let envelope = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(FakeKeyService.thisDevice?["ark_envelope"] as? String)))
+        return (first, key, try LegacyEnvelope.open(envelope, with: key))
+    }
+
+    @MainActor
+    private func askingMac(_ key: Curve25519.KeyAgreement.PrivateKey) async throws -> (SyncDevice, DataCoreSetupFlow) {
+        let second = try await SyncDevice(names: [("Default", "Person 1")], key: key)
+        let flow = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", approvalInterval: .milliseconds(50))
+        await flow.start()
+        await flow.begin()
+        XCTAssertEqual(flow.page, .joinNotice)
+        flow.noticeAccepted()
+        XCTAssertEqual(flow.page, .joinMethod)
+        await flow.requestApproval()
+        return (second, flow)
+    }
+
+    @MainActor
+    func testAMacOnTheCoreAsksAndALegacyDeviceApproves() async throws {
+        let (first, firstKey, accountKey) = try await firstMac()
+        await first.close()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let (second, flow) = try await askingMac(key)
+        // The waiting page with the code that the legacy device shows for the
+        // request's key.
+        guard case .waitingForApproval(let code, let expires) = flow.page else { return XCTFail("\(flow.page)") }
+        XCTAssertEqual(code, Self.legacyCode(key.publicKey.rawRepresentation))
+        XCTAssertGreaterThan(expires, 0)
+        let requests = FakeKeyService.joinRequests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertNotNil(requests[0]["operation"])
+        // The legacy device approves with the account key sealed for the key.
+        let request = try XCTUnwrap(requests[0]["request_id"] as? String)
+        let firstID = try XCTUnwrap(FakeKeyService.thisDeviceID)
+        let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: key.publicKey.rawRepresentation)
+        XCTAssertEqual(FakeKeyService.resolveJoinRequest(request, envelope: try LegacyEnvelope.seal(accountKey, to: recipient),
+                                                         by: firstID), 204)
+        // The next read registers this Mac and reviews the account, which
+        // holds the first Mac's Profile: the pairing's choices, as after a
+        // join with the code.
+        await waitUntil(seconds: 15) { flow.page == .pairing(.profiles, note: nil) }
+        XCTAssertEqual(flow.page, .pairing(.profiles, note: nil), "\(FakeKeyService.requests)")
+        let registered = try XCTUnwrap(FakeKeyService.thisDevice)
+        let envelope = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(registered["ark_envelope"] as? String)))
+        XCTAssertEqual(try LegacyEnvelope.open(envelope, with: key), accountKey)
+        _ = firstKey
+        await second.close()
+    }
+
+    @MainActor
+    func testACancelWhileWaitingADenyAndAnExpiryEachEndTheRequest() async throws {
+        let (first, _, _) = try await firstMac()
+        await first.close()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let (second, flow) = try await askingMac(key)
+        guard case .waitingForApproval = flow.page else { return XCTFail("\(flow.page)") }
+        // Cancel: the request is withdrawn under its operation; the legacy
+        // list no longer shows it, and an approve finds nothing waiting.
+        await flow.cancelRequest()
+        XCTAssertEqual(flow.page, .joinMethod)
+        XCTAssertEqual(FakeKeyService.joinRequests.last?["operation_cancelled"] as? Bool, true)
+        let withdrawn = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
+        XCTAssertEqual(FakeKeyService.resolveJoinRequest(withdrawn, envelope: Data([1]), by: "x"), 409)
+        // A new request, denied by the legacy device.
+        await flow.requestApproval()
+        let denied = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
+        XCTAssertNotEqual(denied, withdrawn)
+        XCTAssertEqual(FakeKeyService.resolveJoinRequest(denied, envelope: nil, by: nil), 204)
+        await waitUntil(seconds: 15) { flow.page == .approvalDenied }
+        XCTAssertEqual(flow.page, .approvalDenied)
+        // Try again; nobody approves in time.
+        await flow.requestApproval()
+        let expired = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
+        XCTAssertNotEqual(expired, denied)
+        FakeKeyService.expireJoinRequest(expired)
+        await waitUntil(seconds: 15) { flow.page == .approvalExpired }
+        XCTAssertEqual(flow.page, .approvalExpired)
+        flow.chooseRecoveryCode()
+        XCTAssertEqual(flow.page, .joinCode(wrongCode: false))
+        await second.close()
+    }
+
+    @MainActor
+    func testALegacyDeviceAsksAndAMacOnTheCoreApprovesWithTheComparedCode() async throws {
+        let (first, _, accountKey) = try await firstMac()
+        let feed = DataCoreSyncStatusFeed()
+        feed.begin(mount: 1)
+        first.session.onSyncStatus { feed.take($0, mount: 1) }
+        _ = try await first.session.unlockSync()
+        await waitUntil(seconds: 15) { feed.state == .ready }
+        XCTAssertEqual(feed.state, .ready, "\(FakeKeyService.requests)")
+        let legacyKey = Curve25519.KeyAgreement.PrivateKey()
+        let request = FakeKeyService.addJoinRequest(publicKey: legacyKey.publicKey.rawRepresentation)
+        let listed = try await first.session.listJoinRequests()
+        XCTAssertEqual(listed.outcome, .listed)
+        XCTAssertEqual(listed.requests.map(\.requestID), [request])
+        let code = try XCTUnwrap(listed.requests.first?.verificationCode)
+        XCTAssertEqual(code, Self.legacyCode(legacyKey.publicKey.rawRepresentation))
+        XCTAssertEqual(listed.requests.first?.name, "Old Mac")
+        // Another code than the one shown: nothing is sealed or sent.
+        let wrong = try await first.session.approveJoinRequest(request, verificationCode: "AAAA-AAAA")
+        XCTAssertEqual(wrong, .changed)
+        XCTAssertEqual(FakeKeyService.joinRequests.first?["status"] as? String, "pending")
+        // The compared code: approved; the legacy device opens the account key.
+        let approved = try await first.session.approveJoinRequest(request, verificationCode: code)
+        XCTAssertEqual(approved, .approved)
+        let row = try XCTUnwrap(FakeKeyService.joinRequests.first)
+        XCTAssertEqual(row["status"] as? String, "approved")
+        XCTAssertEqual(row["resolved_by_device_key_id"] as? String, FakeKeyService.thisDeviceID)
+        let grant = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(row["granted_ark_envelope"] as? String)))
+        XCTAssertEqual(try LegacyEnvelope.open(grant, with: legacyKey), accountKey)
+        // A second request is denied.
+        let other = FakeKeyService.addJoinRequest(publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation)
+        let denied = try await first.session.denyJoinRequest(other)
+        XCTAssertEqual(denied, .denied)
+        let after = try await first.session.listJoinRequests()
+        XCTAssertEqual(after.requests.count, 0)
+        await first.close()
+    }
+
+    /// The legacy client's code (`PhiKeyCrypto.verificationCode`): the first
+    /// 40 bits of SHA-256 of the key in Crockford base32, XXXX-XXXX.
+    static func legacyCode(_ publicKey: Data) -> String {
+        let digest = Array(SHA256.hash(data: publicKey).prefix(5))
+        let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        var value: UInt64 = 0
+        for byte in digest { value = (value << 8) | UInt64(byte) }
+        var chars = [Character](repeating: "0", count: 8)
+        for index in stride(from: 7, through: 0, by: -1) {
+            chars[index] = alphabet[Int(value & 0x1F)]
+            value >>= 5
+        }
+        let text = String(chars)
+        return "\(text.prefix(4))-\(text.suffix(4))"
     }
 }

@@ -385,6 +385,7 @@ final class ReplaceSessionTests: XCTestCase {
         await flow.start()
         await flow.begin()
         flow.noticeAccepted()
+        flow.chooseRecoveryCode()
         await flow.join(code)
         guard case .method(let offer) = flow.page else {
             throw NSError(domain: "replace", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(flow.page)"])

@@ -210,7 +210,7 @@ class LocalStore {
         }
     }
 
-    private static func makeModelContainer(storeURL: URL) throws -> ModelContainer {
+    static func makeModelContainer(storeURL: URL) throws -> ModelContainer {
         try ModelContainer(
             for: TabDataModel.self,
             ProfileModel.self,

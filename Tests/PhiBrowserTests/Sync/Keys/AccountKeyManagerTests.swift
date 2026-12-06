@@ -114,13 +114,13 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.deviceEnvelopeError = newValue } }
         }
 
-        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
             locked { s in
-                if s.initialized { return false }
+                if s.initialized { return .alreadyInitialized }
                 s.initialized = true
                 s.account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion,
                     kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1)
-                return true
+                return .created(keyStateId: nil)  // as an instance that predates key states (204)
             }
         }
         func getAccount() async throws -> AccountKeyStateDTO? { account }
@@ -130,7 +130,8 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.postDeviceErrorOnce = newValue } }
         }
         var postDeviceCalls: Int { locked { $0.postDeviceCalls } }
-        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {
+        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                        keyStateId: String?) async throws {
             try locked { s in
                 s.postDeviceCalls += 1
                 if let error = s.postDeviceErrorOnce { s.postDeviceErrorOnce = nil; throw error }
@@ -146,7 +147,7 @@ final class AccountKeyManagerTests: XCTestCase {
         var getDeviceEnvelopeCalls: Int { locked { $0.getDeviceEnvelopeCalls } }
         var getDeviceEnvelopeInFlight: Int { locked { $0.getDeviceEnvelopeInFlight } }
         var maxGetDeviceEnvelopeInFlight: Int { locked { $0.maxGetDeviceEnvelopeInFlight } }
-        func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? {
+        func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
             let hook = locked { s -> (() async -> Void)? in
                 s.getDeviceEnvelopeCalls += 1
                 s.getDeviceEnvelopeInFlight += 1
@@ -159,8 +160,11 @@ final class AccountKeyManagerTests: XCTestCase {
             if let hook { await hook() }
             return try locked { s in
                 if let error = s.deviceEnvelopeError { throw error }
-                return s.envelopes[deviceKeyId]
+                return s.envelopes[deviceKeyId].map { DeviceEnvelopeDTO(arkEnvelope: $0) }
             }
+        }
+        func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {
+            locked { $0.envelopes[deviceKeyId] = arkEnvelope }
         }
 
         var revokedDeviceKeyIds: [String] { locked { $0.revokedDeviceKeyIds } }
@@ -250,7 +254,8 @@ final class AccountKeyManagerTests: XCTestCase {
             get { locked { $0.approveJoinError } }
             set { locked { $0.approveJoinError = newValue } }
         }
-        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
+        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                                keyStateId: String?) async throws {
             try locked { s in
                 s.approveCalls.append((id, grantedArkEnvelope, resolvedByDeviceKeyId))
                 if let error = s.approveJoinError { throw error }
@@ -366,11 +371,11 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.beforePutDomainKey = newValue } }
         }
 
-        func getDomainKey(domain: String) async throws -> Data? {
+        func getDomainKey(domain: String) async throws -> DomainKeyDTO? {
             try locked { s in
                 s.getDomainKeyCalls += 1
                 if let error = s.domainEndpointError { throw error }
-                return s.domainEnvelopes[domain]
+                return s.domainEnvelopes[domain].map { DomainKeyDTO(domainKeyEnvelope: $0) }
             }
         }
         func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
@@ -385,6 +390,10 @@ final class AccountKeyManagerTests: XCTestCase {
                 s.domainEnvelopes[domain] = envelope
                 return true
             }
+        }
+        /// An instance that predates key states has no conditional route (404).
+        func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+            .routeMissing
         }
 
         // MARK: Reset requests: scripted answers, consumed in order; every call is recorded.
@@ -517,9 +526,9 @@ final class AccountKeyManagerTests: XCTestCase {
     /// In-memory `PendingDeviceRegistrationStoring` (review A8), shared between two managers to
     /// model a relaunch.
     final class MemoryPendingRegistrations: PendingDeviceRegistrationStoring {
-        private(set) var envelopes: [String: Data] = [:]
-        func load(deviceKeyId: String) -> Data? { envelopes[deviceKeyId] }
-        func save(_ envelope: Data, deviceKeyId: String) { envelopes[deviceKeyId] = envelope }
+        private(set) var envelopes: [String: PendingDeviceRegistration] = [:]
+        func load(deviceKeyId: String) -> PendingDeviceRegistration? { envelopes[deviceKeyId] }
+        func save(_ registration: PendingDeviceRegistration, deviceKeyId: String) { envelopes[deviceKeyId] = registration }
         func clear(deviceKeyId: String) { envelopes.removeValue(forKey: deviceKeyId) }
     }
 
@@ -748,7 +757,8 @@ final class AccountKeyManagerTests: XCTestCase {
         let ticket = try await joiner.requestJoinApproval()
         let joinerPub = try joinerProvider.loadOrCreatePrivateKey().publicKey
         let sealed = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: joinerPub)
-        try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver")
+        try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver",
+                                         keyStateId: nil)
 
         let result = try await joiner.pollJoin(requestId: ticket.requestId)
         XCTAssertEqual(result, .approved)
@@ -826,7 +836,7 @@ final class AccountKeyManagerTests: XCTestCase {
             approver.currentARK!.withUnsafeBytes { Data($0) },
             recipient: joinerProvider.loadOrCreatePrivateKey().publicKey)
         try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed,
-                                         resolvedByDeviceKeyId: "approver")
+                                         resolvedByDeviceKeyId: "approver", keyStateId: nil)
         let expectation = XCTNSNotificationExpectation(name: .phiAccountKeyDidUnlock, object: joiner)
 
         let result = try await joiner.pollJoin(requestId: ticket.requestId)

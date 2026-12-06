@@ -89,6 +89,15 @@ final class ResetRotator {
     var count = 0
     func rotateForCurrentAccount() throws { count += 1 }
 }
+/// The shared device item (docs/sync.md, "Shared device item"): the cleanup raises the epoch
+/// after the rotation, and every entry publishes whatever its outcome.
+final class ResetSharedDevice {
+    var events = [String]()
+    var rotationsAtRaise: Int?
+    weak var rotator: ResetRotator?
+    func publish() { events.append("publish") }
+    func raiseEpoch() { events.append("raise"); rotationsAtRaise = rotator?.count }
+}
 final class ResetCursor {
     var deleted = false
     func deleteFile() { deleted = true }
@@ -111,6 +120,7 @@ final class ResetFixture {
     let profileKeys = ResetMappings()
     var spaceKeys: ResetMappings? = ResetMappings()
     var deviceKeyRotator: ResetRotator? = ResetRotator()
+    let sharedDevice: ResetSharedDevice? = ResetSharedDevice()
     var spaceStateStore: ResetSpaces? = ResetSpaces()
     var ownedItemStores = [ResetCursor(), ResetCursor(), ResetCursor()]
     let engineDefaults: UserDefaults
@@ -119,7 +129,7 @@ final class ResetFixture {
     var runtimeRemovalPending: () -> Bool = { false }
     var verifyCursorDeletion: () throws -> Void = {}
     var clearAllSyncIds: (() async throws -> Void)?
-    init(_ defaults: UserDefaults) { engineDefaults = defaults }
+    init(_ defaults: UserDefaults) { engineDefaults = defaults; sharedDevice?.rotator = deviceKeyRotator }
     func retirePhiSync(_ removingDevice: Bool) { steps.append("stop") }
     func finishLocalCleanup(_ completed: Bool) { steps.append("finish") }
     func invalidateEnrollment() throws { steps.append("unpair") }
@@ -141,6 +151,7 @@ final class ResetFixture {
         do { try await fixture.removeThisDeviceFromSync(); fatalError("Expected refusal") }
         catch NativeSyncResetError.cleanupFailed {}
         precondition(fixture.steps.isEmpty && fixture.markerStore!.file == original)
+        precondition(fixture.sharedDevice!.events == ["publish"], "a refused removal publishes and raises nothing")
         fixture.profileKeys.revokeFails = false
         fixture.clearAllSyncIds = {
             precondition(fixture.steps.first == "stop")
@@ -164,6 +175,11 @@ final class ResetFixture {
         precondition(defaults.object(forKey: "browser.setting.phiSyncTs") == nil)
         precondition(defaults.object(forKey: "phi.sync.entityId") == nil)
         precondition(fixture.localResetMarker?.present == false)
+        precondition(fixture.sharedDevice!.events.last == "publish")
+        precondition(fixture.sharedDevice!.events.filter { $0 == "raise" }.count == 2,
+                     "the failed cleanup and its retry each raised the epoch")
+        precondition(fixture.sharedDevice!.rotationsAtRaise == fixture.deviceKeyRotator!.count,
+                     "the epoch is raised after the rotation")
         let switched = ResetFixture(defaults)
         defaults.set("next-account", forKey: "phi.sync.entityId")
         switched.clearAllSyncIds = { switched.isCurrentAccount = { false } }
@@ -208,6 +224,7 @@ func accountResetTests(_ defaults: UserDefaults) async throws {
     precondition(reset.deviceKeyRotator!.count == 1 && reset.profileKeys.mappings.isEmpty)
     precondition(reset.markerStore!.file == PhiSyncMarkerFile(), "the marker deletion drops the journaled UUID")
     precondition(reset.profileKeys.revocations == 0, "the reset is not a revoke")
+    precondition(reset.sharedDevice!.events == ["raise", "publish"] && reset.sharedDevice!.rotationsAtRaise == 1)
 
     for refusal in [KeyAPIError.notLastDevice, KeyAPIError.deviceNotFound] {
         let refused = live()
@@ -220,6 +237,7 @@ func accountResetTests(_ defaults: UserDefaults) async throws {
         precondition(refused.steps.isEmpty && refused.profileKeys.mappings == ["local": "remote"])
         precondition(refused.deviceKeyRotator!.count == 0 && refused.manager.hasKey)
         precondition(refused.markerStore!.file == original, "a refusal forgets the operation and nothing else")
+        precondition(refused.sharedDevice!.events == ["publish"], "a refused reset raises no epoch")
     }
 
     let offline = live()
@@ -252,6 +270,7 @@ func accountResetTests(_ defaults: UserDefaults) async throws {
     stranger.profileKeys.resetError = KeyAPIError.deviceNotFound
     try await stranger.reconfigureSync()
     precondition(stranger.deviceKeyRotator!.count == 0 && !stranger.requiresReconfiguration)
+    precondition(stranger.sharedDevice!.events == ["raise", "publish"], "set up again raises the epoch without a rotation")
 
     // The resume keeps the reconfiguration blocked while the reset's outcome is unknown.
     let unknown = live()

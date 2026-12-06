@@ -1290,6 +1290,9 @@ class WebContentContainerViewController: NSViewController {
             : nil
 
         let path = CGMutablePath()
+        let visibleTabsX = isComfortableLayout
+            ? tabStripBarController?.normalZoneVisibleXRange(in: view)
+            : nil
 
         if let af = activeFrame,
            af.minX - invR > leftX + cornerR,
@@ -1333,6 +1336,18 @@ class WebContentContainerViewController: NSViewController {
             )
             path.addLine(to: rightApex)
             path.closeSubpath()
+            // Where the strip hides part of the tab, its outline is masked
+            // away; carry the content frame's top edge across that part.
+            if let visibleTabsX {
+                let notch = (af.minX - invR)...(af.maxX + invR)
+                for (startX, endX) in [
+                    (notch.lowerBound, min(notch.upperBound, visibleTabsX.lowerBound)),
+                    (max(notch.lowerBound, visibleTabsX.upperBound), notch.upperBound)
+                ] where endX > startX {
+                    path.move(to: CGPoint(x: startX, y: topY))
+                    path.addLine(to: CGPoint(x: endX, y: topY))
+                }
+            }
         } else {
             // Closed rounded rect outline (no active tab gap).
             path.move(to: CGPoint(x: leftX + cornerR, y: topY))
@@ -1372,8 +1387,9 @@ class WebContentContainerViewController: NSViewController {
         CATransaction.setDisableActions(!shouldAnimate)
         outerBorderLayer.path = drawsContentFrame ? path : nil
         outerBorderLayer.strokeColor = ThemedColor.border.resolve(in: view).cgColor
+        clipToVisibleTabs(outerBorderLayer, visibleX: visibleTabsX, keepingBelow: topY)
 
-        updateGroupBoundaryLayers(apexY: topY, invR: invR, activeTab: activeTabForBorder)
+        updateGroupBoundaryLayers(apexY: topY, invR: invR, activeTab: activeTabForBorder, visibleTabsX: visibleTabsX)
 
         CATransaction.commit()
         contentOuterBorderDidUpdateForTesting?(path)
@@ -1389,7 +1405,12 @@ class WebContentContainerViewController: NSViewController {
     ///
     /// Single path means the seam at the inverse-curve apex no longer
     /// exists by construction — stroke is one continuous shape.
-    private func updateGroupBoundaryLayers(apexY: CGFloat, invR: CGFloat, activeTab: Tab?) {
+    private func updateGroupBoundaryLayers(
+        apexY: CGFloat,
+        invR: CGFloat,
+        activeTab: Tab?,
+        visibleTabsX: ClosedRange<CGFloat>?
+    ) {
         let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
         guard traditionalLayout,
               let geometries = tabStripBarController?.groupGeometries(in: view,
@@ -1492,6 +1513,7 @@ class WebContentContainerViewController: NSViewController {
             }
 
             layer.path = path
+            clipToVisibleTabs(layer, visibleX: visibleTabsX)
             // `NSColor(resource:).cgColor` resolves against
             // `NSAppearance.currentDrawing()`, which isn't pinned here
             // — `updateGroupBoundaryLayers` runs from `viewDidLayout`,
@@ -1502,6 +1524,30 @@ class WebContentContainerViewController: NSViewController {
                 layer.strokeColor = group.color.nsColor.cgColor
             }
         }
+    }
+
+    /// Hides what `layer` draws outside the span where normal tabs show, so
+    /// a tab scrolled under the new-tab button or past the pinned tabs
+    /// doesn't leave its outline there. Below `apexY` (the strip's bottom
+    /// edge) the content frame stays whole.
+    private func clipToVisibleTabs(_ layer: CAShapeLayer, visibleX: ClosedRange<CGFloat>?, keepingBelow apexY: CGFloat? = nil) {
+        guard let visibleX else {
+            layer.mask = nil
+            return
+        }
+        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let bounds = view.bounds.insetBy(dx: -TabStripMetrics.Tab.idealWidth, dy: -TabStripMetrics.Tab.idealWidth)
+        mask.frame = bounds
+        let path = CGMutablePath()
+        path.addRect(CGRect(x: visibleX.lowerBound, y: bounds.minY,
+                            width: visibleX.upperBound - visibleX.lowerBound, height: bounds.height))
+        if let apexY {
+            path.addRect(CGRect(x: bounds.minX, y: bounds.minY,
+                                width: bounds.width, height: apexY + 0.5 - bounds.minY))
+        }
+        var toMask = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+        mask.path = path.copy(using: &toMask)
+        layer.mask = mask
     }
 
     private func clearGroupBoundaryLayers() {

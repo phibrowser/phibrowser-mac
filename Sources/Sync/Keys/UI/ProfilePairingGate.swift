@@ -52,11 +52,13 @@ final class ProfilePairingGate {
 
     static let enrollmentDefaultsKey = "sync.pairingEnrollment"
     private var enrollment = SyncPairingEnrollment() {
-        // Telemetry only (`SyncLaunchAnalytics`); `stop()` reports nothing, so app teardown keeps
-        // the last state. Nil in tests; the coordinator sets it.
+        // Telemetry (`SyncLaunchAnalytics`) and the shared device item, which reads the persisted
+        // record itself; neither feeds back into enrollment. `stop()` reports nothing, so app
+        // teardown keeps the last state. Nil in tests; the coordinator sets it.
         didSet { if isEnrollmentReported { pairingObserver?(enrollment.isPaired) } }
     }
-    /// Receives `isPaired` whenever enrollment is configured or changes, for the launch snapshot.
+    /// Receives `isPaired` whenever enrollment is configured or changes, for the launch snapshot
+    /// and the shared device item (docs/sync.md, "Shared device item").
     var pairingObserver: ((Bool) -> Void)?
     private var isEnrollmentReported = true
     private(set) var enrollmentGeneration = UUID()

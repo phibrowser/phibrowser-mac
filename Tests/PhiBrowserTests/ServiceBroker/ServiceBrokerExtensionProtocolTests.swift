@@ -1655,12 +1655,12 @@ final class ServiceBrokerExtensionProtocolTests: XCTestCase {
         "deleted": {
             "observations": 2, "browserMemoryEntries": 3, "agentMemoryEntries": 4,
             "ingestEvents": 1, "galaxyNodes": 1, "galaxyEdges": 2,
-            "journeyEvents": 5, "journeySessions": 6, "journeyIntents": 7,
-            "turnLinks": 8, "profiles": 0
+            "journeyEvents": 5, "journeyThreads": 6, "turnLinks": 8,
+            "importedItems": 0, "profiles": 0
         },
         "updated": {
-            "galaxyNodes": 1, "galaxyEdges": 0, "journeySessions": 2,
-            "journeyIntents": 3, "turnLinks": 4, "agentMemoryEntries": 5
+            "galaxyNodes": 1, "galaxyEdges": 0, "journeyThreads": 2,
+            "turnLinks": 4, "agentMemoryEntries": 5
         }
     }
     """#.utf8)
@@ -1691,7 +1691,7 @@ final class ServiceBrokerExtensionProtocolTests: XCTestCase {
         let result = try await handler.removeSiteMemories(
             host: "EXAMPLE.COM.", profileID: "Profile 2", accountID: "auth0|test-account")
 
-        XCTAssertEqual(result.deleted.observations, 2)
+        XCTAssertEqual(result.scope.host, "example.com")
         let brokerCount = await broker.count()
         let loopbackCount = await loopback.count()
         XCTAssertEqual(brokerCount, 0)
@@ -1754,7 +1754,7 @@ final class ServiceBrokerExtensionProtocolTests: XCTestCase {
         let result = try await removal.value
 
         XCTAssertEqual(brokerCountBeforeRelease, 1)
-        XCTAssertEqual(result.deleted.observations, 2)
+        XCTAssertEqual(result.scope.host, "example.com")
         let brokerCount = await broker.count()
         let loopbackCount = await loopback.count()
         XCTAssertEqual(brokerCount, 1)
@@ -1866,8 +1866,7 @@ final class ServiceBrokerExtensionProtocolTests: XCTestCase {
             statusCode: 200, headers: [], body: Self.siteRemovalBody), recorder: recorder)
         let result = try await handler.removeSiteMemories(
             host: "EXAMPLE.COM.", profileID: "Profile 2", accountID: "auth0|test-account")
-        XCTAssertEqual(result.deleted.observations, 2)
-        XCTAssertEqual(result.updated.galaxyNodes, 1)
+        XCTAssertEqual(result.scope, SiteMemoryRemovalScope(host: "example.com", includeSubdomains: false))
         let recorded = await recorder.lastRequest()
         let request = try XCTUnwrap(recorded)
         XCTAssertEqual(request.service, .phiMemory)
@@ -1912,16 +1911,6 @@ final class ServiceBrokerExtensionProtocolTests: XCTestCase {
             XCTAssertEqual(result.scope.kind, .site)
             XCTAssertEqual(result.scope.site, "example.com")
             XCTAssertFalse(result.dryRun)
-            XCTAssertEqual(result.deleted.agentMemoryEntries, 4)
-            XCTAssertEqual(result.deleted.journeyEvents, 5)
-            XCTAssertEqual(result.deleted.journeySessions, 6)
-            XCTAssertEqual(result.deleted.journeyIntents, 7)
-            XCTAssertEqual(result.deleted.turnLinks, 8)
-            XCTAssertEqual(result.deleted.profiles, 0)
-            XCTAssertEqual(result.updated.journeySessions, 2)
-            XCTAssertEqual(result.updated.journeyIntents, 3)
-            XCTAssertEqual(result.updated.turnLinks, 4)
-            XCTAssertEqual(result.updated.agentMemoryEntries, 5)
         }
     }
 

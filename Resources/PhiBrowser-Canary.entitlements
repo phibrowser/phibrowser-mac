@@ -11,6 +11,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>87DQ3HMK5G.com.phibrowser.canary.Mac.webauthn</string>
+		<string>87DQ3HMK5G.com.phibrowser.canary.sync</string>
 	</array>
 	<key>com.apple.security.app-sandbox</key>
 	<false/>

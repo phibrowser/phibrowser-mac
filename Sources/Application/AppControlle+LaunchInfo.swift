@@ -5,6 +5,7 @@
 
 import Foundation
 import AppKit
+import Combine
 import PostHog
 
 /// Rate-limits the activation-driven `Application Opened` PostHog event.
@@ -117,6 +118,50 @@ final class ApplicationVersionEventTracker {
     private static func buildValue(_ build: String) -> Any {
         if let int = Int(build) { return int }
         return build
+    }
+}
+
+/// One reading of a local store's user-facing Profile and Space counts, as
+/// reported by `profile_space_snapshot`. The store identity scopes
+/// deduplication across account changes; only the two counts are sent to
+/// PostHog.
+struct ProfileSpaceSnapshot: Equatable {
+    let storeID: UUID
+    let profiles: Int
+    let spaces: Int
+
+    /// How long a reading must stand before it is reported. Bulk changes (an
+    /// import, a Migration run, a first sync download) then report where they
+    /// end instead of every step. Reporting does not wait for sync: Spaces
+    /// sync hides are left out from stored data, before the sync state loads.
+    static let settleInterval: DispatchQueue.SchedulerTimeType.Stride = .seconds(2)
+
+    /// Reduces raw readings to the ones worth reporting. A nil reading means
+    /// the lists are not ready (no bound store, or a first-run store whose
+    /// default Space is not seeded yet). The scheduler is injected so tests
+    /// drive time by hand.
+    static func reportable<Readings: Publisher, Context: Scheduler>(
+        from readings: Readings,
+        settlingFor interval: Context.SchedulerTimeType.Stride,
+        on scheduler: Context,
+        isCurrentStore: @escaping (UUID) -> Bool
+    ) -> AnyPublisher<ProfileSpaceSnapshot, Never>
+    where Readings.Output == ProfileSpaceSnapshot?, Readings.Failure == Never {
+        readings
+            // The lists republish far more often than the counts move, and a
+            // repeat must not restart the settle. Applied before the unready
+            // readings are dropped, so one of those ends the run: an unbind
+            // or a rebind publishes one, and the reading that follows is
+            // taken again even when its counts are the ones seen before.
+            .removeDuplicates()
+            .compactMap { $0 }
+            .debounce(for: interval, scheduler: scheduler)
+            // The account can change while a reading settles.
+            .filter { isCurrentStore($0.storeID) }
+            // After the settle, so a burst that ends on the reported counts
+            // is not a change.
+            .removeDuplicates()
+            .eraseToAnyPublisher()
     }
 }
 
@@ -332,6 +377,47 @@ extension AppController {
     func captureApplicationOpenedIfDue() {
         guard applicationOpenedThrottle.shouldEmit() else { return }
         captureApplicationOpened(fromBackground: true)
+    }
+
+    /// Reports the user-facing Profile and Space counts once they settle,
+    /// starting with the launch reading. Installed only once PostHog is
+    /// configured.
+    func observeProfileSpaceCountsForAnalytics() {
+        guard profileSpaceSnapshotObservation == nil else { return }
+        let profiles = ProfileManager.shared
+        let spaces = SpaceManager.shared
+        profiles.refreshIfChanged()
+        // @Published delivers before assignment, so count the incoming lists
+        // instead of reading them back from the managers.
+        let readings = profiles.$profiles.combineLatest(spaces.$spaces)
+            .map { profileList, spaceList -> ProfileSpaceSnapshot? in
+                guard let store = AccountController.shared.localDataAccount?.localStorage,
+                      spaces.acceptsStoreAction(from: store.identifier),
+                      spaces.hasStoredSpacesForAnalytics else { return nil }
+                let currentProfiles = profileList.isEmpty ? ProfileManager.readProfiles() : profileList
+                guard let currentProfiles else { return nil }
+                return ProfileSpaceSnapshot(
+                    storeID: store.identifier,
+                    profiles: ProfileManager.userAssignableProfiles(in: currentProfiles).count,
+                    spaces: SpaceManager.userSpaceCountForAnalytics(in: spaceList)
+                )
+            }
+        profileSpaceSnapshotObservation = ProfileSpaceSnapshot
+            .reportable(
+                from: readings,
+                settlingFor: ProfileSpaceSnapshot.settleInterval,
+                on: DispatchQueue.main,
+                isCurrentStore: { storeID in
+                    AccountController.shared.localDataAccount?.localStorage.identifier == storeID
+                        && spaces.acceptsStoreAction(from: storeID)
+                }
+            )
+            .sink { snapshot in
+                PostHogSDK.shared.capture("profile_space_snapshot", properties: [
+                    "total_profiles": snapshot.profiles,
+                    "total_spaces": snapshot.spaces,
+                ])
+            }
     }
 
     /// Emits the throttled activation event on every `didBecomeActive` for

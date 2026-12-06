@@ -36,12 +36,12 @@ final class KeyEnvelopeAPIClientTests: XCTestCase {
         }
         let created = try await makeClient().putAccount(salt: Data([1]), kdfVersion: "v1",
             kdfParams: Data("{}".utf8), recoveryEnvelope: Data([2]))
-        XCTAssertTrue(created)
+        XCTAssertEqual(created, .created(keyStateId: nil))
 
         StubURLProtocol.handler = { _ in (409, Data(#"{"code":"already_initialized","message":"x"}"#.utf8)) }
         let again = try await makeClient().putAccount(salt: Data([1]), kdfVersion: "v1",
             kdfParams: Data("{}".utf8), recoveryEnvelope: Data([2]))
-        XCTAssertFalse(again)
+        XCTAssertEqual(again, .alreadyInitialized)
     }
 
     func testGetAccountDecodesBase64AndHandles404() async throws {

@@ -241,14 +241,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     /// macOS 26 fills a plain layer inside the panel's glass instead of a
     /// `BackdropContainerView`, so the navigation palette is painted here.
-    private let paletteBackdropLayer: CAGradientLayer = {
-        let layer = CAGradientLayer()
-        layer.startPoint = CGPoint(x: 0.5, y: 1)
-        layer.endPoint = CGPoint(x: 0.5, y: 0)
-        layer.contentsFormat = .RGBA16Float
-        layer.isHidden = true
-        return layer
-    }()
+    private let paletteBackdropLayer = NavigationPaletteLayer()
     private lazy var paletteBackdropView: NSView = {
         let view = NSView()
         view.wantsLayer = true
@@ -379,13 +372,14 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     private func updatePaletteBackdrop() {
         guard !isSpaceSwitchBackdropOverridden else { return }
         let context = state.themeContext
+        let noise = context.currentTheme.navigationNoise
         let colors = context.currentTheme.navigationColors(for: context.currentAppearance)
+            ?? (noise > 0 ? [ThemedColor.windowOverlayBackground.resolve(in: view)] : nil)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard let colors else {
             paletteBackdropLayer.isHidden = true
-            paletteBackdropLayer.colors = nil
             paletteBackdropColors = nil
             view.phiLayer?.setBackgroundColor(.windowOverlayBackground)
             return
@@ -393,9 +387,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         view.phiLayer?.backgroundColor = nil
         view.layer?.backgroundColor = nil
         if colors != paletteBackdropColors {
-            paletteBackdropLayer.colors = ColoredVisualEffectView.gradientColors(colors)
+            paletteBackdropLayer.setColors(colors)
             paletteBackdropColors = colors
         }
+        paletteBackdropLayer.setNoise(noise)
         paletteBackdropLayer.isHidden = false
     }
 
@@ -767,10 +762,11 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         let window = view.window
         let active = isMediaPresented && isContentActive && state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
-            && window?.isVisible == true && window?.isMiniaturized == false
-            && window?.occlusionState.contains(.visible) == true
+            && window != nil
             && !view.isHiddenOrHasHiddenAncestor
-        mediaController.setActive(active, on: mediaSurface)
+        let onScreen = window?.isVisible == true && window?.isMiniaturized == false
+            && window?.occlusionState.contains(.visible) == true
+        mediaController.setActive(active, on: mediaSurface, onScreen: onScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {
@@ -1175,27 +1171,20 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             let context = target.state.themeContext
             let toColors = context.currentTheme.navigationColors(for: context.currentAppearance)
                 ?? [ThemedColor.windowOverlayBackground.resolve(in: target.view)]
-            let to = ColoredVisualEffectView.gradientColors(toColors)
-            let fromSamples = paletteBackdropLayer.isHidden ? nil
-                : (paletteBackdropLayer.presentation()?.colors ?? paletteBackdropLayer.colors) as? [CGColor]
             let fromFlat = layer.presentation()?.backgroundColor ?? layer.backgroundColor
-            // A flat fill starts the ramp as that color at every stop.
-            let from = fromSamples?.count == to.count ? fromSamples
-                : fromFlat.map { Array(repeating: $0, count: to.count) }
+            let from = paletteBackdropLayer.isHidden ? fromFlat.map { NavigationPaletteLayer.Fill(primary: $0) }
+                : paletteBackdropLayer.presentedFill
             isSpaceSwitchBackdropOverridden = true
             view.phiLayer?.backgroundColor = nil
             layer.backgroundColor = nil
-            paletteBackdropLayer.colors = to
+            paletteBackdropLayer.setColors(toColors)
+            paletteBackdropLayer.setNoise(context.currentTheme.navigationNoise)
             paletteBackdropColors = nil
             paletteBackdropLayer.isHidden = false
-            guard let from else { return }
-            let ramp = CABasicAnimation(keyPath: "colors")
-            ramp.fromValue = from
-            ramp.toValue = to
-            ramp.duration = duration
-            ramp.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            ramp.beginTime = paletteBackdropLayer.convertTime(startTime, from: nil)
-            paletteBackdropLayer.add(ramp, forKey: "phi.fillRamp")
+            if let from {
+                paletteBackdropLayer.animate(from: from, duration: duration, startTime: startTime,
+                                             timing: CAMediaTimingFunction(name: .easeInEaseOut), key: "phi.fillRamp")
+            }
         }
     }
 
@@ -1215,7 +1204,7 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             view.layer?.backgroundColor = nil
         } else {
             isSpaceSwitchBackdropOverridden = false
-            paletteBackdropLayer.removeAnimation(forKey: "phi.fillRamp")
+            paletteBackdropLayer.removeFillAnimation(forKey: "phi.fillRamp")
             updatePaletteBackdrop()
         }
     }

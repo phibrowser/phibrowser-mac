@@ -134,7 +134,7 @@ private struct DownloadsBottomBar: View {
     
     private func openAllDownloadsPage() {
         let url = URLProcessor.processUserInput("phi://downloads")
-        SpaceSessionControllersManager.shared.activeWindowController?.browserState.createTab(url)
+        SpaceSessionControllersManager.shared.activeWindowController?.browserState.createTabAtNewTabPosition(url)
     }
 }
 

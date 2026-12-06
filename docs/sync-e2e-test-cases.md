@@ -381,7 +381,7 @@ report and record the native, framework and service versions used on two Macs.
 Hostless scripts under `build-scripts/` exercise production native logic with
 controlled storage/transport boundaries. Relevant scripts include
 `test-sync-cleanup-resume.sh`, `test-sync-pairing-retry.sh`, `test-sync-join.sh`,
-`test-sync-setup-dismissal.sh`, `test-sync-local-changes.sh`,
+`test-sync-key-state.sh`, `test-sync-setup-dismissal.sh`, `test-sync-local-changes.sh`,
 `test-sync-helper.sh`, `test-sync-space-replay.sh`,
 `test-sync-pin-scope-follower.sh`, `test-sync-pin-scope-publication.sh` and
 `test-sync-pin-scope-store.sh`.

@@ -277,6 +277,12 @@ final class TabStripBarController: NSViewController {
     }
 
     /// Forwards to the underlying tab strip — used by the content border
+    /// outline coordinator to keep tab outlines within the visible tabs.
+    func normalZoneVisibleXRange(in coordView: NSView) -> ClosedRange<CGFloat>? {
+        tabStrip.normalZoneVisibleXRange(in: coordView)
+    }
+
+    /// Forwards to the underlying tab strip — used by the content border
     /// outline coordinator to draw per-group colored boundary paths
     /// (unified underline + active-tab outline) in WCC coords.
     func groupGeometries(in coordView: NSView, activeTab: Tab?) -> [TabStrip.GroupGeometry] {

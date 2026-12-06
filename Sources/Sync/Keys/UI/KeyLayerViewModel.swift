@@ -1366,10 +1366,14 @@ final class KeyLayerViewModel: ObservableObject {
 /// key-layer views without touching the network.
 struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     func listDevices() async throws -> [AccountDeviceDTO] { [] }
-    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool { true }
+    func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
+        .created(keyStateId: nil)
+    }
     func getAccount() async throws -> AccountKeyStateDTO? { nil }
-    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {}
-    func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? { nil }
+    func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                    keyStateId: String?) async throws {}
+    func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? { nil }
+    func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {}
     func revokeDevice(deviceKeyId: String) async throws {}
     func resetAccount(operationId: UUID, deviceKeyId: String) async throws {}
     func postJoinRequest(publicKey: Data, name: String, platform: String) async throws -> String { "preview" }
@@ -1378,7 +1382,8 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
         JoinRequestDTO(requestId: id, requestingPublicKey: Data(), name: "", platform: "macos",
                        status: "pending", grantedArkEnvelope: Data(), createdAt: Date(), resolvedByDeviceKeyId: nil)
     }
-    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {}
+    func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                            keyStateId: String?) async throws {}
     func denyJoinRequest(id: String) async throws {}
     func listProfiles() async throws -> [ProfileSummaryDTO] { [] }
     func getProfileKey(uuid: String) async throws -> ProfileKeyDTO? { nil }
@@ -1386,8 +1391,11 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
         throw URLError(.unsupportedURL)
     }
     func putProfileKey(uuid: String, envelope: Data) async throws -> Bool { true }
-    func getDomainKey(domain: String) async throws -> Data? { nil }
+    func getDomainKey(domain: String) async throws -> DomainKeyDTO? { nil }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool { true }
+    func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+        .written
+    }
     func putResetRequest(operationId: UUID, deviceKeyId: String, publicKey: Data,
                          name: String, platform: String) async throws -> ResetRequestDTO {
         ResetRequestDTO(operationId: operationId.uuidString.lowercased(), status: "pending", createdAt: Date(),

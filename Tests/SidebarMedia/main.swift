@@ -101,6 +101,7 @@ struct SidebarMediaHarness {
     static func main() async {
         if CommandLine.arguments.contains("--dismissed-space-switch") {
             await dismissedSourceSurvivesSpaceSwitch()
+            await dismissalSurvivesWindowConcealment()
             print("Dismissed source Space-switch checks passed")
             return
         }
@@ -144,6 +145,7 @@ struct SidebarMediaHarness {
         }
         if !CommandLine.arguments.contains("--multi-source") {
             await dismissedSourceSurvivesSpaceSwitch()
+            await dismissalSurvivesWindowConcealment()
             await pausedSourceDoesNotAppearAfterNavigation()
             await pausedSplitSourceDoesNotAppearAfterSpaceSwitch()
             await observationSurvivesPresentationExit()
@@ -349,6 +351,46 @@ struct SidebarMediaHarness {
                 precondition(!c.isDismissed && probe.heights.last == 38,
                              "Replacing the media source must still restore eligibility")
             }
+        }
+    }
+
+    @MainActor
+    static func dismissalSurvivesWindowConcealment() async {
+        for kind in [SidebarMediaController.Surface.Kind.docked, .floating] {
+            let f = Fixture([260, 261]); defer { f.stop() }
+            let c = f.controller
+            let surface = SidebarMediaController.Surface(session: f.state, kind: kind)
+            c.setActive(true, on: surface)
+            c.setActive(false, on: .docked)
+            let probe = MediaPresentationProbe(controller: c, surface: surface)
+            await tick()
+            precondition(probe.heights.last == 38)
+            c.dismissCurrent(for: require(c.item), from: surface)
+            await tick()
+            // Another desktop, minimize/restore or occlusion: the sidebar stays open.
+            c.setActive(true, on: surface, onScreen: false)
+            precondition(c.activeSurface == surface, "An off-screen window must not close the sidebar's player")
+            c.setActive(true, on: surface)
+            await tick()
+            precondition(c.isDismissed && probe.heights.last == 0,
+                         "The window returning on screen must keep the player dismissed")
+            c.setActive(false, on: surface)
+            c.setActive(true, on: surface, onScreen: false)
+            c.setActive(true, on: surface)
+            await tick()
+            precondition(!c.isDismissed && probe.heights.last == 38,
+                         "Reopening the sidebar, even while off screen, must still reset dismissal")
+            guard kind == .docked else { continue }
+            let controls = f.tabs[0].controls
+            c.setActive(true, on: surface, onScreen: false)
+            let offScreenSnapshots = controls.snapshotCount
+            await tick(1_200)
+            precondition(controls.snapshotCount == offScreenSnapshots,
+                         "Progress polling must pause while the window is off screen")
+            c.setActive(true, on: surface)
+            await tick(1_200)
+            precondition(controls.snapshotCount > offScreenSnapshots,
+                         "Progress polling must resume when the window returns on screen")
         }
     }
 

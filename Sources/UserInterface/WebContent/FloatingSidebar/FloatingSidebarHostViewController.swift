@@ -70,6 +70,10 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// Folder and Space previews shown from inside the panel. Each is a
     /// child panel rather than a popover and pins the panel the same way.
     private let panelFolderPreviews = NSHashTable<BookmarkFolderPreview>.weakObjects()
+    /// The Space theme editor opened while the panel was up, from its context
+    /// menu or the menu bar. A child window of the browser window that pins
+    /// the panel the same way.
+    private weak var panelThemeEditor: NSWindow?
     private var popoverObservers: [NSObjectProtocol] = []
     /// The presented Space's content was made the panel's while the panel
     /// was hidden, without activation or layout; `installContent` runs
@@ -156,10 +160,33 @@ final class FloatingSidebarHostViewController: NSViewController {
                 self.panelOverlayDidClose()
             }
         })
+        popoverObservers.append(center.addObserver(forName: .spaceThemeEditorDidShow, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let editor = note.object as? NSWindow,
+                      let window = self.view.window, editor.parent === window,
+                      self.isShownOrShowing else { return }
+                self.panelThemeEditor = editor
+                self.cancelFloatingSidebarHide()
+            }
+        })
+        popoverObservers.append(center.addObserver(forName: .spaceThemeEditorDidClose, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let editor = note.object as? NSWindow,
+                      editor === self.panelThemeEditor else { return }
+                self.panelThemeEditor = nil
+                // The editor closes on a click elsewhere or the app going
+                // inactive; the panel goes with it unless the pointer is on it,
+                // even if the pointer is now outside the window.
+                if !self.isMouseInsideFloatingSidebarVisibleRegion() {
+                    self.pointerTouchedFloatingSidebar = false
+                }
+                self.panelOverlayDidClose()
+            }
+        })
     }
 
     private var hasPanelOverlay: Bool {
-        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty
+        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty || panelThemeEditor != nil
     }
 
     private func panelOverlayDidClose() {
@@ -1327,6 +1354,9 @@ final class FloatingSidebarHostViewController: NSViewController {
         let previews = panelFolderPreviews.allObjects
         panelFolderPreviews.removeAllObjects()
         previews.forEach { $0.invalidate() }
+        // The theme editor isn't anchored to the panel and stays up; it just
+        // stops pinning a panel that is gone.
+        panelThemeEditor = nil
         visibilityGeneration += 1
         let generation = visibilityGeneration
         floatingSidebarLeadingConstraint?.update(offset: floatingSidebarHiddenLeading)

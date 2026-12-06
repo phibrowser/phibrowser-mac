@@ -77,6 +77,15 @@ final class SpacesStripHostingView: ThemedHostingView {
         super.scrollWheel(with: event)
     }
 
+    /// On macOS 14 the hosting view still claims hits while hidden, taking
+    /// clicks from the sidebar buttons and traffic lights in its row.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if #unavailable(macOS 15), isHiddenOrHasHiddenAncestor {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+
     /// Publish the new icon with the old selection before preparation can
     /// block the main thread. Layout alone does not submit its pixels.
     func prepareSpacesSelection(fromSpaceId: String, toSpaceId: String) {
@@ -673,7 +682,8 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
-        mediaController.setActive(false, on: mediaSurface)
+        // Minimizing also lands here; the sidebar itself stays open.
+        updateMediaActivation()
         // A concealed Space's sidebar keeps its hover state for its next reveal.
         guard view.window == nil else { return }
         endTouchReveal()
@@ -1383,10 +1393,11 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         let active = (layoutActive ?? isSidebarContentActive)
             && !state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
-            && window?.isVisible == true && window?.isMiniaturized == false
-            && window?.occlusionState.contains(.visible) == true
+            && window != nil
             && !view.isHiddenOrHasHiddenAncestor
-        mediaController.setActive(active, on: mediaSurface)
+        let onScreen = window?.isVisible == true && window?.isMiniaturized == false
+            && window?.occlusionState.contains(.visible) == true
+        mediaController.setActive(active, on: mediaSurface, onScreen: onScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {

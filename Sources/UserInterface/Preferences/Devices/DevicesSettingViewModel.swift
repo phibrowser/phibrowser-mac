@@ -52,11 +52,19 @@ final class DevicesSettingViewModel: ObservableObject {
         }
     }
     /// Whether the pane shows the ordinary **Set up sync on this device** card while this Mac
-    /// is not set up. A pending reconfiguration wins: its card is the only way forward. So
-    /// does a start over request past its date: the ready row says that continuing deletes
-    /// the old sync data, and **Cancel request** brings the card back.
+    /// is not set up (ruled 2026-12-06: never a second setup entry beside a request row that is
+    /// itself the way forward). A pending reconfiguration wins: its card is the only way
+    /// forward. Hidden while the start-over row shows a request with a date, pending or ready
+    /// (it shows the date, the code and **Cancel request**, which brings the card back), and
+    /// while it shows an approved request (**Continue setup** is the entry). Shown for a request
+    /// the server ended otherwise (declined, refused, expired: setup is the next step), and for
+    /// a journal without a date yet (the `PUT`'s answer never arrived): only the setup window
+    /// can finish or repair that request.
     var showsOrdinarySetupEntry: Bool {
-        !requiresReconfiguration && !startOverReadyShown
+        guard !requiresReconfiguration else { return false }
+        if let outcome = startOverOutcome { return outcome.kind != .approved }
+        guard let pending = startOverPending else { return true }
+        return pending.executeAfter == nil
     }
     /// The row offers **Continue**: the journal's date has passed and the pane's status read
     /// did not find the request already ended on the server.

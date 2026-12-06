@@ -269,8 +269,39 @@ final class DevicesSettingViewModelTests: XCTestCase {
         let (waiting, _) = startOverModel(executeAfter: Date().addingTimeInterval(3600))
         await waiting.loadAll()
         XCTAssertEqual(waiting.startOverPending?.isReady, false)
-        XCTAssertTrue(waiting.showsOrdinarySetupEntry, "before the date the ordinary entry opens the waiting page")
+        XCTAssertFalse(waiting.showsOrdinarySetupEntry,
+                       "before the date the row (date, code, Cancel request) is the only entry (ruled 2026-12-06)")
         await waiting.stopPolling()
+    }
+
+    /// A journal whose `PUT` answer never arrived has no date: only the setup window can finish
+    /// or repair that request, so the ordinary entry stays beside the row.
+    func testAJournalWithoutADateKeepsTheOrdinaryEntry() async throws {
+        let (vm, _) = startOverModel(executeAfter: Date().addingTimeInterval(3600))
+        let undated = SyncResetRequestJournal(operationId: UUID(), deviceKeyID: "dev", createdAt: Date())
+        vm.resetRequestJournal = { undated }
+        await vm.loadAll()
+        XCTAssertNotNil(vm.startOverPending)
+        XCTAssertNil(vm.startOverPending?.executeAfter)
+        XCTAssertTrue(vm.showsOrdinarySetupEntry)
+        await vm.stopPolling()
+    }
+
+    /// Cancel request brings the ordinary entry back; a reconfiguration still hides it.
+    func testTheOrdinaryEntryFollowsTheRowAndReconfigurationWins() async throws {
+        let (vm, journal) = startOverModel(executeAfter: Date().addingTimeInterval(3600))
+        var current: SyncResetRequestJournal? = journal
+        vm.resetRequestJournal = { current }
+        vm.cancelResetRequestAction = { current = nil }
+        await vm.loadAll()
+        XCTAssertFalse(vm.showsOrdinarySetupEntry)
+        await vm.cancelStartOver()
+        XCTAssertNil(vm.startOverPending)
+        XCTAssertTrue(vm.showsOrdinarySetupEntry, "Cancel request brings the card back")
+        vm.reconfigurationRequired = { true }
+        await vm.loadAll()
+        XCTAssertFalse(vm.showsOrdinarySetupEntry, "a reconfiguration still wins")
+        await vm.stopPolling()
     }
 
     /// While the pane is shown the row flips at `execute_after` without a reload; once the
@@ -372,6 +403,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await vm.startOverStatusRead?.value
         XCTAssertEqual(vm.startOverOutcome, .init(operationId: journal.operationId, kind: .approved))
         XCTAssertFalse(vm.startOverReadyShown)
+        XCTAssertFalse(vm.showsOrdinarySetupEntry, "Continue setup is the entry: no second one beside it")
         await vm.cancelStartOver()
         await vm.dismissStartOverOutcome()
         XCTAssertEqual(cancels, 0)

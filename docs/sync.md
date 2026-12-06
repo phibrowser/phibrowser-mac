@@ -676,12 +676,18 @@ data and sets up sync on this Mac, and offers **Continue** beside **Cancel
 request**. Continue opens the setup window with its first status read confirmed
 (`ProfilePairingGate.requestPresentation(controller:startOverConfirmed:)`), so
 it reads the status at once and executes as in step 5; nothing executes and no
-window opens without that click. While the row is ready the pane hides the ordinary **Set up
-sync on this device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`), so the only buttons are the two that say what they
-do; Cancel request brings the card back. That card can still open setup on a
-request past its date when the row cannot be ready (the journal holds no date
-yet) or has not flipped; setup then shows its ready page and deletes nothing
-until Continue there (step 5). The row reads the journal on every load (each time the pane
+window opens without that click. The pane never shows a second setup entry beside a row
+that is itself the way forward (ruled 2026-12-06): the ordinary **Set up sync on this
+device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`) is hidden while the row
+shows a request with a date, pending or ready (it shows the date, the verification code and
+**Cancel request**; Cancel request brings the card back), and while it shows an approved
+request (**Continue setup** is the entry, below). It is shown for a request the server
+ended otherwise (declined, refused, expired: setup is the next step) and for a journal
+that holds no date yet (the `PUT`'s answer never arrived): only the setup window can
+finish or repair that request, and if it is past its date there, setup shows its ready
+page and deletes nothing until Continue (step 5). A pending reconfiguration still wins
+over all of this. Before the date, the waiting page is therefore not reachable from
+Settings → Sync; the row carries what it shows (date, code, Cancel request). The row reads the journal on every load (each time the pane
 appears; closing the setup window reloads the pane), and while the pane is shown
 one wall-clock timer flips it at the date, so a Mac that slept through it flips
 on wake. The timer is a dispatch timer source with a one-second leeway;

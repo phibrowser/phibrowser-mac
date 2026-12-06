@@ -330,6 +330,35 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(liveRows(access).compactMap(\.syncId), ["a"], "The duplicate is merged into the smaller identity")
     }
 
+    /// The same cursor, but the replayed entity is a newer remote edit (`new.example`) with an
+    /// illegal rank, which the plan refuses. The refused bytes must not become `server`: the durable
+    /// republish predicate would then send the local `old.example` over the account's edit.
+    func testM2_aRefusedReplayedEntityLeavesAMissingServerBaselineAndPublishesNothing() async throws {
+        var rows: [PhiLocalURLRule] = []
+        var table = PhiOwnedItemTable()
+        seedSettled("a", id: "i-a", host: "old.example", accountStamp: 100, rows: &rows, table: &table)
+        table.cursors["a"]?.server = nil        // What the older build left behind
+        let client = FakePhiSyncClient()
+        let edited = urlRulePayload(uuid: "a", host: "new.example", rank: "V0",
+                                    contentStamp: 200, targetStamp: 100, rankStamp: 200)
+        client.seed(tagHash: ruleHash("a"),
+                    ciphertext: try PhiEntityCodec.encrypt(envelope(edited), key: key),
+                    version: 2, entityId: "srv-a")
+        let access = FakeURLRuleAccess(rows: rows)
+        let store = MemoryOwnedItemStore()
+        store.table = table
+        let engine = try makeRuleEngine(access, store, client: client, marker: "2", acceptanceVersion: 1)
+        await engine.setSpaceSyncEnabled(true)
+
+        for _ in 0..<5 { await engine.pullOnce() }
+
+        XCTAssertEqual(client.getUpdatesCalls.first?.marker ?? nil, nil, "The first round replays from a nil marker")
+        XCTAssertTrue(client.commits.filter { $0.name == PhiSyncEntity.urlRuleEntityName }.isEmpty,
+                      "The local row is not sent over the account's edit")
+        XCTAssertNil(store.table.cursors["a"]?.server, "Refused bytes are not a server baseline")
+        XCTAssertEqual(liveRows(access).map(\.host), ["old.example"], "The refused edit is not applied")
+    }
+
     private func committedRule(_ call: FakePhiSyncClient.CommitCall) throws -> Phi_PhiURLRuleEntity {
         let envelope = try PhiEntityCodec.decrypt(try XCTUnwrap(call.ciphertext), key: key)
         return try XCTUnwrap(URLRuleKind.entity(from: envelope))

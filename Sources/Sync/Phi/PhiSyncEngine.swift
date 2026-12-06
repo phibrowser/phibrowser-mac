@@ -5857,10 +5857,14 @@ actor PhiSyncEngine {
         // neither loop above runs for it. A cursor without a server baseline (left by a build
         // before `pendingServer`; the acceptance replay delivers its entity again) would then
         // keep none, never count as at rest, and its duplicate would never merge. Take the
-        // arrival's raw bytes for it: they are the account's entity, and nothing is applied.
+        // arrival's raw bytes for it only when they ARE the baseline: then they record what
+        // both sides already hold and can never start a publication. Any other arrival that
+        // landed nothing was refused or set aside before landing (an illegal rank is refused
+        // in the plan and reaches no outcome set), and taking its bytes would make the durable
+        // republish predicate send the local row over the account's newer entity.
         for (identity, server) in output.serverBytes where !outcome.landed.contains(identity) {
             guard var cursor = table.cursors[identity], cursor.server == nil,
-                  cursor.reconciled != nil, cursor.pendingApply == nil,
+                  cursor.reconciled == server, cursor.pendingApply == nil,
                   !cursor.pendingTombstone, !cursor.pendingDelete, cursor.deletedAtMs == nil,
                   !outcome.parked.contains(identity), !outcome.refused.contains(identity) else {
                 continue

@@ -57211,10 +57211,58 @@
       "comment" : "Authentication toolbar - Name of the Profile used for a private sign-in",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Inkognito)"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ (Incognito)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Incógnito)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Navigation privée)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（シークレット）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (시크릿 모드)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Incognito)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（无痕）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（無痕模式）"
           }
         }
       }
@@ -57223,10 +57271,58 @@
       "comment" : "Authentication window - Shown when the selected Profile cannot open the sign-in page",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil konnte nicht gewechselt werden"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't switch Profile"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo cambiar de Perfil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de changer de profil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイルを切り替えられませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필을 전환하지 못했어요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan niet van profiel wisselen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法切换个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法切換設定檔"
           }
         }
       }
@@ -70689,7 +70785,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Für Erweiterungen, die auf Manifest V2 basieren, das Chromium nicht mehr unterstützt. Wird nach einem Neustart von Phi wirksam."
+            "value" : "Aktiviert die Unterstützung für Erweiterungen, die auf Manifest V2 basieren, das Chromium nicht mehr unterstützt. Wird nach einem Neustart von Phi wirksam."
           }
         },
         "en" : {
@@ -70701,43 +70797,43 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para las extensiones creadas con Manifest V2, que Chromium ya no admite. Se aplica después de reiniciar Phi."
+            "value" : "Activa la compatibilidad con las extensiones creadas con Manifest V2, que Chromium ya no admite. Se aplica al reiniciar Phi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour les extensions conçues pour Manifest V2, que Chromium ne prend plus en charge. S'applique après le redémarrage de Phi."
+            "value" : "Active la prise en charge des extensions conçues pour Manifest V2, que Chromium ne prend plus en charge. Prend effet au redémarrage de Phi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromiumでサポートが終了した、Manifest V2ベースの拡張機能が対象です。Phiの再起動後に適用されます。"
+            "value" : "Chromiumでサポートが終了した、Manifest V2ベースの拡張機能のサポートをオンにします。Phiの再起動後に適用されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium이 더 이상 지원하지 않는 Manifest V2 기반 확장 프로그램을 위한 설정이에요. Phi를 다시 시작한 뒤에 적용돼요."
+            "value" : "Chromium이 더 이상 지원하지 않는 Manifest V2 기반 확장 프로그램 지원을 켜요. Phi를 다시 시작하면 적용돼요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Voor extensies die zijn gebouwd op Manifest V2, dat niet meer door Chromium wordt ondersteund. Wordt toegepast nadat Phi opnieuw is gestart."
+            "value" : "Zet ondersteuning aan voor extensies die zijn gebouwd op Manifest V2, dat niet meer door Chromium wordt ondersteund. Wordt van kracht wanneer Phi opnieuw wordt gestart."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "适用于基于 Manifest V2 构建的扩展程序，Chromium 已不再支持该版本。重启 Phi 后生效。"
+            "value" : "开启对基于 Manifest V2 构建的扩展程序的支持，Chromium 已不再支持该版本。重启 Phi 后生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "適用於以 Manifest V2 建構的擴充功能，Chromium 已不再支援 Manifest V2。Phi 重新啟動後生效。"
+            "value" : "開啟後可支援以 Manifest V2 建構的擴充功能，Chromium 已不再支援 Manifest V2。Phi 重新啟動後生效。"
           }
         }
       }
@@ -70926,10 +71022,58 @@
       "comment" : "Advanced settings - Restart prompt button that keeps the change to the Manifest V2 extensions setting and postpones restarting",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Später neu starten"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Restart Later"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar más tarde"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redémarrer plus tard"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "後で再起動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에 다시 시작"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herstart later"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍后重启"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後重新啟動"
           }
         }
       }
@@ -70941,7 +71085,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nach dem Neustart von Phi sind deine Erweiterungen mit Manifest V2 deaktiviert. Sie bleiben installiert und sind wieder verfügbar, wenn du Manifest V2 erneut erlaubst. Jetzt neu starten?"
+            "value" : "Deine Erweiterungen mit Manifest V2 werden nach dem Neustart von Phi deaktiviert. Sie bleiben installiert und sind wieder so verfügbar, wie du sie zurückgelassen hast, wenn du Erweiterungen mit Manifest V2 erneut erlaubst."
           }
         },
         "en" : {
@@ -70953,43 +71097,43 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Después de reiniciar Phi, tus extensiones de Manifest V2 se desactivarán. Seguirán instaladas y volverán a activarse si permites Manifest V2 de nuevo. ¿Reiniciar ahora?"
+            "value" : "Tus extensiones de Manifest V2 se desactivarán al reiniciar Phi. Seguirán instaladas y volverán tal como las dejaste si permites de nuevo las extensiones de Manifest V2."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Après le redémarrage de Phi, vos extensions Manifest V2 seront désactivées. Elles restent installées et seront réactivées si vous autorisez de nouveau Manifest V2. Redémarrer maintenant ?"
+            "value" : "Vos extensions Manifest V2 seront désactivées au redémarrage de Phi. Elles restent installées et vous les retrouverez telles que vous les avez laissées si vous autorisez de nouveau les extensions Manifest V2."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phiの再起動後、Manifest V2拡張機能はオフになります。インストールされたまま残り、Manifest V2を再び許可すると、また使えるようになります。今すぐ再起動しますか？"
+            "value" : "Phiの再起動後、Manifest V2拡張機能はオフになります。インストールされたまま残り、Manifest V2拡張機能を再び許可すると、以前の状態のまま元に戻ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phi를 다시 시작하면 Manifest V2 확장 프로그램이 사용 중지돼요. 설치된 상태로 유지되며, Manifest V2를 다시 허용하면 다시 사용할 수 있어요. 지금 다시 시작할까요?"
+            "value" : "Phi를 다시 시작하면 Manifest V2 확장 프로그램이 사용 중지돼요. 설치된 상태로 유지되며, Manifest V2 확장 프로그램을 다시 허용하면 이전 상태 그대로 돌아와요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nadat Phi opnieuw is gestart, worden je Manifest V2-extensies uitgezet. Ze blijven geïnstalleerd en komen terug als je Manifest V2 weer toestaat. Nu herstarten?"
+            "value" : "Je Manifest V2-extensies worden uitgezet wanneer Phi opnieuw wordt gestart. Ze blijven geïnstalleerd en komen terug zoals je ze hebt achtergelaten als je Manifest V2-extensies weer toestaat."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phi 重启后，你的 Manifest V2 扩展程序将被停用。它们仍会保持安装状态，在你再次允许 Manifest V2 后即可恢复使用。要立即重启吗？"
+            "value" : "Phi 重启后，你的 Manifest V2 扩展程序将被停用。它们仍会保持安装状态；如果你再次允许 Manifest V2 扩展程序，它们会按原样恢复。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phi 重新啟動後，你的 Manifest V2 擴充功能會停用。這些擴充功能仍會保持安裝，只要再次允許 Manifest V2 就會恢復。要立即重新啟動嗎？"
+            "value" : "你的 Manifest V2 擴充功能會在 Phi 重新啟動後停用。這些擴充功能仍會保持安裝，只要再次允許 Manifest V2 擴充功能，就會恢復成你先前留下的狀態。"
           }
         }
       }
@@ -70998,10 +71142,58 @@
       "comment" : "Advanced settings - Title of the prompt shown after the user stops allowing Manifest V2 extensions; the change takes effect only after Phi restarts, and Cancel undoes it",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erweiterungen mit Manifest V2 deaktivieren?"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Turn off Manifest V2 extensions?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Desactivar las extensiones de Manifest V2?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Désactiver les extensions Manifest V2 ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2拡張機能をオフにしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2 확장 프로그램을 사용 중지할까요?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2-extensies uitzetten?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要停用 Manifest V2 扩展程序吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要停用 Manifest V2 擴充功能嗎？"
           }
         }
       }
@@ -71013,7 +71205,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium unterstützt Manifest V2 nicht mehr, und ein künftiges Update von Phi könnte es entfernen.\n\nDiese Erweiterungen können den Datenverkehr auf den Websites, auf die sie zugreifen, lesen und ändern und Code aus dem Web ausführen. Eine schädliche Erweiterung kann daher mehr Schaden anrichten.\n\nErweiterungen mit Manifest V2 sind nach einem Neustart von Phi erlaubt. Jetzt neu starten?"
+            "value" : "Chromium unterstützt Manifest V2 nicht mehr, und ein künftiges Update von Phi könnte es entfernen.\n\nErweiterungen mit Manifest V2 können deine Anfragen an die Websites, auf die sie zugreifen können, blockieren, umleiten oder ändern und aus dem Web abgerufenen Code ausführen. Eine schädliche Erweiterung kann mehr Schaden anrichten, als es eine neuere Erweiterung könnte.\n\nDie Änderung wird nach einem Neustart von Phi wirksam."
           }
         },
         "en" : {
@@ -71025,43 +71217,43 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium ya no admite Manifest V2, y es posible que una actualización futura de Phi lo elimine.\n\nEstas extensiones pueden leer y modificar el tráfico de los sitios a los que tienen acceso y ejecutar código procedente de la web, por lo que una extensión maliciosa puede causar más daños.\n\nLas extensiones de Manifest V2 se permitirán después de reiniciar Phi. ¿Reiniciar ahora?"
+            "value" : "Chromium ya no admite Manifest V2, y es posible que una actualización futura de Phi lo elimine.\n\nLas extensiones de Manifest V2 pueden bloquear, redirigir o modificar tus solicitudes a los sitios a los que tienen acceso, y pueden ejecutar código obtenido de la web. Una extensión maliciosa puede causar más daños de los que podría causar una extensión más reciente.\n\nEl cambio se aplicará al reiniciar Phi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium ne prend plus en charge Manifest V2, et une future mise à jour de Phi pourrait le supprimer.\n\nCes extensions peuvent lire et modifier le trafic des sites auxquels elles ont accès et exécuter du code provenant du Web : une extension malveillante peut donc causer davantage de dégâts.\n\nLes extensions Manifest V2 seront autorisées après le redémarrage de Phi. Redémarrer maintenant ?"
+            "value" : "Chromium ne prend plus en charge Manifest V2, et une future mise à jour de Phi pourrait le supprimer.\n\nLes extensions Manifest V2 peuvent bloquer, rediriger ou modifier vos requêtes vers les sites auxquels elles ont accès, et exécuter du code récupéré sur le Web. Une extension malveillante peut causer davantage de dégâts que ne le pourrait une extension plus récente.\n\nLa modification prend effet au redémarrage de Phi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ChromiumはManifest V2のサポートを終了しており、今後のPhiのアップデートで削除される可能性があります。\n\nこれらの拡張機能は、アクセスできるサイトの通信を読み取って変更したり、Webから取得したコードを実行したりできるため、有害な拡張機能があった場合の被害がより大きくなります。\n\nManifest V2拡張機能は、Phiの再起動後に許可されます。今すぐ再起動しますか？"
+            "value" : "ChromiumはManifest V2のサポートを終了しており、今後のPhiのアップデートで削除される可能性があります。\n\nManifest V2拡張機能は、アクセスできるサイトへのリクエストをブロック、リダイレクト、変更でき、Webから取得したコードも実行できます。有害な拡張機能であった場合、より新しい拡張機能よりも大きな被害を及ぼす可能性があります。\n\nこの変更は、Phiの再起動後に反映されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium은 더 이상 Manifest V2를 지원하지 않으며, 향후 Phi 업데이트에서 제거될 수 있어요.\n\n이러한 확장 프로그램은 접근하는 사이트의 트래픽을 읽고 변경할 수 있고 웹에서 가져온 코드를 실행할 수 있어서, 악성 확장 프로그램이라면 더 큰 피해를 줄 수 있어요.\n\nManifest V2 확장 프로그램은 Phi를 다시 시작한 뒤에 허용돼요. 지금 다시 시작할까요?"
+            "value" : "Chromium은 더 이상 Manifest V2를 지원하지 않으며, 향후 Phi 업데이트에서 제거될 수 있어요.\n\nManifest V2 확장 프로그램은 접근할 수 있는 사이트로 보내는 내 요청을 차단하거나 리디렉션하거나 변경할 수 있고, 웹에서 가져온 코드를 실행할 수 있어요. 악성 확장 프로그램이라면 최신 확장 프로그램보다 더 큰 피해를 줄 수 있어요.\n\n변경 사항은 Phi를 다시 시작하면 적용돼요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium ondersteunt Manifest V2 niet meer en een toekomstige update van Phi kan het verwijderen.\n\nDeze extensies kunnen het verkeer op de sites waartoe ze toegang hebben lezen en wijzigen en code van het web uitvoeren, waardoor een schadelijke extensie meer schade kan aanrichten.\n\nManifest V2-extensies zijn toegestaan nadat Phi opnieuw is gestart. Nu herstarten?"
+            "value" : "Chromium ondersteunt Manifest V2 niet meer en een toekomstige update van Phi kan het verwijderen.\n\nManifest V2-extensies kunnen jouw verzoeken aan de sites waartoe ze toegang hebben blokkeren, omleiden of wijzigen, en kunnen code uitvoeren die van het web is opgehaald. Een schadelijke extensie kan meer schade aanrichten dan een nieuwere extensie zou kunnen.\n\nDe wijziging wordt van kracht wanneer Phi opnieuw wordt gestart."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium 已不再支持 Manifest V2，今后的 Phi 更新可能会将其移除。\n\n这些扩展程序可以读取和更改其可访问网站上的流量，还可以运行来自网络的代码，因此恶意扩展程序可能造成更大的损害。\n\nManifest V2 扩展程序将在 Phi 重启后允许使用。要立即重启吗？"
+            "value" : "Chromium 已不再支持 Manifest V2，今后的 Phi 更新可能会将其移除。\n\nManifest V2 扩展程序可以拦截、重定向或更改你向其可访问网站发出的请求，还可以运行从网络获取的代码。与新一代扩展程序相比，其中的恶意扩展程序能造成更大的损害。\n\n此更改将在 Phi 重启后生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chromium 已不再支援 Manifest V2，日後的 Phi 更新可能會將其移除。\n\n這類擴充功能可以讀取及變更其可存取網站上的網路流量，還能執行來自網路的程式碼，因此惡意的擴充功能能造成更大的損害。\n\nManifest V2 擴充功能會在 Phi 重新啟動後允許使用。要立即重新啟動嗎？"
+            "value" : "Chromium 已不再支援 Manifest V2，日後的 Phi 更新可能會將其移除。\n\nManifest V2 擴充功能可以封鎖、重新導向或變更你傳送到其可存取網站的請求，還能執行從網路擷取的程式碼。若是惡意的擴充功能，能造成的損害會超過較新的擴充功能。\n\n此變更會在 Phi 重新啟動後生效。"
           }
         }
       }
@@ -71070,10 +71262,58 @@
       "comment" : "Advanced settings - Title of the prompt shown after the user allows Manifest V2 extensions; the change takes effect only after Phi restarts, and Cancel undoes it",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erweiterungen mit Manifest V2 erlauben?"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Allow Manifest V2 extensions?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir extensiones de Manifest V2?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser les extensions Manifest V2 ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2拡張機能を許可しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2 확장 프로그램을 허용할까요?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manifest V2-extensies toestaan?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要允许 Manifest V2 扩展程序吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要允許 Manifest V2 擴充功能嗎？"
           }
         }
       }
@@ -119728,10 +119968,58 @@
       "comment" : "Title of the standalone Space chooser for a sign-in request",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space zum Anmelden auswählen"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Choose a Space to sign in"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un Espacio para iniciar sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir un Espace pour se connecter"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログインするスペースを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인할 스페이스 선택"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies een Space om in te loggen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取用于登录的空间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇用來登入的空間"
           }
         }
       }

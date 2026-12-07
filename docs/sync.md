@@ -831,6 +831,25 @@ the alert, withdrawn, expired) its join row leaves the list together with the
 banner and stays out while a pending-list load still returns it, so it never
 shows as an ordinary join with a code and **Approve** (staging, package 1102).
 
+**An ordinary Approve never skips the code step** (review finding 1). The join list
+carries nothing that marks a start-over request's row (sync-service's
+`GET /keys/v1/join-requests?status=pending` items are `request_id`, the public key,
+name, platform, status, `created_at`, `expires_at`; a reset row differs only in a long
+`expires_at`, which a staging cooling-off can shorten below 15 minutes, so it is not
+used; a server marker would be a follow-up). So the pane's own banner read can lose
+the race with the list or fail, and the row then shows the ordinary **Approve**. The
+rule therefore lives at the approval itself: `DeviceApprovalService.approve`, the only
+ordinary approval, reads `GET /keys/v1/reset-requests/pending` afresh before sealing
+(never a cached answer) where the routes exist. The request's join row throws
+`ResetApprovalCheckError.startOverRequest`, which `SyncResetApprovalCenter.approveJoin`
+(the pane's `approveJoinAction`) turns into the same path as the alert's **Yes** (code
+step, re-checks, seal); a failed read approves nothing and the pane shows the
+request-failed error with the row left as it was. Its only caller is the waiting
+list's **Approve** (`DevicesSettingViewModel.approve`). Builds without the routes
+approve as before, without the read. In addition, each load publishes the waiting
+list only after its banner read has settled, so a request's row does not first
+appear as an ordinary one.
+
 **Join expiry.** `JoinRequestSummaryDTO` and `JoinRequestDTO` decode the optional
 `expires_at`; `DeviceApprovalService.listPendingApprovals` and
 `AccountKeyManager.pollJoin` use it as the deadline and fall back to `created_at`

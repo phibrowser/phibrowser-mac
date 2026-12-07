@@ -361,11 +361,16 @@ final class DevicesSettingViewModel: ObservableObject {
     private func startResetApprovalRead() -> Task<Void, Never>? {
         guard !resetApprovalReadInFlight else { return nil }
         resetApprovalReadInFlight = true
-        return Task { @MainActor [weak self] in
+        let read = Task { @MainActor [weak self] in
             await self?.refreshResetApproval()
             self?.resetApprovalReadInFlight = false
+            self?.resetApprovalRead = nil
         }
+        resetApprovalRead = read
+        return read
     }
+    /// The running read of the start-over request, which `refreshPending` waits for.
+    private var resetApprovalRead: Task<Void, Never>?
 
     /// The banner's request: whatever the shared controller's check answers (a failed read keeps
     /// the last known request there).
@@ -398,9 +403,16 @@ final class DevicesSettingViewModel: ObservableObject {
     private let approvals: DeviceApprovalService
     private var pollTimer: Timer?
 
+    /// The ordinary **Approve** of a waiting-list row. Wired to
+    /// `SyncResetApprovalCenter.approveJoin`, which sends a start-over request's join row through
+    /// the code step; the default (no controller) is the service's classifying approval, which
+    /// refuses such a row.
+    var approveJoinAction: (PendingApproval) async throws -> Void
+
     init(manager: AccountKeyManager, approvals: DeviceApprovalService) {
         self.manager = manager
         self.approvals = approvals
+        approveJoinAction = { [approvals] in try await approvals.approve($0) }
     }
 
     deinit {
@@ -600,6 +612,10 @@ final class DevicesSettingViewModel: ObservableObject {
         let generation = pendingGeneration
         do {
             let rows = try await approvals.listPendingApprovals()
+            // The rows are published only after this load's read of the start-over request has
+            // settled, so a request's join row is not first shown as an ordinary one. (The
+            // click path classifies the row again in any case: `approveJoinAction`.)
+            if let read = resetApprovalRead { await read.value }
             guard generation == pendingGeneration, isCurrentAccount() else { return }
             resolvedResetJoinIDs.formIntersection(rows.map(\.id))
             pending = rows.filter { !resolvedResetJoinIDs.contains($0.id) }
@@ -616,9 +632,10 @@ final class DevicesSettingViewModel: ObservableObject {
         defer { busyRequestIDs.remove(item.id) }
         actionError = nil
         do {
-            try await approvals.approve(item)
+            try await approveJoinAction(item)
             await refreshPending()
             await refreshDevices()
+            await refreshResetApproval()
         } catch DeviceApprovalError.notUnlocked {
             actionError = NSLocalizedString("sync.devices.error.locked",
                 value: "This device isn’t unlocked yet.",

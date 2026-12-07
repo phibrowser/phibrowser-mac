@@ -11,6 +11,10 @@ enum ResetApprovalCheckError: Error, Equatable {
     /// The request or its join row no longer names what the user was shown: a different
     /// requesting device or public key, a different join row, or a join row that is not pending.
     case mismatch
+    /// An ordinary approval was asked for a join row that belongs to this pending request to
+    /// start sync over: it must take the request's own path (the code step and the re-checks,
+    /// `SyncResetApprovalCenter.approveJoin`), never the ordinary one.
+    case startOverRequest(PendingResetRequestDTO)
 }
 
 /// A pending device-join request, ready to present for approval.
@@ -29,11 +33,16 @@ final class DeviceApprovalService {
     private let api: KeyEnvelopeAPI
     private let keyManager: AccountKeyManager
     private let deviceKeyProvider: DeviceKeyProviding
+    /// `KeyEnvelopeAPIClient.resetRequestsAvailable`: where the sync server has reset requests,
+    /// an ordinary approval first checks that its join row is not a start-over request's.
+    private let resetRequestsAvailable: Bool
 
-    init(api: KeyEnvelopeAPI, keyManager: AccountKeyManager, deviceKeyProvider: DeviceKeyProviding) {
+    init(api: KeyEnvelopeAPI, keyManager: AccountKeyManager, deviceKeyProvider: DeviceKeyProviding,
+         resetRequestsAvailable: Bool = KeyEnvelopeAPIClient.resetRequestsAvailable) {
         self.api = api
         self.keyManager = keyManager
         self.deviceKeyProvider = deviceKeyProvider
+        self.resetRequestsAvailable = resetRequestsAvailable
     }
 
     func listDevices() async throws -> [AccountDeviceDTO] { try await api.listDevices() }
@@ -47,11 +56,28 @@ final class DeviceApprovalService {
         }
     }
 
+    /// The ordinary approval of a pending join row (Settings → Sync's waiting list). Where the
+    /// sync server has reset requests, the row is classified first with a fresh
+    /// `GET /keys/v1/reset-requests/pending`, never a cached answer: the join list carries nothing
+    /// that marks a start-over request's row, and the Settings pane may show the row before its
+    /// own read of the request has settled (or after it failed). A row that is the pending
+    /// request's join row throws `ResetApprovalCheckError.startOverRequest` (the caller takes the
+    /// request's path with the code step); a failed read throws and approves nothing (fail
+    /// closed: the row stays and the user can try again). Every other row is approved as before.
+    func approve(_ approval: PendingApproval) async throws {
+        guard keyManager.currentARK != nil else { throw DeviceApprovalError.notUnlocked }
+        if resetRequestsAvailable, let request = try await api.getPendingResetRequest(),
+           request.joinRequestId == approval.id {
+            throw ResetApprovalCheckError.startOverRequest(request)
+        }
+        try await seal(approval)
+    }
+
     /// Grants the ARK together with the key state it belongs to, when this device knows it, so
     /// the service can refuse a grant from before an account reset (`KeyAPIError.keyStateChanged`;
     /// the request stays pending) and the joiner can name it when it registers. With no known
     /// key state the grant is unnamed, as before.
-    func approve(_ approval: PendingApproval) async throws {
+    private func seal(_ approval: PendingApproval) async throws {
         guard let (ark, keyStateId) = keyManager.currentARKAndKeyState else { throw DeviceApprovalError.notUnlocked }
         let arkBytes = ark.withUnsafeBytes { Data($0) }
         let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: approval.requestingPublicKey)
@@ -106,7 +132,7 @@ final class DeviceApprovalService {
         guard joinRow.status == "pending", joinRow.requestingPublicKey == request.requestingPublicKey else {
             throw ResetApprovalCheckError.mismatch
         }
-        try await approve(PendingApproval(id: request.joinRequestId, name: request.requestingName,
+        try await seal(PendingApproval(id: request.joinRequestId, name: request.requestingName,
             platform: request.requestingPlatform, verificationCode: Self.verificationCode(for: request),
             deadline: request.executeAfter,
             requestingPublicKey: request.requestingPublicKey))

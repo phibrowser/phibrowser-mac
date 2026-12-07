@@ -286,6 +286,54 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertTrue(api.approveCalls.isEmpty)
     }
 
+    // MARK: Waiting-list Approve (review finding 1)
+
+    /// The ordinary Approve of a start-over request's join row takes the code step and the
+    /// request's re-checks; an ordinary row is approved without a code step.
+    func testTheWaitingListApproveOfAStartOverRowTakesTheCodeStep() async throws {
+        let center = try await makeCenter()
+        let requester = Curve25519.KeyAgreement.PrivateKey()
+        let pending = DeviceApprovalServiceTests.resetRequest(publicKey: requester.publicKey.rawRepresentation)
+        let row = PendingApproval(id: pending.joinRequestId, name: "New Mac", platform: "macos",
+                                  verificationCode: DeviceApprovalService.verificationCode(for: pending),
+                                  deadline: pending.executeAfter, requestingPublicKey: pending.requestingPublicKey)
+        let service = DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider,
+                                            resetRequestsAvailable: true)
+        let gated = SyncResetApprovalCenter(approvals: service, isEnrolled: { true },
+                                            ledger: SyncResetPromptLedger(), requestsAvailable: true)
+        gated.presenter = presenter
+        _ = center
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(pending), .success(nil)]
+        try await gated.approveJoin(row)
+        XCTAssertEqual(presenter.codes, [DeviceApprovalService.verificationCode(for: pending)], "the code step ran")
+        XCTAssertEqual(presenter.outcomes, [.approved])
+        XCTAssertEqual(api.approveCalls.map(\.id), [pending.joinRequestId])
+
+        // Codes differ: Cancel sends nothing.
+        presenter.sameCode = false
+        api.pendingResetResults = [.success(pending), .success(pending)]
+        try await gated.approveJoin(row)
+        XCTAssertEqual(api.approveCalls.count, 1, "nothing sent after Cancel in the code step")
+
+        // An ordinary row: approved directly, no code step.
+        let codesBefore = presenter.codes.count
+        api.pendingResetResults = [.success(nil)]
+        try await gated.approveJoin(PendingApproval(id: "ordinary", name: "Air", platform: "macos",
+            verificationCode: "X", deadline: Date().addingTimeInterval(900),
+            requestingPublicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation))
+        XCTAssertEqual(presenter.codes.count, codesBefore)
+        XCTAssertEqual(api.approveCalls.last?.id, "ordinary")
+
+        // The read fails: nothing approved, the error reaches the caller.
+        api.pendingResetResults = [.failure(KeyAPIError.transport(URLError(.timedOut)))]
+        do {
+            try await gated.approveJoin(row)
+            XCTFail("a failed read must approve nothing")
+        } catch {}
+        XCTAssertEqual(api.approveCalls.count, 2)
+    }
+
     func testRetiredCenterAsksAndAnswersNothing() async throws {
         let center = try await makeCenter()
         center.retire()

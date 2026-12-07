@@ -222,6 +222,26 @@ final class SyncResetApprovalCenter {
         return outcome
     }
 
+    /// The ordinary **Approve** of a pending join row (Settings → Sync's waiting list). The
+    /// service classifies the row with a fresh read (`DeviceApprovalService.approve`): an ordinary
+    /// row is approved there; a start-over request's join row comes back here and takes the
+    /// same path as the alert's **Yes** and the banner's **Approve** (the code step, then the
+    /// re-checks and the seal), so no entry point approves such a row without the code. A failed
+    /// read throws and approves nothing.
+    func approveJoin(_ item: PendingApproval) async throws {
+        do {
+            try await approvals.approve(item)
+        } catch ResetApprovalCheckError.startOverRequest(let request) {
+            guard !isRetired, requestsAvailable, isEnrolled(),
+                  request.deviceKeyId != approvals.currentDeviceKeyId() else {
+                throw ResetApprovalCheckError.mismatch
+            }
+            AppLogInfo("[phi-sync] reset request op=\(request.operationId) approved from the waiting list; taking the code step")
+            pending = request
+            await answer(.approve, to: request)
+        }
+    }
+
     /// Shows the code of `request.requestingPublicKey` and waits for the user's comparison.
     /// False without a presenter (unwired construction): nothing is approved without the step.
     private func confirmCode(_ request: PendingResetRequestDTO) async -> Bool {

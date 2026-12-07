@@ -150,6 +150,58 @@ final class DeviceApprovalServiceTests: XCTestCase {
         }
     }
 
+    // MARK: Ordinary approval of a start-over request's join row (review finding 1)
+
+    private func ordinaryRow(id: String, key: Data) -> PendingApproval {
+        PendingApproval(id: id, name: "New Mac", platform: "macos",
+                        verificationCode: PhiKeyCrypto.verificationCode(forPublicKey: key),
+                        deadline: Date().addingTimeInterval(900), requestingPublicKey: key)
+    }
+
+    /// Where reset requests exist, the ordinary approval reads the pending request afresh: its
+    /// join row is refused (the caller takes the code step), another row is approved.
+    func testOrdinaryApprovalRefusesAStartOverRequestsJoinRow() async throws {
+        let (api, provider, mgr, _) = try await unlockedService()
+        let svc = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider, resetRequestsAvailable: true)
+        let key = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let request = Self.resetRequest(publicKey: key)
+        api.pendingResetResults = [.success(request)]
+        do {
+            try await svc.approve(ordinaryRow(id: request.joinRequestId, key: key))
+            XCTFail("a start-over request's join row must not be approved the ordinary way")
+        } catch ResetApprovalCheckError.startOverRequest(let found) {
+            XCTAssertEqual(found, request)
+        }
+        XCTAssertTrue(api.approveCalls.isEmpty)
+        XCTAssertEqual(api.pendingResetGets, 1, "a fresh read, not a cached one")
+
+        api.pendingResetResults = [.success(request)]
+        try await svc.approve(ordinaryRow(id: "ordinary-join", key: key))
+        XCTAssertEqual(api.approveCalls.map(\.id), ["ordinary-join"], "another row is an ordinary approval")
+        api.pendingResetResults = [.success(nil)]
+        try await svc.approve(ordinaryRow(id: "ordinary-join-2", key: key))
+        XCTAssertEqual(api.approveCalls.count, 2, "no pending request: ordinary approval")
+    }
+
+    /// A failed read approves nothing (fail closed); a build without the routes reads nothing.
+    func testOrdinaryApprovalFailsClosedAndIsUnchangedWithoutTheRoutes() async throws {
+        let (api, provider, mgr, _) = try await unlockedService()
+        let key = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let gated = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider, resetRequestsAvailable: true)
+        api.pendingResetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        do {
+            try await gated.approve(ordinaryRow(id: "jr", key: key))
+            XCTFail("a failed read must approve nothing")
+        } catch KeyAPIError.transport {}
+        XCTAssertTrue(api.approveCalls.isEmpty)
+
+        let legacy = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider, resetRequestsAvailable: false)
+        let before = api.pendingResetGets
+        try await legacy.approve(ordinaryRow(id: "jr", key: key))
+        XCTAssertEqual(api.pendingResetGets, before, "no reset read where the routes do not exist")
+        XCTAssertEqual(api.approveCalls.map(\.id), ["jr"])
+    }
+
     func testApproveResetRequestWhenLockedSendsNothing() async throws {
         let api = FakeAPI()
         let provider = FakeDeviceKeyProvider()

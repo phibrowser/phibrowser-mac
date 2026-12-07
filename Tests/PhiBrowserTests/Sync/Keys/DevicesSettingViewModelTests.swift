@@ -222,6 +222,47 @@ final class DevicesSettingViewModelTests: XCTestCase {
         XCTAssertEqual(Set(vm.pending.map(\.id)), [request.joinRequestId, "jr-other"])
     }
 
+    /// Review finding 1: the waiting list is published only after the load's read of the
+    /// start-over request settled, whichever answers first; a failed read still publishes it, and
+    /// the row's Approve always goes through the classifying action.
+    func testWaitingListWaitsForTheStartOverReadAndApproveClassifies() async throws {
+        let (api, mgr, svc, _) = try await unlockedStack()
+        let request = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        api.pendingSummaries = [JoinRequestSummaryDTO(requestId: request.joinRequestId, requestingPublicKey: Data(count: 32),
+            name: "New Mac", platform: "macos", status: "pending", createdAt: FakeAPI.fixedCreatedAt,
+            expiresAt: request.executeAfter)]
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        var release: CheckedContinuation<Void, Never>?
+        var answer: PendingResetRequestDTO? = request
+        vm.checkResetRequest = {
+            await withCheckedContinuation { release = $0 }
+            return answer
+        }
+        var classified: [String] = []
+        vm.approveJoinAction = { classified.append($0.id) }
+        let load = Task { await vm.loadAll() }
+        while release == nil { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(vm.pending.isEmpty, "the device list answered first: its rows wait for the start-over read")
+        release?.resume()
+        await load.value
+        XCTAssertEqual(vm.pending.map(\.id), [request.joinRequestId])
+        XCTAssertEqual(vm.resetApprovalRequest, request, "the row is known as the request's before it shows")
+        await vm.stopPolling()
+
+        // The start-over read answers first, or fails (nil): the rows show, Approve still classifies.
+        answer = nil
+        let failed = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        failed.checkResetRequest = { nil }
+        failed.approveJoinAction = { classified.append($0.id) }
+        await failed.loadAll()
+        XCTAssertEqual(failed.pending.map(\.id), [request.joinRequestId])
+        XCTAssertNil(failed.resetApprovalRequest)
+        await failed.approve(failed.pending[0])
+        XCTAssertEqual(classified, [request.joinRequestId], "the click path classifies")
+        await failed.stopPolling()
+    }
+
     /// A check that finishes after the pane stopped does not publish.
     func testResetApprovalCheckDoesNotPublishAfterThePaneStops() async throws {
         let (_, mgr, svc, _) = try await unlockedStack()

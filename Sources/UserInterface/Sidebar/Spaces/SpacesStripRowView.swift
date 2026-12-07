@@ -567,10 +567,11 @@ final class SpacesStripRowView: NSView {
 
     /// The chip sits behind the selected pip, or between two while a swipe
     /// previews the next Space. It is hidden while a Space is being created:
-    /// the dashed placeholder marks the pending Space instead.
+    /// the dashed placeholder marks the pending Space instead, and while its
+    /// pip is dragged, so the drop slot stays empty.
     private func placeChip(motion: Motion?) {
         let selected = index(of: selectedSpaceId)
-        let shows = selected != nil && !isCreating
+        let shows = selected != nil && !isCreating && draggingId != selectedSpaceId
         chipLayer.opacity = shows ? 1 : 0
         defer { isChipShown = shows }
         guard let selected else { return }
@@ -1020,15 +1021,22 @@ final class SpacesStripRowView: NSView {
         applyDragDim(animated: spaceId == nil && isOnScreen)
     }
 
-    /// The lifted pip stays dimmed in the row while its drag image travels.
+    /// The lifted pip leaves an empty slot in the row, marking where it will
+    /// land, while its drag image travels.
     private func applyDragDim(animated: Bool) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated ? Motion.reorder.duration : 0
             context.timingFunction = Motion.reorder.timing
             for pip in pips {
-                pip.animator().alphaValue = pip.spaceId == draggingId ? 0.5 : 1
+                pip.animator().alphaValue = pip.spaceId == draggingId ? 0 : 1
             }
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(Motion.reorder.duration)
+        CATransaction.setAnimationTimingFunction(Motion.reorder.timing)
+        placeChip(motion: nil)
+        CATransaction.commit()
     }
 
     private func dragImage(for spaceId: String) -> NSImage? {
@@ -1064,32 +1072,35 @@ final class SpacesStripRowView: NSView {
         return .move
     }
 
+    /// Commits the previewed order and flies the drag image into the empty
+    /// slot; the pip shows again once the session ends.
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let dragging = draggingId else { return false }
         if !slot.isCreatingSpace {
             manager.reorder(spaceIds: orderedIds, expectedStoreIdentifier: storeIdentifier)
         }
-        endReorderDrag(of: dragging)
+        if let pip = pips.first(where: { $0.spaceId == dragging }) {
+            let destination = convert(pip.frame, from: content)
+            sender.animatesToDestination = true
+            sender.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self],
+                                          searchOptions: [:]) { item, _, _ in
+                item.draggingFrame = destination
+            }
+        }
         return true
     }
 
-    /// A drag that ends without a drop (Esc, a release off the row) never
-    /// moved the model, so its preview arrangement is put back.
+    /// Called once the drag image has landed, in its slot after a drop or
+    /// back at its start otherwise. A drag that ends without a drop (Esc, a
+    /// release off the row) never moved the model, so its preview arrangement
+    /// is put back.
     private func reorderDragEnded(spaceId: String, didDrop: Bool) {
         if !didDrop {
             orderedIds = manager.spaces.map(\.spaceId)
             if syncPips(to: displayedSpaces()) { applyLayout(resolved(.reorder)) }
         }
-        endReorderDrag(of: spaceId)
-    }
-
-    /// Keeps the lifted pip dimmed until the system's drag image has faded
-    /// onto its slot, so the pip doesn't show twice.
-    private func endReorderDrag(of spaceId: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + SpaceRowDropDelegate.dragImageSettle) { [slot] in
-            guard slot.stripReorderDraggingId == spaceId else { return }
-            slot.stripReorderDraggingId = nil
-        }
+        guard slot.stripReorderDraggingId == spaceId else { return }
+        slot.stripReorderDraggingId = nil
     }
 }
 

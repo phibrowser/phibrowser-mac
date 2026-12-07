@@ -2957,8 +2957,11 @@ The engine must preserve these persistence, retry and account-isolation rules.
   that is past the entity. Inbound acceptance version 2 replays the data type
   once for both: the arrival supplies the account's bytes, and a difference
   from the landed baseline is then published. An arrival equal to the landed
-  baseline lands nothing, so it writes `server` only into a cursor that has
-  none; a cursor's existing `server` is never replaced this way.
+  baseline lands nothing, so it writes `server` into a cursor that has none,
+  and only when its raw bytes equal that baseline; a cursor's existing
+  `server` is never replaced this way. Any other arrival that landed nothing
+  was refused or set aside (an illegal rank is refused in the plan), and
+  taking its bytes would republish the local row over the account's entity.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank
@@ -3308,7 +3311,9 @@ written" restart window falls on them.
 - The counter line for `urlrules` ends with six rule-specific fields:
   `normalized`, `owner_moved`, `adopted`, `collapsed`, `transferred`,
   `yield_no_partner`. Their steady state is zero. `normalized` counts inbound
-  entities the engine had to normalize before landing (those are republished);
+  entities the engine had to normalize before landing (those are republished,
+  unless refusal rejects the entity: a refused entity lands nothing, and
+  neither its normalization nor a claim on it republishes the local row);
   `owner_moved` counts the target changes that survived batch merging.
   `adopted`, `collapsed`, `transferred` and `yield_no_partner` are filled by the
   claim, collapse and yield passes. `transferred` counts the transfers that

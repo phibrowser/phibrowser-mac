@@ -172,9 +172,7 @@ import PostHog
         // The background check of whether the signed-in account's legacy
         // store would import into the data core; it reports only through
         // PostHog (docs/data-core-import-check.md).
-        if isPostHogConfigured {
-            DataCoreImportCheckScheduler.shared.start()
-        }
+        DataCoreImportCheckScheduler.shared.start(postHogConfigured: isPostHogConfigured)
         #endif
         SentinelTelemetryConsentPublisher.shared.start()
         #endif

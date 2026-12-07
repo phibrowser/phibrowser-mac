@@ -59,11 +59,8 @@ does nothing in a build without the check. Its inputs come from
 `scripts/data-core-pin-inputs-YES.xcfilelist` or the empty `-NO` list, so a build
 without the check declares no file of the core.
 
-How official builds
-will obtain the library (a checksum-verified download like
-`scripts/download_phi_framework.sh` is the likely end) is not decided; until then
-the release tooling needs the checkout at the sibling path to build Release or
-Release-Canary.
+What the release tooling needs today is under
+[What an official build needs](#what-an-official-build-needs).
 
 ## What one check does
 
@@ -124,8 +121,10 @@ stored. The exporter's closed lists do not name this key, so an import never
 carries it.
 
 The flag is the remote off switch. It is read without an exposure event, and
-anything but an enabled flag keeps the check from running. It can target
-`$app_namespace` (Canary first) and `$app_version`.
+anything but an enabled flag keeps the check from running. Release and
+Release-Canary both compile the check; the rollout (Canary first, the release a
+week later) is the flag's targeting: `$app_namespace` contains `.canary.` first,
+then all namespaces, optionally bounded by `$app_version`.
 
 ## The event
 
@@ -150,6 +149,62 @@ event. Local log lines carry the same tags only.
 When this line changes the legacy store's schema, the exporter, its property
 inventory and the core must change in the same build, or every store reports
 `source_unreadable`.
+
+## Local testing
+
+A DEBUG build with the check (for example Debug-Canary built with
+`PHI_DATA_CORE_IMPORT_CHECK=YES`) has a local trigger
+(`DataCoreImportCheckLocalTrigger`). Launched with `-PhiDataCoreImportCheckNow YES`,
+the app runs the check about 15 seconds after a signed-in account is bound,
+without a PostHog configuration, without the remote flag and without the
+once-per-build memory, so the run can be repeated at every launch. It sends
+nothing to PostHog. Every guard of the user's data stays: the work directory
+under Caches, no write into the account directory or the data root, the cleanup,
+the guest migration, the size and free-space limits. The trigger reads only the
+launch arguments, never a persisted default.
+
+```sh
+"/Applications/Phi Canary.app/Contents/MacOS/Phi Canary" \
+  -PhiDataCoreImportCheckNow YES \
+  -PhiDataCoreImportCheckOutput ~/Desktop/data-core-import-check-event.json
+```
+
+Without `-PhiDataCoreImportCheckOutput` the file is
+`~/Library/Caches/com.phibrowser.canary.Mac/data-core-import-check/local-event.json`
+(launch cleanup removes run directories there, not this file). The file holds
+`{"event": "data_core_import_check_finished", "properties": {...}}` with exactly
+the properties PostHog would get. The same event is logged at info level with
+the prefix `[ImportCheck]`: in the app's log files,
+`~/Library/Application Support/com.phibrowser.canary.Mac/Phi/PhiLogs/`, and in
+the unified log (`log show --last 30m --predicate 'eventMessage CONTAINS "[ImportCheck]"'`).
+A check that is not run logs `[ImportCheck] not run: <reason>`.
+
+The trigger exists only in DEBUG builds: its file is wrapped in `#if DEBUG`, and
+every use of it is inside `#if DEBUG`. `scripts/check_data_core_import_check_debug_only.py`
+checks the sources (it runs in the hostless suite), and with
+`--binary <executable>` checks that a Release or Release-Canary executable holds
+none of its names.
+
+## What an official build needs
+
+Today the release tooling has to:
+
+1. Check out `phi-data-core` beside this repository (`../phi-data-core`) at the
+   revision of `PackageCollection/PhiDataCore.pin.json` and build its
+   `bindings/swift/PhiCore.xcframework` there; the pin phase refuses any other
+   binary.
+2. Run `xcodebuild` for Release and Release-Canary with
+   `PHI_DATA_CORE_IMPORT_CHECK=YES` in the environment (the configurations set
+   the build setting themselves).
+3. Use a DerivedData folder of its own for those builds, apart from the builds
+   without the check (the open-source build).
+
+How official builds obtain the library is being decided. The core is public at
+`https://github.com/phibrowser/phi-data-core`; its tag `v0.1.0` is older than the
+pinned `b8ae84d`, so the revision this check needs is not published yet. The
+likely end is a prebuilt XCFramework fetched from a public release and verified
+by its checksum, in the style of `scripts/download_phi_framework.sh`. That
+download does not exist yet.
 
 ## Verification
 

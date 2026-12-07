@@ -20,6 +20,8 @@ task_binding="$task_core/bindings/swift"
 # The negative controls of the pin check on a synthetic tree, then the pin
 # check itself against the sibling checkout.
 python3 "$task_root/scripts/test_check_phi_data_core.py"
+# The local trigger exists only in DEBUG builds (docs/data-core-import-check.md).
+python3 "$task_root/scripts/check_data_core_import_check_debug_only.py"
 if [[ ! -d "$task_binding/PhiCore.xcframework" ]]; then
   echo "The core binding at $task_binding has no PhiCore.xcframework; build it in phi-data-core first." >&2
   exit 1

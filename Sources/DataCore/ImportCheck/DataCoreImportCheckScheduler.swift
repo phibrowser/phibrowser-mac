@@ -11,8 +11,9 @@ import PostHog
 /// a few minutes after a signed-in account is bound, off the main thread at
 /// utility priority, one run at a time. A sign-out, another account or the
 /// app's termination cancels a run, which then cleans up and reports nothing.
-/// Started from `AppController` only in builds with
-/// `PHI_DATA_CORE_IMPORT_CHECK` that configured PostHog.
+/// Started from `AppController` in builds with `PHI_DATA_CORE_IMPORT_CHECK`;
+/// it runs only when PostHog is configured, or, in a DEBUG build, when the
+/// local trigger was asked for (`DataCoreImportCheckLocalTrigger`).
 final class DataCoreImportCheckScheduler {
     static let shared = DataCoreImportCheckScheduler()
 
@@ -28,16 +29,28 @@ final class DataCoreImportCheckScheduler {
     private var pending: DispatchWorkItem?
     private var started = false
     private var observers: [NSObjectProtocol] = []
+    #if DEBUG
+    private var localRequest: DataCoreImportCheckLocalTrigger.Request?
+    #endif
 
     private static var workRoot: URL {
         URL(fileURLWithPath: FileSystemUtils.cacheDirctory(), isDirectory: true)
             .appendingPathComponent("data-core-import-check", isDirectory: true)
     }
 
-    /// Starts following the bound account. Main thread, once per launch.
-    func start() {
+    /// Starts following the bound account when the check can report: PostHog
+    /// is configured, or a DEBUG build was launched with the local trigger.
+    /// Main thread, once per launch.
+    func start(postHogConfigured: Bool) {
         precondition(Thread.isMainThread)
         guard !started else { return }
+        #if DEBUG
+        localRequest = DataCoreImportCheckLocalTrigger.launchRequest(workRoot: Self.workRoot)
+        guard postHogConfigured || localRequest != nil else { return }
+        if localRequest != nil { AppLogInfo("[ImportCheck] local trigger: a run follows the account's bind") }
+        #else
+        guard postHogConfigured else { return }
+        #endif
         started = true
         let root = Self.workRoot
         queue.async { DataCoreImportCheck.removeStaleWork(in: root) }
@@ -80,7 +93,11 @@ final class DataCoreImportCheckScheduler {
             self?.run(accountID: accountID, directory: directory, generation: mine)
         }
         pending = item
-        queue.asyncAfter(deadline: .now() + Self.delay, execute: item)
+        var delay = Self.delay
+        #if DEBUG
+        if localRequest != nil { delay = DataCoreImportCheckLocalTrigger.delay }
+        #endif
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func isCurrent(_ generation: Int) -> Bool {
@@ -91,7 +108,13 @@ final class DataCoreImportCheckScheduler {
 
     private func run(accountID: String, directory: URL, generation: Int) {
         guard isCurrent(generation) else { return }
-        let check = DataCoreImportCheck(environment: Self.liveEnvironment())
+        var environment = Self.liveEnvironment()
+        #if DEBUG
+        if let localRequest {
+            environment = DataCoreImportCheckLocalTrigger.environment(environment, request: localRequest)
+        }
+        #endif
+        let check = DataCoreImportCheck(environment: environment)
         let result = check.perform(accountID: accountID, accountDirectory: directory,
                                    dataRoot: URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(),
                                                  isDirectory: true),

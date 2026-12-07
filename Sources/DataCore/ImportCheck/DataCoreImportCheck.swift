@@ -63,6 +63,10 @@ final class DataCoreImportCheck {
         var driver = DataCoreImportCheckDriver.Configuration()
         var maxSourceBytes = DataCoreImportCheck.maxSourceBytes
         var reservedFreeBytes = DataCoreImportCheck.reservedFreeBytes
+        /// Whether the check keeps its memory in `defaultsKey`: what it
+        /// reported and the mark of a run in progress. Only the DEBUG local
+        /// trigger runs without it, so that a test run can be repeated.
+        var remembers = true
     }
 
     /// How one call ended. `reported` carries the event's properties.
@@ -79,11 +83,17 @@ final class DataCoreImportCheck {
         self.environment = environment
     }
 
-    /// Removes what earlier runs left in `workRoot` (a run that the app's
-    /// exit or a crash ended). Called once per launch before any run.
+    /// Removes the run directories that earlier runs left in `workRoot` (a
+    /// run that the app's exit or a crash ended). Called once per launch
+    /// before any run. Files stay: the DEBUG local trigger writes its event
+    /// there.
     static func removeStaleWork(in workRoot: URL, fileManager: FileManager = .default) {
         for entry in (try? fileManager.contentsOfDirectory(atPath: workRoot.path)) ?? [] {
-            try? fileManager.removeItem(at: workRoot.appendingPathComponent(entry))
+            let url = workRoot.appendingPathComponent(entry)
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                try? fileManager.removeItem(at: url)
+            }
         }
     }
 
@@ -94,11 +104,12 @@ final class DataCoreImportCheck {
     func perform(accountID: String, accountDirectory: URL, dataRoot: URL,
                  isCancelled: @escaping () -> Bool) -> Result {
         guard environment.isRemotelyEnabled() else { return .silent("disabled") }
+        let remembers = environment.remembers
         var memory = Memory(environment.defaults)
         let key = memory.key(accountID: accountID, appBuild: environment.appBuild,
                              coreRevision: Self.pinnedCoreRevision)
-        if memory.done.contains(key) { return .silent("done") }
-        if memory.running == key {
+        if remembers, memory.done.contains(key) { return .silent("done") }
+        if remembers, memory.running == key {
             // The last run of this check never finished: the app crashed or
             // was killed during it. It is reported once and not run again
             // for this build, so a check that crashes cannot repeat.
@@ -106,7 +117,7 @@ final class DataCoreImportCheck {
             memory.save()
             return report(["outcome": "interrupted"])
         }
-        if let other = memory.running {
+        if remembers, let other = memory.running {
             // An interrupted run of another account or build: it is not run
             // again either, and not reported (its account is not bound now).
             memory.remember(other)
@@ -127,8 +138,10 @@ final class DataCoreImportCheck {
             return finish(skip: "low_disk_space", base: base, key: key, memory: &memory)
         }
 
-        memory.running = key
-        memory.save()
+        if remembers {
+            memory.running = key
+            memory.save()
+        }
         let driver = DataCoreImportCheckDriver(
             accountDirectory: accountDirectory, dataRoot: dataRoot, workRoot: environment.workRoot,
             backend: environment.backend, storageID: accountID, configuration: environment.driver,
@@ -137,15 +150,17 @@ final class DataCoreImportCheck {
         memory = Memory(environment.defaults)
         memory.running = nil
         if found.outcome == .cancelled || isCancelled() {
-            memory.save()
+            if remembers { memory.save() }
             environment.note("[ImportCheck] cancelled at \(found.step.rawValue)")
             return .silent("cancelled")
         }
         base["store_size_bucket"] = Self.sizeBucket(found.sourceBytes > 0 ? found.sourceBytes : bytes)
         var properties = Self.properties(found).merging(base) { new, _ in new }
         properties["duration_seconds"] = (Date().timeIntervalSince(started) * 10).rounded() / 10
-        memory.remember(key)
-        memory.save()
+        if remembers {
+            memory.remember(key)
+            memory.save()
+        }
         environment.note("[ImportCheck] \(properties["outcome"] ?? "") after \(found.requests.count) core steps, "
                          + "\(found.copyAttempts) copies")
         return report(properties)
@@ -155,8 +170,10 @@ final class DataCoreImportCheck {
         var properties = base
         properties["outcome"] = "skipped"
         properties["skip_reason"] = reason
-        memory.remember(key)
-        memory.save()
+        if environment.remembers {
+            memory.remember(key)
+            memory.save()
+        }
         environment.note("[ImportCheck] skipped: \(reason)")
         return report(properties)
     }

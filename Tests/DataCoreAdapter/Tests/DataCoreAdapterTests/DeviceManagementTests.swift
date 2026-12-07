@@ -534,6 +534,186 @@ final class DeviceManagementTests: XCTestCase {
     }
 }
 
+/// A mount as the core runs the key-service work of the Sync pane: one work
+/// at a time; another that arrives meanwhile is answered `busy` and does
+/// nothing. Each work takes `delay`. `busyFromElsewhere` answers the next
+/// works `busy` as if work outside the pane ran (the setup's, or the app's).
+private actor OneWorkAtATime: DataCoreDevicePaneSource {
+    private let delay: Duration
+    private var running = 0
+    private(set) var mostAtOnce = 0
+    private(set) var busyAnswers = 0
+    private(set) var requestReads = 0
+    private(set) var deviceReads = 0
+    private var busyFromElsewhere = 0
+    private var names = ["Studio Mac", "Laptop"]
+
+    init(delay: Duration) { self.delay = delay }
+
+    func answerBusy(_ count: Int) { busyFromElsewhere = count }
+    func rename(_ names: [String]) { self.names = names }
+
+    private func enter() -> Bool {
+        if busyFromElsewhere > 0 || running > 0 {
+            busyFromElsewhere = max(0, busyFromElsewhere - 1)
+            busyAnswers += 1
+            return false
+        }
+        running += 1
+        mostAtOnce = max(mostAtOnce, running)
+        return true
+    }
+
+    func listDevices() async -> Phi_Host_V1_AccountDevices? {
+        deviceReads += 1
+        var answer = Phi_Host_V1_AccountDevices()
+        guard enter() else {
+            answer.outcome = .busy
+            return answer
+        }
+        try? await Task.sleep(for: delay)
+        running -= 1
+        answer.outcome = .listed
+        answer.devices = names.enumerated().map { index, name in
+            var device = Phi_Host_V1_AccountDevice()
+            device.id = "device-\(index)"
+            device.name = name
+            device.platform = "macOS"
+            device.status = .active
+            device.thisDevice = index == 0
+            return device
+        }
+        return answer
+    }
+
+    func listJoinRequests() async -> Phi_Host_V1_JoinRequests? {
+        requestReads += 1
+        var answer = Phi_Host_V1_JoinRequests()
+        guard enter() else {
+            answer.outcome = .busy
+            return answer
+        }
+        try? await Task.sleep(for: delay)
+        running -= 1
+        answer.outcome = .listed
+        var request = Phi_Host_V1_PendingJoinRequest()
+        request.requestID = "request-1"
+        request.name = "New Mac"
+        request.platform = "macOS"
+        request.verificationCode = "K7QP-3M2A"
+        answer.requests = [request]
+        return answer
+    }
+
+    func decide() async -> Phi_Host_V1_JoinRequestDecisionOutcome? {
+        guard enter() else { return .busy }
+        try? await Task.sleep(for: delay)
+        running -= 1
+        return .approved
+    }
+}
+
+/// The Sync pane's work with the key service (`DataCoreDevicePaneWork`):
+/// finding 1 of the device run of 2026-12-07, where the list read at the
+/// pane's opening met the first request poll, the core answered `busy`, and
+/// the Devices card showed only "Setup is still busy…" for as long as the
+/// pane stayed open.
+final class DevicePaneWorkTests: XCTestCase {
+    private func listedNames(_ listing: DataCoreDeviceListing) -> [String]? {
+        if case .listed(let devices) = listing { return devices.map(\.name) }
+        return nil
+    }
+
+    @MainActor
+    func testTheListReadWhileAPollRunsWaitsForItAndShowsTheList() async {
+        let core = OneWorkAtATime(delay: .milliseconds(150))
+        let work = DataCoreDevicePaneWork()
+        // The pane opens: the poll's first request read is in flight when the
+        // list is asked for.
+        let poll = Task { @MainActor in await work.poll(core, mayApprove: true) }
+        var turns = 0
+        while await core.requestReads == 0, turns < 1000 {
+            turns += 1
+            await Task.yield()
+        }
+        let requestReads = await core.requestReads
+        XCTAssertEqual(requestReads, 1)
+        // An Approve pressed meanwhile waits too.
+        let decision = Task { @MainActor in await work.run { await core.decide() } }
+        await work.refreshDevices(core)
+        await poll.value
+        let decided = await decision.value
+        XCTAssertEqual(listedNames(work.devices), ["Studio Mac", "Laptop"])
+        XCTAssertFalse(work.devicesOwed)
+        XCTAssertEqual(work.requests.map(\.requestID), ["request-1"])
+        XCTAssertEqual(decided, .approved)
+        let busyAnswers = await core.busyAnswers
+        let mostAtOnce = await core.mostAtOnce
+        XCTAssertEqual(busyAnswers, 0)
+        XCTAssertEqual(mostAtOnce, 1)
+    }
+
+    @MainActor
+    func testABusyListReadShowsNothingNewAndTheNextPollReadsAgain() async {
+        let core = OneWorkAtATime(delay: .milliseconds(5))
+        let work = DataCoreDevicePaneWork()
+        var changes = 0
+        work.willChange = { changes += 1 }
+        // Work outside the pane holds the mount at the first read: the card
+        // keeps loading, never shows an error, and the read is owed.
+        await core.answerBusy(1)
+        await work.refreshDevices(core)
+        XCTAssertEqual(work.devices, .loading)
+        XCTAssertTrue(work.devicesOwed)
+        XCTAssertEqual(changes, 0)
+        // This Mac's sync is not ready: the poll still reads the owed list.
+        await work.poll(core, mayApprove: false)
+        XCTAssertEqual(listedNames(work.devices), ["Studio Mac", "Laptop"])
+        XCTAssertFalse(work.devicesOwed)
+        XCTAssertTrue(work.requests.isEmpty)
+        // A later read that meets other work keeps the list shown.
+        await core.rename(["Studio Mac", "Laptop", "New Mac"])
+        await core.answerBusy(1)
+        await work.refreshDevices(core)
+        XCTAssertEqual(listedNames(work.devices), ["Studio Mac", "Laptop"])
+        XCTAssertTrue(work.devicesOwed)
+        await work.poll(core, mayApprove: true)
+        XCTAssertEqual(listedNames(work.devices), ["Studio Mac", "Laptop", "New Mac"])
+        XCTAssertEqual(work.requests.map(\.requestID), ["request-1"])
+        // Nothing owed: a poll reads only the requests.
+        let deviceReads = await core.deviceReads
+        await work.poll(core, mayApprove: true)
+        let deviceReadsAfter = await core.deviceReads
+        XCTAssertEqual(deviceReadsAfter, deviceReads)
+        // A busy request read keeps the rows.
+        await core.answerBusy(1)
+        await work.refreshRequests(core, mayApprove: true)
+        XCTAssertEqual(work.requests.map(\.requestID), ["request-1"])
+        // Not ready any more: no rows.
+        await work.refreshRequests(core, mayApprove: false)
+        XCTAssertTrue(work.requests.isEmpty)
+    }
+
+    @MainActor
+    func testAnAnswerForAnAccountNoLongerBoundIsDropped() async {
+        let core = OneWorkAtATime(delay: .milliseconds(100))
+        let work = DataCoreDevicePaneWork()
+        await work.refreshDevices(core)
+        XCTAssertNotNil(listedNames(work.devices))
+        // Another account is bound while a read of the first one runs.
+        let read = Task { @MainActor in await work.refreshDevices(core) }
+        var turns = 0
+        while await core.deviceReads < 2, turns < 1000 {
+            turns += 1
+            await Task.yield()
+        }
+        work.reset()
+        await read.value
+        XCTAssertEqual(work.devices, .loading)
+        XCTAssertFalse(work.devicesOwed)
+    }
+}
+
 /// A passphrase source that answers `ready` for every Profile.
 private final class OneReadyPassphrase: DataCorePassphraseSource, @unchecked Sendable {
     func chromiumPassphrase(profile: String, use: (UnsafeRawBufferPointer) throws -> Void) async throws

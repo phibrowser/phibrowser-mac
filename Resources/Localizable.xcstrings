@@ -659,7 +659,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with your recovery code."
+            "value" : "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with approval from another device or your saved recovery code."
           }
         }
       }
@@ -117672,13 +117672,13 @@
       }
     },
     "sync.core.setup.introduction" : {
-      "comment" : "Sync setup - introduction of the setup of an account without sync keys",
+      "comment" : "Sync setup - introduction of the setup, shown before Phi knows whether the account already syncs on another device",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Bring your Spaces, bookmarks, pinned tabs and settings to your other devices. First you save a recovery code."
+            "value" : "Bring your Spaces, bookmarks, pinned tabs and settings to your other devices. If your account doesn’t sync yet, you save a recovery code first."
           }
         }
       }
@@ -123629,66 +123629,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用復原代碼"
-          }
-        }
-      },
-      "extractionState" : "extracted_with_value"
-    },
-    "sync.setup.waiting.cancel" : {
-      "comment" : "Sync setup - button that cancels the pending join request",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abbrechen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancel"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancelar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Annuler"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "キャンセル"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "취소"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Annuleer"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "取消"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "取消"
           }
         }
       },

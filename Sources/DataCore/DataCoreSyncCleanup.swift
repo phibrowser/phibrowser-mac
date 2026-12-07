@@ -370,3 +370,124 @@ enum DataCoreCleanupText {
         }
     }
 }
+
+/// The key-service reads of the Sync pane (`AccountDataCore` in the app).
+protocol DataCoreDevicePaneSource: AnyObject {
+    func listDevices() async -> Phi_Host_V1_AccountDevices?
+    func listJoinRequests() async -> Phi_Host_V1_JoinRequests?
+}
+
+/// What the Devices card shows of the account's devices.
+enum DataCoreDeviceListing: Equatable {
+    case loading
+    case listed([Phi_Host_V1_AccountDevice])
+    case notSignedIn
+    case unavailable
+}
+
+/// The Sync pane's work with the key service (docs/phi-data-core.md, "Device
+/// management (step A7b)"): the device list, the requests that wait for an
+/// approval, and, through `run`, the decisions and the cleanups.
+///
+/// The core runs one such work of a mount at a time and answers another that
+/// arrives meanwhile with `busy`, doing nothing. So the pane's own works run
+/// one after the other here and never meet each other. Before (device run of
+/// 2026-12-07) the list read when the pane opened met the first request poll,
+/// was answered `busy`, the card showed only "Setup is still busy…" and no
+/// later read was made while the pane stayed open. A list read that still
+/// meets other work (the setup's, or work outside the pane) is not shown: the
+/// last list stays, or the card keeps loading, and the next poll reads again.
+@MainActor
+final class DataCoreDevicePaneWork {
+    private(set) var devices: DataCoreDeviceListing = .loading {
+        willSet { willChange() }
+    }
+    private(set) var requests: [Phi_Host_V1_PendingJoinRequest] = [] {
+        willSet { willChange() }
+    }
+    /// A list read that the core answered `busy`: the next poll reads again.
+    private(set) var devicesOwed = false
+    /// Called before `devices` or `requests` change (the pane's
+    /// `objectWillChange`).
+    var willChange: () -> Void = {}
+    private var tail: Task<Void, Never>?
+    private var generation = 0
+
+    init() {}
+
+    /// Runs `work` after every work that `run` was given before it has ended.
+    func run<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
+        let previous = tail
+        let task = Task { @MainActor () -> T in
+            await previous?.value
+            return await work()
+        }
+        tail = Task { @MainActor in _ = await task.value }
+        return await task.value
+    }
+
+    /// Another account (or none) is bound: what was read is dropped, and the
+    /// answer of a read that still runs is not taken.
+    func reset() {
+        generation += 1
+        devicesOwed = false
+        if devices != .loading { devices = .loading }
+        if !requests.isEmpty { requests = [] }
+    }
+
+    /// Reads the account's devices. A list already shown stays while the read
+    /// runs.
+    func refreshDevices(_ source: DataCoreDevicePaneSource) async {
+        let generation = generation
+        switch devices {
+        case .listed, .loading: break
+        case .notSignedIn, .unavailable: devices = .loading
+        }
+        let answer = await run { await source.listDevices() }
+        guard generation == self.generation else { return }
+        guard let answer else {
+            devicesOwed = false
+            devices = .unavailable
+            return
+        }
+        switch answer.outcome {
+        case .listed:
+            devicesOwed = false
+            devices = .listed(answer.devices)
+        case .notSignedIn:
+            devicesOwed = false
+            devices = .notSignedIn
+        // Nothing was read: what the card shows stays, and the next poll reads.
+        case .busy:
+            devicesOwed = true
+        case .unavailable, .unspecified, .UNRECOGNIZED(_):
+            devicesOwed = false
+            devices = .unavailable
+        }
+    }
+
+    /// Reads the waiting requests; none while this Mac cannot approve
+    /// (`mayApprove` false: its sync is not ready).
+    func refreshRequests(_ source: DataCoreDevicePaneSource?, mayApprove: Bool) async {
+        guard mayApprove, let source else {
+            if !requests.isEmpty { requests = [] }
+            return
+        }
+        let generation = generation
+        let answer = await run { await source.listJoinRequests() }
+        guard generation == self.generation, let answer else { return }
+        switch answer.outcome {
+        case .listed: if requests != answer.requests { requests = answer.requests }
+        case .notSignedIn: if !requests.isEmpty { requests = [] }
+        // Unanswered or busy: the rows stay until the next read.
+        case .unavailable, .busy, .unspecified, .UNRECOGNIZED(_): break
+        }
+    }
+
+    /// One tick of the pane's poll: a list read that met other work again,
+    /// then the waiting requests.
+    func poll(_ source: DataCoreDevicePaneSource?, mayApprove: Bool) async {
+        if devicesOwed, let source { await refreshDevices(source) }
+        await refreshRequests(source, mayApprove: mayApprove)
+    }
+}

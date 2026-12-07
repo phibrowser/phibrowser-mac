@@ -35,21 +35,17 @@ final class DataCoreSyncPaneModel: ObservableObject {
     @Published private(set) var storeProblem: DataCoreStoreProblem?
     private var storeObservation: DataCoreSyncStatusObservation?
 
-    /// The account's devices (step A7b, ABI 1.42).
-    enum Devices: Equatable {
-        case loading
-        case listed([Phi_Host_V1_AccountDevice])
-        case notSignedIn
-        case unavailable
-        case busy
-    }
+    /// The pane's work with the key service, one work at a time: the device
+    /// list, the waiting requests, the decisions and the cleanups.
+    private let work = DataCoreDevicePaneWork()
 
-    @Published private(set) var devices: Devices = .loading
+    /// The account's devices (step A7b, ABI 1.42).
+    var devices: DataCoreDeviceListing { work.devices }
 
     /// The requests of other devices that wait for this Mac's approval (ABI
     /// 1.60), read every 3 seconds while the pane is open and this Mac's sync
     /// is ready, as the legacy pane polls.
-    @Published private(set) var requests: [Phi_Host_V1_PendingJoinRequest] = []
+    var requests: [Phi_Host_V1_PendingJoinRequest] { work.requests }
     @Published private(set) var busyRequests: Set<String> = []
     @Published private(set) var requestMessage: String?
     private var requestPoll: Task<Void, Never>?
@@ -71,7 +67,9 @@ final class DataCoreSyncPaneModel: ObservableObject {
     private var accountObserver: NSObjectProtocol?
     private var boundCore: AccountDataCore?
 
-    init() {}
+    init() {
+        work.willChange = { [weak self] in self?.objectWillChange.send() }
+    }
 
     /// Binds the pane to the current account's core and follows account changes.
     func start() {
@@ -141,26 +139,24 @@ final class DataCoreSyncPaneModel: ObservableObject {
         guard requestPoll == nil else { return }
         requestPoll = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshRequests()
+                await self?.pollOnce()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
     }
 
+    /// One tick of the poll: a list read that met other work again, then the
+    /// waiting requests. Nothing while the setup sheet shows, whose steps
+    /// would meet the pane's reads.
+    private func pollOnce() async {
+        guard setup == nil else { return }
+        await work.poll(boundCore, mayApprove: state == .ready)
+    }
+
     /// Reads the waiting requests again; none while this Mac's sync is not
     /// ready, because only then can it approve.
     func refreshRequests() async {
-        guard state == .ready, let core = boundCore else {
-            requests = []
-            return
-        }
-        guard let answer = await core.listJoinRequests() else { return }
-        switch answer.outcome {
-        case .listed: requests = answer.requests
-        case .notSignedIn: requests = []
-        // Unanswered or busy: the rows stay until the next read.
-        case .unavailable, .busy, .unspecified, .UNRECOGNIZED(_): break
-        }
+        await work.refreshRequests(boundCore, mayApprove: state == .ready)
     }
 
     /// Approve, with the code that the row showed and the user compared.
@@ -174,12 +170,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
         await decide(request) { core in await core.denyJoinRequest(request.requestID) }
     }
 
+    /// Sends a decision after the pane's work that runs (a poll), so that
+    /// only a refusal of the core's own shows.
     private func decide(_ request: Phi_Host_V1_PendingJoinRequest,
-                        _ work: (AccountDataCore) async -> Phi_Host_V1_JoinRequestDecisionOutcome?) async {
+                        _ decision: @escaping (AccountDataCore) async -> Phi_Host_V1_JoinRequestDecisionOutcome?) async {
         guard let core = boundCore, !busyRequests.contains(request.requestID) else { return }
         busyRequests.insert(request.requestID)
         defer { busyRequests.remove(request.requestID) }
-        requestMessage = DataCoreJoinRequestText.message(await work(core))
+        requestMessage = DataCoreJoinRequestText.message(await work.run { await decision(core) })
         await refreshRequests()
         await refreshDevices()
     }
@@ -190,34 +188,26 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Whether the list of devices holds no answer of the service: it is
     /// worth reading again when the mount's sync becomes ready.
     private var devicesNeedReading: Bool {
-        switch devices {
-        case .unavailable, .busy: true
-        case .loading, .listed, .notSignedIn: false
-        }
+        devices == .unavailable || work.devicesOwed
     }
 
     /// Reads the account's devices again (step A7b): when the pane opens,
-    /// after a cleanup, when a store that was not in use is mounted, and when
-    /// the mount's sync becomes ready while the list holds no answer.
+    /// after a cleanup, when a store that was not in use is mounted, when the
+    /// mount's sync becomes ready while the list holds no answer, and at the
+    /// next poll after a read that met other work (`DataCoreDevicePaneWork`).
     func refreshDevices() async {
         guard let core = boundCore else { return }
-        devices = .loading
-        guard let answer = await core.listDevices() else { return devices = .unavailable }
-        switch answer.outcome {
-        case .listed: devices = .listed(answer.devices)
-        case .notSignedIn: devices = .notSignedIn
-        case .busy: devices = .busy
-        case .unavailable, .unspecified, .UNRECOGNIZED(_): devices = .unavailable
-        }
+        await work.refreshDevices(core)
     }
 
-    /// Sends the confirmed cleanup, or the pending one again.
+    /// Sends the confirmed cleanup, or the pending one again, after the
+    /// pane's work that runs.
     func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async {
         guard let core = boundCore, !cleanupRunning else { return }
         confirming = nil
         cleanupRunning = true
         defer { cleanupRunning = false }
-        switch await core.runCleanupResult(mode) {
+        switch await work.run({ await core.runCleanupResult(mode) }) {
         case .success(let answer): cleanupMessage = DataCoreCleanupText.message(answer)
         case .failure(let failure): cleanupMessage = DataCoreCleanupText.message(failure)
         }
@@ -270,6 +260,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         report = nil
         boundCore = nil
         setup = nil
+        work.reset()
         guard PhiBuildCapabilities.supportsAuthentication else {
             account = .unsupported
             state = .notStarted
@@ -499,9 +490,6 @@ struct DataCoreDevicesCard: View {
                     note(NSLocalizedString("sync.settings.requestFailed",
                                            value: "Couldn’t load sync information. Check your connection and retry.",
                                            comment: "Sync settings request failed"))
-                case .busy:
-                    note(NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
-                                           comment: "Sync setup - error when another step of the setup still runs"))
                 }
                 if let message = model.cleanupMessage { note(message) }
                 HStack(spacing: 8) {
@@ -651,7 +639,7 @@ struct DataCoreDevicesCard: View {
         switch mode {
         case .removeThisDevice?:
             NSLocalizedString("sync.core.cleanup.remove.message",
-                value: "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with your recovery code.",
+                value: "This Mac stops syncing and leaves your account’s list of devices. Your browsing data stays on this Mac. To sync again, set it up with approval from another device or your saved recovery code.",
                 comment: "Sync settings - removal confirmation message")
         case .resetAccountSyncData?:
             NSLocalizedString("sync.core.cleanup.reset.message",

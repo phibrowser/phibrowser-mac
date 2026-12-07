@@ -457,12 +457,6 @@ final class DataCoreSetupFlow: ObservableObject {
         }
     }
 
-    /// The waiting page's Cancel: the core withdraws the request.
-    func cancelRequest() async {
-        guard case .waitingForApproval = page else { return }
-        if await withdraw() { show(.joinMethod) }
-    }
-
     /// The waiting page's "Use a recovery code": the request is withdrawn
     /// first, so that the join with the code is admitted.
     func useRecoveryCode() async {

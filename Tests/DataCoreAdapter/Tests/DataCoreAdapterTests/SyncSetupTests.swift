@@ -1265,10 +1265,13 @@ final class JoinByApprovalSetupTests: XCTestCase {
         await setup.start()
         XCTAssertEqual(setup.page, .waitingForApproval(code: "K7QP-3M2A", expiresMs: 0))
         XCTAssertEqual(works.calls, ["inspect", "checkJoinApproval"])
-        // Cancel withdraws it and shows the choice again.
+        // The sheet's Cancel, the page's only one (device run of 2026-12-07),
+        // withdraws it and ends the setup as every cancelled join does.
         works.joinCancellation = .cancelled
-        await setup.cancelRequest()
-        XCTAssertEqual(setup.page, .joinMethod)
+        works.deviceRegistered = false
+        let closesAtOnce = await setup.cancel()
+        XCTAssertFalse(closesAtOnce)
+        XCTAssertEqual(setup.page, .cancelled(deviceStays: false))
         XCTAssertTrue(works.calls.contains("cancelJoin"))
     }
 
@@ -1378,16 +1381,22 @@ final class JoinByApprovalSessionTests: XCTestCase {
         let (first, _, _) = try await firstMac()
         await first.close()
         let key = Curve25519.KeyAgreement.PrivateKey()
-        let (second, flow) = try await askingMac(key)
-        guard case .waitingForApproval = flow.page else { return XCTFail("\(flow.page)") }
-        // Cancel: the request is withdrawn under its operation; the legacy
-        // list no longer shows it, and an approve finds nothing waiting.
-        await flow.cancelRequest()
-        XCTAssertEqual(flow.page, .joinMethod)
+        let (second, cancelled) = try await askingMac(key)
+        guard case .waitingForApproval = cancelled.page else { return XCTFail("\(cancelled.page)") }
+        // The sheet's Cancel: the request is withdrawn under its operation;
+        // the legacy list no longer shows it, and an approve finds nothing
+        // waiting.
+        let closesAtOnce = await cancelled.cancel()
+        guard !closesAtOnce, case .cancelled = cancelled.page else { return XCTFail("\(closesAtOnce) \(cancelled.page)") }
         XCTAssertEqual(FakeKeyService.joinRequests.last?["operation_cancelled"] as? Bool, true)
         let withdrawn = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
         XCTAssertEqual(FakeKeyService.resolveJoinRequest(withdrawn, envelope: Data([1]), by: "x"), 409)
-        // A new request, denied by the legacy device.
+        // A new setup asks again; the legacy device denies it.
+        let flow = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", approvalInterval: .milliseconds(50))
+        await flow.start()
+        await flow.begin()
+        flow.noticeAccepted()
+        XCTAssertEqual(flow.page, .joinMethod)
         await flow.requestApproval()
         let denied = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
         XCTAssertNotEqual(denied, withdrawn)

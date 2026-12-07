@@ -61,8 +61,8 @@ struct DataCoreSetupView: View {
         case .introduction:
             page(NSLocalizedString("sync.setup.title", value: "Set up sync", comment: "Sync setup introduction title"),
                  NSLocalizedString("sync.core.setup.introduction",
-                                   value: "Bring your Spaces, bookmarks, pinned tabs and settings to your other devices. First you save a recovery code.",
-                                   comment: "Sync setup - introduction of the setup of an account without sync keys")) {
+                                   value: "Bring your Spaces, bookmarks, pinned tabs and settings to your other devices. If your account doesn’t sync yet, you save a recovery code first.",
+                                   comment: "Sync setup - introduction of the setup, shown before Phi knows whether the account already syncs on another device")) {
                 Button(NSLocalizedString("sync.setup.continue", value: "Continue", comment: "Start sync setup")) {
                     Task { await flow.begin() }
                 }
@@ -181,8 +181,10 @@ struct DataCoreSetupView: View {
     }
 
     /// The request waits for another device (the legacy client's page): the
-    /// code to compare there, when the request stops waiting, Cancel and the
-    /// recovery code instead.
+    /// code to compare there, when the request stops waiting, and the
+    /// recovery code instead. Its one Cancel is the sheet's (`flow.cancel()`),
+    /// which withdraws the request; the page has no second one (device run of
+    /// 2026-12-07).
     private func waitingPage(code: String, expiresMs: Int64) -> some View {
         page(NSLocalizedString("sync.setup.waiting.title", value: "Waiting for approval",
                                comment: "Sync setup - title while waiting for another device to approve this one"),
@@ -210,11 +212,6 @@ struct DataCoreSetupView: View {
                                      comment: "Switch from approval to recovery code")) {
                 Task { await flow.useRecoveryCode() }
             }
-            Button(NSLocalizedString("sync.setup.waiting.cancel", value: "Cancel",
-                                     comment: "Sync setup - button that cancels the pending join request")) {
-                Task { await flow.cancelRequest() }
-            }
-            .buttonStyle(.bordered)
         }
     }
 

@@ -309,6 +309,8 @@ final class AccountDataCore: @unchecked Sendable {
     }
 
     /// The account's devices (ABI 1.42); nil without a mount that may sync.
+    /// The Sync pane reads it through `DataCoreDevicePaneWork`, one work at a
+    /// time.
     func listDevices() async -> Phi_Host_V1_AccountDevices? {
         guard syncAllowed, let session = try? await session() else { return nil }
         return try? await session.listDevices()
@@ -1072,6 +1074,8 @@ final class AccountDataCore: @unchecked Sendable {
         }
     }
 }
+
+extension AccountDataCore: DataCoreDevicePaneSource {}
 
 /// The device key of an account in the Keychain (`DeviceKeyStore`), with the
 /// replacement of ABI 1.43: the candidate and the replaced key are items of

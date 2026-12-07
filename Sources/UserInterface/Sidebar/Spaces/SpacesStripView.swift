@@ -386,6 +386,7 @@ final class SpacesStripReorderView: NSView {
     /// drag of `spaceId`, sourced by the strip on screen; a release ends it.
     private func followPress(spaceId: String, index: Int, from start: CGPoint, in window: NSWindow?) {
         endPressContinuation()
+        let grab = grabOffset(at: convert(start, from: nil), in: index)
         pressContinuationMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }
             guard event.window === window else { return event }
@@ -401,7 +402,7 @@ final class SpacesStripReorderView: NSView {
                 self.endPressContinuation()
                 let source = self.slot?.presentedSpacesStripReorderView() ?? self
                 AppLogDebug("[SpacesStrip] press became a reorder drag of \(spaceId); source on screen=\(source !== self)")
-                source.beginReorderDrag(spaceId: spaceId, at: index, with: event)
+                source.beginReorderDrag(spaceId: spaceId, at: index, grabbedAt: grab, with: event)
             default:
                 break
             }
@@ -429,11 +430,17 @@ final class SpacesStripReorderView: NSView {
         // A press that switched Spaces is still tracked by this view — the
         // strip of the Space just left, hidden once the switch landed. The
         // drag it turns into is sourced by the strip now on screen, whose
-        // view can open a dragging session and whose row takes the drop;
-        // the pip grid is the same in every strip, so the index and the
-        // slot rect carry over.
+        // view can open a dragging session and whose row takes the drop.
+        // That strip may be scrolled differently, so the drag image is placed
+        // by where the pip was grabbed, not by its slot.
         let source = (activatedOnMouseDown ? slot?.presentedSpacesStripReorderView() : nil) ?? self
-        source.beginReorderDrag(spaceId: orderedSpaceIds[index], at: index, with: event)
+        source.beginReorderDrag(spaceId: orderedSpaceIds[index], at: index, grabbedAt: grabOffset(at: start, in: index), with: event)
+    }
+
+    /// Where a press at `point` landed within pip `index`.
+    private func grabOffset(at point: CGPoint, in index: Int) -> CGPoint {
+        let slot = slotRect(at: index)
+        return CGPoint(x: point.x - slot.minX, y: point.y - slot.minY)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -452,11 +459,14 @@ final class SpacesStripReorderView: NSView {
 
     // MARK: - Dragging session
 
-    fileprivate func beginReorderDrag(spaceId: String, at index: Int, with event: NSEvent) {
+    fileprivate func beginReorderDrag(spaceId: String, at index: Int, grabbedAt grab: CGPoint, with event: NSEvent) {
         let item = NSPasteboardItem()
         item.setString(spaceId, forType: .string)
         let draggingItem = NSDraggingItem(pasteboardWriter: item)
-        draggingItem.setDraggingFrame(slotRect(at: index), contents: dragImage(spaceId))
+        let pointer = convert(event.locationInWindow, from: nil)
+        var frame = slotRect(at: index)
+        frame.origin = CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y)
+        draggingItem.setDraggingFrame(frame, contents: dragImage(spaceId))
         draggedSpaceId = spaceId
         // Publish the dragged id before the session opens: the row's first
         // `draggingEntered` can land immediately, and it reads that id to

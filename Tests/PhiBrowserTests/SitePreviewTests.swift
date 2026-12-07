@@ -165,14 +165,15 @@ final class SitePreviewTests: XCTestCase {
         spin(until: { sent.count == 3 })
         XCTAssertEqual(Set(sent.dropFirst().map { $0.payload["url"] as? String }), [gmailKey.url, notionKey.url],
                        "URLs that match no service are not queried")
-        XCTAssertFalse(store.hasUnreadMail(for: gmailKey))
+        let now = try XCTUnwrap(SitePreviewDate.parse("2026-12-02T08:00:00Z"))
+        XCTAssertNil(SitePreviewActivity(store.entry(for: gmailKey)?.preview, now: now))
 
         let gmailQuery = try XCTUnwrap(sent.first { $0.payload["url"] as? String == gmailKey.url })
         let queryID = try XCTUnwrap(gmailQuery.payload["requestId"] as? String)
         store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
         spin(until: { store.entry(for: gmailKey)?.preview != nil })
-        XCTAssertTrue(store.hasUnreadMail(for: gmailKey))
-        XCTAssertFalse(store.hasUnreadMail(for: notionKey))
+        XCTAssertEqual(SitePreviewActivity(store.entry(for: gmailKey)?.preview, now: now), .recentUnreadMail(1))
+        XCTAssertNil(SitePreviewActivity(store.entry(for: notionKey)?.preview, now: now))
         watches.forEach { $0.cancel() }
     }
 
@@ -300,5 +301,80 @@ final class SitePreviewTests: XCTestCase {
         XCTAssertEqual(layout.windowStart, day.addingTimeInterval(14 * 3600))
         XCTAssertEqual(layout.blocks.map(\.id), ["long", "short1", "short2"])
         XCTAssertEqual(layout.blocks.map(\.column), [0, 1, 2], "short events take 30 minutes on screen")
+    }
+
+    // MARK: Activity
+
+    private func decodePreview(_ json: String) throws -> SitePreview? {
+        try JSONDecoder().decode(SitePreviewQueryResult.self, from: Data(json.utf8)).preview
+    }
+
+    func testActivityCountsUnreadMailFromTheLastHour() throws {
+        let now = try XCTUnwrap(SitePreviewDate.parse("2026-12-02T08:00:00Z"))
+        let message = { (id: String, receivedAt: String) in
+            """
+            {"id":"\(id)","subject":"s","snippet":"","from":{"email":"g@example.com"},"receivedAt":"\(receivedAt)","url":""}
+            """
+        }
+        let preview = try decodePreview("""
+        {"requestId":"g","capabilitiesVersion":"1","preview":{"service":"gmail","status":{"state":"ok"},"accounts":[{
+          "status":{"state":"ok"},"account":{"key":"a","matchesUrl":true},
+          "inboxUrl":"https://mail.google.com/mail/u/0/#inbox","unreadCount":3,"messages":[
+            \(message("1", "2026-12-02T07:58:00Z")),
+            \(message("2", "2026-12-02T07:00:00.000Z")),
+            \(message("3", "2026-12-02T06:59:00Z"))]}]}}
+        """)
+
+        XCTAssertEqual(SitePreviewActivity(preview, now: now), .recentUnreadMail(2))
+        XCTAssertEqual(SitePreviewActivity(preview, now: now.addingTimeInterval(3 * 3600)), .olderUnreadMail)
+        let allRead = try decodePreview("""
+        {"requestId":"g","capabilitiesVersion":"1","preview":{"service":"gmail","status":{"state":"ok"},"accounts":[{
+          "status":{"state":"ok"},"account":{"key":"a","matchesUrl":true},
+          "inboxUrl":"https://mail.google.com/mail/u/0/#inbox","unreadCount":0,"messages":[]}]}}
+        """)
+        XCTAssertNil(SitePreviewActivity(allRead, now: now))
+    }
+
+    func testActivityCountsEachRecentlyUpdatedIssueOnce() throws {
+        let now = try XCTUnwrap(SitePreviewDate.parse("2026-12-02T08:00:00Z"))
+        let issue = { (id: String, updatedAt: String) in
+            """
+            {"id":"\(id)","identifier":"PHI-\(id)","title":"t","url":"https://linear.app/phi/issue/PHI-\(id)",
+             "state":{"id":"s","name":"Todo","type":"unstarted","color":"#e2e2e2"},"priority":0,
+             "team":{"id":"t","key":"PHI","name":"Phi"},"labels":[],"updatedAt":"\(updatedAt)"}
+            """
+        }
+        let preview = try decodePreview("""
+        {"requestId":"l","capabilitiesVersion":"1","preview":{"service":"linear","status":{"state":"ok"},"workspaces":[{
+          "status":{"state":"ok"},"account":{"key":"a","matchesUrl":true},
+          "organization":{"id":"o","name":"Phi","urlKey":"phi"},
+          "assigned":{"url":"https://linear.app/phi/my-issues/assigned","issues":[
+            \(issue("1", "2026-12-02T07:30:00Z")), \(issue("2", "2026-12-01T08:00:00Z"))]},
+          "created":{"url":"https://linear.app/phi/my-issues/created","issues":[
+            \(issue("1", "2026-12-02T07:30:00Z")), \(issue("3", "2026-12-02T07:45:00Z"))]}}]}}
+        """)
+
+        XCTAssertEqual(SitePreviewActivity(preview, now: now), .recentlyUpdatedIssues(2))
+    }
+
+    func testActivityCountsEventsStartingInTheNextHour() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let events = [
+            calendarEvent("ongoing", now.addingTimeInterval(-600), minutes: 60),
+            calendarEvent("soon", now.addingTimeInterval(600), minutes: 30),
+            calendarEvent("edge", now.addingTimeInterval(3599), minutes: 30),
+            calendarEvent("later", now.addingTimeInterval(3600), minutes: 30),
+        ]
+        let preview = SitePreview.googleCalendar(GoogleCalendarPreview(status: .ok, accounts: [
+            GoogleCalendarAccountSection(
+                status: .ok,
+                account: SitePreviewAccount(key: "a", email: nil, displayName: nil, avatar: nil, matchesUrl: true),
+                calendarUrl: URL(string: "https://calendar.google.com")!,
+                newEventUrl: nil,
+                events: events)
+        ]))
+
+        XCTAssertEqual(SitePreviewActivity(preview, now: now), .upcomingEvents(2))
+        XCTAssertNil(SitePreviewActivity(nil, now: now))
     }
 }

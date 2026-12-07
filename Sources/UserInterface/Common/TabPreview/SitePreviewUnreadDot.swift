@@ -4,17 +4,14 @@
 // found in the LICENSE file.
 
 import AppKit
-import Combine
 
-/// Red dot on a Gmail pinned tab or bookmark favicon while its account has
-/// unread inbox mail. Hidden for every other URL. Binding also registers the
-/// item with `SitePreviewStore.watch`, which keeps its preview polled.
+/// Red dot in a Gmail pinned tab's corner while unread inbox mail has arrived
+/// in the last hour. Hidden for every other URL. Binding also registers the item with
+/// `SitePreviewStore.watch`, which keeps its preview polled.
 final class SitePreviewUnreadDot: NSView {
-    static let diameter: CGFloat = 8
+    static let diameter: CGFloat = 6
 
-    private var key: SitePreviewStore.Key?
-    private var watch: AnyCancellable?
-    private var entriesSubscription: AnyCancellable?
+    private let sidebarWatch = SitePreviewSidebarWatch()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -39,26 +36,12 @@ final class SitePreviewUnreadDot: NSView {
 
     @MainActor
     func bind(url: String?, browserState: BrowserState?) {
-        let key = url.flatMap { url in
-            browserState.map { SitePreviewStore.Key(profileID: $0.profileId, url: url) }
-        }
-        guard key != self.key else { return }
-        self.key = key
-        watch = nil
-        entriesSubscription = nil
-        isHidden = true
-        guard let key, let browserState else { return }
-        let store = SitePreviewStore.shared
-        watch = store.watch(key: key, windowID: browserState.windowId)
-        entriesSubscription = store.$entries
-            .map { SitePreviewStore.hasUnreadMail($0[key]) }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] hasUnread in
-                MainActor.assumeIsolated {
-                    guard let self, self.key == key else { return }
-                    self.isHidden = !hasUnread
-                }
+        sidebarWatch.bind(url: url, browserState: browserState) { [weak self] entry in
+            guard case .recentUnreadMail = SitePreviewActivity(entry?.preview, now: Date()) else {
+                self?.isHidden = true
+                return
             }
+            self?.isHidden = false
+        }
     }
 }

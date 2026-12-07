@@ -414,6 +414,7 @@ struct TabPreviewView: View {
         static let sitePreviewWidth: CGFloat = 340
         static let imageHeight: CGFloat = width * 10 / 16
         static let cornerRadius: CGFloat = 14
+        static let sitePreviewCornerRadius = BookmarkFolderPreviewLayout.cornerRadius
     }
 
     var body: some View {
@@ -431,8 +432,8 @@ struct TabPreviewView: View {
                 .padding(.bottom, 6)
             }
             .frame(width: Metrics.sitePreviewWidth)
-            .themedBackground(.windowBackground)
-            .clipShape(RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.sitePreviewCornerRadius))
+            .background(SitePreviewCardBackground(cornerRadius: Metrics.sitePreviewCornerRadius))
             .fixedSize(horizontal: false, vertical: true)
         } else if let content = viewModel.content {
             VStack(spacing: 0) {
@@ -474,6 +475,9 @@ struct TabPreviewView: View {
 final class TabPreviewController {
     private static let showDelay: TimeInterval = 0.5
     private static let handoffDelay: TimeInterval = 0.15
+    /// Matches the folder preview's exit grace: time for the pointer to travel
+    /// from the host into a site preview card, across other rows if need be.
+    private static let sitePreviewExitGrace: TimeInterval = 0.3
     private static let handoffFrameAnimationDuration: TimeInterval = 0.18
 
     private weak var window: NSWindow?
@@ -483,8 +487,6 @@ final class TabPreviewController {
     private let resolver: TabPreviewContentResolver
     private let viewModel = TabPreviewViewModel()
     private lazy var previewView = AnyView(TabPreviewView(viewModel: viewModel))
-    /// Owner of the site preview card on screen, re-laid out as its data lands.
-    private var sitePreviewOwnerID: UUID?
     private var sitePreviewCancellable: AnyCancellable?
 
     convenience init(window: NSWindow) {
@@ -499,7 +501,9 @@ final class TabPreviewController {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, let ownerID = self.sitePreviewOwnerID else { return }
+                // Only site preview cards are interactive; re-lay out the one
+                // on screen as its data lands.
+                guard let self, let ownerID = self.presentationController.interactiveOwnerID else { return }
                 self.presentationController.refreshVisible(ownerID: ownerID)
             }
     }
@@ -523,7 +527,6 @@ final class TabPreviewController {
             return
         }
         let sitePreviewKey = refreshSitePreview(for: target, in: browserState)
-        sitePreviewOwnerID = sitePreviewKey == nil ? nil : ownerID
         presentationController.pointerEntered(
             ownerID: ownerID,
             anchorView: anchorView,
@@ -560,11 +563,6 @@ final class TabPreviewController {
         }
         let tooltipController = presentationController
         let isInteractive = refreshSitePreview(for: target, in: browserState) != nil
-        if isInteractive {
-            sitePreviewOwnerID = ownerID
-        } else if sitePreviewOwnerID == ownerID {
-            sitePreviewOwnerID = nil
-        }
         let isActiveOwner = tooltipController.activeOwnerID == ownerID
         if isActiveOwner || tooltipController.pendingOwnerID == ownerID {
             tooltipController.update(
@@ -620,6 +618,9 @@ final class TabPreviewController {
             handoffFrameAnimationDuration: Self.handoffFrameAnimationDuration
         )
         configuration.isInteractive = isInteractive
+        if isInteractive {
+            configuration.handoffDelay = Self.sitePreviewExitGrace
+        }
         return configuration
     }
 
@@ -683,6 +684,9 @@ final class TabPreviewController {
 final class TabPreviewRegistration {
     let ownerID = UUID()
     var onEligibilityChanged: ((Bool) -> Void)?
+    /// Whether this host's site preview card is on screen; the host keeps its
+    /// hover highlight meanwhile, as for the bookmark folder preview.
+    var onInteractivePresentationChange: ((Bool) -> Void)?
 
     private weak var anchorView: NSView?
     private weak var browserState: BrowserState?
@@ -698,6 +702,8 @@ final class TabPreviewRegistration {
     private var hoverStateCancellables = Set<AnyCancellable>()
     private weak var observedLiveTab: Tab?
     private let resolver = TabPreviewContentResolver()
+    private var presentationCancellable: AnyCancellable?
+    private var isInteractivePresented = false
 
     func configure(
         anchorView: NSView,
@@ -791,7 +797,7 @@ final class TabPreviewRegistration {
         let controller = window.tabPreviewController
         if activeController !== controller {
             activeController?.dismiss(ownerID: ownerID)
-            activeController = controller
+            setActiveController(controller)
         }
         controller.pointerEntered(
             ownerID: ownerID,
@@ -815,7 +821,9 @@ final class TabPreviewRegistration {
         guard let controller = activeController ?? anchorView.window?.tabPreviewController else {
             return
         }
-        activeController = controller
+        if activeController !== controller {
+            setActiveController(controller)
+        }
         controller.update(
             ownerID: ownerID,
             anchorView: anchorView,
@@ -828,7 +836,24 @@ final class TabPreviewRegistration {
 
     private func dismissImmediately() {
         activeController?.dismiss(ownerID: ownerID)
-        activeController = nil
+        setActiveController(nil)
+    }
+
+    private func setActiveController(_ controller: TabPreviewController?) {
+        activeController = controller
+        presentationCancellable = controller?.presentationController.$interactiveOwnerID
+            .map { [ownerID] in $0 == ownerID }
+            .removeDuplicates()
+            .sink { [weak self] in self?.setInteractivePresented($0) }
+        if controller == nil {
+            setInteractivePresented(false)
+        }
+    }
+
+    private func setInteractivePresented(_ isPresented: Bool) {
+        guard isInteractivePresented != isPresented else { return }
+        isInteractivePresented = isPresented
+        onInteractivePresentationChange?(isPresented)
     }
 
     @discardableResult

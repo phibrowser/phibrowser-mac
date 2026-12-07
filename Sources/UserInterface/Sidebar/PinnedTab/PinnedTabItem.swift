@@ -180,6 +180,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     static let accessibilityIdentifier = "sidebarPinnedTab"
     private static let faviconSize: CGFloat = 18
     private static let faviconCornerRadius: CGFloat = 4
+    private static let unreadDotInset: CGFloat = 6
     private var iconImageView: TabFaviconImageView!
     private var backgroundView: PinnedTabCardBackgroundView!
     private var openIndicatorHost: TabDecorativeHostingView!
@@ -197,6 +198,8 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private var faviconLoadHandle: ProfileScopedFaviconLoadHandle?
     private let tabPreviewRegistration = TabPreviewRegistration()
     private var showsTabPreview = false
+    private var isIconPopoverShown = false
+    private var isSitePreviewPresented = false
 
     var itemClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
     var itemMiddleClicked: ((Tab) -> Void)?
@@ -232,7 +235,8 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         iconImageView.alphaValue = 1
         tabPreviewRegistration.invalidate()
         peekBadge.isHidden = true
-        backgroundView.isHoverPinned = false
+        isIconPopoverShown = false
+        updateHoverPinned()
         peekBadge.faviconImage = nil
         statusModel.prepareForReuse()
         updateStatusBadge(isSuppressed: false)
@@ -278,6 +282,10 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         tabPreviewRegistration.onEligibilityChanged = { [weak self] isEligible in
             self?.showsTabPreview = isEligible
             self?.updateToolTip()
+        }
+        tabPreviewRegistration.onInteractivePresentationChange = { [weak self] isPresented in
+            self?.isSitePreviewPresented = isPresented
+            self?.updateHoverPinned()
         }
         
         // Favicon image view.
@@ -349,10 +357,10 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
         }
 
+        // In the card's corner, clear of the favicon, whose own badges can be red.
         backgroundView.addSubview(unreadDot)
         unreadDot.snp.makeConstraints { make in
-            make.trailing.equalTo(iconImageView).offset(3)
-            make.top.equalTo(iconImageView).offset(-3)
+            make.trailing.bottom.equalToSuperview().inset(Self.unreadDotInset)
             make.size.equalTo(SitePreviewUnreadDot.diameter)
         }
 
@@ -448,7 +456,8 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
                     // highlight does not drop until the pointer next moves.
                     self.backgroundView.updateTrackingAreas()
                 }
-                self.backgroundView.isHoverPinned = isShowing
+                self.isIconPopoverShown = isShowing
+                self.updateHoverPinned()
             }
             .store(in: &cancellables)
 
@@ -652,6 +661,10 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
                 )
             }
         }
+    }
+
+    private func updateHoverPinned() {
+        backgroundView.isHoverPinned = isIconPopoverShown || isSitePreviewPresented
     }
 
     private func updateToolTip() {

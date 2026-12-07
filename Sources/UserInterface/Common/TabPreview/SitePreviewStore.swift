@@ -163,25 +163,15 @@ final class SitePreviewStore: ObservableObject {
 
     // MARK: Watching
 
-    /// How often a watched item is re-queried. Gmail feeds the sidebar's
-    /// unread dot, so it is the most frequent; the others only show on hover,
-    /// which refreshes them anyway, so polling just keeps the first paint
-    /// close to current.
+    /// How often a watched item is re-queried. Gmail feeds the pinned tab's
+    /// unread dot, so it is the most frequent; the bookmark subtitles of the
+    /// others can lag by an interval.
     static func pollInterval(for service: SitePreviewService) -> TimeInterval {
         switch service {
         case .gmail: 3 * 60
         case .googleCalendar, .linear: 10 * 60
         case .notion: 15 * 60
         }
-    }
-
-    func hasUnreadMail(for key: Key) -> Bool {
-        Self.hasUnreadMail(entries[key])
-    }
-
-    nonisolated static func hasUnreadMail(_ entry: Entry?) -> Bool {
-        guard case .gmail(let gmail)? = entry?.preview else { return false }
-        return gmail.accounts.contains { $0.unreadCount > 0 }
     }
 
     /// Keeps `key` fresh while the returned token lives: queried now, then
@@ -288,5 +278,40 @@ final class SitePreviewStore: ObservableObject {
         guard let data = try? JSONSerialization.data(withJSONObject: object),
               let string = String(data: data, encoding: .utf8) else { return "{}" }
         return string
+    }
+}
+
+/// A sidebar item's registration with `SitePreviewStore.watch`: keeps the
+/// item's URL polled and reports its entry as it changes.
+@MainActor
+final class SitePreviewSidebarWatch {
+    private var key: SitePreviewStore.Key?
+    private var watch: AnyCancellable?
+    private var entriesSubscription: AnyCancellable?
+
+    /// `onChange` gets the entry now and whenever the store publishes, so a
+    /// time-based reading of it stays current. Unbinds when `url` is nil.
+    func bind(url: String?, browserState: BrowserState?, onChange: @escaping (SitePreviewStore.Entry?) -> Void) {
+        let key = url.flatMap { url in
+            browserState.map { SitePreviewStore.Key(profileID: $0.profileId, url: url) }
+        }
+        guard key != self.key else { return }
+        self.key = key
+        watch = nil
+        entriesSubscription = nil
+        guard let key, let browserState else {
+            onChange(nil)
+            return
+        }
+        let store = SitePreviewStore.shared
+        watch = store.watch(key: key, windowID: browserState.windowId)
+        entriesSubscription = store.$entries
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] entries in
+                MainActor.assumeIsolated {
+                    guard self?.key == key else { return }
+                    onChange(entries[key])
+                }
+            }
     }
 }

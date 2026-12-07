@@ -273,6 +273,36 @@ struct SitePreviewView: View {
     }
 }
 
+/// The bookmark folder preview's surface. The folder preview takes key for its
+/// search field, while this card never does, and glass in a window that is not
+/// key renders gray in light mode; a white wash brings it level.
+struct SitePreviewCardBackground: View {
+    let cornerRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let lightWashOpacity = 0.75
+
+    var body: some View {
+        HoverPanelBackgroundView(cornerRadius: cornerRadius)
+            .overlay {
+                if colorScheme == .light {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .fill(Color.white.opacity(Self.lightWashOpacity))
+                }
+            }
+    }
+}
+
+private struct HoverPanelBackgroundView: NSViewRepresentable {
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSView {
+        HoverPanelBackground.make(cornerRadius: cornerRadius)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
 private struct SitePreviewCreateAction {
     let title: String
     let url: URL

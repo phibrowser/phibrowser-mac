@@ -355,6 +355,11 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
             sourceWindow.addChildWindow(panel, ordered: .above)
         }
         panel.orderFront(nil)
+        // The window shadow follows the content's alpha, which changes with
+        // the card's size and its self-rounded material.
+        if panel.hasShadow {
+            panel.invalidateShadow()
+        }
         isVisible = true
     }
 
@@ -464,7 +469,9 @@ final class CustomTooltipController {
     private let themeProvider: ThemeProviderResolver
 
     private var pendingRequest: CustomTooltipRequest?
-    private var activeRequest: CustomTooltipRequest?
+    private var activeRequest: CustomTooltipRequest? {
+        didSet { publishInteractiveOwner() }
+    }
     private var pendingTask: AnyCancellable?
     private var durationTask: AnyCancellable?
     private var handoffDismissTask: AnyCancellable?
@@ -474,6 +481,9 @@ final class CustomTooltipController {
     private var warmHandoffGroup: CustomTooltipHandoffGroup?
     private var lifecycleObservers: [NSObjectProtocol] = []
 
+    /// Owner of the interactive tooltip on screen; its host stays highlighted
+    /// while the pointer is over the tooltip.
+    @Published private(set) var interactiveOwnerID: UUID?
     var pendingOwnerID: UUID? { pendingRequest?.ownerID }
     var activeOwnerID: UUID? { activeRequest?.ownerID }
     var isVisible: Bool { presenter.isVisible }
@@ -535,6 +545,14 @@ final class CustomTooltipController {
             == configuration.handoffGroup
         if activeRequest != nil, !hasActiveRequestInGroup {
             hideActive(preserveWarmth: false)
+        }
+
+        if let activeRequest, hasActiveRequestInGroup,
+           activeRequest.ownerID != ownerID,
+           activeRequest.configuration.isInteractive,
+           activeRequest.configuration.normalizedHandoffDelay > 0 {
+            scheduleInteractiveHandoff(request, delay: activeRequest.configuration.normalizedHandoffDelay)
+            return
         }
 
         if hasActiveRequestInGroup
@@ -655,6 +673,25 @@ final class CustomTooltipController {
         }
     }
 
+    /// The pointer may only be crossing this host on its way into the
+    /// interactive tooltip, so hand off only if it has not arrived there by
+    /// the time the active tooltip's exit grace ends.
+    private func scheduleInteractiveHandoff(_ request: CustomTooltipRequest, delay: TimeInterval) {
+        pendingRequest = request
+        pendingTask = scheduler(delay) { [weak self, weak request] in
+            guard let self, let request, self.pendingRequest === request else { return }
+            self.pendingTask = nil
+            self.pendingRequest = nil
+            if let activeRequest = self.activeRequest,
+               !self.isPointerOverInteractiveSurface(activeRequest) {
+                self.show(request)
+            }
+            if self.activeRequest != nil {
+                self.startPointerWatchdog()
+            }
+        }
+    }
+
     private func show(_ request: CustomTooltipRequest) {
         guard let context = presentationContext(for: request) else { return }
         guard request.prepareForPresentation?() != false else { return }
@@ -697,6 +734,7 @@ final class CustomTooltipController {
             return
         }
         cancelHandoffDismissal()
+        publishInteractiveOwner()
         presenter.setInteractive(request.configuration.isInteractive)
         presenter.present(
             content: request.content,
@@ -784,7 +822,9 @@ final class CustomTooltipController {
                   activeRequest.ownerID == ownerID else { return }
             self.handoffDismissTask = nil
             self.handoffDismissOwnerID = nil
-            if self.isPointerOverInteractiveSurface(activeRequest) {
+            // A pending hand-off replaces the tooltip, or keeps it if the
+            // pointer reaches it first.
+            if self.isPointerOverInteractiveSurface(activeRequest) || self.pendingRequest != nil {
                 self.startPointerWatchdog()
                 return
             }
@@ -834,6 +874,13 @@ final class CustomTooltipController {
                 || isPointerOverInteractiveSurface(request) else {
             pointerExited(ownerID: request.ownerID)
             return
+        }
+    }
+
+    private func publishInteractiveOwner() {
+        let ownerID = activeRequest.flatMap { $0.configuration.isInteractive ? $0.ownerID : nil }
+        if interactiveOwnerID != ownerID {
+            interactiveOwnerID = ownerID
         }
     }
 

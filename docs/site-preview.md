@@ -20,7 +20,7 @@ phi-ai `ai-extension/mirage/docs/site-preview.md`.
 | `SitePreviewStore.swift` | Sends `describe`/`query`, keeps capabilities and cached results |
 | `SitePreviewView.swift` | The card's service section (SwiftUI) |
 | `SitePreviewCalendarView.swift` | Google Calendar's day timeline |
-| `SitePreviewUnreadDot.swift` | Red unread dot on Gmail favicons in the sidebar |
+| `SitePreviewUnreadDot.swift` | Red unread dot on Gmail pinned tab favicons |
 | `TabPreviewController.swift` | Decides when a hover shows a site preview instead of a snapshot |
 | `CustomTooltipController.swift` | `isInteractive` tooltips that take clicks |
 | `ExtensionMessageRouter.swift` | Routes `sitePreview.describeResult` / `queryResult` to the store |
@@ -82,14 +82,14 @@ says so when no events are left today.
 ## Polling
 
 Every pinned tab and bookmark in the sidebar registers its saved URL with
-`SitePreviewStore.watch` (through `SitePreviewUnreadDot`). A watched URL is
+`SitePreviewStore.watch` (through `SitePreviewSidebarWatch`). A watched URL is
 queried at once (after describing if needed), then again once its service's
 interval has passed since the last query, hover or poll:
 
 | Service | Interval | Why |
 |---|---|---|
-| Gmail | 3 min | Drives the sidebar's unread dot |
-| Google Calendar, Linear | 10 min | Shown only on hover, which refreshes anyway |
+| Gmail | 3 min | Drives the pinned tab unread dot |
+| Google Calendar, Linear | 10 min | Bookmark subtitles may lag by up to one interval |
 | Notion | 15 min | Recent pages change mostly by the user's own visits |
 
 To keep the cost low:
@@ -104,14 +104,21 @@ To keep the cost low:
 - Intervals triple in Low Power Mode.
 - URLs that match no service are watched but never queried, and the timer
   stops while no watched URL has a service.
-- Each sidebar dot reacts only when its own unread state changes.
 
-## Unread dot
+## Sidebar indicators
 
-A Gmail pinned tab or bookmark in the sidebar shows a red dot on its favicon
-while its account has unread inbox mail (Gmail's inbox feed, so spam is not
-counted). It reads the watched entry above, so it updates with every poll
-or hover.
+A Gmail pinned tab shows a small red dot in its bottom-trailing corner, clear
+of the favicon and its own badges, while unread inbox mail has arrived in the
+last hour (Gmail's inbox feed, so spam is not counted).
+
+A bookmark that is not selected shows its site's recent activity under the
+title instead: unread mail received in the last hour ("Unread Emails" when
+all of it is older), Linear issues updated in the last hour, or Calendar
+events starting in the next hour. Nothing shows
+when the count is zero, for Notion, or while the favicon's "Back to Saved URL"
+hint takes that line.
+
+Both read the watched entry above, so they update with every poll or hover.
 
 ## Adding a service
 

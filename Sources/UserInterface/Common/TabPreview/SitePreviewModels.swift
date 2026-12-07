@@ -344,3 +344,56 @@ enum SitePreviewDate {
         return formatter.date(from: string)
     }
 }
+
+/// What a sidebar bookmark's subtitle reports about its site: unread mail
+/// received in the last hour (or older unread mail), Linear issues updated in
+/// it, or Calendar events starting in the next one. Nil when there is nothing
+/// to report.
+enum SitePreviewActivity: Equatable {
+    case recentUnreadMail(Int)
+    /// Unread mail, none of it received in the last hour.
+    case olderUnreadMail
+    case recentlyUpdatedIssues(Int)
+    case upcomingEvents(Int)
+
+    static let window: TimeInterval = 3600
+
+    init?(_ preview: SitePreview?, now: Date) {
+        let since = now.addingTimeInterval(-Self.window)
+        switch preview {
+        case .gmail(let gmail):
+            let accounts = gmail.accounts.filter { $0.status == .ok }
+            let count = accounts
+                .flatMap(\.messages)
+                .filter { SitePreviewDate.parse($0.receivedAt).map { $0 >= since } ?? false }
+                .count
+            if count > 0 {
+                self = .recentUnreadMail(count)
+            } else if accounts.contains(where: { $0.unreadCount > 0 }) {
+                self = .olderUnreadMail
+            } else {
+                return nil
+            }
+        case .linear(let linear):
+            let issues = linear.workspaces
+                .filter { $0.status == .ok }
+                .flatMap { ($0.assigned?.issues ?? []) + ($0.created?.issues ?? []) }
+            let updatedIDs = Set(issues.filter {
+                SitePreviewDate.parse($0.updatedAt).map { $0 >= since } ?? false
+            }.map(\.id))
+            guard !updatedIDs.isEmpty else { return nil }
+            self = .recentlyUpdatedIssues(updatedIDs.count)
+        case .googleCalendar(let calendar):
+            let until = now.addingTimeInterval(Self.window)
+            let count = calendar.accounts
+                .filter { $0.status == .ok }
+                .flatMap(\.events)
+                .filter { SitePreviewDate.parse($0.start).map { $0 >= now && $0 < until } ?? false }
+                .count
+            guard count > 0 else { return nil }
+            self = .upcomingEvents(count)
+        case .notion, nil:
+            return nil
+        }
+    }
+}

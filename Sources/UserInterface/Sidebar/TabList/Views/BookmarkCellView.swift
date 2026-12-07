@@ -59,6 +59,8 @@ private final class BookmarkCellViewState {
     var isMultiSelected = false
     var isDropTargetHighlighted = false
     var showsTabPreview = false
+    /// Recent activity of the bookmarked site, shown under the title.
+    var siteActivity: String?
 }
 
 private final class VerticallyCenteredBookmarkTextFieldCell: NSTextFieldCell {
@@ -123,6 +125,8 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private var usesSplitTabPreview = false
     private var isEditingActive = false
     private var isPointerHovered = false
+    private var isSitePreviewPresented = false
+    private let siteActivityWatch = SitePreviewSidebarWatch()
 
     /// Standalone management surfaces must not resolve actions through another Space.
     var usesActiveBrowserStateFallback = true
@@ -158,7 +162,8 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         usesSplitTabPreview = false
         tabPreviewRegistration.invalidate()
         splitTabPreviewRegistration.invalidate()
-        rowView.unreadDot.bind(url: nil, browserState: nil)
+        siteActivityWatch.bind(url: nil, browserState: nil) { _ in }
+        viewState.siteActivity = nil
         peekTabViewModel.prepareForReuse()
         rowView.closeFolderIconPicker()
         resetState()
@@ -244,6 +249,10 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         folderPreview.onPresentationChange = { [weak self] _ in
             self?.updateHoverAppearance()
         }
+        tabPreviewRegistration.onInteractivePresentationChange = { [weak self] isPresented in
+            self?.isSitePreviewPresented = isPresented
+            self?.updateHoverAppearance()
+        }
         hoverRegionView.onHoverChanged = { [weak self] isHovered in
             self?.isPointerHovered = isHovered
             self?.updateHoverAppearance()
@@ -270,10 +279,10 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private static let rowBackgroundInsets = NSEdgeInsets(top: 2, left: WebContentConstant.edgesSpacing,
                                                           bottom: 2, right: WebContentConstant.edgesSpacing)
 
-    /// The folder row stays highlighted while its preview is open, even after
-    /// the pointer moves into the preview.
+    /// The row stays highlighted while its folder or site preview is open,
+    /// even after the pointer moves into the preview.
     private func updateHoverAppearance() {
-        viewState.isHovered = isPointerHovered || folderPreview.isPresented
+        viewState.isHovered = isPointerHovered || folderPreview.isPresented || isSitePreviewPresented
         updatePrimaryTabHover()
     }
 
@@ -638,7 +647,11 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
 
     private func configurePreview(for bookmark: Bookmark, browserState: BrowserState?) {
         let isPlainBookmark = !bookmark.isFolder && bookmark.secondaryUrl?.isEmpty != false
-        rowView.unreadDot.bind(url: isPlainBookmark ? bookmark.url : nil, browserState: browserState)
+        siteActivityWatch.bind(url: isPlainBookmark ? bookmark.url : nil, browserState: browserState) { [weak self] entry in
+            let activity = SitePreviewActivity(entry?.preview, now: Date())
+            guard let self, self.viewState.siteActivity != activity?.subtitle else { return }
+            self.viewState.siteActivity = activity?.subtitle
+        }
         guard let browserState else {
             usesSplitTabPreview = false
             tabPreviewRegistration.invalidate()
@@ -971,6 +984,33 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 }
 
+private extension SitePreviewActivity {
+    var subtitle: String {
+        switch self {
+        case .recentUnreadMail(let count):
+            String.localizedStringWithFormat(NSLocalizedString(
+                "sidebar.bookmarkCell.siteActivity.gmail", value: "%d unread in the last hour",
+                comment: "Sidebar bookmark subtitle - Gmail bookmark that is not selected; %d is the number of unread emails received in the last hour"
+            ), count)
+        case .olderUnreadMail:
+            NSLocalizedString(
+                "sidebar.bookmarkCell.siteActivity.gmailOlder", value: "Unread Emails",
+                comment: "Sidebar bookmark subtitle - Gmail bookmark that is not selected and has unread emails, none of them received in the last hour"
+            )
+        case .recentlyUpdatedIssues(let count):
+            String.localizedStringWithFormat(NSLocalizedString(
+                "sidebar.bookmarkCell.siteActivity.linear", value: "%d issues updated in the last hour",
+                comment: "Sidebar bookmark subtitle - Linear bookmark that is not selected; %d is the number of the user's open issues updated in the last hour"
+            ), count)
+        case .upcomingEvents(let count):
+            String.localizedStringWithFormat(NSLocalizedString(
+                "sidebar.bookmarkCell.siteActivity.calendar", value: "%d events in the next hour",
+                comment: "Sidebar bookmark subtitle - Google Calendar bookmark that is not selected; %d is the number of events starting in the next hour"
+            ), count)
+        }
+    }
+}
+
 private enum BookmarkFaviconHoverAction {
     case backToSavedURL
     case separateFromBookmark
@@ -1035,7 +1075,6 @@ final class SidebarBookmarkRowContentView: NSView {
     private let closeButton = SideTabIconButton()
     private var shareInsteadButton: (offer: BrowserTabSharingState.ShareInsteadOffer, view: SideTabIconButton)?
     private let badgeView = SideTabCornerBadgeView()
-    let unreadDot = SitePreviewUnreadDot()
     private var beingSharedOutlineHost: TabDecorativeHostingView?
 
     private var theme: Theme?
@@ -1127,7 +1166,7 @@ final class SidebarBookmarkRowContentView: NSView {
         titleAreaView.layer?.masksToBounds = false
         titleAreaView.addSubview(titleView)
         hintLabel.font = NSFont.systemFont(ofSize: 9)
-        hintLabel.lineBreakMode = .byClipping
+        hintLabel.lineBreakMode = .byTruncatingTail
         hintLabel.maximumNumberOfLines = 1
         hintLabel.phi.setTextColor(.textTertiary)
         hintLabel.alphaValue = 0
@@ -1162,7 +1201,6 @@ final class SidebarBookmarkRowContentView: NSView {
         closeButton.onClick = { [weak self] in self?.onClose() }
         contentView.addSubview(closeButton)
 
-        contentView.addSubview(unreadDot)
         contentView.addSubview(badgeView)
     }
 
@@ -1279,10 +1317,6 @@ final class SidebarBookmarkRowContentView: NSView {
                           liveModel: state.primaryTabIsLive ? primaryTabViewModel : nil,
                           showsSharedDot: isSplit,
                           hoverFill: hoverFill)
-            // Same top-trailing corner as the favicon's recording dot.
-            let dot = SitePreviewUnreadDot.diameter
-            unreadDot.frame = NSRect(x: slotRect.maxX + 3 - dot, y: slotRect.minY - 3,
-                                     width: dot, height: dot)
         }
         renderOpenIndicator(besides: slotRect)
         var x = slotRect.maxX + spacing
@@ -1521,8 +1555,12 @@ final class SidebarBookmarkRowContentView: NSView {
             && BookmarkFaviconButton.hasNavigatedAway(originalURL: state.primaryPageURL,
                                                       currentURL: primaryTabViewModel.url)
         let leading = showsSeparator ? Self.separatorInset : 0
+        // The favicon's hover hint takes the subtitle line; the site activity
+        // only shows while the bookmark is not the selected one.
         let hintAction = primaryHoverAction ?? secondaryHoverAction
-        let showsHint = hintAction != nil
+        let subtitle = hintAction?.hintText
+            ?? (state.isActive || state.isEditing ? nil : state.siteActivity)
+        let showsHint = subtitle != nil
         let midY = rect.height / 2
         let titleHeight = SideTabTitleView.titleHeight
         let titleFrame = NSRect(
@@ -1531,8 +1569,8 @@ final class SidebarBookmarkRowContentView: NSView {
             width: max(0, rect.width - leading),
             height: titleHeight
         )
-        if let hintAction {
-            hintLabel.stringValue = hintAction.hintText
+        if let subtitle {
+            hintLabel.stringValue = subtitle
         }
         let hintHeight = ceil(hintLabel.intrinsicContentSize.height)
         let hintFrame = NSRect(

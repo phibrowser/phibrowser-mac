@@ -115593,6 +115593,76 @@
         }
       }
     },
+    "sidebar.bookmarkCell.siteActivity.calendar" : {
+      "comment" : "Sidebar bookmark subtitle - Google Calendar bookmark that is not selected; %d is the number of events starting in the next hour",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%d event in the next hour"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%d events in the next hour"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkCell.siteActivity.gmail" : {
+      "comment" : "Sidebar bookmark subtitle - Gmail bookmark that is not selected; %d is the number of unread emails received in the last hour",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%d unread in the last hour"
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkCell.siteActivity.gmailOlder" : {
+      "comment" : "Sidebar bookmark subtitle - Gmail bookmark that is not selected and has unread emails, none of them received in the last hour",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Unread Emails"
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkCell.siteActivity.linear" : {
+      "comment" : "Sidebar bookmark subtitle - Linear bookmark that is not selected; %d is the number of the user's open issues updated in the last hour",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%d issue updated in the last hour"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "%d issues updated in the last hour"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "sidebar.bookmarkContextMenu.changeIconAction" : {
       "comment" : "Bookmark folder context menu - Opens the folder icon picker",
       "extractionState" : "extracted_with_value",

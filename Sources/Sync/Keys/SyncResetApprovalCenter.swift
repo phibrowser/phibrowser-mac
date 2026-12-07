@@ -51,7 +51,7 @@ final class SyncResetPromptLedger {
 
 /// Enrolled-Mac side of starting sync over (docs/sync.md, "Answering a request to start over on a
 /// Mac that is set up for sync"). Asks the server for the account's pending reset request at the
-/// four trigger points, prompts once per request per launch, and carries the user's answer to
+/// five trigger points, prompts once per request per launch, and carries the user's answer to
 /// `DeviceApprovalService`. Owned by `SyncKeyController`, so it shares the account and key lifetime.
 ///
 /// Only a Mac holding the account key (`isEnrolled`) asks: a Mac without it cannot approve, and the
@@ -68,6 +68,8 @@ final class SyncResetApprovalCenter {
         case settings
         /// A native poll tick while the SSE stream is unhealthy.
         case fallbackPoll = "fallback_poll"
+        /// The SSE stream reached `ready` (it replays no events missed while disconnected).
+        case streamReady = "stream_ready"
         /// The re-read after an answer.
         case answer
     }

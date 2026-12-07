@@ -501,15 +501,26 @@ struct InvalidationTests {
         try await transport.send("event: ready\ndata: {}\n\n")
         try await eventually("Ready catch-up") { state.demands.count == 3 }
         try expect(coordinator.isHealthy, "Stream healthy after ready")
+        try expect(notices == [.fallbackPoll, .streamReady],
+                   "Ready asks for the pending check once: the stream replays no missed account event")
         try await transport.send("event: account\ndata: {\"kind\":\"reset_requested\"}\n\n")
-        try expect(notices == [.fallbackPoll, .event(.resetRequested)], "An account event reaches the owner at once")
+        try expect(notices == [.fallbackPoll, .streamReady, .event(.resetRequested)], "An account event reaches the owner at once")
         try await Task.sleep(nanoseconds: 30_000_000)
         try expect(state.demands.count == 3, "An account event schedules no data pull")
         // Healthy: the 300-second tick pulls but does not ask; SSE carries the notice.
         time = 460; coordinator.tick()
         try await eventually("Healthy tick pulls") { state.demands.count == 4 }
-        try expect(notices.count == 2, "A healthy tick does not poll for the pending request")
-        print("PASS account notices: account event kinds, malformed payloads, fallback-only polling, no data pull")
+        try expect(notices.count == 3, "A healthy tick does not poll for the pending request")
+        // A reconnect that reaches ready again asks again, and the data catch-up still runs.
+        let connectionsBefore = await transport.count
+        let demandsBefore = state.demands.count
+        coordinator.reconnect()
+        try await eventually("Another connection") { (await transport.count) > connectionsBefore }
+        try await transport.send("event: ready\ndata: {}\n\n")
+        try await eventually("Ready catch-up after reconnect") { state.demands.count > demandsBefore }
+        try expect(notices.last == .streamReady && notices.filter { $0 == .streamReady }.count == 2,
+                   "Each ready asks once")
+        print("PASS account notices: account event kinds, malformed payloads, fallback-only polling, a check on every ready, no data pull")
     }
 
     static func main() async {

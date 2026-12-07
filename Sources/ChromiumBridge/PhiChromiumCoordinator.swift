@@ -967,7 +967,12 @@ import SwiftUI
                 guard let self, self.phiSyncEngine === builtEngine,
                       AccountController.shared.account?.userID == accountId,
                       let controller = self.syncKeyController else { return }
-                let trigger: SyncResetApprovalCenter.Trigger = notice == .fallbackPoll ? .fallbackPoll : .accountEvent
+                let trigger: SyncResetApprovalCenter.Trigger
+                switch notice {
+                case .fallbackPoll: trigger = .fallbackPoll
+                case .streamReady: trigger = .streamReady
+                case .event: trigger = .accountEvent
+                }
                 Task { @MainActor in await controller.resetApprovals.check(trigger) }
             })
         let chromiumStatus = ChromiumSyncStatus()

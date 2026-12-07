@@ -482,7 +482,7 @@ already journaled is followed on any build.
 
 The same flag gates the other half, a Mac set up for sync answering such a request
 (next section): where it is false, `SyncResetApprovalCenter` makes no request to
-`/keys/v1/reset-requests/*` from any of its four triggers and answers nothing, so
+`/keys/v1/reset-requests/*` from any of its triggers and answers nothing, so
 no "Was that you?" alert and no Settings banner appear (its `requestsAvailable`
 argument, defaulting to the flag).
 
@@ -754,6 +754,7 @@ answer. A failed read keeps the last known request and prompts nothing. Triggers
 | A silent unlock that lands in `.unlocked` | `SyncKeyController.silentUnlockAndResolveOnce`, off the mapping pass's path |
 | Settings → Sync loads or polls its device list (every 3 s while open) | `DevicesSettingViewModel.refreshResetApproval()`, through `checkResetRequest` |
 | A native fallback tick while SSE is unhealthy (the 60-second cadence) | `PhiSyncInvalidationCoordinator.tick()` hands `.fallbackPoll`; a healthy stream's 300-second tick does not ask |
+| The SSE stream reaches `ready` (every connection, review finding 3) | The coordinator hands `PhiSyncAccountNotice.streamReady` right after requesting the data catch-up; `check(.streamReady)`. The service keeps no event log, so an `account` event sent while this Mac slept or was offline is lost, and a reconnect that reaches `ready` before the 60-second fallback tick would otherwise not ask until the next trigger. The check goes through the center's single-flight, never delays or fails the data pull, and a failed one only logs |
 
 **The alert.** When a check finds a request this process has not prompted for
 (`SyncResetPromptLedger`, process-wide, so a rebuilt controller does not prompt

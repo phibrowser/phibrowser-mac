@@ -67,6 +67,9 @@ enum PhiSyncInvalidationEvent: Equatable, Sendable {
 enum PhiSyncAccountNotice: Equatable, Sendable {
     case event(PhiSyncAccountEventKind)
     case fallbackPoll
+    /// The stream reached `ready`. The service keeps no event log, so an `account` event sent
+    /// while this Mac was asleep or disconnected is lost; each `ready` asks once instead.
+    case streamReady
 }
 
 /// Incremental, bounded SSE parser. Incomplete final events are discarded on reconnect.
@@ -309,6 +312,9 @@ final class PhiSyncInvalidationCoordinator {
             case .ready:
                 setHealthy(true)
                 requestCatchUp()
+                // After the data catch-up is requested, and without waiting: the owner's check
+                // runs on its own and a failed one stays silent.
+                accountNotice(.streamReady)
             case .heartbeat: break
             case .account(let kind):
                 // Not a data hint: no pull, no coalescing; the owner asks the key service.

@@ -79,7 +79,7 @@ final class SyncResetApprovalCenterTests: XCTestCase {
     func testABuildWithoutTheRoutesNeverAsksOrAnswers() async throws {
         let center = try await makeCenter(available: false)
         api.pendingResetResults = [.success(request())]
-        for trigger: SyncResetApprovalCenter.Trigger in [.accountEvent, .unlock, .settings, .fallbackPoll, .answer] {
+        for trigger: SyncResetApprovalCenter.Trigger in [.accountEvent, .unlock, .settings, .fallbackPoll, .streamReady, .answer] {
             let found = await center.check(trigger)
             XCTAssertNil(found)
         }
@@ -89,6 +89,21 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertTrue(api.resetRequestDenies.isEmpty && api.approveCalls.isEmpty)
         XCTAssertTrue(presenter.prompts.isEmpty && presenter.outcomes.isEmpty)
         XCTAssertNil(center.pending, "no banner")
+    }
+
+    /// Review finding 3: the stream's `ready` asks once (no event replay after sleep); a failed
+    /// read stays silent and shows nothing.
+    func testStreamReadyFindsARequestMissedWhileAsleep() async throws {
+        let center = try await makeCenter()
+        api.pendingResetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        let failed = await center.check(.streamReady)
+        XCTAssertNil(failed)
+        XCTAssertTrue(presenter.prompts.isEmpty && presenter.outcomes.isEmpty, "a failed check stays silent")
+        let missed = request()
+        api.pendingResetResults = [.success(missed)]
+        let found = await center.check(.streamReady)
+        XCTAssertEqual(found, missed)
+        XCTAssertEqual(presenter.prompts, [missed])
     }
 
     func testPromptsOncePerRequestPerLaunchAcrossControllers() async throws {

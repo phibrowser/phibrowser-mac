@@ -613,6 +613,14 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
             .sink { [weak self] _ in self?.updatePageEdgeShadow() }
             .store(in: &cancellables)
 
+        state.$focusingTab
+            .map { $0?.$isInContentFullscreen.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher() }
+            .switchToLatest()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isFullscreen in self?.setContentHiddenForContentFullscreen(isFullscreen) }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -648,6 +656,18 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
             make.width.equalTo(PageCardEdgeShadowView.shadowRadius * 4)
         }
         updatePageEdgeShadow()
+    }
+
+    /// A page in content fullscreen covers the sidebar, but tracking areas
+    /// ignore what covers them, so the rows under the page would still hover
+    /// and open previews over it. Hidden, they stop tracking.
+    private func setContentHiddenForContentFullscreen(_ hidden: Bool) {
+        guard mainStackView.isHidden != hidden else { return }
+        mainStackView.isHidden = hidden
+        // The window's tooltips belong to the presented Space.
+        if hidden, state.windowController?.isPresentedOrLegacy ?? true {
+            view.window?.customTooltipController.dismissAll()
+        }
     }
 
     private func updatePageEdgeShadow() {

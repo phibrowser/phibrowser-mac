@@ -247,6 +247,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         XCTAssertTrue(vm.pending.isEmpty, "the device list answered first: its rows wait for the start-over read")
         release?.resume()
         await load.value
+        for _ in 0..<200 where vm.pending.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(vm.pending.map(\.id), [request.joinRequestId])
         XCTAssertEqual(vm.resetApprovalRequest, request, "the row is known as the request's before it shows")
         await vm.stopPolling()
@@ -257,6 +258,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         failed.checkResetRequest = { nil }
         failed.approveJoinAction = { classified.append($0.id) }
         await failed.loadAll()
+        for _ in 0..<200 where failed.pending.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(failed.pending.map(\.id), [request.joinRequestId])
         XCTAssertNil(failed.resetApprovalRequest)
         await failed.approve(failed.pending[0])

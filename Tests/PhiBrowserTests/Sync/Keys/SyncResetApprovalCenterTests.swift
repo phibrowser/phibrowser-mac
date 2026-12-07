@@ -390,6 +390,8 @@ final class SyncResetApprovalCenterTests: XCTestCase {
     func testARefusedJoinRowClosesTheApprovalWhateverTheLocalClock() async throws {
         let center = try await makeCenter()
         let pending = request()
+        api.pendingResetResults = [.success(pending)]
+        await center.check(.settings) // the banner shows it
         DeviceApprovalServiceTests.serve(pending, on: api)
         api.pendingResetResults = [.success(pending), .success(pending)]
         api.approveJoinError = JoinRequestError.notPending

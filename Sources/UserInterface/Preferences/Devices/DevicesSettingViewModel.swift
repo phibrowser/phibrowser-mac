@@ -625,18 +625,27 @@ final class DevicesSettingViewModel: ObservableObject {
         let generation = pendingGeneration
         do {
             let rows = try await approvals.listPendingApprovals()
-            // The rows are published only after this load's read of the start-over request has
-            // settled, so a request's join row is not first shown as an ordinary one. (The
-            // click path classifies the row again in any case: `approveJoinAction`.)
-            if let read = resetApprovalRead { await read.value }
             guard generation == pendingGeneration, isCurrentAccount() else { return }
-            resolvedResetJoinIDs.formIntersection(rows.map(\.id))
-            pending = rows.filter { !resolvedResetJoinIDs.contains($0.id) }
             pendingLoadError = nil
+            // The rows are published only after the running read of the start-over request has
+            // settled, so a request's join row is not first shown as an ordinary one. The pass
+            // does not wait for it: a slow read must not hold back the device list or later
+            // passes. (The click path classifies the row again in any case: `approveJoinAction`.)
+            guard let read = resetApprovalRead else { publishPending(rows); return }
+            Task { @MainActor [weak self] in
+                await read.value
+                guard let self, generation == self.pendingGeneration, self.isCurrentAccount() else { return }
+                self.publishPending(rows)
+            }
         } catch {
             guard generation == pendingGeneration, isCurrentAccount() else { return }
             pendingLoadError = Self.requestFailed
         }
+    }
+
+    private func publishPending(_ rows: [PendingApproval]) {
+        resolvedResetJoinIDs.formIntersection(rows.map(\.id))
+        pending = rows.filter { !resolvedResetJoinIDs.contains($0.id) }
     }
 
     func approve(_ item: PendingApproval) async {

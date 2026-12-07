@@ -579,7 +579,6 @@ final class KeyLayerResetRequestTests: XCTestCase {
             name: "Mac", platform: "macos", status: "approved", grantedArkEnvelope: envelope,
             createdAt: Date(), resolvedByDeviceKeyId: "dev-old")
         f.api.resetRequestCancelError = ResetRequestError.notPending(status: "approved")
-        f.api.resetRequestGetResults = [.success(pending(operation, status: "approved"))]
         await f.model.cancelResetRequest()
         XCTAssertEqual(f.model.phase, .readyToPair, "the approved join continues")
         XCTAssertNotNil(f.manager.currentARK)
@@ -589,7 +588,6 @@ final class KeyLayerResetRequestTests: XCTestCase {
         g.api.resetRequestGetResults = [.success(pending(other))]
         await g.model.beginSetup()
         g.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
-        g.api.resetRequestGetResults = [.success(pending(other, status: "denied"))]
         await g.model.cancelResetRequest()
         XCTAssertEqual(g.model.phase, .resetRefused(.denied))
         g.model.stopPolling()
@@ -834,14 +832,24 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertNil(f.journal.data)
         XCTAssertEqual(f.api.resetRequestCancels.map(\.operationId), [operation, operation])
 
-        // Already resolved on the server: nothing left to withdraw, which counts as done.
+        // Already cancelled on the server: nothing left to withdraw, which counts as done.
         let (g, op2) = try await journaled()
         g.api.resetRequestGetResults = [.success(pending(op2))]
         await g.model.beginSetup()
-        g.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
+        g.api.resetRequestCancelError = ResetRequestError.notPending(status: "cancelled")
         await g.model.cancelResetRequest()
         XCTAssertEqual(g.model.phase, .chooseJoinMethod)
         XCTAssertNil(g.journal.data)
+        // Declined by another Mac before the cancel (review finding 2): the declined page, as a
+        // status read that found it shows, with no extra read.
+        let (h, op3) = try await journaled()
+        h.api.resetRequestGetResults = [.success(pending(op3))]
+        await h.model.beginSetup()
+        h.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
+        await h.model.cancelResetRequest()
+        XCTAssertEqual(h.model.phase, .resetRefused(.denied))
+        XCTAssertNil(h.journal.data)
+        XCTAssertEqual(h.api.resetRequestGets.count, 1, "the 409's status decides; no second read")
     }
 
     /// Codex review of `b150ee1e`, finding 1: Cancel request failed offline on the waiting

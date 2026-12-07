@@ -1036,11 +1036,29 @@ final class KeyLayerViewModel: ObservableObject {
                                                             deviceKeyId: journal.deviceKeyID)
             if case .ended(let status) = outcome {
                 // Another Mac answered before this cancel (review finding 2): its answer stands,
-                // handled as a status read that found it. Approved goes on to the join (the
-                // read fetches the join row); the others end the request as a found one does.
+                // handled as a status read that found it would handle it. Approved goes on to the
+                // join; the others end the request with their page.
                 AppLogInfo("[phi-sync] reset request \(operation) had already ended before cancel: \(status)")
                 guard generation == operationGeneration, flowIsCurrent else { return }
-                await pollResetInTurn(store: store, generation: generation, continuePressed: false)
+                switch status {
+                case "denied":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.denied)
+                case "blocked":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.devicesActive(lastActiveAt: nil))
+                case "expired":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.expired)
+                default:
+                    if let joinRequestId = journal.joinRequestId, let executeAfter = journal.executeAfter {
+                        await completeApprovedReset(journal: journal, joinRequestId: joinRequestId,
+                                                    executeAfter: executeAfter, store: store, generation: generation)
+                    } else {
+                        // Not confirmed in the journal: the status read fetches the join row.
+                        await pollResetInTurn(store: store, generation: generation, continuePressed: false)
+                    }
+                }
                 return
             }
             store.clear(operation: journal.operationId)

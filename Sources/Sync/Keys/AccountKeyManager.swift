@@ -128,6 +128,13 @@ final class DefaultsPendingDeviceRegistrationStore: PendingDeviceRegistrationSto
     }
 }
 
+/// Outcome of `AccountKeyManager.nameKeyState(_:provenFor:)`. `named`: the envelope was named
+/// now. `alreadyNamed`: the manager holds the ARK with a key state, nothing sent. `notHeld`: it
+/// no longer holds the ARK, nothing sent. `busy`: another naming is in flight. `refused`: the
+/// service answered `key_state_changed`, final for that evidence. `failed`: any other failure,
+/// which may pass.
+enum KeyStateNamingResult: Equatable { case named, alreadyNamed, notHeld, busy, refused, failed }
+
 struct JoinTicket: Equatable { let requestId: String; let verificationCode: String }
 /// What **Cancel request** found (`AccountKeyManager.cancelSyncReset`).
 enum SyncResetCancelOutcome: Equatable {
@@ -196,6 +203,15 @@ final class AccountKeyManager {
     private var keyStateIdStorage: String?
     /// True while `nameKeyState` has a write in flight, so concurrent callers do not repeat it.
     private var keyStateNamingInFlight = false
+    private var keyStateNamedHandler: (() -> Void)?
+
+    /// Called, on whichever thread finished the write, after `nameKeyState` named this device's
+    /// envelope on the server. The coordinator uses it to tell other readers of this device's
+    /// state to look again; this type knows nothing about them.
+    var onKeyStateNamed: (() -> Void)? {
+        get { arkLock.lock(); defer { arkLock.unlock() }; return keyStateNamedHandler }
+        set { arkLock.lock(); keyStateNamedHandler = newValue; arkLock.unlock() }
+    }
 
     /// The unlocked ARK.
     var currentARK: SymmetricKey? {
@@ -577,17 +593,23 @@ final class AccountKeyManager {
     }
 
     /// Names the key state of this device's own envelope when it was written unnamed (by a
-    /// build or a service from before key states). The caller supplies the evidence: `ark`
-    /// opened the account's existing `phi` domain key in a read that reported `keyStateId` as
-    /// the account's current key state, so `ark` is that key state's ARK.
+    /// build or a service from before key states). The caller supplies the evidence that `ark`
+    /// is that key state's ARK (`PhiDomainKeyManager`: `ark` opened the account's existing
+    /// `phi` key, bound to `keyStateId` or, unbound, read with `keyStateId` as the account's
+    /// current key state); the service checks in the write that `keyStateId` is current.
     ///
     /// Acts only while this manager still holds `ark` with no key state; re-seals it to this
     /// device's key and replaces the envelope under that name, then records the name next to
-    /// the ARK if the ARK has not changed meanwhile. Best effort: a failure (including
-    /// `key_state_changed`) is logged and changes nothing, and the next unlock that reads the
-    /// domain key tries again. One write at a time.
-    func nameKeyState(_ keyStateId: String, provenFor ark: SymmetricKey) async {
-        guard !keyStateId.isEmpty, beginKeyStateNaming(for: ark) else { return }
+    /// the ARK if the ARK has not changed meanwhile, and calls `onKeyStateNamed`. Best effort:
+    /// a failure is logged and changes nothing; the result tells the caller whether trying
+    /// again with the same evidence can help (`failed`, `busy`) or not (`refused`: the service
+    /// answered `key_state_changed`; `notHeld`: this manager no longer holds `ark`). One write
+    /// at a time.
+    @discardableResult
+    func nameKeyState(_ keyStateId: String, provenFor ark: SymmetricKey) async -> KeyStateNamingResult {
+        guard !keyStateId.isEmpty else { return .notHeld }
+        let start = beginKeyStateNaming(for: ark)
+        guard start == .named else { return start }
         do {
             let priv = try deviceKeyProvider.loadOrCreatePrivateKey()
             let deviceKeyId = try deviceKeyProvider.deviceKeyId()
@@ -596,19 +618,26 @@ final class AccountKeyManager {
             try await api.putDeviceEnvelope(deviceKeyId: deviceKeyId, arkEnvelope: envelope, keyStateId: keyStateId)
         } catch {
             endKeyStateNaming(recording: nil, for: ark)
-            AppLogWarn("[phi-sync] could not name this device's key state (\(PhiSyncLog.describe(error))); retrying at the next unlock")
-            return
+            AppLogWarn("[phi-sync] could not name this device's key state (\(PhiSyncLog.describe(error)))")
+            if case KeyAPIError.keyStateChanged = error { return .refused }
+            return .failed
         }
         endKeyStateNaming(recording: keyStateId, for: ark)
         AppLogInfo("[phi-sync] named this device's key state")
+        onKeyStateNamed?()
+        return .named
     }
 
-    private func beginKeyStateNaming(for ark: SymmetricKey) -> Bool {
+    /// `.named` here means "go ahead": this manager holds `ark` unnamed and no other naming
+    /// is in flight, which is now marked.
+    private func beginKeyStateNaming(for ark: SymmetricKey) -> KeyStateNamingResult {
         arkLock.lock()
         defer { arkLock.unlock() }
-        guard arkStorage == ark, keyStateIdStorage == nil, !keyStateNamingInFlight else { return false }
+        guard arkStorage == ark else { return .notHeld }
+        guard keyStateIdStorage == nil else { return .alreadyNamed }
+        guard !keyStateNamingInFlight else { return .busy }
         keyStateNamingInFlight = true
-        return true
+        return .named
     }
 
     private func endKeyStateNaming(recording keyStateId: String?, for ark: SymmetricKey) {

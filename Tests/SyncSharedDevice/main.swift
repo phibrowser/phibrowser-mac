@@ -550,6 +550,24 @@ func deleteAndNamesTests() throws {
     print("PASS delete and names (\(channel) build)")
 }
 
+/// A signal without a write: the item is untouched, the Keychain not even read, and only the
+/// signed-in account signals.
+@MainActor
+func signalWithoutWriteTests() throws {
+    let h = Harness()
+    h.publisher.publish()
+    let before = try expectItem(h)
+    let calls = h.fake.calls
+    h.publisher.signalChange()
+    expect(h.posted == [SharedDeviceItemStore.changeNotification, SharedDeviceItemStore.changeNotification],
+           "one more change signal: \(h.posted)")
+    expect(h.fake.calls == calls && (try? h.store.read()) == before, "nothing read or written for the signal")
+    h.current = false
+    h.publisher.signalChange()
+    expect(h.posted.count == 2, "no signal for an account that is not the signed-in one")
+    print("PASS signal without a write: posts the channel's change notification, touches no item, signed-in account only")
+}
+
 @main
 struct SharedDeviceTests {
     @MainActor static func main() throws {
@@ -561,5 +579,6 @@ struct SharedDeviceTests {
         try setupBlockSourceTests()
         try failureIsolationTests()
         try deleteAndNamesTests()
+        try signalWithoutWriteTests()
     }
 }

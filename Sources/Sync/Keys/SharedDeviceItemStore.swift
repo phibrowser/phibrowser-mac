@@ -204,6 +204,11 @@ final class SharedDeviceItemStore {
         return .written
     }
 
+    /// Posts the change signal without writing: something a reader derives from this device's
+    /// state changed although the item did not (this device's envelope was named on the key
+    /// service), so a reader that waits for the signal looks again.
+    func signalChange() { postChange(changeNotification) }
+
     /// Only where Phi Browser deletes its own device key item for the account (account deletion).
     @discardableResult
     func delete() -> Bool {

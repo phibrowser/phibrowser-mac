@@ -75,6 +75,19 @@ final class SyncResetApprovalCenter {
         case streamReady = "stream_ready"
         /// The re-read after an answer.
         case answer
+
+        /// Triggers that carry news from the server: the answer to a read already in flight may
+        /// predate them, so they are followed by a read that starts after they arrived (second
+        /// review, finding B). The account event and the stream's `ready` announce a request;
+        /// the re-read after an answer must see the answer. Unlock (launch, wake), Settings
+        /// (opened or polled every 3 s) and the fallback tick carry no news and share a read in
+        /// flight.
+        var needsALaterRead: Bool {
+            switch self {
+            case .accountEvent, .streamReady, .answer: return true
+            case .unlock, .settings, .fallbackPoll: return false
+            }
+        }
     }
 
     private let approvals: DeviceApprovalService
@@ -91,6 +104,9 @@ final class SyncResetApprovalCenter {
     /// Mac does not hold the account key.
     private(set) var pending: PendingResetRequestDTO?
     private var checkTask: Task<PendingResetRequestDTO?, Never>?
+    /// The one read that follows the read in flight, shared by every trigger with news that
+    /// arrives while that read runs.
+    private var followUpTask: Task<PendingResetRequestDTO?, Never>?
     private var answering: Set<String> = []
     private(set) var isRetired = false
     /// The clock the request's date is compared with. The client has no server time for it; a
@@ -117,6 +133,8 @@ final class SyncResetApprovalCenter {
         isRetired = true
         checkTask?.cancel()
         checkTask = nil
+        followUpTask?.cancel()
+        followUpTask = nil
         pending = nil
     }
 
@@ -125,15 +143,32 @@ final class SyncResetApprovalCenter {
     /// after an answer), which then waits for the running one and reads again. Prompts when the
     /// answer is a request this process has not prompted for. A failed read keeps the last known
     /// request and prompts nothing.
+    ///
+    /// A trigger with news (`Trigger.needsALaterRead`, or `fresh`) that arrives while a read is
+    /// in flight is followed by one more read that starts after that read: the running read may
+    /// have been answered before the news. Every such trigger arriving during one read shares
+    /// that single follow-up.
     @discardableResult
     func check(_ trigger: Trigger, fresh: Bool = false) async -> PendingResetRequestDTO? {
         guard !isRetired, requestsAvailable else { return nil }
         guard isEnrolled() else { pending = nil; return nil }
-        if let running = checkTask {
-            let shared = await running.value
-            guard fresh else { return shared }
-            return await check(trigger, fresh: true)
+        guard let running = checkTask else { return await startRead(trigger) }
+        guard fresh || trigger.needsALaterRead else { return await running.value }
+        if let followUp = followUpTask { return await followUp.value }
+        let followUp = Task { @MainActor [weak self] () -> PendingResetRequestDTO? in
+            _ = await running.value
+            guard let self else { return nil }
+            self.followUpTask = nil
+            guard !self.isRetired, self.requestsAvailable, self.isEnrolled() else { return nil }
+            // A read that started after the running one ended also started after the news.
+            if let newer = self.checkTask { return await newer.value }
+            return await self.startRead(trigger)
         }
+        followUpTask = followUp
+        return await followUp.value
+    }
+
+    private func startRead(_ trigger: Trigger) async -> PendingResetRequestDTO? {
         let task = Task { @MainActor [weak self] () -> PendingResetRequestDTO? in
             guard let self else { return nil }
             let result = await self.runCheck(trigger)

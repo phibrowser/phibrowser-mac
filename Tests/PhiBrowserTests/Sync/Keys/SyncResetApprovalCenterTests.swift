@@ -113,6 +113,59 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertEqual(presenter.prompts, [missed])
     }
 
+    // MARK: Triggers with news during a read in flight (second review, finding B)
+
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        var isWaiting: Bool { lock.lock(); defer { lock.unlock() }; return continuation != nil }
+        func wait() async { await withCheckedContinuation { c in lock.lock(); continuation = c; lock.unlock() } }
+        func release() { lock.lock(); let c = continuation; continuation = nil; lock.unlock(); c?.resume() }
+    }
+
+    /// The first read was answered "none" before the request existed; the event announcing it
+    /// arrives while that read is in flight: one more read follows, which finds and prompts it.
+    func testAnEventDuringARunningReadIsFollowedByALaterRead() async throws {
+        let center = try await makeCenter()
+        let req = request()
+        let gate = Gate()
+        api.beforePendingResetAnswerOnce = { await gate.wait() }
+        api.pendingResetResults = [.success(nil), .success(req)]
+        let first = Task { await center.check(.unlock) }
+        while !gate.isWaiting { await Task.yield() }
+        let event = Task { await center.check(.accountEvent) }
+        for _ in 0..<50 { await Task.yield() }
+        gate.release()
+        let firstAnswer = await first.value
+        let eventAnswer = await event.value
+        XCTAssertNil(firstAnswer, "the first read's own answer")
+        XCTAssertEqual(eventAnswer, req, "the event got a read that started after it")
+        XCTAssertEqual(api.pendingResetGets, 2)
+        XCTAssertEqual(presenter.prompts, [req])
+    }
+
+    /// Several triggers with news during one read share a single follow-up; triggers without
+    /// news share the read in flight.
+    func testEventsDuringOneReadShareOneFollowUpAndOtherTriggersShare() async throws {
+        let center = try await makeCenter()
+        let req = request()
+        let gate = Gate()
+        api.beforePendingResetAnswerOnce = { await gate.wait() }
+        api.pendingResetResults = [.success(nil), .success(req)]
+        let first = Task { await center.check(.unlock) }
+        while !gate.isWaiting { await Task.yield() }
+        let events = [Task { await center.check(.accountEvent) }, Task { await center.check(.streamReady) },
+                      Task { await center.check(.accountEvent) }]
+        let shared = [Task { await center.check(.settings) }, Task { await center.check(.fallbackPoll) }]
+        for _ in 0..<50 { await Task.yield() }
+        gate.release()
+        _ = await first.value
+        for event in events { let answer = await event.value; XCTAssertEqual(answer, req) }
+        for other in shared { let answer = await other.value; XCTAssertNil(answer, "shared the read in flight") }
+        XCTAssertEqual(api.pendingResetGets, 2, "three events during one read: one follow-up read")
+        XCTAssertEqual(presenter.prompts, [req])
+    }
+
     func testPromptsOncePerRequestPerLaunchAcrossControllers() async throws {
         let ledger = SyncResetPromptLedger()
         let center = try await makeCenter(ledger: ledger)

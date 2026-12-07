@@ -746,7 +746,13 @@ and answers nothing at all (`requestsAvailable`; see the gate in the previous se
 
 **The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204
 none), single-flight: a trigger that arrives while a check is in flight shares its
-answer. A failed read keeps the last known request and prompts nothing. Triggers:
+answer, except a trigger that carries news from the server (second review, finding B):
+the SSE `account` event, the stream's `ready` and the re-read after an answer
+(`Trigger.needsALaterRead`). The read in flight may have been answered before that news,
+so such a trigger waits for it and is then answered by one more read that started after
+it; every such trigger arriving during one read shares that single follow-up. Unlock
+(launch, wake), Settings (opened, or its 3-second poll) and the fallback tick carry no
+news and share the read in flight. A failed read keeps the last known request and prompts nothing. Triggers:
 
 | Trigger | Where |
 | --- | --- |

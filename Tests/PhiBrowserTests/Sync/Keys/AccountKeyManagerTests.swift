@@ -57,6 +57,7 @@ final class AccountKeyManagerTests: XCTestCase {
             var beforeResetRequestPut: (() -> Void)?
             var pendingResetResults: [Result<PendingResetRequestDTO?, Error>] = []
             var pendingResetGets = 0
+            var beforePendingResetAnswerOnce: (() async -> Void)?
             var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] = []
             var resetRequestDenyError: Error?
             var approveJoinError: Error?
@@ -504,12 +505,21 @@ final class AccountKeyManagerTests: XCTestCase {
             get { locked { $0.resetRequestDenyError } }
             set { locked { $0.resetRequestDenyError = newValue } }
         }
+        /// Runs once inside the next pending GET, after it was counted and its answer taken (the
+        /// answer is what the server said when the request arrived), before it returns.
+        var beforePendingResetAnswerOnce: (() async -> Void)? {
+            get { locked { $0.beforePendingResetAnswerOnce } }
+            set { locked { $0.beforePendingResetAnswerOnce = newValue } }
+        }
         func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
-            try locked { s in
+            let (answer, hook) = locked { s -> (Result<PendingResetRequestDTO?, Error>, (() async -> Void)?) in
                 s.pendingResetGets += 1
-                guard !s.pendingResetResults.isEmpty else { return nil }
-                return try s.pendingResetResults.removeFirst().get()
+                let hook = s.beforePendingResetAnswerOnce
+                s.beforePendingResetAnswerOnce = nil
+                return (s.pendingResetResults.isEmpty ? .success(nil) : s.pendingResetResults.removeFirst(), hook)
             }
+            await hook?()
+            return try answer.get()
         }
         func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
             try locked { s in

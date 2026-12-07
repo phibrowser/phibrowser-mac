@@ -159,6 +159,8 @@ actor KeyService: KeyEnvelopeAPI {
     func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO { throw ResetRequestError.notFound }
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? { nil }
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
     func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
         boundCalls.append(keyStateId)
         if currentKeyState == nil || boundRouteMissing { return .routeMissing }

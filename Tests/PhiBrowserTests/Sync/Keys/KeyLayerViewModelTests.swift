@@ -465,6 +465,12 @@ final class KeyLayerViewModelTests: XCTestCase {
         func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {
             try await inner.executeResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
         }
+        func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+            try await inner.getPendingResetRequest()
+        }
+        func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.denyResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+        }
     }
 
     /// A key stack whose account listing hangs forever, with the ARK unlocked so

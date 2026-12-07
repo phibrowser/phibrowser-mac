@@ -499,6 +499,9 @@ import SwiftUI
             localResetAccess: Self.pairingResetLocalAccess(account: account),
             sharedDevice: sharedDevice)
 
+        // The "Was that you?" alert for another Mac's request to start sync over.
+        syncKeyController?.resetApprovals.presenter = SyncResetApprovalAlertPresenter()
+
         // The main-thread facade: read-only caches plus the no-engine fallback. Cleared in
         // `invalidateSyncKeyController()` — the store and the two closures are bound to THIS
         // account, and the facade is a process-wide singleton.
@@ -956,6 +959,21 @@ import SwiftUI
                     }
                 }
                 if pullPhi { await engine.pullOnce() }
+            },
+            accountNotice: { [weak self] notice in
+                // Another Mac's request to start sync over (docs/sync.md, "Answering a request to
+                // start over on a Mac that is set up for sync"). The center asks only while this
+                // Mac holds the account key.
+                guard let self, self.phiSyncEngine === builtEngine,
+                      AccountController.shared.account?.userID == accountId,
+                      let controller = self.syncKeyController else { return }
+                let trigger: SyncResetApprovalCenter.Trigger
+                switch notice {
+                case .fallbackPoll: trigger = .fallbackPoll
+                case .streamReady: trigger = .streamReady
+                case .event: trigger = .accountEvent
+                }
+                Task { @MainActor in await controller.resetApprovals.check(trigger) }
             })
         let chromiumStatus = ChromiumSyncStatus()
         syncHelper?.stop()

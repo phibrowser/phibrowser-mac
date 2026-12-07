@@ -218,6 +218,70 @@ final class KeyEnvelopeAPIClientTests: XCTestCase {
         }
     }
 
+    /// PHI-2002, enrolled Mac: the pending GET (200 with the requester's identity, 204 for none)
+    /// and the deny with this device's key id; `not_enrolled` is its own refusal.
+    func testPendingResetRequestAndDeny() async throws {
+        let operation = UUID()
+        let row = #"{"operation_id":"\#(operation.uuidString.lowercased())","device_key_id":"req-dev","requesting_public_key":"AQID","requesting_name":"New Mac","requesting_platform":"macos","status":"pending","created_at":"2026-11-12T10:00:00.123456Z","execute_after":"2026-11-14T10:00:00Z","join_request_id":"jr-9"}"#
+        StubURLProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "GET")
+            XCTAssertEqual(req.url?.path, "/keys/v1/reset-requests/pending")
+            return (200, Data(row.utf8))
+        }
+        let pending = try await makeClient().getPendingResetRequest()
+        XCTAssertEqual(pending, PendingResetRequestDTO(operationId: operation.uuidString.lowercased(),
+            deviceKeyId: "req-dev", requestingPublicKey: Data([1, 2, 3]), requestingName: "New Mac",
+            requestingPlatform: "macos", createdAt: KeyEnvelopeAPIClient.parseRFC3339("2026-11-12T10:00:00.123456Z")!,
+            executeAfter: KeyEnvelopeAPIClient.parseRFC3339("2026-11-14T10:00:00Z")!, joinRequestId: "jr-9"))
+
+        StubURLProtocol.handler = { _ in (204, Data()) }
+        let none = try await makeClient().getPendingResetRequest()
+        XCTAssertNil(none)
+
+        // A row without a usable operation id or join row is not offered for approval.
+        StubURLProtocol.handler = { _ in (200, Data(row.replacingOccurrences(of: "jr-9", with: "").utf8)) }
+        do { _ = try await makeClient().getPendingResetRequest(); XCTFail("an empty join row must not decode") }
+        catch KeyAPIError.decode {}
+
+        StubURLProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.url?.path, "/keys/v1/reset-requests/\(operation.uuidString.lowercased())/deny")
+            XCTAssertEqual(Self.jsonBody(req)["device_key_id"] as? String, "enrolled-dev")
+            return (200, Data(#"{"operation_id":"o","status":"denied"}"#.utf8))
+        }
+        try await makeClient().denyResetRequest(operationId: operation, deviceKeyId: "enrolled-dev")
+
+        StubURLProtocol.handler = { _ in (403, Data(#"{"code":"not_enrolled","message":"x"}"#.utf8)) }
+        do { try await makeClient().denyResetRequest(operationId: operation, deviceKeyId: "d"); XCTFail("403") }
+        catch ResetRequestError.notEnrolled {}
+        StubURLProtocol.handler = { _ in (409, Data(#"{"code":"not_pending","message":"x","details":{"status":"approved"}}"#.utf8)) }
+        do { try await makeClient().denyResetRequest(operationId: operation, deviceKeyId: "d"); XCTFail("409") }
+        catch ResetRequestError.notPending(let status) { XCTAssertEqual(status, "approved") }
+    }
+
+    /// PHI-2002: join DTOs carry the effective expiry; without it the 15-minute rule stands.
+    func testJoinRequestsDecodeExpiresAt() async throws {
+        let created = "2026-11-12T10:00:00Z"
+        let base = #"{"request_id":"jr-1","requesting_public_key":"AQID","name":"Air","platform":"macos","status":"pending","granted_ark_envelope":"","created_at":"2026-11-12T10:00:00Z""#
+        StubURLProtocol.handler = { _ in (200, Data(("[" + base + #","expires_at":"2026-11-14T10:00:00.5Z"}]"#).utf8)) }
+        let listed = try await makeClient().listPendingJoinRequests()
+        XCTAssertEqual(listed[0].expiresAt, KeyEnvelopeAPIClient.parseRFC3339("2026-11-14T10:00:00.5Z"))
+        XCTAssertEqual(listed[0].deadline, KeyEnvelopeAPIClient.parseRFC3339("2026-11-14T10:00:00.5Z"))
+
+        StubURLProtocol.handler = { _ in (200, Data((base + "}").utf8)) }
+        let legacy = try await makeClient().getJoinRequest(id: "jr-1")
+        XCTAssertNil(legacy.expiresAt)
+        XCTAssertEqual(legacy.deadline, KeyEnvelopeAPIClient.parseRFC3339(created)!.addingTimeInterval(15 * 60))
+
+        StubURLProtocol.handler = { _ in (200, Data((base + #","expires_at":null}"#).utf8)) }
+        let null = try await makeClient().getJoinRequest(id: "jr-1")
+        XCTAssertNil(null.expiresAt)
+
+        StubURLProtocol.handler = { _ in (200, Data((base + #","expires_at":"tomorrow"}"#).utf8)) }
+        do { _ = try await makeClient().getJoinRequest(id: "jr-1"); XCTFail("a malformed expiry must not decode") }
+        catch KeyAPIError.decode {}
+    }
+
     private static func jsonBody(_ request: URLRequest) -> [String: Any] {
         var data = request.httpBody ?? Data()
         if data.isEmpty, let stream = request.httpBodyStream {

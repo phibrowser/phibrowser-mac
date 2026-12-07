@@ -82,7 +82,13 @@ private struct PairingLoadTimedOut: Error {}
 /// so the SwiftUI views underneath it stay purely presentational.
 @MainActor
 final class KeyLayerViewModel: ObservableObject {
-    @Published private(set) var phase: KeyLayerPhase = .idle
+    @Published private(set) var phase: KeyLayerPhase = .idle {
+        didSet { refreshStartOverCode() }
+    }
+    /// The verification code of this Mac's own start-over request, shown on the waiting and ready
+    /// pages (docs/sync.md, "Starting over from a Mac that is not set up for sync"). Nil on every
+    /// other page, and when the journaled request was made under another device key.
+    @Published private(set) var startOverCode: String?
     /// Set when a pairing decision fails to apply (surfaced by `ProfilePairingView`
     /// while `phase` stays `.pairingProfiles`); cleared at the start of the next
     /// `submitPairing` call.
@@ -453,6 +459,17 @@ final class KeyLayerViewModel: ObservableObject {
     }
 
     // MARK: - Starting over without the old data (docs/sync.md, "Starting over from a Mac that is not set up for sync")
+
+    /// Computed once when a pending page appears (it reads the device key), dropped elsewhere.
+    private func refreshStartOverCode() {
+        switch phase {
+        case .waitingForReset, .resetReady:
+            guard startOverCode == nil, let journal = resetJournal?.load() else { return }
+            startOverCode = manager.startOverVerificationCode(journaledDeviceKeyID: journal.deviceKeyID)
+        default:
+            if startOverCode != nil { startOverCode = nil }
+        }
+    }
 
     /// The account's `sync.resetRequest` journal. Nil when the flow was built without one
     /// (previews, the pairing wizard's own key model); the third join choice is then hidden.
@@ -1015,7 +1032,35 @@ final class KeyLayerViewModel: ObservableObject {
         }
         let operation = journal.operationId.uuidString.lowercased()
         do {
-            try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
+            let outcome = try await manager.cancelSyncReset(operationId: journal.operationId,
+                                                            deviceKeyId: journal.deviceKeyID)
+            if case .ended(let status) = outcome {
+                // Another Mac answered before this cancel (review finding 2): its answer stands,
+                // handled as a status read that found it would handle it. Approved goes on to the
+                // join; the others end the request with their page.
+                AppLogInfo("[phi-sync] reset request \(operation) had already ended before cancel: \(status)")
+                guard generation == operationGeneration, flowIsCurrent else { return }
+                switch status {
+                case "denied":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.denied)
+                case "blocked":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.devicesActive(lastActiveAt: nil))
+                case "expired":
+                    finishReset(store, journal, status: status)
+                    phase = .resetRefused(.expired)
+                default:
+                    if let joinRequestId = journal.joinRequestId, let executeAfter = journal.executeAfter {
+                        await completeApprovedReset(journal: journal, joinRequestId: joinRequestId,
+                                                    executeAfter: executeAfter, store: store, generation: generation)
+                    } else {
+                        // Not confirmed in the journal: the status read fetches the join row.
+                        await pollResetInTurn(store: store, generation: generation, continuePressed: false)
+                    }
+                }
+                return
+            }
             store.clear(operation: journal.operationId)
             AppLogInfo("[phi-sync] reset request \(operation) cancelled")
             guard generation == operationGeneration, flowIsCurrent else { return }
@@ -1389,6 +1434,8 @@ struct PreviewKeyEnvelopeAPI: KeyEnvelopeAPI {
     }
     func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
     func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
+    func getPendingResetRequest() async throws -> PendingResetRequestDTO? { nil }
+    func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {}
 }
 
 /// No-op `DeviceKeyProviding` fake used only to drive SwiftUI previews for the

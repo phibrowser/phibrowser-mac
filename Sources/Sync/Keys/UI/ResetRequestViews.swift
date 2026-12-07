@@ -92,6 +92,7 @@ struct WaitingForResetView: View {
                 .themedForeground(.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            StartOverCodeView(code: viewModel.startOverCode)
 
             if let error = viewModel.inputError {
                 Text(error).font(.callout).foregroundColor(.red)
@@ -114,6 +115,25 @@ struct WaitingForResetView: View {
     }
 }
 
+/// The verification code of this Mac's pending request with its one-line instruction; nothing
+/// when there is no code (the request was made under another device key).
+struct StartOverCodeView: View {
+    let code: String?
+
+    var body: some View {
+        if let code {
+            VStack(spacing: 12) {
+                Text(ResetRequestStrings.verificationCodeHint)
+                    .font(.body)
+                    .themedForeground(.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                VerificationCodeText(code: code)
+            }
+        }
+    }
+}
+
 /// The request is pending past its date. Nothing is deleted until **Continue**, on this page
 /// or on the Settings row with the same title; it is never the default button. Closing the
 /// window keeps the request.
@@ -130,6 +150,7 @@ struct ResetReadyView: View {
                 .themedForeground(.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            StartOverCodeView(code: viewModel.startOverCode)
 
             if let error = viewModel.inputError {
                 Text(error).font(.callout).foregroundColor(.red)

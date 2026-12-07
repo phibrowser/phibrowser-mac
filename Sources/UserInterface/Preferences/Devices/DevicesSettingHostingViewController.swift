@@ -168,11 +168,57 @@ final class DevicesSettingHostingViewController: NSViewController {
             guard AccountController.shared.account?.userID == accountID else { return nil }
             return self?.syncKeyController?.resetRequestJournal?.load()
         }
+        // The row's one status read per pane load, and its Dismiss: through the controller and
+        // the account's exchange turn, bound to this pane's account.
+        viewModel.readResetRequestStatus = { [weak self] isCurrent in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.readResetRequestStatus(isCurrent: isCurrent)
+        }
+        viewModel.startOverVerificationCode = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID else { return nil }
+            return self?.syncKeyController?.startOverVerificationCode()
+        }
+        viewModel.dismissResetRequestAction = { [weak self] operation in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.dismissResetRequest(operation: operation)
+        }
         viewModel.cancelResetRequestAction = { [weak self] in
             guard let controller = self?.syncKeyController else {
                 throw DevicesRemoveDeviceError.syncControllerUnavailable
             }
-            try await controller.cancelResetRequest()
+            return try await controller.cancelResetRequest()
+        }
+        // Another Mac's request to start sync over: the same center the alert uses, bound to this
+        // pane's account (docs/sync.md, "Answering a request to start over on a Mac that is set
+        // up for sync").
+        viewModel.checkResetRequest = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.resetApprovals.check(.settings)
+        }
+        // Every ordinary Approve goes through the center: a start-over request's join row takes
+        // the code step there instead of the ordinary approval.
+        if let center = syncKeyController?.resetApprovals {
+            viewModel.canApproveResetRequest = { [weak center] in center?.canApprove($0) ?? false }
+            viewModel.approveJoinAction = { [weak center] item in
+                guard AccountController.shared.account?.userID == accountID, let center else {
+                    throw DevicesRemoveDeviceError.syncControllerUnavailable
+                }
+                try await center.approveJoin(item)
+            }
+            viewModel.denyJoinAction = { [weak center] item in
+                guard AccountController.shared.account?.userID == accountID, let center else {
+                    throw DevicesRemoveDeviceError.syncControllerUnavailable
+                }
+                try await center.denyJoin(item)
+            }
+        }
+        viewModel.answerResetRequest = { [weak self] choice, request in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.resetApprovals.answer(choice, to: request)
         }
         viewModel.profileNames = { Dictionary(uniqueKeysWithValues:
             ProfileManager.shared.userAssignableProfiles.map { ($0.profileId, $0.displayName) }) }

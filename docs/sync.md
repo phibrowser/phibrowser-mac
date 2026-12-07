@@ -248,7 +248,20 @@ Mac as the account's only active device, the row is **Reset sync** with a
 destructive **Reset…** button; otherwise it is **Remove this Mac from sync**.
 The list is only a hint: the server's check at reset time is the authority. If
 the list was stale and the removal answers 409 `last_device`, the same row flips
-to **Reset sync**. The setup window has no device list and keeps the
+to **Reset sync**. While the pane has no device list (`devicesKnown` false: the
+first list has not landed, or the last load failed) the row offers neither
+action: it reads "Checking which devices are set up for sync…", or after a
+failure "Couldn’t check which devices are set up for sync" with **Retry**. An
+empty list never reads as "not the only device". A removal already running and
+the server's `last_device` answer still decide the row. The pane's reloads never
+drop a device list: a reload or poll that arrives while a pass is running makes
+that pass go round once more with the newer generation, and the banner's read of
+the approval center runs beside the pass instead of holding it in flight
+(PHI-2002 staging, package 1101: after an answered "Was that you?" alert the pane
+showed no device list and offered the removal on the only Mac until it was
+reopened; a pass that waits for the center used to drop every later poll, and a
+list from a superseded load is discarded). A discarded list logs
+`settings device list discarded (superseded load)`. The setup window has no device list and keeps the
 remove-first flow: after a 409 `last_device` it disables the removal and offers
 **Remove this device and delete all sync data**. Both ask again in a
 destructive `NSAlert` before anything is sent.
@@ -467,6 +480,12 @@ production branch true once sync-service with the routes, the core-service
 reset notice and the Auth0 `auth_time` Action are live in production. A request
 already journaled is followed on any build.
 
+The same flag gates the other half, a Mac set up for sync answering such a request
+(next section): where it is false, `SyncResetApprovalCenter` makes no request to
+`/keys/v1/reset-requests/*` from any of its triggers and answers nothing, so
+no "Was that you?" alert and no Settings banner appear (its `requestsAvailable`
+argument, defaulting to the flag).
+
 **Flow** (`KeyLayerViewModel`, pages in `ResetRequestViews.swift`, copy in
 `ResetRequestStrings`):
 
@@ -520,7 +539,17 @@ already journaled is followed on any build.
    the join route's deny would end as `denied`.
 4. `.waitingForReset(executeAfter)`: "You can finish starting over on this Mac
    from <date>. Nothing is deleted until you do…", with **Cancel request** and
-   **Close**. Close keeps the request. The page polls
+   **Close**. Below the text, the verification code of this Mac's own key, under
+   "A Mac set up for sync will ask whether this was you and show this code. Let this
+   Mac join there only if the codes are the same." (`KeyLayerViewModel.startOverCode`,
+   `StartOverCodeView`, drawn like the ordinary join's code by `VerificationCodeText`).
+   The ready page (`.resetReady`) and the Settings row, pending and ready, show it
+   too; the ended-request cards do not. It is computed from this Mac's device public
+   key, the key the `PUT` sent (`AccountKeyManager.startOverVerificationCode`), only
+   while the current device key id equals the journal's `deviceKeyID`; otherwise no
+   code is shown. The Settings view model gets it through
+   `SyncKeyController.startOverVerificationCode()`. The Mac set up for sync shows the
+   same code before it lets this Mac join (next section). Close keeps the request. The page polls
    `GET /keys/v1/reset-requests/{operation}` every 60 seconds while open, and the
    window, when reopened, lands on this page and polls at once while the journal
    holds an operation.
@@ -632,7 +661,9 @@ pending request is this device key's own.
 | execute | 409 `devices_active` | As for the `PUT`; journal cleared |
 | execute | 409 `not_pending` | The status is read again and handled as above |
 | execute | other | Fixed copy; journal kept; Try again reads the status and shows the ready page if the request is still pending |
-| cancel | 200, 409 `not_pending`, 404, 403 `not_requester` | Journal cleared; join method |
+| cancel | 200, 404, 403 `not_requester`, 409 `not_pending` with `cancelled` or `executed` | Journal cleared; join method |
+| cancel | 409 `not_pending` with `approved`, `denied`, `blocked` or `expired` (another Mac answered after the last status read; review finding 2) | The answer stands, on every cancel entry (`AccountKeyManager.cancelSyncReset` answers `.ended(status)`). Setup (waiting and ready page): as a status read that found it would, without a second read: `approved` continues through the approved join (the journal's join row; one status read when the journal has none yet), the others show their page and clear the journal. Settings → Sync: the row shows that answer as the status read does (`approved`: "Request approved" with **Continue setup**, journal kept; the others with **Dismiss**) |
+| cancel | 409 `not_pending` without a status | One status read (`GET`) decides as above; 404 there counts as withdrawn; a failed read keeps the journal and shows the cancel error |
 | cancel | transport | Inline error; journal and page kept; the request is still not executed without **Continue** (step 5) |
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a
@@ -647,12 +678,18 @@ data and sets up sync on this Mac, and offers **Continue** beside **Cancel
 request**. Continue opens the setup window with its first status read confirmed
 (`ProfilePairingGate.requestPresentation(controller:startOverConfirmed:)`), so
 it reads the status at once and executes as in step 5; nothing executes and no
-window opens without that click. While the row is ready the pane hides the ordinary **Set up
-sync on this device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`), so the only buttons are the two that say what they
-do; Cancel request brings the card back. That card can still open setup on a
-request past its date when the row cannot be ready (the journal holds no date
-yet) or has not flipped; setup then shows its ready page and deletes nothing
-until Continue there (step 5). The row reads the journal on every load (each time the pane
+window opens without that click. The pane never shows a second setup entry beside a row
+that is itself the way forward (ruled 2026-12-06): the ordinary **Set up sync on this
+device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`) is hidden while the row
+shows a request with a date, pending or ready (it shows the date, the verification code and
+**Cancel request**; Cancel request brings the card back), and while it shows an approved
+request (**Continue setup** is the entry, below). It is shown for a request the server
+ended otherwise (declined, refused, expired: setup is the next step) and for a journal
+that holds no date yet (the `PUT`'s answer never arrived): only the setup window can
+finish or repair that request, and if it is past its date there, setup shows its ready
+page and deletes nothing until Continue (step 5). A pending reconfiguration still wins
+over all of this. Before the date, the waiting page is therefore not reachable from
+Settings → Sync; the row carries what it shows (date, code, Cancel request). The row reads the journal on every load (each time the pane
 appears; closing the setup window reloads the pane), and while the pane is shown
 one wall-clock timer flips it at the date, so a Mac that slept through it flips
 on wake. The timer is a dispatch timer source with a one-second leeway;
@@ -660,10 +697,209 @@ on wake. The timer is a dispatch timer source with a one-second leeway;
 the row showing a date that had passed. The timer stops when the pane
 disappears.
 
+The journal alone cannot tell that the request already ended on the server (an
+enrolled Mac declined it, for example), and the row would then offer Continue for a
+request that is over. So each pane load that finds a journal asks the server once
+(ruled 2026-12-02; no timer): `DevicesSettingViewModel` calls
+`SyncKeyController.readResetRequestStatus(isCurrent:)`, which takes the account's
+exchange turn and sends one `GET /keys/v1/reset-requests/{operation}`, never a `PUT`,
+an execute or a cancel. The answer counts only for the load that asked: a pane that
+disappeared or reloaded meanwhile gets nothing, and nothing is written for it.
+
+| Answer | Row |
+| --- | --- |
+| `pending` | Unchanged: pending, or ready by the journal's date |
+| `approved` | "Request approved" / "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish." with **Continue setup**, which opens setup the ordinary way; setup reads the status and finishes the approved join (table above). No Continue, no Cancel request (a cancel answered `not_pending` would drop the journal the join needs) |
+| `denied` | The setup window's "Request declined" / "Another Mac declined this request." with **Dismiss** |
+| `blocked` | The setup window's `devices_active` title and copy without a date, with **Dismiss** |
+| `expired` | The setup window's "Request ran out" / "This request ran out. You can start over again." with **Dismiss** |
+| `cancelled`, 404, 403 `not_requester` | The journal is cleared for that operation in the same turn, as the setup window does; the row goes and the ordinary setup card comes back |
+| transport, 5xx, signed out, unknown status | Unchanged; the journal is kept |
+
+**Dismiss** (`SyncKeyController.dismissResetRequest(operation:)`) clears the journal
+for that operation only, in its own turn; a terminal request never becomes pending
+again, so this cannot strand a live one. While an answer is shown the row offers no
+Continue and no Cancel request, and the ordinary **Set up sync on this device** card
+is shown. Every write goes through the store, so `mayWrite` applies.
+
 Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
 never the wire's RFC 3339. Logs carry the operation id, statuses and error codes
-only. The enrolled-Mac side (pending check, `account` SSE event, the "Was this
-you?" alert) is a separate client task and not part of this flow.
+only. A Mac set up for sync answers the request as the next section describes.
+
+### Answering a request to start over on a Mac that is set up for sync
+
+PHI-2002, the enrolled side (design §3.5 and §3.7). When another Mac has asked to
+start over, a Mac that holds the account key is asked "Was that you?" and can let
+that Mac join instead, decline, or leave the question open. Nothing here deletes or
+changes local sync state, and nothing here can make the server delete sooner: a Mac
+that comes online is account activity, so the server refuses the deletion at expiry
+whether or not anyone answers (`blocked`).
+
+**Owner.** `SyncResetApprovalCenter`, owned by `SyncKeyController`
+(`resetApprovals`), so it shares the account and key lifetime and `retire()` stops
+it. It asks only while this Mac holds the account key (`manager.currentARK != nil`);
+a Mac without it sends no request, and a pending request whose `device_key_id` is
+this Mac's own is ignored. Approval and decline go through `DeviceApprovalService`.
+On a build whose sync server has no reset-request routes
+(`KeyEnvelopeAPIClient.resetRequestsAvailable` false, stable builds today) it asks
+and answers nothing at all (`requestsAvailable`; see the gate in the previous section).
+
+**The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204
+none), single-flight: a trigger that arrives while a check is in flight shares its
+answer, except a trigger that carries news from the server (second review, finding B):
+the SSE `account` event, the stream's `ready` and the re-read after an answer
+(`Trigger.needsALaterRead`). The read in flight may have been answered before that news,
+so such a trigger waits for it and is then answered by one more read that started after
+it; every such trigger arriving during one read shares that single follow-up. Unlock
+(launch, wake), Settings (opened, or its 3-second poll) and the fallback tick carry no
+news and share the read in flight. A failed read keeps the last known request and prompts nothing. Triggers:
+
+| Trigger | Where |
+| --- | --- |
+| SSE `account` event (`reset_requested` or `reset_resolved`) | `PhiSyncInvalidationParser` returns `.account(kind)`; the coordinator hands `PhiSyncAccountNotice.event` to `PhiChromiumCoordinator`, which calls `check(.accountEvent)`. No data pull is scheduled |
+| A silent unlock that lands in `.unlocked` | `SyncKeyController.silentUnlockAndResolveOnce`, off the mapping pass's path |
+| Settings → Sync loads or polls its device list (every 3 s while open) | `DevicesSettingViewModel.refreshResetApproval()`, through `checkResetRequest` |
+| A native fallback tick while SSE is unhealthy (the 60-second cadence) | `PhiSyncInvalidationCoordinator.tick()` hands `.fallbackPoll`; a healthy stream's 300-second tick does not ask |
+| The SSE stream reaches `ready` (every connection, review finding 3) | The coordinator hands `PhiSyncAccountNotice.streamReady` right after requesting the data catch-up; `check(.streamReady)`. The service keeps no event log, so an `account` event sent while this Mac slept or was offline is lost, and a reconnect that reaches `ready` before the 60-second fallback tick would otherwise not ask until the next trigger. The check goes through the center's single-flight, never delays or fails the data pull, and a failed one only logs |
+
+**The alert.** When a check finds a request this process has not prompted for
+(`SyncResetPromptLedger`, process-wide, so a rebuilt controller does not prompt
+again), `SyncResetApprovalAlertPresenter` schedules an app-modal `NSAlert`: "Was
+that you?", the requesting Mac's name and platform, the request date and the date from
+which that Mac can delete the data (`execute_after`; nothing is deleted at that date by
+itself, the requesting Mac must press Continue, see step 5 above). Like the setup window, the modal session is entered from a run-loop
+callout, never from a main-actor task; unlike it, only in `.default` mode, so the
+alert waits for any other modal session to end instead of stacking on it. When it
+comes up it first checks that the request is still the pending one. Buttons:
+
+| Button | Effect |
+| --- | --- |
+| **Yes, let that Mac join** | The code step below first; only after the user confirms the codes are the same, `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver, after the cross-check below. Success: "That Mac can now set up sync. Nothing was deleted." |
+| **No, it wasn't me** | `POST /reset-requests/{operation}/deny` with this Mac's `device_key_id`, then "Someone may have access to your account." with **Open Account Page** (`SyncHelpLinks.accountPageURL`, the account host of this build) |
+| **Not Now**, Escape | Decides nothing. The alert is not shown again this launch; the banner below carries the request |
+
+**The code step after Yes** (ruled 2026-12-02; this supersedes the design's §8 e, "no code
+on Yes", for this step). Without a code this Mac would seal the account key to whatever
+public key the server names. The code is the short fingerprint of the requesting Mac's
+public key (`PhiKeyCrypto.verificationCode(forPublicKey:)`, the ordinary join's code),
+computed locally on both Macs: this Mac from `request.requestingPublicKey`
+(`DeviceApprovalService.verificationCode(for:)`, the same bytes `approveResetRequest`
+compares and seals to), the requesting Mac from its own device key. Equal codes show that
+the key this Mac got is the key the requesting Mac made. They also stop a mistaken **Yes** on
+a request the user did not make: no Mac in front of them shows that code.
+
+After **Yes** (in the alert or the banner's **Approve**; one path,
+`SyncResetApprovalCenter.answer(.approve, to:)`) and before anything is sent, the presenter
+shows a second app-modal alert, "Check the code": the code alone (large, monospaced), with
+"“<name>” shows this code on its start-over page or in Settings → Sync. Let it join only if it
+shows the same code. If the codes are different, cancel, then decline the request in Settings
+→ Sync." Buttons: **Same code, let it join** (no key equivalent; Return presses nothing) and
+**Cancel** (Escape). It is scheduled like the first alert (run-loop callout, `.default` mode
+only, never stacked) and first checks that the request is still the pending one; if not, it
+shows nothing and confirms nothing. **Cancel** decides nothing, exactly like **Not Now**:
+nothing is sent, the request stays pending and the banner keeps offering it. Without a
+presenter nothing is approved.
+
+**Approval safeguards** (security review, kept with the code step):
+
+1. *Cross-check before the ARK leaves.* `approveResetRequest` reads
+   `GET /reset-requests/pending` again and refuses unless it is the same operation with the
+   same `device_key_id`, `requesting_public_key` and `join_request_id` as the request the
+   alert or banner showed (`ResetApprovalCheckError.noLongerPending` when there is none or
+   another one, `.mismatch` otherwise). It then reads `GET /join-requests/{join_request_id}`
+   and refuses (`.mismatch`) unless that row is `pending` and its `requesting_public_key` is
+   byte-equal to the request's. A refusal sends nothing, shows the error copy below, logs only
+   the operation id and the error type, and leaves the pending state as the server reports it.
+2. *Yes is never the default.* The alert has no default button: **Yes** has no key equivalent,
+   Return presses nothing, and Escape is **Not Now**. The banner's buttons carry no keyboard
+   shortcut.
+3. *Say what Yes does.* The alert's text says "Choose Yes only if you asked for this on that
+   Mac: that Mac then gets access to your synced data, and nothing is deleted."; the banner
+   says "Approve only if you asked for this on that Mac: that Mac then gets access to your
+   synced data."
+
+The code step closes the gap the security review named: without it this Mac trusted the
+requesting public key the server presents, and the cross-check, which compares server answers
+with each other and with what was shown, could not detect a server that substitutes that key
+consistently. A substituted key now shows a code the requesting Mac does not show. What is
+left is the code's length (the ordinary join's code, same strength) and a user who confirms
+without comparing.
+
+A failed answer shows the pane's approval error copy (no account key: "This device
+isn’t unlocked yet."; `not_pending`, a missing join row or a request no longer pending: "That request
+already expired."; otherwise, including a mismatch, the request-failed copy) and leaves the request pending. After
+any answer the center reads the pending request again with a fresh GET.
+
+**Settings → Sync.** While the pane is unlocked and a check answers a request, a
+banner above the device list shows the same facts with **Approve** and **Decline**,
+which run the same answers and show the same outcome alerts. The request's own join
+row stays in the waiting-for-approval list with its real expiry (`expires_at`) and
+"Asked to start sync over. Answer above." in place of a verification code (the banner's
+**Approve** shows it in the code step) and without buttons. Once the request resolves (answered here or in
+the alert, withdrawn, expired) its join row leaves the list together with the
+banner and stays out while a pending-list load still returns it, so it never
+shows as an ordinary join with a code and **Approve** (staging, package 1102).
+
+**After the request's date only Decline is offered** (review finding 4). The request's
+join row expires on the server at `execute_after` (the join approve route refuses an
+expired row with 409 `join_not_pending`; sync-service `internal/data/keys_join.go`,
+`ApproveJoinRequest`, `joinUnexpired`), while the request stays pending for 7 more days
+and its deny route has no date guard (`DenyResetRequest` in
+`internal/data/keys_reset_requests.go` checks only the enrolled device and `pending`).
+So an enrolled Mac that comes online in that window cannot let the other Mac join:
+`SyncResetApprovalCenter.canApprove` is false from `execute_after` by the local clock
+(the client has no server time) and, whatever the clock says, once an approval was
+refused with `join_not_pending`, or the join row read before sealing answered `expired`
+(the server computes it on read; `ResetApprovalCheckError.joinRowExpired`, second review,
+finding C), while the request is still pending. Both show "That request already
+expired."; a join row read as `approved` or `denied` (answered or withdrawn meanwhile)
+shows the same "no longer pending" copy without closing anything; a different public key
+or an unknown status stays a mismatch with the request-failed copy. Then the alert has
+no **Yes**: it says "“<name>” asked to start sync over, and the time to let it join from
+this Mac has passed. If that was not you, decline now to keep your synced data. If it was
+you and you want to keep your data, cancel the request on that Mac, then set up sync there
+again and approve it in Settings → Sync on this Mac." with the decline (no key
+equivalent) and **Not Now** (Escape). The banner says "“<name>” asked to start sync over.
+It can no longer join from here. Decline if this was not you." with **Decline** only. An
+approval that still arrives (an alert left open across the date, the waiting list) is
+refused before the code step. The waiting list has no row for it: the server's pending
+join list leaves out expired rows. Before the date nothing changes.
+
+**An ordinary Approve never skips the code step** (review finding 1). The join list
+carries nothing that marks a start-over request's row (sync-service's
+`GET /keys/v1/join-requests?status=pending` items are `request_id`, the public key,
+name, platform, status, `created_at`, `expires_at`; a reset row differs only in a long
+`expires_at`, which a staging cooling-off can shorten below 15 minutes, so it is not
+used; a server marker would be a follow-up). So the pane's own banner read can lose
+the race with the list or fail, and the row then shows the ordinary **Approve**. The
+rule therefore lives at the approval itself: `DeviceApprovalService.approve`, the only
+ordinary approval, reads `GET /keys/v1/reset-requests/pending` afresh before sealing
+(never a cached answer) where the routes exist. The request's join row throws
+`ResetApprovalCheckError.startOverRequest`, which `SyncResetApprovalCenter.approveJoin`
+(the pane's `approveJoinAction`) turns into the same path as the alert's **Yes** (code
+step, re-checks, seal); a failed read approves nothing and the pane shows the
+request-failed error with the row left as it was. Its only caller is the waiting
+list's **Approve** (`DevicesSettingViewModel.approve`). Builds without the routes
+approve as before, without the read. **Deny** is its twin (second review, finding A):
+the join deny route would also end the linked start-over request, but with no resolver
+(not account activity) and without this Mac's compromise warning. So
+`DeviceApprovalService.deny` classifies the row with the same fresh read; the request's
+join row throws `startOverRequest` and `SyncResetApprovalCenter.denyJoin` (the pane's
+`denyJoinAction`, called by the waiting list's **Deny**, `DevicesSettingViewModel.deny`,
+its only caller) takes the request's own decline: `POST /reset-requests/{op}/deny` with
+this device's key id, then the compromise warning, as the alert's **No**; a failed read
+denies nothing and shows the request-failed error. In addition, each load publishes the waiting
+list only after the running banner read has settled, so a request's row does not first
+appear as an ordinary one; the load itself does not wait for it (a slow read must not
+hold back the device list).
+
+**Join expiry.** `JoinRequestSummaryDTO` and `JoinRequestDTO` decode the optional
+`expires_at`; `DeviceApprovalService.listPendingApprovals` and
+`AccountKeyManager.pollJoin` use it as the deadline and fall back to `created_at`
+plus 15 minutes for a server that predates it (`JoinRequestLifetime`).
+
+No `UNUserNotificationCenter` notification is posted. Logs carry the operation id,
+the trigger and error codes; never the requesting Mac's name.
 
 ### Pairing page plan
 
@@ -1728,7 +1964,17 @@ data: {}
 event: invalidate
 data: {"namespace":"chromium:phi","data_types":[2000],"source_client_id":"producer-id"}
 
+event: account
+data: {"kind":"reset_requested"}
+
 ```
+
+`account` (PHI-2002) carries `kind` `reset_requested` or `reset_resolved` and nothing
+else; an unknown kind is ignored and a payload without a string `kind` is malformed.
+It is not a data hint: it schedules no pull and hands the owner an account notice
+(the pending reset-request check, "Answering a request to start over on a Mac that
+is set up for sync"). The fallback tick hands the same notice while the stream is
+unhealthy.
 
 `ready` schedules catch-up for native sync and, through the optional bridge, all
 eligible Chromium Profiles. `chromium:phi` with type 2000 requests a native pull;

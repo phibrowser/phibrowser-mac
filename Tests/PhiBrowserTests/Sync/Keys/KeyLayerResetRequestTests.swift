@@ -85,6 +85,20 @@ final class KeyLayerResetRequestTests: XCTestCase {
 
     // MARK: Journal
 
+    /// The waiting page shows the verification code of this Mac's own key, the code the Mac set
+    /// up for sync shows before it lets this one join; pages that are not pending show none.
+    func testThePendingPagesShowThisMacsVerificationCode() async throws {
+        let f = try await makeFixture()
+        await requestStartOver(f)
+        guard case .waitingForReset = f.model.phase else { return XCTFail("the waiting page") }
+        let own = try f.provider.loadOrCreatePrivateKey().publicKey.rawRepresentation
+        XCTAssertEqual(f.model.startOverCode, PhiKeyCrypto.verificationCode(forPublicKey: own))
+        XCTAssertEqual(f.api.resetRequestPuts.last?.publicKey, own, "the code is of the key the request sent")
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.model.phase, .chooseJoinMethod)
+        XCTAssertNil(f.model.startOverCode)
+    }
+
     func testJournalRoundTripConfirmationAndClear() throws {
         let memory = MemoryJournal()
         let store = memory.store
@@ -519,6 +533,66 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertTrue(f.api.resetRequestExecutes.isEmpty, "nothing is deleted")
     }
 
+    // MARK: Cancel request after another Mac answered (review finding 2)
+
+    /// `AccountKeyManager.cancelSyncReset`: what each answer means for the journal.
+    func testCancelReportsARequestAnotherMacAlreadyAnswered() async throws {
+        let operation = UUID()
+        let cases: [(Error?, [Result<ResetRequestDTO, Error>], SyncResetCancelOutcome?)] = [
+            (nil, [], .withdrawn),
+            (ResetRequestError.notFound, [], .withdrawn),
+            (ResetRequestError.notRequester, [], .withdrawn),
+            (ResetRequestError.notPending(status: "cancelled"), [], .withdrawn),
+            (ResetRequestError.notPending(status: "executed"), [], .withdrawn),
+            (ResetRequestError.notPending(status: "approved"), [], .ended(status: "approved")),
+            (ResetRequestError.notPending(status: "denied"), [], .ended(status: "denied")),
+            (ResetRequestError.notPending(status: "blocked"), [], .ended(status: "blocked")),
+            (ResetRequestError.notPending(status: "expired"), [], .ended(status: "expired")),
+            // A 409 without a status: one status read decides.
+            (ResetRequestError.notPending(status: nil), [.success(pending(operation, status: "approved"))], .ended(status: "approved")),
+            (ResetRequestError.notPending(status: nil), [.failure(ResetRequestError.notFound)], .withdrawn),
+            (ResetRequestError.notPending(status: nil), [.failure(KeyAPIError.transport(URLError(.timedOut)))], nil),
+        ]
+        for (cancelError, reads, expected) in cases {
+            let f = try await makeFixture()
+            f.api.resetRequestCancelError = cancelError
+            f.api.resetRequestGetResults = reads
+            do {
+                let outcome = try await f.manager.cancelSyncReset(operationId: operation, deviceKeyId: "dev")
+                XCTAssertEqual(outcome, expected, "\(String(describing: cancelError))")
+            } catch {
+                XCTAssertNil(expected, "a failed status read throws: the caller keeps the journal")
+            }
+        }
+    }
+
+    /// Setup's Cancel request on a request the other Mac approved meanwhile: the approved join
+    /// goes on and nothing is cancelled; on a declined one, the declined page.
+    func testCancelOnTheWaitingPageFollowsTheOtherMacsAnswer() async throws {
+        let (f, operation) = try await journaled()
+        f.api.resetRequestGetResults = [.success(pending(operation))]
+        await f.model.beginSetup()
+        guard case .waitingForReset = f.model.phase else { return XCTFail("the waiting page") }
+        let ark = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let envelope = try PhiKeyCrypto.sealToPublicKey(ark, recipient: try f.provider.loadOrCreatePrivateKey().publicKey)
+        f.api.joinRequests["reset-join"] = JoinRequestDTO(requestId: "reset-join", requestingPublicKey: Data(),
+            name: "Mac", platform: "macos", status: "approved", grantedArkEnvelope: envelope,
+            createdAt: Date(), resolvedByDeviceKeyId: "dev-old")
+        f.api.resetRequestCancelError = ResetRequestError.notPending(status: "approved")
+        await f.model.cancelResetRequest()
+        XCTAssertEqual(f.model.phase, .readyToPair, "the approved join continues")
+        XCTAssertNotNil(f.manager.currentARK)
+        f.model.stopPolling()
+
+        let (g, other) = try await journaled()
+        g.api.resetRequestGetResults = [.success(pending(other))]
+        await g.model.beginSetup()
+        g.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
+        await g.model.cancelResetRequest()
+        XCTAssertEqual(g.model.phase, .resetRefused(.denied))
+        g.model.stopPolling()
+    }
+
     func testDeniedBlockedExpiredAndCancelledEndTheRequest() async throws {
         let cases: [(String, KeyLayerPhase)] = [
             ("denied", .resetRefused(.denied)),
@@ -758,14 +832,24 @@ final class KeyLayerResetRequestTests: XCTestCase {
         XCTAssertNil(f.journal.data)
         XCTAssertEqual(f.api.resetRequestCancels.map(\.operationId), [operation, operation])
 
-        // Already resolved on the server: nothing left to withdraw, which counts as done.
+        // Already cancelled on the server: nothing left to withdraw, which counts as done.
         let (g, op2) = try await journaled()
         g.api.resetRequestGetResults = [.success(pending(op2))]
         await g.model.beginSetup()
-        g.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
+        g.api.resetRequestCancelError = ResetRequestError.notPending(status: "cancelled")
         await g.model.cancelResetRequest()
         XCTAssertEqual(g.model.phase, .chooseJoinMethod)
         XCTAssertNil(g.journal.data)
+        // Declined by another Mac before the cancel (review finding 2): the declined page, as a
+        // status read that found it shows, with no extra read.
+        let (h, op3) = try await journaled()
+        h.api.resetRequestGetResults = [.success(pending(op3))]
+        await h.model.beginSetup()
+        h.api.resetRequestCancelError = ResetRequestError.notPending(status: "denied")
+        await h.model.cancelResetRequest()
+        XCTAssertEqual(h.model.phase, .resetRefused(.denied))
+        XCTAssertNil(h.journal.data)
+        XCTAssertEqual(h.api.resetRequestGets.count, 1, "the 409's status decides; no second read")
     }
 
     /// Codex review of `b150ee1e`, finding 1: Cancel request failed offline on the waiting

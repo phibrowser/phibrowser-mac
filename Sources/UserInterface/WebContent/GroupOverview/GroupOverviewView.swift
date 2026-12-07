@@ -161,11 +161,7 @@ final class GroupOverviewViewModel: ObservableObject {
             "[TAB_GROUPS] overview updateTitle windowId=\(browserState.windowId) " +
             "token=\(groupToken) title='\(normalizedTitle)'"
         )
-        ChromiumLauncher.sharedInstance().bridge?.updateTabGroupTitle(
-            withWindowId: Int64(browserState.windowId),
-            tokenHex: groupToken,
-            title: normalizedTitle
-        )
+        browserState.renameGroup(groupToken, to: normalizedTitle)
     }
 
     func updateGroupColor(_ color: GroupColor) {
@@ -176,11 +172,7 @@ final class GroupOverviewViewModel: ObservableObject {
             "[TAB_GROUPS] overview updateColor windowId=\(browserState.windowId) " +
             "token=\(groupToken) color=\(color.rawValue)"
         )
-        ChromiumLauncher.sharedInstance().bridge?.updateTabGroupColor(
-            withWindowId: Int64(browserState.windowId),
-            tokenHex: groupToken,
-            color: color.rawValue
-        )
+        browserState.setGroupColor(groupToken, to: color)
     }
 
     private func rebuildSnapshotImages(for currentMembers: [Tab]) {

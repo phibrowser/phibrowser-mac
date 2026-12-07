@@ -158,9 +158,19 @@ extension BrowserState {
                 return false
             }
             let newBookmarkGuid = UUID().uuidString
+            let movesLiveSplit = bindLiveSplit && !group.isPinned
             if !bindLiveSplit {
                 bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid,
                                                index: targetIndex, isFolder: false)
+            } else if movesLiveSplit {
+                undoGesture(TabMoveActionName.moveToBookmarks) {
+                    bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid,
+                                                   index: targetIndex, isFolder: false)
+                    MainActor.assumeIsolated {
+                        recordSplitBinding(group, from: .tabList(index: tabListIndexForUndo(of: group.tabIds[0])),
+                                           to: .bookmark(guid: newBookmarkGuid))
+                    }
+                }
             }
             // `toFolderGuid` lets the "New Folder" flow target a folder created
             // with a pre-generated guid before its Bookmark instance has been
@@ -189,7 +199,7 @@ extension BrowserState {
             // live pinned split must stay pinned and unbound (the
             // drag-from-pinned-split path `savePinnedSplitAsBookmark` handles
             // the unpin+bind case).
-            if bindLiveSplit, !group.isPinned {
+            if movesLiveSplit {
                 splitBookmarkBindings[newBookmarkGuid] = group.id
             }
             updateNormalTabs()

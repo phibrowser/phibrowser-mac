@@ -77,18 +77,12 @@ final class SpaceUndoTabReorderTests: XCTestCase {
         XCTAssertFalse(SpaceUndoCenter.shared.canPerform(redo: false, in: undoWindow))
     }
 
-    func testGroupedTabIsNotRecorded() {
-        state.tabs.first { $0.guid == 1 }?.groupToken = "group"
-        drag([1], to: 4)
-        XCTAssertFalse(SpaceUndoCenter.shared.canPerform(redo: false, in: undoWindow))
-    }
-
-    func testTabThatJoinedAGroupSinceIsNotMoved() async {
+    func testTabThatJoinedAGroupSinceGoesBackUngrouped() async {
         drag([1], to: 4)
         state.tabs.first { $0.guid == 1 }?.groupToken = "group"
 
         await perform(redo: false)
-        XCTAssertEqual(order, [2, 3, 4, 1, 5])
-        XCTAssertFalse(SpaceUndoCenter.shared.canPerform(redo: false, in: undoWindow))
+        XCTAssertEqual(order, [1, 2, 3, 4, 5])
+        XCTAssertNil(state.groupToken(ofTab: 1))
     }
 }

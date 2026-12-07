@@ -114,8 +114,9 @@ struct PendingClosedPinUnpin {
     let existingTabIds: Set<Int>
 }
 
-/// Reordering one pinned tab. Undo and redo both move the pin back to the
-/// index it was taken from, and remember where it was for the next move.
+/// Reordering one pinned tab or pinned split. Undo and redo both move the
+/// pin back to the index it was taken from, and remember where it was for
+/// the next move. A split is addressed by its first record.
 @MainActor
 final class PinnedMoveUndoCommand: SpaceUndoCommand {
     private let pinnedGuid: String
@@ -145,9 +146,10 @@ final class PinnedMoveUndoCommand: SpaceUndoCommand {
             return .invalid
         }
         let record = state.pinnedTabs[current]
-        let target = min(index, state.pinnedTabs.count - 1)
+        let span = state.pinnedSplitDBGuids(forPinnedTab: record)?.count ?? 1
+        let target = max(0, min(index, state.pinnedTabs.count - span))
         // `movePinnedTab` takes an index into the list that still holds the pin.
-        state.movePinnedTab(tab: record, to: target > current ? target + 1 : target, selectAfterMove: false)
+        state.movePinnedTab(tab: record, to: target > current ? target + span : target, selectAfterMove: false)
         index = current
         return .applied
     }

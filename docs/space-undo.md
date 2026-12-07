@@ -12,13 +12,17 @@ for example "Undo Close Tab (Work)".
 | --- | --- | --- |
 | Close one tab, several tabs, a tab group, or Clear All | Reopens the closed tabs in place, with their groups, fully-closed splits and back/forward history, and reselects the tab that was active | Closes the tabs the undo reopened |
 | Pin / unpin a tab, including a closed pin | Unpins / pins it again; a re-pin keeps the pin's saved address and title. A closed pin comes back as the tab its unpin opened | Repeats the gesture |
-| Reorder a pinned tab | Moves it back | Moves it again |
-| Reorder tabs in the tab list by drag (sidebar, tab strip, one or several tabs) | Puts each tab back after the tab it followed; tabs closed since are skipped. Drags that join or leave a tab group, and tabs in a split or a group, are not recorded | Moves them again |
+| Reorder a pinned tab or pinned split | Moves it back | Moves it again |
+| Reorder tabs in the tab list by drag (sidebar, tab strip, one or several tabs), including drags into, out of or within a tab group. A split moves as one unit | Puts each tab back after the tab it followed and into the group it was in; tabs closed since are skipped. A group that closed since comes back with its title and color | Moves them again |
+| Tab group menus: Add to New Group, Add to Group, Move to New Group, Remove from Group, Ungroup (tab, group and multi-select menus) | Puts the tabs back in the groups they were in, recreating a group that closed | Repeats the change |
+| Rename a tab group or change its color (group menu, Group Overview) | Restores the old title or color, unless it was changed again since | Applies the new value |
+| Drag a whole tab group (sidebar, tab strip) | Moves the group back after the tab it followed | Moves it again |
 | Add a bookmark or folder (sidebar, ⌘D, menus, split ⌘D, multi-select Add to Bookmarks as one entry) | Deletes it; a page it had open stays as an ordinary tab. Naming a folder right after creating it is part of the same entry | Creates it again with a new guid and its latest name |
 | Delete bookmarks or folders (sidebar, multi-select, Bookmark Manager) | Recreates them in place with their subtrees, folder icons and favicons | Deletes them again |
 | Rename a bookmark or folder, change a folder icon, edit a bookmark's title, address or folder in the Edit Bookmark dialog (one save is one entry) | Restores the old values | Applies the new values |
 | Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
 | Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
+| Pin or unpin a live split (drag, menu); drag a split into bookmarks, or its open split bookmark back into the tab list | Puts the split back as one unit, with the bookmark it was bound to | Moves it again |
 | Move tabs to another Space (tab menu, multi-select menu) | Moves them back to their Space; the window follows | Moves them again |
 | Move bookmarks to another Space (sidebar, multi-select, Bookmark Manager) | Puts each one back in its folder and place; the window follows when the move switched it | Moves them again |
 | Delete a Space | Creates a new Space with its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Its open tabs are not restored. The entry belongs to the Space the front window shows after the deletion | Deletes the new Space |
@@ -26,10 +30,12 @@ for example "Undo Close Tab (Work)".
 Not recorded:
 
 - Closes of pinned tabs and bookmark tabs, because their entry stays in place.
-- Moves between sections that involve a split, and a closed bookmark moved
-  into the tab list.
-- Reordering tabs in a split or a tab group, moving a whole tab group, and
-  drags that change a tab's group.
+- Split moves that reopen closed panes (a closed pinned split or split
+  bookmark moved into the tab list), moves of a pinned split straight into
+  bookmarks or back, and a closed bookmark moved into the tab list.
+- Group menu changes that carry a split, and a whole tab group dragged to
+  another window.
+- Collapsing or expanding a tab group.
 - Moves to a Space of another profile, moves of split tabs, and tabs opened in
   another Space by URL rules.
 - Standalone Incognito and Kiosk windows, and agent Spaces. In an Incognito
@@ -106,7 +112,6 @@ responder chain's `undo:` / `redo:`. Library edits run inside
 - Reopen Closed Tab (⇧⌘T) followed by ⌘Z can bring the same page back twice.
 - Undo removes the Recently Closed entry from memory only. If Chromium already
   saved it to disk, it can show up in Recently Closed again after a relaunch.
-- Reordering or unpinning a pinned split is not recorded.
 - A tab moved back into the tab list does not rejoin the tab group it left.
 - ⌘Z in a web password field runs the window's Undo: Chromium reports no
   text input there.

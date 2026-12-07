@@ -5951,6 +5951,7 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
         let membershipWillChange = oldToken != token
         let shouldDeferChromiumOrderSync =
             membershipWillChange && splitCompanions.isEmpty
+        let reorder = browserState.tabReorderSnapshot([tab.guid])
         if let oldIdx, oldIdx != targetIdx {
             browserState.moveNormalTabLocally(
                 from: oldIdx,
@@ -5997,6 +5998,7 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
                     withinGroupToken: token)
             }
         }
+        browserState.recordTabReorder(since: reorder)
         setDropFeedback(.none)
         return true
     }

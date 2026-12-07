@@ -3045,6 +3045,11 @@ class BrowserState {
 
     @MainActor
     func groupMultiSelectedTabs() {
+        undoGesture(TabGroupActionName.groupTabs) { makeGroupFromMultiSelection() }
+    }
+
+    @MainActor
+    private func makeGroupFromMultiSelection() {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               let preparation = prepareMultiSelectionForGrouping() else {
             return
@@ -3052,6 +3057,7 @@ class BrowserState {
         let tabs = preparation.tabs
         guard !tabs.isEmpty else { return }
         let tabIds = tabs.map { NSNumber(value: Int64($0.guid)) }
+        let regroup = tabReorderSnapshot(tabs.map(\.guid))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -3060,6 +3066,7 @@ class BrowserState {
         for tab in tabs {
             applyOptimisticGroupMembership(tabId: tab.guid, newToken: token)
         }
+        recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
 
         var groupIndex = tabs.count
         var normalTabsIndex = groupInsertionIndex(after: tabs)
@@ -3259,6 +3266,11 @@ class BrowserState {
 
     @MainActor
     func addMultiSelectedTabs(toGroup token: String) {
+        undoGesture(TabGroupActionName.addToGroup) { addMultiSelection(toGroup: token) }
+    }
+
+    @MainActor
+    private func addMultiSelection(toGroup token: String) {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               let preparation = prepareMultiSelectionForGrouping() else {
             return
@@ -3267,12 +3279,14 @@ class BrowserState {
         var didMove = false
         if !targets.isEmpty {
             let tabIds = targets.map { NSNumber(value: Int64($0.guid)) }
+            let regroup = tabReorderSnapshot(targets.map(\.guid))
             bridge.addTabsToGroup(withWindowId: Int64(windowId),
                                   tabIds: tabIds,
                                   tokenHex: token)
             for tab in targets {
                 applyOptimisticGroupMembership(tabId: tab.guid, newToken: token)
             }
+            recordTabReorder(since: regroup, actionName: TabGroupActionName.addToGroup)
             didMove = true
         }
 
@@ -3861,6 +3875,7 @@ class BrowserState {
         guard let token = tabGroupBridge.createGroup(tabIds: openerTabIds + [tab.guid],
                                                      title: Self.groupName(forOpener: opener,
                                                                            searchTerms: context.openerSearchTerms),
+                                                     color: nil,
                                                      windowId: windowId) else {
             return
         }
@@ -3898,6 +3913,7 @@ class BrowserState {
             guard let newToken = tabGroupBridge.createGroup(tabIds: [tab.guid],
                                                             title: Self.groupName(forOpener: opener,
                                                                                   searchTerms: context.openerSearchTerms),
+                                                            color: nil,
                                                             windowId: windowId) else {
                 return
             }
@@ -7203,6 +7219,7 @@ class BrowserState {
     ///     right edge) are no-ops — callers should already filter
     ///     these via `TabGroupDragContext.hasPositionChanged`, but the
     ///     method double-checks.
+    @MainActor
     func moveNormalTabSlice(memberIds: [Int], to: Int) {
         guard !memberIds.isEmpty,
               let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
@@ -7240,6 +7257,7 @@ class BrowserState {
         }
 
         let adjustedTo = clampedTo > sourceRange.upperBound ? clampedTo - n : clampedTo
+        let undoBefore = normalTabIdsForUndo
         AppLogDebug(
             "[TabGroupDrag] moveNormalTabSlice members=\(memberIds) " +
             "source=\(sourceRange) to=\(clampedTo) adjustedTo=\(adjustedTo)"
@@ -7270,6 +7288,7 @@ class BrowserState {
 
         // 4. Re-derive normalTabs from the new normalTabOrder.
         updateNormalTabs()
+        recordTabGroupMove(memberIds, before: undoBefore)
 
         // 5. Mirror the slice's new position to Chromium via an
         //    anchor-based batch call (`moveGroupWithWindowId:tokenHex:
@@ -8577,6 +8596,10 @@ class BrowserState {
         }.count
         let restIndex = max(0, min(newIndex - panesBeforeIndex, rest.count))
 
+        if let first = panes.first?.guidInLocalDB,
+           let from = pinnedTabs.firstIndex(where: { $0.guidInLocalDB == first }), from != restIndex {
+            MainActor.assumeIsolated { recordPinnedMove(pinnedGuid: first, from: from) }
+        }
         var anchor: String? = restIndex > 0
             ? rest[restIndex - 1].guidInLocalDB
             : nil
@@ -8855,6 +8878,9 @@ class BrowserState {
             if live.count == dbGuids.count {
                 // Every pane live: carry the existing SplitGroup over so the
                 // split lands in the tab list as one merged split cell.
+                if let split = splitGroup(forTabId: live[0].guid), split.isPinned {
+                    MainActor.assumeIsolated { recordSplitUnpin(split, normalIndex: normalIndex) }
+                }
                 unpinSplitPanesIntoNormalList(dbGuids: dbGuids, insertIndex: normalIndex)
                 return
             }
@@ -9884,6 +9910,12 @@ class BrowserState {
             // Clearing the binding first lets `updateNormalTabs` stop
             // filtering these tab guids out of the visible list (the
             // filter keyed off `splitBookmarkBoundTabIds`).
+            undoGesture(TabMoveActionName.moveToTabs) {
+                MainActor.assumeIsolated {
+                    recordSplitBinding(group, from: .bookmark(guid: bookmarkGuid), to: .tabList(index: index))
+                }
+                bookmarkManager.recordRemoval(of: [bookmark])
+            }
             splitBookmarkBindings.removeValue(forKey: bookmarkGuid)
 
             // Per-tab `syncChromiumOrder` calls would relocate one pane

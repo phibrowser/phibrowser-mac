@@ -490,6 +490,26 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertEqual(api.denyCalls, ["ordinary"])
     }
 
+    /// Second review, finding C: a Mac whose clock is behind reads the join row as `expired`
+    /// before sealing. The approval for that request is closed, the copy is "That request
+    /// already expired.", Approve is not offered again, and the decline still works.
+    func testAnExpiredJoinRowClosesTheApprovalOnAMacWhoseClockIsBehind() async throws {
+        let center = try await makeCenter()   // the local clock says: before the date
+        let pending = request()
+        api.pendingResetResults = [.success(pending)]
+        await center.check(.settings)
+        DeviceApprovalServiceTests.serve(pending, on: api, joinStatus: "expired")
+        api.pendingResetResults = [.success(pending), .success(pending)]
+        XCTAssertTrue(center.canApprove(pending))
+        let outcome = await center.answer(.approve, to: pending)
+        XCTAssertEqual(outcome, .failed(ResetApprovalStrings.requestExpiredError))
+        XCTAssertTrue(api.approveCalls.isEmpty, "nothing sealed")
+        XCTAssertFalse(center.canApprove(pending), "the approval for this request is closed")
+        api.pendingResetResults = [.success(nil)]
+        let declined = await center.answer(.decline, to: pending)
+        XCTAssertEqual(declined, .declined)
+    }
+
     func testRetiredCenterAsksAndAnswersNothing() async throws {
         let center = try await makeCenter()
         center.retire()

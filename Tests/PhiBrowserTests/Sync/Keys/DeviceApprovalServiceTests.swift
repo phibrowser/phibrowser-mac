@@ -131,7 +131,11 @@ final class DeviceApprovalServiceTests: XCTestCase {
             ("request device changed", .some(Self.resetRequest(publicKey: shownKey, deviceKeyId: "other-mac")), nil, "pending", .mismatch),
             ("join row moved", .some(Self.resetRequest(publicKey: shownKey, joinRequestId: "other-join")), nil, "pending", .mismatch),
             ("join row key differs", nil, otherKey, "pending", .mismatch),
-            ("join row resolved", nil, nil, "denied", .mismatch),
+            ("join row denied meanwhile", nil, nil, "denied", .noLongerPending),
+            ("join row approved meanwhile", nil, nil, "approved", .noLongerPending),
+            ("join row expired (past the date)", nil, nil, "expired", .joinRowExpired),
+            ("join row in an unknown status", nil, nil, "weird", .mismatch),
+            ("expired row with another key", nil, Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation, "expired", .mismatch),
             ("no longer pending", .some(nil), nil, "pending", .noLongerPending),
         ]
         for (name, pending, joinKey, joinStatus, expected) in cases {
@@ -145,8 +149,8 @@ final class DeviceApprovalServiceTests: XCTestCase {
             }
             XCTAssertTrue(api.approveCalls.isEmpty, "\(name): no envelope may be sent")
             XCTAssertEqual(SyncResetApprovalCenter.failureCopy(expected),
-                           expected == .noLongerPending ? ResetApprovalStrings.requestExpiredError
-                                                        : ResetApprovalStrings.requestFailedError, name)
+                           expected == .mismatch ? ResetApprovalStrings.requestFailedError
+                                                 : ResetApprovalStrings.requestExpiredError, name)
         }
     }
 

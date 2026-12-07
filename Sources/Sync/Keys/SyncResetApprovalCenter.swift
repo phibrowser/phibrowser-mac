@@ -261,7 +261,9 @@ final class SyncResetApprovalCenter {
             } catch {
                 AppLogWarn("[phi-sync] reset request approval failed op=\(operationId): \(PhiSyncLog.describe(error))")
                 outcome = .failed(Self.failureCopy(error))
+                // The server refused the expired join row, or read it as expired first.
                 joinRowRefused = (error as? JoinRequestError) == .notPending
+                    || (error as? ResetApprovalCheckError) == .joinRowExpired
             }
         case .decline:
             do {
@@ -359,7 +361,8 @@ final class SyncResetApprovalCenter {
         case DeviceApprovalError.notUnlocked: return ResetApprovalStrings.lockedError
         case let error as JoinRequestError where error == .notPending || error == .notFound:
             return ResetApprovalStrings.requestExpiredError
-        case ResetRequestError.notPending, ResetRequestError.notFound, ResetApprovalCheckError.noLongerPending:
+        case ResetRequestError.notPending, ResetRequestError.notFound, ResetApprovalCheckError.noLongerPending,
+             ResetApprovalCheckError.joinRowExpired:
             return ResetApprovalStrings.requestExpiredError
         default: return ResetApprovalStrings.requestFailedError
         }

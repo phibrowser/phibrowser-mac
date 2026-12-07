@@ -849,7 +849,12 @@ and its deny route has no date guard (`DenyResetRequest` in
 So an enrolled Mac that comes online in that window cannot let the other Mac join:
 `SyncResetApprovalCenter.canApprove` is false from `execute_after` by the local clock
 (the client has no server time) and, whatever the clock says, once an approval was
-refused with `join_not_pending` while the request is still pending. Then the alert has
+refused with `join_not_pending`, or the join row read before sealing answered `expired`
+(the server computes it on read; `ResetApprovalCheckError.joinRowExpired`, second review,
+finding C), while the request is still pending. Both show "That request already
+expired."; a join row read as `approved` or `denied` (answered or withdrawn meanwhile)
+shows the same "no longer pending" copy without closing anything; a different public key
+or an unknown status stays a mismatch with the request-failed copy. Then the alert has
 no **Yes**: it says "“<name>” asked to start sync over, and the time to let it join from
 this Mac has passed. If that was not you, decline now to keep your synced data. If it was
 you and you want to keep your data, cancel the request on that Mac, then set up sync there

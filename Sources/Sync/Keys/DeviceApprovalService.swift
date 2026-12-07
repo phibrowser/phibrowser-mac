@@ -9,8 +9,13 @@ enum ResetApprovalCheckError: Error, Equatable {
     /// The account has no pending request any more, or a different one.
     case noLongerPending
     /// The request or its join row no longer names what the user was shown: a different
-    /// requesting device or public key, a different join row, or a join row that is not pending.
+    /// requesting device or public key, a different join row, or a join row in a status this
+    /// client does not know.
     case mismatch
+    /// The request's join row has expired on the server (it lives until the request's date)
+    /// while the request is still pending: this request can no longer be approved, whatever the
+    /// local clock says; only the decline remains (second review, finding C).
+    case joinRowExpired
     /// An ordinary approval was asked for a join row that belongs to this pending request to
     /// start sync over: it must take the request's own path (the code step and the re-checks,
     /// `SyncResetApprovalCenter.approveJoin`), never the ordinary one.
@@ -125,8 +130,9 @@ final class DeviceApprovalService {
     /// Before the ARK is sealed, the key the user judged must still be the key that gets the
     /// envelope: the pending request is read again and must be the same operation, device key id,
     /// public key and join row as `request` (the one the alert or banner showed), and the join row
-    /// must be pending with byte-equal `requesting_public_key`. Anything else throws
-    /// `ResetApprovalCheckError` and nothing is sent.
+    /// must have a byte-equal `requesting_public_key` and be pending: `expired` throws
+    /// `.joinRowExpired`, `approved` or `denied` `.noLongerPending`, anything else `.mismatch`.
+    /// Nothing is sent then.
     func approveResetRequest(_ request: PendingResetRequestDTO) async throws {
         guard keyManager.currentARK != nil else { throw DeviceApprovalError.notUnlocked }
         guard let current = try await api.getPendingResetRequest(),
@@ -139,8 +145,17 @@ final class DeviceApprovalService {
             throw ResetApprovalCheckError.mismatch
         }
         let joinRow = try await api.getJoinRequest(id: request.joinRequestId)
-        guard joinRow.status == "pending", joinRow.requestingPublicKey == request.requestingPublicKey else {
+        guard joinRow.requestingPublicKey == request.requestingPublicKey else {
             throw ResetApprovalCheckError.mismatch
+        }
+        switch joinRow.status {
+        case "pending": break
+        // The server computes `expired` on read once the row passes its date.
+        case "expired": throw ResetApprovalCheckError.joinRowExpired
+        // Answered meanwhile (here or on another Mac, or withdrawn: a cancelled operation's row
+        // reads `denied`): no longer pending.
+        case "approved", "denied": throw ResetApprovalCheckError.noLongerPending
+        default: throw ResetApprovalCheckError.mismatch
         }
         try await seal(PendingApproval(id: request.joinRequestId, name: request.requestingName,
             platform: request.requestingPlatform, verificationCode: Self.verificationCode(for: request),

@@ -6276,8 +6276,15 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             tabSectionController.closeTab(target)
             return
         }
-        guard let tab = item as? Tab, !tab.isPinned else { return }
-        tabSectionController.closeTab(tab)
+        if let bookmark = bookmark(from: item), !bookmark.isFolder {
+            browserState.closeBookmark(bookmark)
+        } else if let tab = item as? Tab {
+            if tab.isPinned {
+                browserState.closeOpenPinnedTab(tab)
+            } else {
+                tabSectionController.closeTab(tab)
+            }
+        }
     }
 }
 

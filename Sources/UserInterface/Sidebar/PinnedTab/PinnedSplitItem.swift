@@ -56,7 +56,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private var slots: [PaneSlot] = []
     private var activeSlots: ArraySlice<PaneSlot> { slots.prefix(panes.count) }
     private var panes: [Tab] = []
-    private var backgroundView: HoverableView!
+    private var backgroundView: PinnedTabCardBackgroundView!
     private var openIndicatorHost: TabDecorativeHostingView!
     private var statusBadgeHost: TabDecorativeHostingView!
     /// One dot for every pane's capture state, in the cell's bottom-trailing corner.
@@ -68,6 +68,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     /// Tab whose action runs when the cell is clicked (the pane the user
     /// most recently interacted with, or the first pane as fallback).
     var itemClicked: ((Tab?) -> Void)?
+    var itemMiddleClicked: ((Tab) -> Void)?
     var itemDoubleClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
 
     /// An embedding surface supplies actions with its own explicit owner.
@@ -86,6 +87,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        itemMiddleClicked = nil
         populateContextMenu = nil
         cancellables.removeAll()
         for slot in slots {
@@ -119,6 +121,13 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         backgroundView.clickAction = { [weak self] in
             self?.splitTabPreviewRegistration.cancelForInteraction()
             self?.itemClicked?(self?.preferredClickTab())
+        }
+        backgroundView.middleClickAction = { [weak self] event in
+            guard let self else { return }
+            let point = self.backgroundView.convert(event.locationInWindow, from: nil)
+            guard let tab = self.tab(at: point), let action = self.itemMiddleClicked else { return }
+            self.splitTabPreviewRegistration.cancelForInteraction()
+            action(tab)
         }
         backgroundView.doubleClickAction = { [weak self] event in
             guard let self else { return }

@@ -88,6 +88,35 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
     }
 
+    func testMiddleClickClosesSidebarBookmarkAndKeepsSavedEntry() throws {
+        let state = try makeState()
+        let bookmark = try createBookmark(in: state, guid: "middle-click", url: "https://example.com")
+        let wrapper = BookmarkLayoutTestWebContentWrapper(urlString: bookmark.url)
+        let tab = Tab(guid: 101, url: bookmark.url, isActive: false, index: 0,
+                      webContentView: wrapper, customGuid: bookmark.guid)
+        state.tabs = [tab]
+        state.handleBookmarkTabOpened(tab)
+
+        let controller = SidebarTabListViewController(state: state)
+        controller.loadViewIfNeeded()
+        controller.view.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
+        controller.setActive(true)
+        defer { controller.setActive(false) }
+        controller.view.layoutSubtreeIfNeeded()
+        let outline = try XCTUnwrap(controller.view.subviews.compactMap {
+            ($0 as? NSScrollView)?.documentView as? SideBarOutlineView
+        }.first)
+        let row = try XCTUnwrap((0..<outline.numberOfRows).first {
+            (outline.item(atRow: $0) as? Bookmark)?.guid == bookmark.guid
+        })
+        controller.outlineView(outline, didMiddleClickRow: row, at: .zero)
+        XCTAssertEqual(wrapper.closeCount, 1)
+        XCTAssertNotNil(state.bookmarkManager.bookmark(withGuid: bookmark.guid))
+        bookmark.isOpened = false
+        controller.outlineView(outline, didMiddleClickRow: row, at: .zero)
+        XCTAssertEqual(wrapper.closeCount, 1)
+    }
+
     func testTabTracksWebContentUnloadedState() {
         let wrapper = BookmarkLayoutTestWebContentWrapper(urlString: "https://example.com")
         wrapper.isUnloaded = true
@@ -468,6 +497,7 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         state.handleSplitCreated(splitId: "split", tabIds: [1, 2, 3, 4], layout: .vertical,
                                  fractions: [0.25, 0.25, 0.25, 0.25])
         state.splitBookmarkBindings[guid] = "split"
+        state.updateNormalTabs()
         return bookmark
     }
 
@@ -681,7 +711,8 @@ final class BookmarkLayoutTestWebContentWrapper: NSObject, WebContentWrapper {
         super.init()
     }
 
-    func close() {}
+    private(set) var closeCount = 0
+    func close() { closeCount += 1 }
     func reload() {}
     func reloadBypassingCache() {}
     func goBack() {}

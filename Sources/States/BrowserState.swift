@@ -1487,6 +1487,12 @@ class BrowserState {
         }
     }
 
+    func closeOpenPinnedTab(_ tab: Tab) {
+        guard let guid = tab.guidInLocalDB,
+              let liveTab = tabs.first(where: { $0.guidInLocalDB == guid }) else { return }
+        liveTab.close()
+    }
+
     func navigatePinnedTabToOriginalURL(_ tab: Tab) {
         guard let context = pinnedTabOriginNavigationContext(for: tab) else {
             return

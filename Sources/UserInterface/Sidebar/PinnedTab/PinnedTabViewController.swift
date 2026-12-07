@@ -78,6 +78,9 @@ class PinnedTabViewController: NSViewController {
                     guard let tab else { return }
                     self?.handleTabClicked(tab, modifierFlags: modifierFlags)
                 }
+                tabItem.itemMiddleClicked = { [weak browserState] tab in
+                    browserState?.closeOpenPinnedTab(tab)
+                }
                 tabItem.itemDoubleClicked = { [weak self] tab, modifierFlags in
                     guard let tab else { return }
                     self?.handleTabDoubleClicked(tab, modifierFlags: modifierFlags)
@@ -96,6 +99,9 @@ class PinnedTabViewController: NSViewController {
                 )
                 splitItem.itemClicked = { [weak self] tab in
                     self?.handleSplitCellClicked(group: group, preferredTab: tab)
+                }
+                splitItem.itemMiddleClicked = { [weak browserState] tab in
+                    browserState?.closeOpenPinnedTab(tab)
                 }
                 splitItem.itemDoubleClicked = { [weak self] tab, modifierFlags in
                     guard let tab else { return }

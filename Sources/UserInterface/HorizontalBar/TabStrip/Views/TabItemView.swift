@@ -91,6 +91,7 @@ final class TabItemView: NSView {
     // MARK: - Private Properties
 
     private var currentTabId: String?
+    private weak var browserState: BrowserState?
     private weak var sourceTab: Tab?
     private weak var tabSharingState: BrowserTabSharingState?
     private var shareInsteadOffer: BrowserTabSharingState.ShareInsteadOffer?
@@ -1013,6 +1014,7 @@ final class TabItemView: NSView {
         isActive = data.isActive
         isMultiSelected = data.isMultiSelected
         isPinned = data.isPinned
+        self.browserState = browserState
         sourceTab = data.sourceTab
         faviconHostingView.rootView = makeFaviconRootView()
         configureMergedPanes(data.mergedSplitPanes, browserState: browserState)
@@ -1297,14 +1299,13 @@ final class TabItemView: NSView {
         // (`sourceTab` first, then `mergedPanes` in slot order). Route to
         // the column the click landed in, matching the left-click routing
         // in `mouseUp`.
-        if isMergedSplitCell {
-            let point = convert(event.locationInWindow, from: nil)
-            let target = mergedPane(at: point)?.tab ?? sourceTab
-            target?.close()
-            return
+        let point = convert(event.locationInWindow, from: nil)
+        guard let target = mergedPane(at: point)?.tab ?? sourceTab else { return }
+        if isPinned {
+            browserState?.closeOpenPinnedTab(target)
+        } else {
+            target.close()
         }
-        guard !isPinned else { return }
-        sourceTab?.close()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -144,6 +144,16 @@ private final class PinnedPeekBadgeView: NSView {
 }
 
 final class PinnedTabCardBackgroundView: HoverableView {
+    var middleClickAction: ((NSEvent) -> Void)?
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, let middleClickAction else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        middleClickAction(event)
+    }
+
     // A press beside the favicon hits this surface and starts a tab drag.
     override var mouseDownCanMoveWindow: Bool { false }
 }
@@ -171,7 +181,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private static let faviconSize: CGFloat = 18
     private static let faviconCornerRadius: CGFloat = 4
     private var iconImageView: TabFaviconImageView!
-    private var backgroundView: HoverableView!
+    private var backgroundView: PinnedTabCardBackgroundView!
     private var openIndicatorHost: TabDecorativeHostingView!
     private var peekBadge: PinnedPeekBadgeView!
     private var discardedOutlineHost: TabDecorativeHostingView!
@@ -188,6 +198,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private var showsTabPreview = false
 
     var itemClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
+    var itemMiddleClicked: ((Tab) -> Void)?
     var itemDoubleClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
     // Shared context menu bound to the entire pinned item.
     /// An embedding surface supplies actions with its own explicit owner.
@@ -210,6 +221,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        itemMiddleClicked = nil
         populateContextMenu = nil
         cancellables.removeAll()
         peekFaviconCancellables.removeAll()
@@ -247,6 +259,12 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         backgroundView.clickActionWithModifierFlags = { [weak self] modifierFlags in
             self?.tabPreviewRegistration.cancelForInteraction()
             self?.itemClicked?(self?.tab, modifierFlags)
+        }
+        backgroundView.middleClickAction = { [weak self] _ in
+            guard let self else { return }
+            guard let tab = self.tab, let action = self.itemMiddleClicked else { return }
+            self.tabPreviewRegistration.cancelForInteraction()
+            action(tab)
         }
         backgroundView.doubleClickAction = { [weak self] event in
             self?.tabPreviewRegistration.cancelForInteraction()

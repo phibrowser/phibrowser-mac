@@ -3667,13 +3667,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let ids = removals.compactMap { NativeTabCreationContext.intValue($0["id"]) }
         // The recently-closed entry a close left behind, so Undo can restore the page's history.
         var restoreEntryIds: [Int: Int] = [:]
+        var movedIds: Set<Int> = []
         for removal in removals {
-            if let id = NativeTabCreationContext.intValue(removal["id"]),
-               let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
+            guard let id = NativeTabCreationContext.intValue(removal["id"]) else { continue }
+            if let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
                 restoreEntryIds[id] = entryId
             }
+            if (removal["isDeleted"] as? Bool) == false { movedIds.insert(id) }
         }
-        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId, restoreEntryIds: restoreEntryIds)
+        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId,
+                            restoreEntryIds: restoreEntryIds, movedIds: movedIds)
     }
 
     func getWebContentSuperView() -> NSView? {

@@ -533,7 +533,11 @@ class TabSectionController: NSObject {
             return false
         }
         
-        browserState?.moveNormalTabLocally(from: currentIndex, to: destinationIndex)
+        MainActor.assumeIsolated {
+            let reorder = browserState?.tabReorderSnapshot([draggedTab.guid])
+            browserState?.moveNormalTabLocally(from: currentIndex, to: destinationIndex)
+            browserState?.recordTabReorder(since: reorder)
+        }
         return true
     }
     

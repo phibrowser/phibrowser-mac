@@ -434,16 +434,6 @@ struct CommandDispatcher {
             return kiosk.handleCommand(command)
         }
 
-        if let key = ShortcutsKey.eventKeys(for: event)?.canonical {
-            for (command, redo) in [(CommandWrapper.IDC_CONTENT_CONTEXT_UNDO, false), (.IDC_CONTENT_CONTEXT_REDO, true)] {
-                if key == Shortcuts.key(for: command),
-                   window === NSApp.keyWindow,
-                   SpaceUndoCenter.shared.performInKeyWindow(redo: redo) {
-                    return true
-                }
-            }
-        }
-
         // An applicable binding owns the key even when its action currently
         // has no result (for example, Copy URL without a copyable selection).
         // Returning the action's success here would let a hidden Chromium

@@ -208,13 +208,23 @@ final class SpaceUndoCenter {
 
     /// Records a gesture made in `state`, for `spaceId` when it acted in another Space.
     func record(_ command: SpaceUndoCommand, in state: BrowserState, spaceId: String? = nil) {
-        guard !isApplying, let window = windowForState(state) else { return }
+        guard !isApplying, recordingPauses == 0, let window = windowForState(state) else { return }
         let spaceId = spaceId ?? state.spaceId
         if gestureDepth > 0 {
             gestureSteps.append((command, window, spaceId))
         } else {
             window.undoHistory.record(command, spaceId: spaceId)
         }
+    }
+
+    private var recordingPauses = 0
+
+    /// Runs `body` without recording, for edits made outside a browser
+    /// window, such as in Library.
+    func withoutRecording<T>(_ body: () -> T) -> T {
+        recordingPauses += 1
+        defer { recordingPauses -= 1 }
+        return body()
     }
 
     private var gestureDepth = 0

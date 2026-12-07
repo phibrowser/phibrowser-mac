@@ -2850,25 +2850,27 @@ class BrowserState {
         }
         var didChange = false
         clearMultiSelection()
-        for unit in units {
-            switch unit {
-            case .tab(let tab):
-                guard let tabURL = tab.url, !tabURL.isEmpty else { continue }
-                bookmarkManager.addBookmark(title: tab.title,
-                                            url: URLProcessor.processUserInput(tabURL),
-                                            to: targetFolder,
-                                            faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
-                didChange = true
-            case .split(let panes):
-                if let first = panes.first,
-                   addSplitBookmarkFromTab(first, toFolder: targetFolder, bindLiveSplit: false) {
+        undoGesture(TabMoveActionName.addBookmarks) {
+            for unit in units {
+                switch unit {
+                case .tab(let tab):
+                    guard let tabURL = tab.url, !tabURL.isEmpty else { continue }
+                    bookmarkManager.addBookmark(title: tab.title,
+                                                url: URLProcessor.processUserInput(tabURL),
+                                                to: targetFolder,
+                                                faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
                     didChange = true
+                case .split(let panes):
+                    if let first = panes.first,
+                       addSplitBookmarkFromTab(first, toFolder: targetFolder, bindLiveSplit: false) {
+                        didChange = true
+                    }
                 }
             }
-        }
-        if !bookmarkGuids.isEmpty,
-           moveSelectedBookmarks(bookmarkGuids: bookmarkGuids, to: targetFolder) {
-            didChange = true
+            if !bookmarkGuids.isEmpty,
+               moveSelectedBookmarks(bookmarkGuids: bookmarkGuids, to: targetFolder) {
+                didChange = true
+            }
         }
         return didChange
     }
@@ -6128,9 +6130,10 @@ class BrowserState {
     /// Native view detachment and recently-closed metadata were handled synchronously.
     @MainActor
     func applyTabsRemoved(_ tabIds: [Int], indices: [Int: Int]? = nil,
-                          activeTabId: Int? = nil, restoreEntryIds: [Int: Int] = [:]) {
+                          activeTabId: Int? = nil, restoreEntryIds: [Int: Int] = [:],
+                          movedIds: Set<Int> = []) {
         let removalIDs = Set(tabIds)
-        recordClosedTabs(removalIDs, restoreEntryIds: restoreEntryIds)
+        recordClosedTabs(removalIDs, restoreEntryIds: restoreEntryIds, movedIds: movedIds)
         guard !removalIDs.isEmpty else { return }
 
         precondition(applyingRemovalIDs == nil)

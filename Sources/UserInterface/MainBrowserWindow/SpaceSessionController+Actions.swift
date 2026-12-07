@@ -395,23 +395,25 @@ extension SpaceSessionController {
                 // including `.some("")` to clear.
                 let secondaryUrlUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryUrl ?? "")
                 let secondaryTitleUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryTitle ?? "")
-                state.bookmarkManager.updateBookmark(
-                    guid: bookmarkGuid,
-                    title: result.title,
-                    url: result.url,
-                    secondaryUrl: secondaryUrlUpdate,
-                    secondaryTitle: secondaryTitleUpdate,
-                    splitExtraPanes: result.extraPanes
-                )
-                if let newParentGuid = result.parentFolderGuid,
-                   newParentGuid != originalParentGuid {
-                    if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
-                        state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
-                    } else {
-                        state.localStore.moveBookmark(
-                            bookmarkGuid, profileId: state.profileId,
-                            to: newParentGuid, newIndex: Int.max
-                        )
+                state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                    state.bookmarkManager.updateBookmark(
+                        guid: bookmarkGuid,
+                        title: result.title,
+                        url: result.url,
+                        secondaryUrl: secondaryUrlUpdate,
+                        secondaryTitle: secondaryTitleUpdate,
+                        splitExtraPanes: result.extraPanes
+                    )
+                    if let newParentGuid = result.parentFolderGuid,
+                       newParentGuid != originalParentGuid {
+                        if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
+                            state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+                        } else {
+                            state.localStore.moveBookmark(
+                                bookmarkGuid, profileId: state.profileId,
+                                to: newParentGuid, newIndex: Int.max
+                            )
+                        }
                     }
                 }
             }

@@ -147,7 +147,7 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
             let guid = history.resolve(items[index].guid)
             guard let bookmark = manager.bookmark(withGuid: guid) else {
                 // Written but not yet in the tree: try again later.
-                pending = pending || store.getTab(by: guid) != nil
+                pending = pending || store.isWritten(guid, inSpace: spaceId)
                 continue
             }
             if change == .added, bookmark.children.count > addedChildCount { return .invalid }
@@ -211,7 +211,12 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
 final class BookmarkEditUndoCommand: SpaceUndoCommand {
     enum Field {
         case title
+        case url
         case folderIcon
+    }
+
+    static var editActionName: String {
+        NSLocalizedString("spaceUndo.action.editBookmark", value: "Edit Bookmark", comment: "Edit menu - Undo/Redo action name after changing a bookmark's address, or several of its fields at once in the Edit Bookmark dialog")
     }
 
     let field: Field
@@ -232,6 +237,8 @@ final class BookmarkEditUndoCommand: SpaceUndoCommand {
         switch field {
         case .title:
             return NSLocalizedString("spaceUndo.action.renameBookmark", value: "Rename", comment: "Edit menu - Undo/Redo action name after renaming a bookmark or folder")
+        case .url:
+            return Self.editActionName
         case .folderIcon:
             return NSLocalizedString("spaceUndo.action.changeFolderIcon", value: "Change Icon", comment: "Edit menu - Undo/Redo action name after changing a bookmark folder's icon")
         }
@@ -253,6 +260,9 @@ final class BookmarkEditUndoCommand: SpaceUndoCommand {
         case .title:
             guard bookmark.title == expected else { return .invalid }
             manager.updateBookmark(guid: guid, title: value)
+        case .url:
+            guard bookmark.url == expected else { return .invalid }
+            manager.updateBookmark(guid: guid, url: value)
         case .folderIcon:
             guard bookmark.folderIconName == expected else { return .invalid }
             manager.updateFolderIcon(guid: guid, iconName: value)
@@ -342,5 +352,15 @@ final class BookmarkMoveUndoCommand: SpaceUndoCommand {
         }
         places = current
         return .applied
+    }
+}
+
+extension LocalStore {
+    /// Whether `guid` is stored in `spaceId` but may not be listed yet.
+    /// A record without a Space belongs to every Space.
+    @MainActor
+    func isWritten(_ guid: String, inSpace spaceId: String) -> Bool {
+        guard let record = getTab(by: guid) else { return false }
+        return record.spaceId == nil || record.spaceId == spaceId
     }
 }

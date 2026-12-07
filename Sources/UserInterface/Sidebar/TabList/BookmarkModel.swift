@@ -559,6 +559,7 @@ class BookmarkManager: ObservableObject {
         let profileId = scope.profileId
         let isInlineNaming = guid == inlineNamedFolderGuid
         if isInlineNaming { inlineNamedFolderGuid = nil }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.beginGesture(BookmarkEditUndoCommand.editActionName) }
         if let title, !title.isEmpty, let oldTitle = bookmarkIndex[guid]?.title, oldTitle != title,
            !(isInlineNaming && isLatestUndoAddition(ofFolder: guid)) {
             recordUndo {
@@ -566,6 +567,14 @@ class BookmarkManager: ObservableObject {
                                         newValue: title, spaceId: $0)
             }
         }
+        if let newURL = localStore?.normalizedURL(from: url)?.absoluteString,
+           let oldURL = bookmarkIndex[guid]?.url, oldURL != newURL {
+            recordUndo {
+                BookmarkEditUndoCommand(field: .url, guid: guid, oldValue: oldURL,
+                                        newValue: newURL, spaceId: $0)
+            }
+        }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.endGesture() }
         localStore?.updateBookmark(guid,
                                                 profileId: profileId,
                                                 title: title,

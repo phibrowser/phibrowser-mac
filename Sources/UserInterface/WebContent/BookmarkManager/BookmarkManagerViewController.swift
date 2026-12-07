@@ -1261,49 +1261,51 @@ final class BookmarkManagerViewController: NSViewController {
             let secondaryTitleUpdate: String?? = originalSecondaryURL == nil
                 ? nil
                 : .some(result.secondaryTitle ?? "")
-            self.manager.updateBookmark(
-                guid: bookmarkGuid,
-                title: result.title,
-                url: result.url,
-                secondaryUrl: secondaryURLUpdate,
-                secondaryTitle: secondaryTitleUpdate,
-                splitExtraPanes: result.extraPanes
-            )
-            let didUpdateFields = result.title != originalTitle
-                || result.url != originalURL
-                || (originalSecondaryURL != nil && result.secondaryUrl != originalSecondaryURL)
-                || (originalSecondaryURL != nil && result.secondaryTitle != originalSecondaryTitle)
-                || (result.extraPanes != nil && result.extraPanes != originalExtraPanes)
-            if didUpdateFields {
-                self.analyticsSession.markEdited()
-            }
-            guard result.parentFolderGuid != originalParentGuid else { return }
-            if let targetGuid = result.parentFolderGuid {
-                if let target = self.manager.bookmark(withGuid: targetGuid) {
-                    if self.browserState.moveSelectedBookmarks(
-                        bookmarkGuids: [bookmarkGuid],
-                        to: target,
-                        index: Int.max
-                    ) {
-                        self.analyticsSession.markEdited()
-                    }
-                } else {
-                    self.browserState.localStore.moveBookmark(
-                        bookmarkGuid,
-                        profileId: self.scope.profileId,
-                        to: targetGuid,
-                        newIndex: Int.max
-                    )
+            self.browserState.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                self.manager.updateBookmark(
+                    guid: bookmarkGuid,
+                    title: result.title,
+                    url: result.url,
+                    secondaryUrl: secondaryURLUpdate,
+                    secondaryTitle: secondaryTitleUpdate,
+                    splitExtraPanes: result.extraPanes
+                )
+                let didUpdateFields = result.title != originalTitle
+                    || result.url != originalURL
+                    || (originalSecondaryURL != nil && result.secondaryUrl != originalSecondaryURL)
+                    || (originalSecondaryURL != nil && result.secondaryTitle != originalSecondaryTitle)
+                    || (result.extraPanes != nil && result.extraPanes != originalExtraPanes)
+                if didUpdateFields {
                     self.analyticsSession.markEdited()
                 }
-                return
-            }
-            if self.browserState.moveSelectedBookmarks(
-                bookmarkGuids: [bookmarkGuid],
-                to: nil,
-                index: Int.max
-            ) {
-                self.analyticsSession.markEdited()
+                guard result.parentFolderGuid != originalParentGuid else { return }
+                if let targetGuid = result.parentFolderGuid {
+                    if let target = self.manager.bookmark(withGuid: targetGuid) {
+                        if self.browserState.moveSelectedBookmarks(
+                            bookmarkGuids: [bookmarkGuid],
+                            to: target,
+                            index: Int.max
+                        ) {
+                            self.analyticsSession.markEdited()
+                        }
+                    } else {
+                        self.browserState.localStore.moveBookmark(
+                            bookmarkGuid,
+                            profileId: self.scope.profileId,
+                            to: targetGuid,
+                            newIndex: Int.max
+                        )
+                        self.analyticsSession.markEdited()
+                    }
+                    return
+                }
+                if self.browserState.moveSelectedBookmarks(
+                    bookmarkGuids: [bookmarkGuid],
+                    to: nil,
+                    index: Int.max
+                ) {
+                    self.analyticsSession.markEdited()
+                }
             }
         }
     }

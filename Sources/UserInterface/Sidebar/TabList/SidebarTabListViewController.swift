@@ -2603,6 +2603,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
             "targetIdx=\(targetIdx) targetGroupToken=\(targetGroupToken ?? "nil") " +
             "membershipWillChange=\(membershipWillChange) before=\(beforeOrder)"
         )
+        let reorder = browserState.tabReorderSnapshot(tabIds)
         browserState.moveNormalTabsLocally(tabIds: tabIds,
                                            to: targetIdx,
                                            syncChromiumOrder: !membershipWillChange)
@@ -2635,6 +2636,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
             browserState.applyOptimisticGroupMembership(updates: membershipUpdates)
             browserState.syncNormalTabsRelativeOrderToChromium(tabIds: tabIds)
         }
+        browserState.recordTabReorder(since: reorder)
 
         browserState.clearMultiSelection()
         setDropFeedback(.none)
@@ -3001,6 +3003,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
                 let membershipWillChange = oldToken != newToken
                 let shouldDeferChromiumOrderSync =
                     membershipWillChange && splitCompanions.isEmpty
+                let reorder = browserState.tabReorderSnapshot([draggedTab.guid])
                 if let oldIdx = oldIdx, oldIdx != targetIdx {
                     browserState.moveNormalTabLocally(
                         from: oldIdx,
@@ -3049,6 +3052,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
                         }
                     }
                 }
+                browserState.recordTabReorder(since: reorder)
 
                 setDropFeedback(.none)
                 return true

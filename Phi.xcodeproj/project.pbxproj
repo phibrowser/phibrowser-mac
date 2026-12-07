@@ -546,6 +546,7 @@
 		5DA16E0759126AC194418554 /* TabMoveUndoSteps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418554 /* TabMoveUndoSteps.swift */; };
 		5DA16E0759126AC194418555 /* SpaceWindowSlot+Undo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418555 /* SpaceWindowSlot+Undo.swift */; };
 		5DA16E0759126AC194418556 /* SpaceMoveUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418556 /* SpaceMoveUndoCommands.swift */; };
+		5DA16E0759126AC194418557 /* TabReorderUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418557 /* TabReorderUndoCommand.swift */; };
 		5DA15D3D11F7934D3D5EC4F9 /* BookmarkUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA05D3D11F7934D3D5EC4F9 /* BookmarkUndoCommands.swift */; };
 		5DA1B51757E1EDEA14B0A07A /* CloseTabsUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA0B51757E1EDEA14B0A07A /* CloseTabsUndoCommand.swift */; };
 		5DA11E03DDC76706532E741C /* SpaceUndoCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA01E03DDC76706532E741C /* SpaceUndoCenter.swift */; };
@@ -1466,6 +1467,7 @@
 		5DA06E0759126AC194418554 /* TabMoveUndoSteps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/TabMoveUndoSteps.swift"; sourceTree = "<group>"; };
 		5DA06E0759126AC194418555 /* SpaceWindowSlot+Undo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/SpaceWindowSlot+Undo.swift"; sourceTree = "<group>"; };
 		5DA06E0759126AC194418556 /* SpaceMoveUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/SpaceMoveUndoCommands.swift"; sourceTree = "<group>"; };
+		5DA06E0759126AC194418557 /* TabReorderUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/TabReorderUndoCommand.swift"; sourceTree = "<group>"; };
 		5DA05D3D11F7934D3D5EC4F9 /* BookmarkUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/BookmarkUndoCommands.swift"; sourceTree = "<group>"; };
 		5DA0B51757E1EDEA14B0A07A /* CloseTabsUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/CloseTabsUndoCommand.swift"; sourceTree = "<group>"; };
 		5DA01E03DDC76706532E741C /* SpaceUndoCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/SpaceUndoCenter.swift"; sourceTree = "<group>"; };
@@ -3366,6 +3368,7 @@
 				5DA06E0759126AC194418554 /* TabMoveUndoSteps.swift */,
 				5DA06E0759126AC194418555 /* SpaceWindowSlot+Undo.swift */,
 				5DA06E0759126AC194418556 /* SpaceMoveUndoCommands.swift */,
+				5DA06E0759126AC194418557 /* TabReorderUndoCommand.swift */,
 				5DA05D3D11F7934D3D5EC4F9 /* BookmarkUndoCommands.swift */,
 				5DA0B51757E1EDEA14B0A07A /* CloseTabsUndoCommand.swift */,
 				5DA01E03DDC76706532E741C /* SpaceUndoCenter.swift */,
@@ -3915,6 +3918,7 @@
 				5DA16E0759126AC194418554 /* TabMoveUndoSteps.swift in Sources */,
 				5DA16E0759126AC194418555 /* SpaceWindowSlot+Undo.swift in Sources */,
 				5DA16E0759126AC194418556 /* SpaceMoveUndoCommands.swift in Sources */,
+				5DA16E0759126AC194418557 /* TabReorderUndoCommand.swift in Sources */,
 				5DA15D3D11F7934D3D5EC4F9 /* BookmarkUndoCommands.swift in Sources */,
 				5DA1B51757E1EDEA14B0A07A /* CloseTabsUndoCommand.swift in Sources */,
 				5DA11E03DDC76706532E741C /* SpaceUndoCenter.swift in Sources */,

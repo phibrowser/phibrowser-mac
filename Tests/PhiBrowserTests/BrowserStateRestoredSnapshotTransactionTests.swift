@@ -602,7 +602,7 @@ final class BrowserStateRestoredSnapshotTransactionTests: XCTestCase {
             "activeTabId": NSNumber(value: 1),
         ])
         let action = PhiChromiumCoordinator.decodeTabRemovalSnapshot(payload as! [String: Any])
-        guard case let .tabsRemoved(ids, indices, activeTabId, _) = action else {
+        guard case let .tabsRemoved(ids, indices, activeTabId, _, _) = action else {
             return XCTFail("Expected a removal event")
         }
         XCTAssertEqual(ids, [2])

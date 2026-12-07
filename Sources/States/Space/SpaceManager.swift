@@ -6460,7 +6460,7 @@ final class SpaceManager: ObservableObject {
 
         @MainActor
         func closeSourceTabsAfterURLRecreation() {
-            tabs.forEach { $0.close() }
+            tabs.forEach { $0.close(recordingUndo: false) }
         }
     }
 
@@ -8918,6 +8918,7 @@ final class SpaceManager: ObservableObject {
     private func removeIncognitoSpaceDescriptor(_ spaceId: String) {
         guard incognitoSpaces.contains(where: { $0.spaceId == spaceId }) else { return }
         incognitoSpaces.removeAll { $0.spaceId == spaceId }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         claimedSpaceContent.removeValue(forKey: spaceId)
         clearThemeRecords(forSpaceId: spaceId)
         refreshIncognitoSpacePresence()

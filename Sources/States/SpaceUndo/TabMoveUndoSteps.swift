@@ -7,6 +7,10 @@ import Foundation
 /// and the bookmarks. A move records them inside one gesture; each step only
 /// knows how to take back its own part.
 enum TabMoveActionName {
+    static var addBookmarks: String {
+        NSLocalizedString("spaceUndo.action.addBookmarks", value: "Add Bookmarks", comment: "Edit menu - Undo/Redo action name after bookmarking several selected tabs and bookmarks at once")
+    }
+
     static var pinTabs: String {
         NSLocalizedString("spaceUndo.action.pinTabs", value: "Pin Tabs", comment: "Edit menu - Undo/Redo action name after pinning several tabs at once")
     }
@@ -153,7 +157,7 @@ final class PinnedPresenceUndoCommand: SpaceUndoCommand {
         let guid = SpaceUndoCenter.shared.ids.resolve(self.guid)
         guard let record = state.pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else {
             // Written but not listed yet: try again later.
-            return state.localStore.getTab(by: guid) != nil ? .failed : .invalid
+            return state.localStore.isWritten(guid, inSpace: state.spaceId) ? .failed : .invalid
         }
         // A live tab still on the record would lose its pin with it.
         guard !state.tabs.contains(where: { $0.guidInLocalDB == guid }) else { return .invalid }

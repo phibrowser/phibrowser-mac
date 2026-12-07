@@ -115,6 +115,34 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         XCTAssertEqual(titles, ["New"])
     }
 
+    func testEditingTitleAndAddressIsOneEntry() async throws {
+        manager.addBookmark(title: "Old", url: "https://old.example")
+        await settle()
+        let guid = try XCTUnwrap(manager.rootFolder.children.first?.guid)
+        state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+            manager.updateBookmark(guid: guid, title: "New", url: "new.example")
+        }
+        await settle()
+        XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Edit Bookmark")
+
+        await undo()
+        XCTAssertEqual(manager.bookmark(withGuid: guid)?.title, "Old")
+        XCTAssertEqual(manager.bookmark(withGuid: guid)?.url, "https://old.example")
+        XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Add Bookmark")
+        await redo()
+        XCTAssertEqual(manager.bookmark(withGuid: guid)?.title, "New")
+        XCTAssertEqual(manager.bookmark(withGuid: guid)?.url, "https://new.example")
+    }
+
+    func testEditsOutsideABrowserWindowAreNotRecorded() async throws {
+        SpaceUndoCenter.shared.withoutRecording {
+            manager.addBookmark(title: "Library", url: "https://library.example")
+        }
+        await settle()
+        XCTAssertEqual(titles, ["Library"])
+        XCTAssertFalse(SpaceUndoCenter.shared.canPerform(redo: false, in: undoWindow))
+    }
+
     func testRenameChangedElsewhereIsDropped() async throws {
         manager.addBookmark(title: "Old", url: "https://changed.example")
         await settle()

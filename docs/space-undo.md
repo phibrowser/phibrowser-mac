@@ -13,9 +13,10 @@ for example "Undo Close Tab (Work)".
 | Close one tab, several tabs, a tab group, or Clear All | Reopens the closed tabs in place, with their groups, fully-closed splits and back/forward history, and reselects the tab that was active | Closes the tabs the undo reopened |
 | Pin / unpin a tab, including a closed pin | Unpins / pins it again; a re-pin keeps the pin's saved address and title. A closed pin comes back as the tab its unpin opened | Repeats the gesture |
 | Reorder a pinned tab | Moves it back | Moves it again |
-| Add a bookmark or folder (sidebar, ⌘D, menus, split ⌘D) | Deletes it; a page it had open stays as an ordinary tab. Naming a folder right after creating it is part of the same entry | Creates it again with a new guid and its latest name |
+| Reorder tabs in the tab list by drag (sidebar, tab strip, one or several tabs) | Puts each tab back after the tab it followed; tabs closed since are skipped. Drags that join or leave a tab group, and tabs in a split or a group, are not recorded | Moves them again |
+| Add a bookmark or folder (sidebar, ⌘D, menus, split ⌘D, multi-select Add to Bookmarks as one entry) | Deletes it; a page it had open stays as an ordinary tab. Naming a folder right after creating it is part of the same entry | Creates it again with a new guid and its latest name |
 | Delete bookmarks or folders (sidebar, multi-select, Bookmark Manager) | Recreates them in place with their subtrees, folder icons and favicons | Deletes them again |
-| Rename a bookmark or folder, change a folder icon | Restores the old value | Applies the new value |
+| Rename a bookmark or folder, change a folder icon, edit a bookmark's title, address or folder in the Edit Bookmark dialog (one save is one entry) | Restores the old values | Applies the new values |
 | Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
 | Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
 | Move tabs to another Space (tab menu, multi-select menu) | Moves them back to their Space; the window follows | Moves them again |
@@ -27,7 +28,8 @@ Not recorded:
 - Closes of pinned tabs and bookmark tabs, because their entry stays in place.
 - Moves between sections that involve a split, and a closed bookmark moved
   into the tab list.
-- Reordering ordinary tabs.
+- Reordering tabs in a split or a tab group, moving a whole tab group, and
+  drags that change a tab's group.
 - Moves to a Space of another profile, moves of split tabs, and tabs opened in
   another Space by URL rules.
 - Standalone Incognito and Kiosk windows, and agent Spaces. In an Incognito
@@ -91,10 +93,12 @@ is gone, the page reopens from its URL.
 
 ### Key routing
 
-The Edit menu items and `CommandDispatcher` route ⌘Z and ⇧⌘Z to
-`SpaceUndoCenter.performInKeyWindow`. A focused text editor keeps its own
+⌘Z and ⇧⌘Z reach the page first, so a web app that handles them keeps them.
+A key the page leaves alone comes back to the Edit menu items, which route it
+to `SpaceUndoCenter.performInKeyWindow`. A focused text editor keeps its own
 undo. When the Space has nothing to undo, the key falls through to the
-responder chain's `undo:` / `redo:`.
+responder chain's `undo:` / `redo:`. Library edits run inside
+`SpaceUndoCenter.withoutRecording`.
 
 ## Known gaps
 
@@ -104,6 +108,9 @@ responder chain's `undo:` / `redo:`.
   saved it to disk, it can show up in Recently Closed again after a relaunch.
 - Reordering or unpinning a pinned split is not recorded.
 - A tab moved back into the tab list does not rejoin the tab group it left.
+- ⌘Z in a web password field runs the window's Undo: Chromium reports no
+  text input there.
+- Editing a split bookmark's second address or extra panes is not undone.
 - A tab moved back from another Space lands at the end of the tab list, not
   in its old place.
 - Dropping tabs together with bookmarks into one bookmark folder: redo can

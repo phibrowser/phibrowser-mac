@@ -40,6 +40,18 @@
         }
       }
     },
+    "spaceUndo.action.editBookmark" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing a bookmark's address, or several of its fields at once in the Edit Bookmark dialog",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Bookmark"
+          }
+        }
+      }
+    },
     "spaceUndo.action.inSpace" : {
       "comment" : "Edit menu - Undo/Redo action name for an action made in another Space; %1$@ is the action name, such as Close Tab, %2$@ is the Space name",
       "extractionState" : "manual",
@@ -84,6 +96,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Move Tab to Space"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after dragging a tab to another place in the tab list",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tab"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveTabs" : {
+      "comment" : "Edit menu - Undo/Redo action name after dragging several tabs to another place in the tab list",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tabs"
           }
         }
       }
@@ -126258,6 +126294,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add Bookmark"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.addBookmarks" : {
+      "comment" : "Edit menu - Undo/Redo action name after bookmarking several selected tabs and bookmarks at once",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Bookmarks"
           }
         }
       }

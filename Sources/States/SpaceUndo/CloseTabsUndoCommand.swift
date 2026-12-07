@@ -173,9 +173,11 @@ extension BrowserState {
         expectUndoableClose(of: normalTabs.filter { $0.groupToken == token })
     }
 
-    func recordClosedTabs(_ removedIDs: Set<Int>, restoreEntryIds: [Int: Int] = [:]) {
+    /// `movedIds` left for another window or Space; they were not closed.
+    func recordClosedTabs(_ removedIDs: Set<Int>, restoreEntryIds: [Int: Int] = [:], movedIds: Set<Int> = []) {
         for id in removedIDs {
-            guard let command = pendingUndoableClosures.removeValue(forKey: id) else { continue }
+            guard let command = pendingUndoableClosures.removeValue(forKey: id),
+                  !movedIds.contains(id) else { continue }
             command.markClosed(id, restoreEntryId: restoreEntryIds[id])
             guard !command.isRecorded else { continue }
             command.isRecorded = true

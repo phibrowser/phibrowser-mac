@@ -290,6 +290,16 @@ final class ClearTabsTests: XCTestCase {
         XCTAssertFalse(canUndo)
     }
 
+    func testTabMovedAwayAfterAnUnconfirmedCloseIsNotRecorded() {
+        seed(3)
+        state.cancelledIDs = [3]
+        state.closeTabs([state.tabs[2]])
+        XCTAssertFalse(canUndo)
+        state.recordClosedTabs([3], movedIds: [3])
+        XCTAssertFalse(canUndo)
+        XCTAssertTrue(state.pendingUndoableClosures.isEmpty)
+    }
+
     func testFullyCancelledCloseDoesNotRegisterUndo() {
         seed(3)
         state.cancelledIDs = [2, 3]

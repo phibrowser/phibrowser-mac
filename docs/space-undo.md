@@ -20,6 +20,7 @@ for example "Undo Close Tab (Work)".
 | Add a bookmark or folder (sidebar, ⌘D, menus, split ⌘D, multi-select Add to Bookmarks as one entry) | Deletes it; a page it had open stays as an ordinary tab. Naming a folder right after creating it is part of the same entry | Creates it again with a new guid and its latest name |
 | Delete bookmarks or folders (sidebar, multi-select, Bookmark Manager) | Recreates them in place with their subtrees, folder icons and favicons | Deletes them again |
 | Rename a bookmark or folder, change a folder icon, edit a bookmark's title, address or folder in the Edit Bookmark dialog (one save is one entry) | Restores the old values | Applies the new values |
+| Replace the saved URL of a sidebar bookmark or pin, optionally including the page title | Restores the saved URL and any title changed by the gesture in one step | Reapplies the same saved values in one step |
 | Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
 | Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
 | Pin or unpin a live split (drag, menu); drag a split into bookmarks, or its open split bookmark back into the tab list | Puts the split back as one unit, with the bookmark it was bound to | Moves it again |

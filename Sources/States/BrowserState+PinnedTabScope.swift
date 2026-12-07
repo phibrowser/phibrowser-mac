@@ -181,7 +181,7 @@ extension BrowserState {
 
 @MainActor
 extension BrowserState {
-    func replacementURLForPinnedTab(_ tab: Tab) -> URL? {
+    func replacementPageForPinnedTab(_ tab: Tab) -> SavedPageReplacement? {
         guard !isIncognito,
               pinnedTabs.contains(where: { $0 === tab }),
               tab.isOpenned,
@@ -190,15 +190,11 @@ extension BrowserState {
               let current = tab.webContentWrapper?.urlString, !current.isEmpty,
               let url = localStore.normalizedURL(from: current),
               url.absoluteString != pinnedTabEditingURL(for: guid, fallbackURL: tab.pinnedUrl) else { return nil }
-        return url
+        return .init(url: url, title: tab.webContentWrapper?.title, savedTitle: tab.storedTitle)
     }
 
-    func replaceSavedURLForPinnedTab(_ tab: Tab) {
-        guard let url = replacementURLForPinnedTab(tab),
-              let guid = tab.guidInLocalDB else { return }
-        // Keep the initiating page in place when the persisted snapshot arrives.
-        tab.pinnedUrl = url.absoluteString
-        localStore.updatePinnedTab(resolving: guid, profileId: profileId,
-                                   spaceId: spaceId, url: url, title: nil)
+    func replaceSavedURLForPinnedTab(_ tab: Tab, includingTitle: Bool = false) async {
+        guard let page = replacementPageForPinnedTab(tab), let guid = tab.guidInLocalDB else { return }
+        await ReplaceSavedPageUndoCommand.replace(.pinnedTab, guid: guid, page: page, includingTitle: includingTitle, in: self)
     }
 }

@@ -154,10 +154,20 @@ extension Bookmark: ContextMenuRepresentable {
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
                 submenu.addItem(editURL)
-                let replace = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURL", value: "Replace Saved URL with Current", comment: "Bookmark context menu - Save the open page URL as the bookmark URL"), action: #selector(replaceSavedBookmarkURL), keyEquivalent: "")
+                let page = contextMenuState?.replacementPageForBookmark(guid: guid)
+                let replace = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURL", value: "Replace URL with Current Page", comment: "Bookmark context menu - Save the open page URL as the bookmark URL"), action: #selector(replaceSavedBookmarkURL), keyEquivalent: "")
                 replace.target = self
-                replace.isEnabled = contextMenuState?.replacementURLForBookmark(guid: guid) != nil
+                replace.isEnabled = page != nil
                 submenu.addItem(replace)
+                if page?.replacementTitle != nil {
+                    let replaceBoth = NSMenuItem(
+                        title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURLAndTitle", value: "Replace URL and Title with Current Page", comment: "Bookmark context menu - Save both the address and title of the open page"),
+                        action: #selector(replaceSavedBookmarkURLAndTitle),
+                        keyEquivalent: ""
+                    )
+                    replaceBoth.target = self
+                    submenu.addItem(replaceBoth)
+                }
                 parent.submenu = submenu
                 menu.addItem(parent)
             } else {
@@ -462,7 +472,12 @@ extension Bookmark: ContextMenuRepresentable {
     
     @MainActor
     @objc private func replaceSavedBookmarkURL() {
-        contextMenuState?.replaceSavedURLForBookmark(guid: guid)
+        Task { [contextMenuState, guid] in await contextMenuState?.replaceSavedURLForBookmark(guid: guid) }
+    }
+
+    @MainActor
+    @objc private func replaceSavedBookmarkURLAndTitle() {
+        Task { [contextMenuState, guid] in await contextMenuState?.replaceSavedURLForBookmark(guid: guid, includingTitle: true) }
     }
 
     @MainActor

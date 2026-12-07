@@ -34,21 +34,23 @@ final class BrowserStatePinnedTabEditCrossSpaceTests: XCTestCase {
         tempDirectories.removeAll()
     }
 
-    func testReplaceSavedPinnedURLPreservesLivePageAndTitle() async throws {
+    func testReplaceSavedPinnedPageUndoRedo() async throws {
         let store = try makeStore()
         try seedPinnedTab(in: store, guid: "replace-pin", url: "https://old.example")
         let state = BrowserState(windowId: 1, localStore: store,
                                  profileId: "Default", spaceId: "space-a")
         let pin = try XCTUnwrap(state.pinnedTabs.first)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        let window = TestUndoWindow([state])
+        TestUndoWindow.install([window])
+        defer { TestUndoWindow.uninstall() }
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         let title = pin.storedTitle
-        let wrapper = PinnedEditWebContentWrapperSpy(urlString: "https://old.example")
-        pin.isOpenned = true
-        pin.setWebContentsWrapper(wrapper: wrapper)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        bindOpenPinnedTab(pin, to: state, chromiumGuid: 101, favicon: Data())
+        let wrapper = try XCTUnwrap(pin.webContentWrapper as? PinnedEditWebContentWrapperSpy)
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         wrapper.urlString = "https://new.example/path"
-        XCTAssertNotNil(state.replacementURLForPinnedTab(pin))
-        state.replaceSavedURLForPinnedTab(pin)
+        XCTAssertNotNil(state.replacementPageForPinnedTab(pin))
+        await state.replaceSavedURLForPinnedTab(pin)
         await store.performBackgroundWriteAndWait { _ in }
         await settleAsyncWork()
         XCTAssertEqual(store.getTab(by: "replace-pin")?.url.absoluteString, "https://new.example/path")
@@ -56,12 +58,32 @@ final class BrowserStatePinnedTabEditCrossSpaceTests: XCTestCase {
         XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.customValues.isEmpty)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         wrapper.urlString = "https://another.example"
+        wrapper.title = "another.example"
+        XCTAssertNil(state.replacementPageForPinnedTab(pin)?.replacementTitle)
+        wrapper.title = "New title"
+        await state.replaceSavedURLForPinnedTab(pin, includingTitle: true)
+        await settleAsyncWork()
+        XCTAssertEqual(pin.storedTitle, "New title")
+        XCTAssertEqual(window.undoHistory.undoStack.count, 2)
+        for (redo, url, savedTitle) in [(false, "https://new.example/path", title),
+                                        (false, "https://old.example", title),
+                                        (true, "https://new.example/path", title),
+                                        (true, "https://another.example", "New title")] {
+            let outcome = await SpaceUndoCenter.shared.perform(redo: redo, in: window)
+            XCTAssertEqual(outcome, .applied)
+            await settleAsyncWork()
+            XCTAssertEqual(pin.pinnedUrl, url)
+            XCTAssertEqual(pin.storedTitle, savedTitle)
+        }
+        XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
+        XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
+        wrapper.urlString = "https://closed.example"
         pin.isOpenned = false
-        state.replaceSavedURLForPinnedTab(pin)
+        await state.replaceSavedURLForPinnedTab(pin)
         await store.performBackgroundWriteAndWait { _ in }
-        XCTAssertEqual(store.getTab(by: "replace-pin")?.url.absoluteString, "https://new.example/path")
+        XCTAssertEqual(store.getTab(by: "replace-pin")?.url.absoluteString, "https://another.example")
     }
 
     func testPinnedTabURLEditNavigatesOpenCopyInOtherSpace() throws {

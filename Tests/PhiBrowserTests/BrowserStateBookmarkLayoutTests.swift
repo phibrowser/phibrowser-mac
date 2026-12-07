@@ -59,10 +59,35 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         XCTAssertFalse(menu.items.contains { $0.submenu?.items.contains { $0.action == NSSelectorFromString("replaceSavedBookmarkURL") } == true })
     }
 
-    func testReplaceSavedBookmarkURLPreservesLivePageAndTitle() throws {
+    func testReplacementTitleMatchesDisplayedRootURL() throws {
+        for (suffix, display) in [("/", "example.com"), ("/?q=50", "example.com/?q=50"),
+                                  ("/#episode", "example.com/#episode"), ("/?", "example.com/?"),
+                                  ("/#", "example.com/#")] {
+            let url = try XCTUnwrap(URL(string: "https://www.example.com" + suffix))
+            XCTAssertNil(SavedPageReplacement(url: url, title: display, savedTitle: "My bookmark").replacementTitle, display)
+            XCTAssertEqual(SavedPageReplacement(url: url, title: "Episode 50", savedTitle: "My bookmark").replacementTitle, "Episode 50")
+        }
+    }
+
+    func testReplaceSavedBookmarkPageUndoRedo() async throws {
         let state = try makeState()
-        let bookmark = try createBookmark(in: state, guid: "replace-bookmark", url: "https://old.example")
-        XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
+        func waitForBookmark(_ condition: @escaping () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !condition(), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(condition())
+        }
+        let guid = try await state.localStore.createBookmarkThrowing(
+            url: XCTUnwrap(URL(string: "https://old.example")), title: "Bookmark",
+            profileId: state.profileId, parentId: nil, spaceId: state.spaceId
+        )
+        try await waitForBookmark { state.bookmarkManager.bookmark(withGuid: guid) != nil }
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
+        let window = TestUndoWindow([state])
+        TestUndoWindow.install([window])
+        defer { TestUndoWindow.uninstall() }
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid))
         let wrapper = BookmarkLayoutTestWebContentWrapper(urlString: "https://old.example")
         let tab = Tab(guid: 101, url: wrapper.urlString, isActive: false, index: 0,
                       webContentView: wrapper, customGuid: bookmark.guid)
@@ -70,22 +95,51 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         bookmark.isOpened = true
         bookmark.chromiumTabGuid = tab.guid
         bookmark.setWebContentWrapper(wrapper)
-        XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid))
+        wrapper.title = "Episode 50"
         wrapper.urlString = "https://new.example/path"
-        XCTAssertNotNil(state.replacementURLForBookmark(guid: bookmark.guid))
-        state.replaceSavedURLForBookmark(guid: bookmark.guid)
-        XCTAssertTrue(waitUntil { bookmark.url == "https://new.example/path" })
+        XCTAssertNotNil(state.replacementPageForBookmark(guid: bookmark.guid))
+        await state.replaceSavedURLForBookmark(guid: bookmark.guid)
+        try await waitForBookmark { bookmark.url == "https://new.example/path" }
         XCTAssertEqual(bookmark.title, "Bookmark")
         XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.customValues.isEmpty)
-        XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid))
+        wrapper.urlString = "https://another.example/path"
+        wrapper.title = "  "
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid)?.replacementTitle)
+        wrapper.title = bookmark.title
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid)?.replacementTitle)
+        for title in ["https://another.example/path", "another.example/path"] {
+            wrapper.title = title
+            XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid)?.replacementTitle)
+            await state.replaceSavedURLForBookmark(guid: bookmark.guid, includingTitle: true)
+            XCTAssertEqual(window.undoHistory.undoStack.count, 1)
+        }
+        wrapper.title = "Episode 51"
+        XCTAssertEqual(state.replacementPageForBookmark(guid: bookmark.guid)?.replacementTitle, "Episode 51")
+        await state.replaceSavedURLForBookmark(guid: bookmark.guid, includingTitle: true)
+        try await waitForBookmark { bookmark.url == wrapper.urlString && bookmark.title == "Episode 51" }
+        XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
+        XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
+        XCTAssertEqual(window.undoHistory.undoStack.count, 2)
+        for (redo, url, title) in [(false, "https://new.example/path", "Bookmark"),
+                                   (false, "https://old.example", "Bookmark"),
+                                   (true, "https://new.example/path", "Bookmark"),
+                                   (true, "https://another.example/path", "Episode 51")] {
+            let outcome = await SpaceUndoCenter.shared.perform(redo: redo, in: window)
+            XCTAssertEqual(outcome, .applied)
+            try await waitForBookmark { bookmark.url == url && bookmark.title == title }
+        }
+        XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
+        XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
         wrapper.urlString = "https://another.example"
         bookmark.secondaryUrl = "https://split.example"
-        XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid))
         bookmark.secondaryUrl = nil
         state.tabs = []
-        XCTAssertNil(state.replacementURLForBookmark(guid: bookmark.guid))
+        XCTAssertNil(state.replacementPageForBookmark(guid: bookmark.guid))
     }
 
     func testMiddleClickClosesSidebarBookmarkAndKeepsSavedEntry() throws {

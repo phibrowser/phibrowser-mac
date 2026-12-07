@@ -235,6 +235,8 @@ class Tab: WebContentRepresentable {
     var storedTitle: String?
     /// Original URL persisted in the database for pinned tabs, immune to navigation KVO.
     var pinnedUrl: String?
+    /// Locally replaced saved URLs awaiting store publication, in write order.
+    var pendingSavedURLReplacements: [String] = []
     /// Creation date persisted on the pinned-tab record, exported as
     /// ADD_DATE by the Netscape bookmark HTML export. nil for tabs not
     /// built from a pinned record.

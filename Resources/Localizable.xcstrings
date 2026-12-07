@@ -116516,7 +116516,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Replace Saved URL with Current"
+            "value" : "Replace URL with Current Page"
           }
         },
         "es" : {
@@ -116559,6 +116559,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以目前網址取代已儲存的網址"
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkContextMenu.replaceSavedURLAndTitle" : {
+      "comment" : "Bookmark context menu - Save both the address and title of the open page",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace URL and Title with Current Page"
           }
         }
       }
@@ -119435,7 +119446,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Replace Saved URL with Current"
+            "value" : "Replace URL with Current Page"
           }
         },
         "es" : {
@@ -119478,6 +119489,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以目前網址取代已儲存的網址"
+          }
+        }
+      }
+    },
+    "sidebar.pinnedTabContextMenu.replaceSavedURLAndTitle" : {
+      "comment" : "Pinned tab context menu - Save both the address and title of the open page",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace URL and Title with Current Page"
           }
         }
       }
@@ -127276,6 +127298,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rename Group"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.replaceSavedURL" : {
+      "comment" : "Undo/Redo menu after replacing a bookmark or pinned tab address",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace URL"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.replaceSavedURLAndTitle" : {
+      "comment" : "Undo/Redo menu after replacing a bookmark or pinned tab address and title together",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace URL and Title"
           }
         }
       }

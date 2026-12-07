@@ -983,7 +983,10 @@ class BrowserState {
         existing.pinnedLineageId = localTab.pinnedLineageId
         existing.pinnedCreatedDate = localTab.pinnedCreatedDate
         let persistedURL = localTab.pinnedUrl ?? localTab.url
-        if existing.pinnedUrl != persistedURL {
+        if let persistedURL, let index = existing.pendingSavedURLReplacements.firstIndex(of: persistedURL) {
+            existing.pendingSavedURLReplacements.removeFirst(index + 1)
+            existing.pinnedUrl = persistedURL
+        } else if existing.pinnedUrl != persistedURL {
             existing.pinnedUrl = persistedURL
             navigateOpenPinnedTab(existing, to: persistedURL)
         }

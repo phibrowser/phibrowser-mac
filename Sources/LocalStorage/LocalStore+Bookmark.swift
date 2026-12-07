@@ -1487,6 +1487,38 @@ extension LocalStore {
         node.updatedDate = now
     }
 
+    /// Checks and writes both fields in one transaction so replay cannot overwrite a later edit.
+    func replaceSavedPage(_ target: SavedPageReplacement.Target, guid: String,
+                          profileId: String, spaceId: String,
+                          expected: SavedPageReplacement.Values,
+                          replacement value: SavedPageReplacement.Values) async throws -> Bool {
+        try await performBackgroundWriteAndWaitThrowing { db in
+            let row: TabDataModel
+            switch target {
+            case .bookmark:
+                guard let bookmark = try self.bookmarkNode(with: guid, in: db),
+                      bookmark.dataType == .bookmark, bookmark.profileId == profileId,
+                      bookmark.spaceId == spaceId, bookmark.secondaryUrl == nil else { return false }
+                row = bookmark
+            case .pinnedTab:
+                guard let pin = try self.activePinnedTab(resolving: guid, profileId: profileId, spaceId: spaceId, in: db),
+                      pin.splitPartnerGuid == nil, pin.decodedSplitPaneGuids.isEmpty else { return false }
+                row = pin
+            }
+            let usesOverride = target == .bookmark && row.overrideTitle?.isEmpty == false
+            let title = usesOverride ? row.overrideTitle : row.title
+            guard row.url == expected.url, expected.title == nil || title == expected.title else { return false }
+            row.url = value.url
+            if let title = value.title {
+                if usesOverride { row.overrideTitle = title } else { row.title = title }
+            }
+            row.updatedDate = Date()
+            if target == .bookmark { row.contentUpdatedDate = row.updatedDate }
+            else { row.needUpdateMetaData = true }
+            return true
+        }
+    }
+
     /// Deletes a bookmark or folder and compacts sibling indexes.
     func deleteBookmark(_ guid: String, profileId: String, expectedSpaceId: String? = nil) {
         performBackgroundWrite { [weak self] context in

@@ -437,10 +437,20 @@ extension Tab: ContextMenuRepresentable {
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
                 submenu.addItem(editItem)
-                let replace = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURL", value: "Replace Saved URL with Current", comment: "Pinned tab context menu - Save the open page URL as the pinned tab URL"), action: #selector(replaceSavedPinnedURL), keyEquivalent: "")
+                let page = contextMenuState?.replacementPageForPinnedTab(self)
+                let replace = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURL", value: "Replace URL with Current Page", comment: "Pinned tab context menu - Save the open page URL as the pinned tab URL"), action: #selector(replaceSavedPinnedURL), keyEquivalent: "")
                 replace.target = self
-                replace.isEnabled = contextMenuState?.replacementURLForPinnedTab(self) != nil
+                replace.isEnabled = page != nil
                 submenu.addItem(replace)
+                if page?.replacementTitle != nil {
+                    let replaceBoth = NSMenuItem(
+                        title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURLAndTitle", value: "Replace URL and Title with Current Page", comment: "Pinned tab context menu - Save both the address and title of the open page"),
+                        action: #selector(replaceSavedPinnedURLAndTitle),
+                        keyEquivalent: ""
+                    )
+                    replaceBoth.target = self
+                    submenu.addItem(replaceBoth)
+                }
                 parent.submenu = submenu
                 items.append(parent)
             } else {
@@ -665,7 +675,12 @@ extension Tab: ContextMenuRepresentable {
 
     @MainActor
     @objc private func replaceSavedPinnedURL() {
-        contextMenuState?.replaceSavedURLForPinnedTab(self)
+        Task { [contextMenuState] in await contextMenuState?.replaceSavedURLForPinnedTab(self) }
+    }
+
+    @MainActor
+    @objc private func replaceSavedPinnedURLAndTitle() {
+        Task { [contextMenuState] in await contextMenuState?.replaceSavedURLForPinnedTab(self, includingTitle: true) }
     }
 
     @MainActor

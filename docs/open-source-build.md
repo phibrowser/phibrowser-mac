@@ -51,6 +51,7 @@ The flag currently changes these parts of the application:
 | Chromium telemetry | Metrics reporting is set to off by default after Chromium initializes. |
 | Native crash reporting | `SentryService.setup()` is compiled out, and the Sentry framework is removed from the final app bundle. |
 | Product analytics | PostHog setup and its launch-time snapshot are compiled out, and the PostHog resource bundle is removed from the final app bundle. |
+| Data core import check | `OpenSource.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO`: the check's sources are excluded and the pin phase does nothing, so the build needs no `phi-data-core` checkout ([Data core import check](data-core-import-check.md)). |
 
 The flag defines startup and capability behavior; it does not promise that
 every source reference to an unavailable SDK is absent. Artifact requirements

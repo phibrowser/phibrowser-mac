@@ -1,0 +1,2 @@
+# Without the data core import check the pin phase reads no core file
+# (docs/data-core-import-check.md); data-core-pin-inputs-YES.xcfilelist lists them.

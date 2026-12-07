@@ -1,0 +1,7 @@
+# The core files that the "Check Phi Data Core Pin" phase reads when the data
+# core import check is built (docs/data-core-import-check.md).
+$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/manifest.json
+$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/libphi_ffi.a
+$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/Headers/phi_core.h
+$(SRCROOT)/../phi-data-core/bindings/swift/PhiCore.xcframework/macos-arm64/Headers/module.modulemap
+$(SRCROOT)/../phi-data-core/include/phi_host.proto

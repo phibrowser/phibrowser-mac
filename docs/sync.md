@@ -661,7 +661,9 @@ pending request is this device key's own.
 | execute | 409 `devices_active` | As for the `PUT`; journal cleared |
 | execute | 409 `not_pending` | The status is read again and handled as above |
 | execute | other | Fixed copy; journal kept; Try again reads the status and shows the ready page if the request is still pending |
-| cancel | 200, 409 `not_pending`, 404, 403 `not_requester` | Journal cleared; join method |
+| cancel | 200, 404, 403 `not_requester`, 409 `not_pending` with `cancelled` or `executed` | Journal cleared; join method |
+| cancel | 409 `not_pending` with `approved`, `denied`, `blocked` or `expired` (another Mac answered after the last status read; review finding 2) | The answer stands, on every cancel entry (`AccountKeyManager.cancelSyncReset` answers `.ended(status)`). Setup (waiting and ready page): handled as a status read that found it, so `approved` continues through the approved join and the others show their page and clear the journal. Settings → Sync: the row shows that answer as the status read does (`approved`: "Request approved" with **Continue setup**, journal kept; the others with **Dismiss**) |
+| cancel | 409 `not_pending` without a status | One status read (`GET`) decides as above; 404 there counts as withdrawn; a failed read keeps the journal and shows the cancel error |
 | cancel | transport | Inline error; journal and page kept; the request is still not executed without **Continue** (step 5) |
 
 **Settings → Sync.** While the journal holds an operation, the pane shows a

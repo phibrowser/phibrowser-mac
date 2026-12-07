@@ -46,6 +46,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         vm.cancelResetRequestAction = {
             if let cancelError { throw cancelError }
             journal = nil
+            return nil
         }
         await vm.loadAll()
         XCTAssertEqual(vm.unlockState, .needsJoin)
@@ -333,7 +334,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         let (vm, journal) = startOverModel(executeAfter: Date().addingTimeInterval(3600))
         var current: SyncResetRequestJournal? = journal
         vm.resetRequestJournal = { current }
-        vm.cancelResetRequestAction = { current = nil }
+        vm.cancelResetRequestAction = { current = nil; return nil }
         await vm.loadAll()
         XCTAssertFalse(vm.showsOrdinarySetupEntry)
         await vm.cancelStartOver()
@@ -416,7 +417,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
                 dismissed.append(operation)
                 if current?.operationId == operation { current = nil }
             }
-            vm.cancelResetRequestAction = { cancels += 1 }
+            vm.cancelResetRequestAction = { cancels += 1; return nil }
             await vm.loadAll()
             await vm.startOverStatusRead?.value
             XCTAssertEqual(vm.startOverOutcome, .init(operationId: journal.operationId, kind: kind))
@@ -438,7 +439,7 @@ final class DevicesSettingViewModelTests: XCTestCase {
         let (vm, journal, _) = statusReadModel(.approved)
         var cancels = 0
         var dismissed = 0
-        vm.cancelResetRequestAction = { cancels += 1 }
+        vm.cancelResetRequestAction = { cancels += 1; return nil }
         vm.dismissResetRequestAction = { _ in dismissed += 1 }
         await vm.loadAll()
         await vm.startOverStatusRead?.value
@@ -502,6 +503,24 @@ final class DevicesSettingViewModelTests: XCTestCase {
         current = nil
         await vm.loadAll()
         XCTAssertNil(vm.startOverCode)
+        await vm.stopPolling()
+    }
+
+    /// Review finding 2: a Cancel request that finds the request already approved shows the
+    /// approved row (Continue setup) instead of dropping it.
+    func testCancelThatFindsAnApprovedRequestShowsIt() async throws {
+        let (vm, journal, _) = statusReadModel(.pending)
+        vm.cancelResetRequestAction = {
+            SyncResetRequestRowStatus(operationId: journal.operationId, outcome: .approved)
+        }
+        await vm.loadAll()
+        await vm.startOverStatusRead?.value
+        XCTAssertTrue(vm.startOverReadyShown)
+        await vm.cancelStartOver()
+        XCTAssertEqual(vm.startOverOutcome, .init(operationId: journal.operationId, kind: .approved))
+        XCTAssertNotNil(vm.startOverPending)
+        XCTAssertFalse(vm.showsOrdinarySetupEntry, "Continue setup is the entry")
+        XCTAssertNil(vm.startOverError)
         await vm.stopPolling()
     }
 

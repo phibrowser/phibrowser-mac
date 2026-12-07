@@ -489,16 +489,40 @@ final class SyncKeyController {
     /// (`AccountKeyManager.cancelSyncReset`); a transport failure throws and keeps the journal.
     /// A request that could not be cancelled is still never executed without **Continue**
     /// (`KeyLayerViewModel.pollResetOnce`).
-    func cancelResetRequest() async throws {
-        guard let resetRequestJournal else { return }
+    ///
+    /// Returns nil when the request is withdrawn (journal dropped), or the row status of a request
+    /// another Mac had already answered (review finding 2): `approved` keeps the journal so
+    /// **Continue setup** can finish the join; `denied`, `blocked` and `expired` are shown as the
+    /// status read shows them, and the row's **Dismiss** drops the journal.
+    @discardableResult
+    func cancelResetRequest() async throws -> SyncResetRequestRowStatus? {
+        guard let resetRequestJournal else { return nil }
         let turn = await resetRequestJournal.exchanges.begin()
         defer { turn.end() }
         // Signed out while waiting: the next session cancels from its own Settings.
         guard !isRetired, isCurrentAccount() else { throw CancellationError() }
-        guard let journal = resetRequestJournal.load() else { return }
-        try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
-        resetRequestJournal.clear(operation: journal.operationId)
-        AppLogInfo("[phi-sync] reset request \(journal.operationId.uuidString.lowercased()) cancelled from Settings")
+        guard let journal = resetRequestJournal.load() else { return nil }
+        let operation = journal.operationId.uuidString.lowercased()
+        let outcome = try await manager.cancelSyncReset(operationId: journal.operationId,
+                                                        deviceKeyId: journal.deviceKeyID)
+        guard case .ended(let status) = outcome, let row = Self.rowOutcome(forTerminalStatus: status) else {
+            resetRequestJournal.clear(operation: journal.operationId)
+            AppLogInfo("[phi-sync] reset request \(operation) cancelled from Settings")
+            return nil
+        }
+        AppLogInfo("[phi-sync] reset request \(operation) had already ended before cancel from Settings: \(status)")
+        return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: row)
+    }
+
+    /// The row outcome of a terminal status that leaves something to show.
+    static func rowOutcome(forTerminalStatus status: String) -> SyncResetRequestRowStatus.Outcome? {
+        switch status {
+        case "approved": return .approved
+        case "denied": return .denied
+        case "blocked": return .blocked
+        case "expired": return .expired
+        default: return nil
+        }
     }
 
     /// Where the journaled request stands, as Settings → Sync reads it once when the pane loads

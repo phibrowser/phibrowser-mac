@@ -188,7 +188,7 @@ final class DevicesSettingHostingViewController: NSViewController {
             guard let controller = self?.syncKeyController else {
                 throw DevicesRemoveDeviceError.syncControllerUnavailable
             }
-            try await controller.cancelResetRequest()
+            return try await controller.cancelResetRequest()
         }
         // Another Mac's request to start sync over: the same center the alert uses, bound to this
         // pane's account (docs/sync.md, "Answering a request to start over on a Mac that is set

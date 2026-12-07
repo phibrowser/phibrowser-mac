@@ -129,6 +129,14 @@ final class DefaultsPendingDeviceRegistrationStore: PendingDeviceRegistrationSto
 }
 
 struct JoinTicket: Equatable { let requestId: String; let verificationCode: String }
+/// What **Cancel request** found (`AccountKeyManager.cancelSyncReset`).
+enum SyncResetCancelOutcome: Equatable {
+    /// Nothing of this request is left to finish: the journal goes.
+    case withdrawn
+    /// The request had already reached this terminal status (`approved`, `denied`, `blocked`,
+    /// `expired`) before the cancel: show that answer; the journal is not dropped for it.
+    case ended(status: String)
+}
 enum JoinPollResult: Equatable { case pending(deadline: Date); case approved; case denied; case expired }
 
 extension Notification.Name {
@@ -495,14 +503,39 @@ final class AccountKeyManager {
         try await api.getResetRequest(operationId: operationId)
     }
 
-    /// Withdraws the request. Answers that leave nothing to withdraw (no longer pending, gone
-    /// with the account, or not this device's) count as done: in each the server holds no
-    /// pending request of this device any more.
-    func cancelSyncReset(operationId: UUID, deviceKeyId: String) async throws {
-        do { try await api.cancelResetRequest(operationId: operationId, deviceKeyId: deviceKeyId) }
-        catch ResetRequestError.notPending {}
-        catch ResetRequestError.notFound {}
-        catch ResetRequestError.notRequester {}
+    /// Withdraws the request. `.withdrawn` when the server holds no pending request of this
+    /// device any more because of this cancel or without anything left to finish: 200, 404 (gone
+    /// with the account), 403 `not_requester`, or 409 `not_pending` for a request already
+    /// `cancelled` or `executed`. `.ended(status)` when the request had already reached another
+    /// terminal status (`approved`, `denied`, `blocked`, `expired`): the other Mac's answer stands
+    /// and the caller shows it instead of dropping the journal (review finding 2; an approved
+    /// request's journal is the way to finish the join). A 409 that names no status is followed
+    /// by one status read; a read that fails throws and the caller keeps the journal.
+    @discardableResult
+    func cancelSyncReset(operationId: UUID, deviceKeyId: String) async throws -> SyncResetCancelOutcome {
+        let status: String
+        do {
+            try await api.cancelResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+            return .withdrawn
+        } catch ResetRequestError.notFound {
+            return .withdrawn
+        } catch ResetRequestError.notRequester {
+            return .withdrawn
+        } catch ResetRequestError.notPending(let named) {
+            if let named {
+                status = named
+            } else {
+                do { status = try await api.getResetRequest(operationId: operationId).status }
+                catch ResetRequestError.notFound { return .withdrawn }
+            }
+        }
+        switch status {
+        case "cancelled", "executed": return .withdrawn
+        case "approved", "denied", "blocked", "expired": return .ended(status: status)
+        // Still pending after a not_pending answer, or a status this client does not know:
+        // nothing was withdrawn and nothing is known to stand; keep the journal.
+        default: throw ResetRequestError.notPending(status: status)
+        }
     }
 
     func executeSyncReset(operationId: UUID, deviceKeyId: String) async throws {

@@ -30,7 +30,8 @@ final class DevicesSettingViewModel: ObservableObject {
     /// that is not set up for sync"), read from account defaults on every load: no network call.
     var resetRequestJournal: () -> SyncResetRequestJournal? = { nil }
     /// Withdraws that request and drops the journal; throws (journal kept) on a transport failure.
-    var cancelResetRequestAction: () async throws -> Void = {}
+    /// Answers the row status instead when another Mac had already answered the request.
+    var cancelResetRequestAction: () async throws -> SyncResetRequestRowStatus? = { nil }
     /// Shown as the **Start over pending** row while the journal holds an operation, and as
     /// **Ready to start over** once its date has passed.
     @Published private(set) var startOverPending: StartOverPending?
@@ -468,15 +469,21 @@ final class DevicesSettingViewModel: ObservableObject {
             }
             let status = await self.readResetRequestStatus(isCurrent)
             guard isCurrent(), let status else { return }
-            switch status.outcome {
-            case .pending: self.startOverOutcome = nil
-            case .approved: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .approved)
-            case .denied: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .declined)
-            case .blocked: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .blocked)
-            case .expired: self.startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .expired)
-            case .cleared: self.startOverOutcome = nil
-            }
+            self.applyStartOverStatus(status)
             self.refreshStartOverPending()
+        }
+    }
+
+    /// The row for a status the server answered (the pane's read, or a cancel that found the
+    /// request already answered).
+    private func applyStartOverStatus(_ status: SyncResetRequestRowStatus) {
+        switch status.outcome {
+        case .pending: startOverOutcome = nil
+        case .approved: startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .approved)
+        case .denied: startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .declined)
+        case .blocked: startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .blocked)
+        case .expired: startOverOutcome = StartOverOutcome(operationId: status.operationId, kind: .expired)
+        case .cleared: startOverOutcome = nil
         }
     }
 
@@ -497,7 +504,7 @@ final class DevicesSettingViewModel: ObservableObject {
         defer { isCancellingStartOver = false }
         startOverError = nil
         do {
-            try await cancelResetRequestAction()
+            if let ended = try await cancelResetRequestAction() { applyStartOverStatus(ended) }
         } catch {
             AppLogWarn("[phi-sync] start over cancel from Settings failed: \(PhiSyncLog.describe(error))")
             startOverError = ResetRequestStrings.cancelFailed

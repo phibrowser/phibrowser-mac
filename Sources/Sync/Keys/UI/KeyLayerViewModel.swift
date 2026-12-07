@@ -1032,7 +1032,17 @@ final class KeyLayerViewModel: ObservableObject {
         }
         let operation = journal.operationId.uuidString.lowercased()
         do {
-            try await manager.cancelSyncReset(operationId: journal.operationId, deviceKeyId: journal.deviceKeyID)
+            let outcome = try await manager.cancelSyncReset(operationId: journal.operationId,
+                                                            deviceKeyId: journal.deviceKeyID)
+            if case .ended(let status) = outcome {
+                // Another Mac answered before this cancel (review finding 2): its answer stands,
+                // handled as a status read that found it. Approved goes on to the join (the
+                // read fetches the join row); the others end the request as a found one does.
+                AppLogInfo("[phi-sync] reset request \(operation) had already ended before cancel: \(status)")
+                guard generation == operationGeneration, flowIsCurrent else { return }
+                await pollResetInTurn(store: store, generation: generation, continuePressed: false)
+                return
+            }
             store.clear(operation: journal.operationId)
             AppLogInfo("[phi-sync] reset request \(operation) cancelled")
             guard generation == operationGeneration, flowIsCurrent else { return }

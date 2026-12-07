@@ -125,6 +125,38 @@ final class SettingsStartOverStatusTests: XCTestCase {
         XCTAssertNotNil(memory.data)
     }
 
+    /// Review finding 2: Cancel request from Settings on a request another Mac answered first.
+    /// Approved keeps the journal (Continue setup finishes the join); denied, blocked and expired
+    /// are reported like the status read; cancelled clears.
+    func testCancelFromSettingsKeepsAnAnsweredRequest() async throws {
+        for status in ["approved", "denied", "blocked", "expired"] {
+            try await setUp()
+            api.resetRequestCancelError = ResetRequestError.notPending(status: status)
+            let answer = try await controller.cancelResetRequest()
+            XCTAssertEqual(answer, SyncResetRequestRowStatus(operationId: operation,
+                outcome: SyncKeyController.rowOutcome(forTerminalStatus: status)!), status)
+            XCTAssertEqual(journal.store.load()?.operationId, operation, "\(status): the journal stays")
+        }
+        try await setUp()
+        api.resetRequestCancelError = ResetRequestError.notPending(status: nil)
+        api.resetRequestGetResults = [.success(row("approved"))]
+        let approvedAfterRead = try await controller.cancelResetRequest()
+        XCTAssertEqual(approvedAfterRead?.outcome, .approved)
+        XCTAssertNotNil(journal.store.load())
+
+        try await setUp()
+        api.resetRequestCancelError = ResetRequestError.notPending(status: nil)
+        api.resetRequestGetResults = [.failure(KeyAPIError.transport(URLError(.timedOut)))]
+        do { _ = try await controller.cancelResetRequest(); XCTFail("a failed read throws") } catch {}
+        XCTAssertNotNil(journal.store.load(), "the journal is kept")
+
+        try await setUp()
+        api.resetRequestCancelError = ResetRequestError.notPending(status: "cancelled")
+        let cancelled = try await controller.cancelResetRequest()
+        XCTAssertNil(cancelled)
+        XCTAssertNil(journal.store.load())
+    }
+
     /// Dismiss clears the named operation only.
     func testDismissClearsOnlyItsOperation() async throws {
         await controller.dismissResetRequest(operation: UUID())

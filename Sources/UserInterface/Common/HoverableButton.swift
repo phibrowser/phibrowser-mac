@@ -343,6 +343,8 @@ final class SecondaryClickPassthroughNSView: NSView {
         switch event.type {
         case .rightMouseDown, .rightMouseUp:
             return self
+        case .leftMouseDown where event.modifierFlags.contains(.control):
+            return self
         default:
             return nil
         }
@@ -354,6 +356,14 @@ final class SecondaryClickPassthroughNSView: NSView {
             return
         }
         onSecondaryClick()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control) else {
+            super.mouseDown(with: event)
+            return
+        }
+        rightMouseDown(with: event)
     }
 }
 
@@ -488,6 +498,27 @@ class HoverableButtonNSView: NSView {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
         themeObserver.rebind(to: themeStateProvider)
+    }
+
+    /// Control-click reaches the SwiftUI button as a left click; route it
+    /// to the secondary action like a right-click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit != nil, secondaryAction != nil,
+              let event = NSApp.currentEvent,
+              event.type == .leftMouseDown,
+              event.modifierFlags.contains(.control) else {
+            return hit
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard secondaryAction != nil, event.modifierFlags.contains(.control) else {
+            super.mouseDown(with: event)
+            return
+        }
+        rightMouseDown(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {

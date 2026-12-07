@@ -952,6 +952,31 @@ class Tab: WebContentRepresentable {
     func goForward() {
         webContentWrapper?.goForward()
     }
+
+    func goBack(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goBackInNewTab(foreground: foreground)
+        } else {
+            goBack()
+        }
+    }
+
+    func goForward(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goForwardInNewTab(foreground: foreground)
+        } else {
+            goForward()
+        }
+    }
+
+    /// As in Chrome: ⌘-click on Back/Forward opens the page in a new
+    /// background tab, ⌘⇧-click in a new foreground tab. Nil for a plain click.
+    static func newTabForeground(forButtonClick event: NSEvent?) -> Bool? {
+        guard let event, event.type == .leftMouseUp, event.modifierFlags.contains(.command) else {
+            return nil
+        }
+        return event.modifierFlags.contains(.shift)
+    }
     
     func reload() {
         webContentWrapper?.reload()

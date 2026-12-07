@@ -688,6 +688,11 @@ private final class ExtensionSidePanelTestWebContentWrapper: NSObject, WebConten
     func reloadBypassingCache() {}
     func goBack() {}
     func goForward() {}
+    func goBackInNewTab(foreground: Bool) {}
+    func goForwardInNewTab(foreground: Bool) {}
+    func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
+    func goToNavigationHistoryEntry(uniqueId: Int) {}
+    func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}
     func stopLoading() {}
     func navigate(toURL urlString: String) { self.urlString = urlString }
     func navigateInPlace(toURL urlString: String) {}

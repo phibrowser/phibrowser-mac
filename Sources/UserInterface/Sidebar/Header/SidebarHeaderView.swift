@@ -199,6 +199,8 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }()
     
     
+    private let navigationHistoryMenu = NavigationHistoryMenuPresenter()
+
     private lazy var backButton: HoverableButtonNSView = {
         let image = NSImage.configureSymbolImage(systemName: "chevron.left", pointSize: 13, weight: .regular, color: .black)
         let config = HoverableButtonConfig(image: .sidebarBackward,
@@ -208,6 +210,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                                            imageTintColor: .textPrimary,
                                            cornerRadius: 4)
         let button = HoverableButtonNSView(config: config, target: self, selector: #selector(backButtonClicked))
+        button.secondaryAction = { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.navigationHistoryMenu.show(forward: false, browserState: self.browserState, in: button)
+        }
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
         }
@@ -223,6 +229,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                                            imageTintColor: .textPrimary,
                                            cornerRadius: 4)
         let button = HoverableButtonNSView(config: config, target: self, selector: #selector(forwardButtonClicked))
+        button.secondaryAction = { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.navigationHistoryMenu.show(forward: true, browserState: self.browserState, in: button)
+        }
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
         }
@@ -944,13 +954,13 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     @objc private func backButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        browserState?.focusingTab?.goBack()
+        browserState?.focusingTab?.goBack(forButtonClick: NSApp.currentEvent)
     }
 
     @objc private func forwardButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        browserState?.focusingTab?.goForward()
+        browserState?.focusingTab?.goForward(forButtonClick: NSApp.currentEvent)
     }
     
     @objc private func refreshButtonClicked() {

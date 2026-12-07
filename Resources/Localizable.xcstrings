@@ -27752,6 +27752,18 @@
         }
       }
     },
+    "browser.navigationHistoryMenu.showFullHistory" : {
+      "comment" : "Back/Forward history menu - Item that opens the History page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show Full History"
+          }
+        }
+      }
+    },
     "browser.newTabPage.incognitoLabel" : {
       "comment" : "Incognito label in the native new tab page",
       "extractionState" : "extracted_with_value",

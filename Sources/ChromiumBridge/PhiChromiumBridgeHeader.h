@@ -3011,6 +3011,15 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (BOOL)setMuted:(BOOL)muted expectedToken:(NSString*)expectedToken;
 @end
 
+/// One entry of a tab's Back or Forward list.
+@protocol PhiNavigationHistoryEntry <NSObject>
+/// Identifies the entry within its tab; stays valid while the entry exists.
+@property (nonatomic, assign, readonly) NSInteger uniqueId;
+@property (nonatomic, copy, readonly) NSString *url;
+/// The page title, or the URL when the page has none.
+@property (nonatomic, copy, readonly) NSString *title;
+@end
+
 @protocol WebContentWrapper <NSObject>
 
 /// Lazily created, scoped exclusively to this wrapper's WebContents.
@@ -3112,6 +3121,24 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (void)reloadBypassingCache;
 - (void)goBack;
 - (void)goForward;
+/// Opens a copy of this tab, history included, in a new tab and goes back (or
+/// forward) there. `foreground` activates the new tab.
+- (void)goBackInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goBackInNewTab(foreground:));
+- (void)goForwardInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goForwardInNewTab(foreground:));
+/// The entries before (or after) the current one, nearest first, at most as
+/// many as Chrome lists for a right-click on Back/Forward.
+- (NSArray<id<PhiNavigationHistoryEntry>> *)navigationHistoryEntriesForward:(BOOL)forward
+    NS_SWIFT_NAME(navigationHistoryEntries(forward:));
+/// Goes to an entry from navigationHistoryEntriesForward:; does nothing once
+/// the entry is gone.
+- (void)goToNavigationHistoryEntry:(NSInteger)uniqueId
+    NS_SWIFT_NAME(goToNavigationHistoryEntry(uniqueId:));
+/// As goToNavigationHistoryEntry:, in a copy of this tab opened in a new tab.
+- (void)goToNavigationHistoryEntryInNewTab:(NSInteger)uniqueId
+                                foreground:(BOOL)foreground
+    NS_SWIFT_NAME(goToNavigationHistoryEntryInNewTab(uniqueId:foreground:));
 - (void)stopLoading;
 - (void)navigateToURL:(NSString *)urlString;
 /// navigateToURL for a bound tab (Pinned tab, Bookmark Tab): the load stays in

@@ -3297,7 +3297,9 @@ written" restart window falls on them.
 - The counter line for `urlrules` ends with six rule-specific fields:
   `normalized`, `owner_moved`, `adopted`, `collapsed`, `transferred`,
   `yield_no_partner`. Their steady state is zero. `normalized` counts inbound
-  entities the engine had to normalize before landing (those are republished);
+  entities the engine had to normalize before landing (those are republished,
+  unless refusal rejects the entity: a refused entity lands nothing, and
+  neither its normalization nor a claim on it republishes the local row);
   `owner_moved` counts the target changes that survived batch merging.
   `adopted`, `collapsed`, `transferred` and `yield_no_partner` are filled by the
   claim, collapse and yield passes. `transferred` counts the transfers that

@@ -9518,8 +9518,20 @@ private func urlRulePlan(_ input: OwnedPlanInput, access: any PhiURLRuleLocalAcc
     out.plan = SyncableOwnedItems.plan(URLRuleKind.self, arrivals: arrivals, parked: input.parked,
                                        table: input.table, resolve: input.maps.resolver,
                                        context: context)
-    out.mustRepublish = normalized.normalized.union(out.plan.mustRepublish)
-        .union(claims.mustRepublish)
+    // Only an arrival that passes refusal may be republished for a normalization or a claim. The
+    // plan refuses the others whole and lands nothing, so republishing would send the local row
+    // over the account's entity: a refused `NEW.example` with an illegal rank would be replaced by
+    // the local `old.example`. The plan's own set never holds a refused identity.
+    let refusedArrivals = Set(arrivals.compactMap { item -> String? in
+        let identity = URLRuleKind.identity(of: item.entity)
+        let baseline = input.table.cursors[identity]?.reconciled
+            .flatMap { try? Phi_PhiEntity(serializedBytes: $0) }
+            .flatMap(URLRuleKind.entity(from:))
+        return URLRuleKind.refuses(item.entity, baseline: baseline) == nil ? nil : identity
+    })
+    out.mustRepublish = normalized.normalized.subtracting(refusedArrivals)
+        .union(out.plan.mustRepublish)
+        .union(claims.mustRepublish.subtracting(refusedArrivals))
 
     // §13.2 `yield_no_partner` (R-M3-4a-75(3)) requires both `mergePartnerSyncId == nil` on the
     // current row and a failed `baselineSignature(X)` lookup. The module cannot see either input,

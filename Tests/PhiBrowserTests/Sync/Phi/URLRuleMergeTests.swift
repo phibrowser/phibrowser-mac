@@ -359,6 +359,36 @@ final class URLRuleMergeTests: XCTestCase {
         XCTAssertEqual(liveRows(access).map(\.host), ["old.example"], "The refused edit is not applied")
     }
 
+    /// A refused arrival whose host also normalizes (`NEW.example`, illegal rank) is not republished
+    /// for the normalization: the plan refuses it whole, and republishing would send the local
+    /// `old.example` over the account's entity. Holds with and without a server baseline.
+    func testM2_aRefusedArrivalIsNeverRepublishedForItsNormalization() async throws {
+        for keepsServer in [true, false] {
+            var rows: [PhiLocalURLRule] = []
+            var table = PhiOwnedItemTable()
+            seedSettled("a", id: "i-a", host: "old.example", accountStamp: 100, rows: &rows, table: &table)
+            if !keepsServer { table.cursors["a"]?.server = nil }
+            let client = FakePhiSyncClient()
+            let edited = urlRulePayload(uuid: "a", host: "NEW.example", rank: "V0",
+                                        contentStamp: 200, targetStamp: 100, rankStamp: 200)
+            client.seed(tagHash: ruleHash("a"),
+                        ciphertext: try PhiEntityCodec.encrypt(envelope(edited), key: key),
+                        version: 2, entityId: "srv-a")
+            let access = FakeURLRuleAccess(rows: rows)
+            let store = MemoryOwnedItemStore()
+            store.table = table
+            let engine = try makeRuleEngine(access, store, client: client, marker: nil)
+            await engine.setSpaceSyncEnabled(true)
+
+            for _ in 0..<3 { await engine.pullOnce() }
+            engine.shutdown()
+
+            XCTAssertTrue(client.commits.filter { $0.name == PhiSyncEntity.urlRuleEntityName }.isEmpty,
+                          "keepsServer=\(keepsServer): the local row is not sent over the account's entity")
+            XCTAssertEqual(liveRows(access).map(\.host), ["old.example"], "keepsServer=\(keepsServer)")
+        }
+    }
+
     private func committedRule(_ call: FakePhiSyncClient.CommitCall) throws -> Phi_PhiURLRuleEntity {
         let envelope = try PhiEntityCodec.decrypt(try XCTUnwrap(call.ciphertext), key: key)
         return try XCTUnwrap(URLRuleKind.entity(from: envelope))
@@ -1120,7 +1150,7 @@ final class URLRuleMergeTests: XCTestCase {
     /// Rules-only engine with one page, empty by default to exercise landsEmptyBatch.
     private func makeRuleEngine(_ access: FakeURLRuleAccess, _ store: MemoryOwnedItemStore,
                                 client: FakePhiSyncClient,
-                                drained: Bool = true, marker: String = "0",
+                                drained: Bool = true, marker: String? = "0",
                                 acceptanceVersion: Int? = nil) throws -> PhiSyncEngine {
         let spaceStore = MemorySpaceStore()
         spaceStore.table.hasDrainedFullReplay = drained

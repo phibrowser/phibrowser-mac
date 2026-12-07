@@ -32,8 +32,9 @@ import Security
 ///     key under K. This is how the devices of an account set up before key states name
 ///     themselves. The service sends the field only for an account with no recorded reset;
 ///     see docs/sync.md, "Account key state".
-/// Naming and vouching run off this call's path: best effort, one attempt per key load, any
-/// failure logged and ignored; they never delay or fail loading this key.
+/// Naming and vouching run off this call's path and never delay or fail loading this key. Work
+/// that failed for a reason that may pass is owed and tried again on later (cached) loads, one
+/// attempt at a time, with a 30 s backoff doubling to 15 minutes (`OwedKeyStateWork`).
 ///
 /// Isolation: `@MainActor`, like every other owner of the M2 key layer
 /// (`SyncKeyController`, `KeyLayerViewModel`, `DevicesSettingViewModel`). That is what
@@ -62,9 +63,38 @@ final class PhiDomainKeyManager {
     /// account's key: the fingerprint stops matching and the key is refetched.
     private var cached: (arkFingerprint: Data, key: SymmetricKey)?
 
-    init(api: KeyEnvelopeAPI, keyManager: AccountKeyManager) {
+    /// Naming and/or vouching an evidence step still owes, with the evidence it rests on: the
+    /// ARK that opened the key, the key's envelope bytes, and the key state to name with (the
+    /// key's binding or the account field). Kept only after a failure that may pass (a network
+    /// or 5xx failure, a 404 from an older instance, a naming already in flight); dropped when
+    /// the work succeeds, when the answer is final for this evidence (`key_state_changed`, or
+    /// a conflict for the vouch), when the manager no longer holds that ARK, and by `clear()`
+    /// or a newer server read. Reusing old evidence is safe: the service checks a naming
+    /// against the account's current key state and refuses one from before a reset.
+    private struct OwedKeyStateWork {
+        let generation: Int
+        let ark: SymmetricKey
+        let envelope: Data
+        var naming: String?
+        var vouch: Bool
+        var isEmpty: Bool { naming == nil && !vouch }
+    }
+    private enum OwedOutcome { case done, drop, retry(OwedKeyStateWork) }
+    private var owedWork: OwedKeyStateWork?
+    private var owedGeneration = 0
+    private var owedFailures = 0
+    private var owedNextAttempt = Date.distantPast
+    private var owedAttemptInFlight = false
+    /// Retry spacing for owed work, after the n-th failure in a row: 30 s doubling, capped at
+    /// 15 minutes, like the other sync retries. Reset when the owed work changes.
+    static let owedRetryInitial: TimeInterval = 30
+    static let owedRetryMax: TimeInterval = 15 * 60
+    private let now: () -> Date
+
+    init(api: KeyEnvelopeAPI, keyManager: AccountKeyManager, now: @escaping () -> Date = Date.init) {
         self.api = api
         self.keyManager = keyManager
+        self.now = now
     }
 
     /// The account's PhiBrowser domain key, minting and escrowing it on first use.
@@ -74,8 +104,15 @@ final class PhiDomainKeyManager {
         guard let held = keyManager.currentARKAndKeyState else { throw ProfileKeyManagerError.notUnlocked }
         let ark = held.ark
         let fingerprint = Self.fingerprint(of: ark)
-        if let cached, cached.arkFingerprint == fingerprint { return cached.key }
+        if let cached, cached.arkFingerprint == fingerprint {
+            // Owed naming/vouching gets another try here, off this call's path; this is a
+            // synchronous check that never fails or waits.
+            attemptOwedWork()
+            return cached.key
+        }
         self.cached = nil
+        // Owed work rests on the ARK that opened the key; another ARK voids it.
+        if let owed = owedWork, owed.ark != ark { owedWork = nil }
 
         if let existing = try await api.getDomainKey(domain: Self.domain) {
             let key = try Self.unseal(existing.domainKeyEnvelope, ark: ark)
@@ -127,48 +164,111 @@ final class PhiDomainKeyManager {
         }
     }
 
-    /// Called only after `ark` opened `existing`. A bound key names an unnamed manager; an
-    /// unbound key is vouched for by a named one, or, read with the account's key state, names
-    /// an unnamed one which then vouches. An absent or empty account field (an older instance,
-    /// or an account with a recorded reset) is one case: nothing is named from an unbound key.
-    /// Nothing is awaited.
+    /// Called only after `ark` opened `existing`, from a server read. A bound key names an
+    /// unnamed manager; an unbound key is vouched for by a named one, or, read with the
+    /// account's key state, names an unnamed one which then vouches. An absent or empty account
+    /// field (an older instance, or an account with a recorded reset) is one case: nothing is
+    /// named from an unbound key. The work replaces any owed from an earlier read and gets its
+    /// first try at once; nothing is awaited.
     private func useKeyStateEvidence(of existing: DomainKeyDTO, openedWith ark: SymmetricKey) {
-        if let binding = existing.keyStateId {
-            // `AccountKeyManager` re-checks that it still holds `ark` unnamed.
-            guard keyManager.currentKeyStateId == nil else { return }
-            Task { [keyManager] in await keyManager.nameKeyState(binding, provenFor: ark) }
-            return
-        }
-        guard let held = keyManager.currentARKAndKeyState, held.ark == ark else { return }
-        let envelope = existing.domainKeyEnvelope
-        if held.keyStateId != nil {
-            Task { await vouch(for: envelope, openedWith: ark) }
-        } else if let accountKeyStateId = existing.accountKeyStateId {
-            Task { [keyManager] in
-                guard await keyManager.nameKeyState(accountKeyStateId, provenFor: ark) else { return }
-                await vouch(for: envelope, openedWith: ark)
+        var naming: String?
+        var vouch = false
+        if let held = keyManager.currentARKAndKeyState, held.ark == ark {
+            if let binding = existing.keyStateId {
+                if held.keyStateId == nil { naming = binding }
+            } else if held.keyStateId != nil {
+                vouch = true
+            } else if let accountKeyStateId = existing.accountKeyStateId {
+                naming = accountKeyStateId
+                vouch = true
             }
+        }
+        owedGeneration += 1
+        owedFailures = 0
+        owedNextAttempt = .distantPast
+        let work = OwedKeyStateWork(generation: owedGeneration, ark: ark, envelope: existing.domainKeyEnvelope,
+                                    naming: naming, vouch: vouch)
+        owedWork = work.isEmpty ? nil : work
+        attemptOwedWork()
+    }
+
+    /// Starts one attempt at the owed work when it is due, the manager still holds its ARK and
+    /// no attempt is in flight. Synchronous; the attempt runs on its own.
+    private func attemptOwedWork() {
+        guard let work = owedWork, !owedAttemptInFlight, now() >= owedNextAttempt else { return }
+        guard keyManager.currentARKAndKeyState?.ark == work.ark else { owedWork = nil; return }
+        owedAttemptInFlight = true
+        Task {
+            let outcome = await perform(work)
+            finishOwedAttempt(work, outcome)
         }
     }
 
-    /// Submits `envelope`, an unbound key `ark` opened, under the key state the manager holds
-    /// for `ark`, which binds it.
-    private func vouch(for envelope: Data, openedWith ark: SymmetricKey) async {
+    private func perform(_ owed: OwedKeyStateWork) async -> OwedOutcome {
+        var work = owed
+        if let keyStateId = work.naming {
+            switch await keyManager.nameKeyState(keyStateId, provenFor: work.ark) {
+            case .named, .alreadyNamed: work.naming = nil
+            case .refused, .notHeld: return .drop
+            case .busy, .failed: return .retry(work)
+            }
+        }
+        guard work.vouch else { return .done }
         // Re-checked right before sending: the manager must still hold the ARK that opened the
         // key, and its key state is read with it.
-        guard let keyStateId = keyStateId(of: ark) else { return }
+        guard let keyStateId = keyStateId(of: work.ark) else { return .drop }
         do {
-            switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
-            case .written: AppLogInfo("[phi-sync] vouched for the account's phi key")
-            case .conflict, .routeMissing: AppLogWarn("[phi-sync] could not vouch for the account's phi key")
+            switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: work.envelope) {
+            case .written:
+                AppLogInfo("[phi-sync] vouched for the account's phi key")
+                return .done
+            case .conflict:
+                AppLogWarn("[phi-sync] could not vouch for the account's phi key: another key is there")
+                return .drop
+            case .routeMissing:
+                AppLogWarn("[phi-sync] could not vouch for the account's phi key: no conditional route")
+                return .retry(work)
             }
+        } catch KeyAPIError.keyStateChanged {
+            AppLogWarn("[phi-sync] could not vouch for the account's phi key: key state changed")
+            return .drop
         } catch {
             AppLogWarn("[phi-sync] could not vouch for the account's phi key (\(PhiSyncLog.describe(error)))")
+            return .retry(work)
         }
     }
 
-    /// Drops the cached key (sign-out, or an ARK change that invalidates it).
-    func clear() { cached = nil }
+    private func finishOwedAttempt(_ started: OwedKeyStateWork, _ outcome: OwedOutcome) {
+        owedAttemptInFlight = false
+        // Newer evidence (or `clear()`) replaced the work meanwhile: this result is not about it.
+        guard let current = owedWork, current.generation == started.generation else {
+            attemptOwedWork()
+            return
+        }
+        switch outcome {
+        case .done, .drop:
+            owedWork = nil
+        case .retry(let remaining):
+            if remaining.naming != current.naming || remaining.vouch != current.vouch { owedFailures = 0 }
+            owedWork = remaining
+            owedFailures += 1
+            owedNextAttempt = now().addingTimeInterval(Self.owedRetryDelay(afterFailures: owedFailures))
+        }
+    }
+
+    /// 30, 60, 120, … seconds, capped at 15 minutes.
+    static func owedRetryDelay(afterFailures failures: Int) -> TimeInterval {
+        let exponent = Double(min(max(failures - 1, 0), 16))
+        return min(owedRetryInitial * pow(2, exponent), owedRetryMax)
+    }
+
+    /// Drops the cached key (sign-out, or an ARK change that invalidates it), and any owed
+    /// key-state work: the next server read derives it again.
+    func clear() {
+        cached = nil
+        owedWork = nil
+        owedGeneration += 1
+    }
 
     private func cache(_ raw: Data, fingerprint: Data) -> SymmetricKey {
         let key = SymmetricKey(data: raw)

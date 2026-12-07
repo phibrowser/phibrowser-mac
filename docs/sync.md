@@ -3515,11 +3515,32 @@ rules below are the result.
   to the conditional route under K. The service binds a
   byte-identical unbound key to K, after which the account's unnamed devices
   name themselves by the rule above.
-- **Naming and vouching are best effort.** Both run off the domain-key load
-  path, at most one attempt per key load; any failure (including
-  `key_state_changed` or a 404) is logged and changes nothing, and the next
-  load from the server (the next unlock or sync start) tries again. A manager
-  that already has an id never names again; a bound key is never vouched for.
+- **Naming and vouching are best effort, and retried while they can still
+  succeed.** Both run off the domain-key load path and never delay or fail a
+  load; a failure is logged and changes nothing. `PhiDomainKeyManager` keeps
+  what an evidence step still owes (the naming and/or the vouch) with the
+  evidence it rests on (the envelope bytes, the key state to name with, the ARK
+  that opened the key), and a later load, including one served from its cache,
+  tries again: one attempt at a time, no sooner than 30 s after the first
+  failure, doubling to at most 15 minutes, reset when the owed work changes
+  (for example the naming succeeded and only the vouch is left).
+  - May pass, so retried: network and 5xx failures, a 404 from an instance
+    without the conditional route (the vouch), a naming already in flight.
+  - Given up: on success; on an answer final for that evidence
+    (`key_state_changed`, the account was reset since; for the vouch, a
+    conflict, another key is there); when the manager no longer holds that ARK;
+    on sign-out or a stopped sync (`clear()`), and when a newer server read
+    replaces the evidence.
+
+  Reusing stored evidence is safe: the service checks a naming against the
+  account's current key state, so evidence from before a reset is refused,
+  never applied. A retry that succeeds behaves like a first success (the id is
+  recorded only while the same ARK is held unnamed, `onKeyStateNamed` fires
+  once, the vouch follows a naming from the account field). A manager that
+  already has an id never names again; a bound key is never vouched for.
+  Decided 2026-12-07 after review: a short service failure at the first naming
+  otherwise left the device unnamed, and Athena's sync paused, until the next
+  launch.
 - **Athena hears of a naming at once.** After a naming succeeds (from a binding
   or from the account field), `AccountKeyManager.onKeyStateNamed` fires; the
   coordinator wires it to `SharedDeviceItemPublisher.signalChange()`, which

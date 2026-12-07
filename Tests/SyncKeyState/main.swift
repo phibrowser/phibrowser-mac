@@ -228,6 +228,7 @@ actor KeyService: KeyEnvelopeAPI {
         try await parkedLeftover()
         try await phiCreate()
         try await vouching()
+        try await owedRetries()
     }
 
     /// The production store, on a throwaway suite (never the app's domain).
@@ -878,5 +879,143 @@ actor KeyService: KeyEnvelopeAPI {
                         && fm.currentKeyStateId == "ks-1", "a failed vouch changes nothing")
         }
         print("PASS vouching: a named device binds an unbound phi key it opened and peers then name themselves; not for a bound key; failures ignored")
+    }
+
+    /// The owed-work clock: advanced by hand, so nothing sleeps through a backoff.
+    final class TestClock { var t = Date(timeIntervalSince1970: 1_800_000_000) }
+
+    /// A cached load: the key is served from memory; only the owed-work check runs.
+    @MainActor static func cachedLoads(_ domain: PhiDomainKeyManager, _ count: Int = 3) async throws {
+        for _ in 0..<count { _ = try await domain.domainKey() }
+        try await settle()
+    }
+
+    @MainActor static func owedRetries() async throws {
+        let delays = (1...7).map { PhiDomainKeyManager.owedRetryDelay(afterFailures: $0) }
+        try require(delays == [30, 60, 120, 240, 480, 900, 900], "backoff 30 s doubling, capped at 15 min: \(delays)")
+
+        // The reviewer's case: the first naming meets a 503; cached loads before the backoff do
+        // not retry, one after it does, and the device is named, the key bound, one signal.
+        var (api, m, _, _) = try await enrolledDevice(phi: .unbound)
+        var clock = TestClock()
+        let signals = Counter()
+        m.onKeyStateNamed = { signals.bump() }
+        await api.set { $0.putEnvelopeErrors = [KeyAPIError.http(503, "")] }
+        var domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("first attempt") { await api.snapshot().namings == 1 }
+        try await settle()
+        clock.t += 29
+        try await cachedLoads(domain)
+        try require(await api.snapshot().namings == 1 && m.currentKeyStateId == nil, "no retry before the backoff")
+        clock.t += 2
+        try await cachedLoads(domain)
+        try await eventually("retried, named and bound") { await api.snapshot().phi?.binding == "ks-1" }
+        var snap = await api.snapshot()
+        try require(snap.namings == 2 && m.currentKeyStateId == "ks-1" && snap.bound == ["ks-1"] && signals.value == 1,
+                    "one retry, named, bound, one signal")
+        clock.t += 3600
+        try await cachedLoads(domain)
+        snap = await api.snapshot()
+        try require(snap.namings == 2 && snap.bound == ["ks-1"] && signals.value == 1, "nothing owed after success")
+
+        // The vouch alone owed: the naming succeeded, the vouch failed and is retried later.
+        (api, m, _, _) = try await enrolledDevice(phi: .unbound)
+        clock = TestClock()
+        let vouchSignals = Counter()
+        m.onKeyStateNamed = { vouchSignals.bump() }
+        await api.set { $0.boundErrors = [KeyAPIError.http(502, "")] }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("named, vouch failed") { await api.snapshot().bound.count == 1 }
+        try await settle()
+        snap = await api.snapshot()
+        try require(m.currentKeyStateId == "ks-1" && snap.phi?.binding == nil && vouchSignals.value == 1, "vouch owed")
+        clock.t += 31
+        try await cachedLoads(domain)
+        try await eventually("vouch retried") { await api.snapshot().phi?.binding == "ks-1" }
+        snap = await api.snapshot()
+        try require(snap.namings == 1 && snap.bound.count == 2 && vouchSignals.value == 1, "only the vouch was retried")
+
+        // key_state_changed is final for the evidence: dropped for good.
+        (api, m, _, _) = try await enrolledDevice(phi: .unbound)
+        clock = TestClock()
+        await api.set { $0.putEnvelopeErrors = [KeyAPIError.keyStateChanged] }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("refused") { await api.snapshot().namings == 1 }
+        for _ in 0..<5 { clock.t += 3600; try await cachedLoads(domain, 1) }
+        snap = await api.snapshot()
+        try require(snap.namings == 1 && snap.bound.isEmpty && m.currentKeyStateId == nil, "refused work is never retried")
+
+        // The ARK changed: nothing is ever sent again with the old one.
+        var device: DeviceKeyStore
+        (api, m, device, _) = try await enrolledDevice(phi: .unbound)
+        clock = TestClock()
+        await api.set { $0.putEnvelopeErrors = [KeyAPIError.http(503, "")] }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("first attempt") { await api.snapshot().namings == 1 }
+        let other = SymmetricKey(size: .bits256)
+        await api.setEnvelope(try device.deviceKeyId(), try PhiKeyCrypto.sealToPublicKey(bytes(other)!, recipient: device.key.publicKey), nil)
+        try require(try await m.unlockAtStartup() == .unlocked && bytes(m.currentARK) == bytes(other), "ARK replaced")
+        clock.t += 3600
+        _ = try? await domain.domainKey()   // a server read: the new ARK does not open the key
+        try await settle()
+        try require(await api.snapshot().namings == 1, "owed work for the old ARK is dropped")
+
+        // Repeated failures back off (30, 60, 120 s) and never overlap.
+        (api, m, _, _) = try await enrolledDevice(phi: .unbound)
+        clock = TestClock()
+        await api.set { $0.putEnvelopeErrors = Array(repeating: KeyAPIError.http(503, ""), count: 10) }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("attempt 1") { await api.snapshot().namings == 1 }
+        try await settle()
+        var expected = 1
+        for wait in [30.0, 60, 120] {
+            clock.t += wait - 1
+            try await cachedLoads(domain)
+            try require(await api.snapshot().namings == expected, "no attempt before \(wait) s")
+            clock.t += 1
+            try await cachedLoads(domain)
+            expected += 1
+            try require(await api.snapshot().namings == expected, "an attempt at \(wait) s")
+        }
+        await api.set { $0.holdPutEnvelope = true }
+        clock.t += 240
+        try await cachedLoads(domain)
+        try await eventually("held attempt") { await api.putEnvelopeContinuation != nil }
+        clock.t += 3600
+        try await cachedLoads(domain, 5)
+        try require(await api.snapshot().namings == expected + 1, "no concurrent attempts")
+        await api.releasePutEnvelope()
+        try await settle()
+
+        // Older instance, no account field: nothing owed. Named device on an instance without the
+        // conditional route (404): the vouch stays owed and is retried.
+        (api, m, _, _) = try await enrolledDevice(phi: .unbound)
+        clock = TestClock()
+        await api.set { $0.reportsAccountKeyState = false }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        clock.t += 3600
+        try await cachedLoads(domain)
+        snap = await api.snapshot()
+        try require(snap.namings == 0 && snap.bound.isEmpty, "nothing owed without the field")
+        (api, m, _, _) = try await enrolledDevice(named: "ks-1", phi: .unbound)
+        clock = TestClock()
+        await api.set { $0.boundRouteMissing = true }
+        domain = PhiDomainKeyManager(api: api, keyManager: m, now: { clock.t })
+        _ = try await domain.domainKey()
+        try await eventually("vouch attempt") { await api.snapshot().bound.count == 1 }
+        clock.t += 31
+        try await cachedLoads(domain)
+        try require(await api.snapshot().bound.count == 2, "a 404 vouch is retried")
+        await api.set { $0.boundRouteMissing = false }
+        clock.t += 61
+        try await cachedLoads(domain)
+        try await eventually("bound once the route answers") { await api.snapshot().phi?.binding == "ks-1" }
+        print("PASS owed retries: retried on cached loads after 30 s doubling to 15 min; vouch alone; key_state_changed and an ARK change drop it; no overlap; nothing owed without the field; 404 vouch retried")
     }
 }

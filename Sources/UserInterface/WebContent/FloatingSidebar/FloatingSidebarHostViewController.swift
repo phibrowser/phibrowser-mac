@@ -32,6 +32,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     private var floatingSidebarEnableWorkItem: DispatchWorkItem?
     private var floatingSidebarWidthSyncWorkItem: DispatchWorkItem?
     private var floatingSidebarLastShownAt: Date?
+    private var floatingSidebarRevealWorkItem: DispatchWorkItem?
     /// The pointer has been on the panel or its strip since the panel last
     /// showed. Running on out of the window from there keeps the panel open
     /// (`pointerReachedFloatingSidebar`). Cleared when the panel hides.
@@ -867,6 +868,16 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// How far past the panel's inner edge the pointer can stray before the
     /// panel closes. It covers the resize strip's outer half.
     static let floatingSidebarEdgeBufferWidth: CGFloat = 10
+    /// How far outside the window a pointer that left from the panel can go
+    /// and still keep it open. Further out it is on another display or app.
+    static let floatingSidebarOvershootDistance: CGFloat = 200
+    /// How long a pointer crossing the window's edge at the strip, either
+    /// way, has to stay at the edge before the panel shows, so one passing
+    /// by doesn't show it.
+    static let floatingSidebarRevealDelay: TimeInterval = 0.2
+    /// How far past the window's edge beside the strip still counts as at
+    /// the edge for that check.
+    static let floatingSidebarRevealReach: CGFloat = 40
 
     /// The column's last expanded width as the bound state reported it; the
     /// source for a host outside a shell (a standalone Incognito window),
@@ -895,18 +906,51 @@ final class FloatingSidebarHostViewController: NSViewController {
         floatingSidebarTriggerView.onMouseEntered = { [weak self] event in
             guard let self else { return }
             isPointerInsideFloatingSidebarTrigger = true
-            pointerTouchedFloatingSidebar = true
-            showFloatingSidebar()
+            revealFloatingSidebarAtEdge { [weak self] in
+                self?.pointerTouchedFloatingSidebar = true
+                self?.showFloatingSidebar()
+            }
         }
 
         floatingSidebarTriggerView.onMouseExited = { [weak self] event in
             guard let self else { return }
             isPointerInsideFloatingSidebarTrigger = false
-            if isInsideFloatingSidebarVisibleRegion(event.locationInWindow) {
+            // The panel may not be up yet (`revealFloatingSidebarAtEdge`).
+            if let window = view.window,
+               NSRect(origin: .zero, size: window.frame.size).contains(event.locationInWindow) {
                 pointerEnteredWindowThroughStrip = false
             }
             scheduleFloatingSidebarHide()
         }
+    }
+
+    /// Shows the panel for a pointer crossing the window's edge at the strip,
+    /// either way. A panel that is up or sliding out comes straight back;
+    /// otherwise the pointer has to still be at the edge a moment later, so
+    /// one passing by, say to or from another display, doesn't show it.
+    private func revealFloatingSidebarAtEdge(_ reveal: @escaping () -> Void) {
+        floatingSidebarRevealWorkItem?.cancel()
+        guard !isVisible else { return reveal() }
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, view.window?.isVisible == true, !isShownOrShowing, !floatingSidebarTriggerView.isHidden,
+                  let location = pointerLocationInWindow(), isAtFloatingSidebarEdge(location) else { return }
+            reveal()
+            // The pointer may be past the edge by now, with no exit left to come.
+            scheduleFloatingSidebarHide()
+        }
+        floatingSidebarRevealWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.floatingSidebarRevealDelay, execute: workItem)
+    }
+
+    /// On the strip, or past the window's edge beside it by at most
+    /// `floatingSidebarRevealReach`.
+    private func isAtFloatingSidebarEdge(_ location: NSPoint) -> Bool {
+        var zone = floatingSidebarTriggerView.convert(floatingSidebarTriggerView.bounds, to: nil)
+        zone.size.width += Self.floatingSidebarRevealReach
+        if !sidebarOnRight {
+            zone.origin.x -= Self.floatingSidebarRevealReach
+        }
+        return zone.contains(location)
     }
 
     /// The pointer crossed the window's edge into it (`FloatingSidebarOverlayView`).
@@ -923,10 +967,13 @@ final class FloatingSidebarHostViewController: NSViewController {
         guard !isShownOrShowing, !floatingSidebarTriggerView.isHidden else { return }
         let strip = floatingSidebarTriggerView.convert(floatingSidebarTriggerView.bounds, to: nil)
         guard Self.isPastFloatingSidebarEdge(location, strip: strip, sidebarOnRight: sidebarOnRight) else { return }
-        pointerTouchedFloatingSidebar = true
-        pointerEnteredWindowThroughStrip = false
-        showFloatingSidebar()
-        scheduleFloatingSidebarHide()
+        revealFloatingSidebarAtEdge { [weak self] in
+            guard let self else { return }
+            pointerTouchedFloatingSidebar = true
+            pointerEnteredWindowThroughStrip = false
+            showFloatingSidebar()
+            scheduleFloatingSidebarHide()
+        }
     }
 
     /// Whether `location` lies past the window's edge on the sidebar's side,
@@ -934,6 +981,14 @@ final class FloatingSidebarHostViewController: NSViewController {
     static func isPastFloatingSidebarEdge(_ location: NSPoint, strip: NSRect, sidebarOnRight: Bool) -> Bool {
         let level = location.y >= strip.minY && location.y <= strip.maxY
         return level && (sidebarOnRight ? location.x >= strip.maxX : location.x < strip.minX)
+    }
+
+    /// Whether `location`, in window coordinates, is outside a window of
+    /// `windowSize` but within `floatingSidebarOvershootDistance` of it.
+    static func isJustOutsideWindow(_ location: NSPoint, windowSize: NSSize) -> Bool {
+        let bounds = NSRect(origin: .zero, size: windowSize)
+        let reach = bounds.insetBy(dx: -floatingSidebarOvershootDistance, dy: -floatingSidebarOvershootDistance)
+        return !bounds.contains(location) && reach.contains(location)
     }
 
     func shouldEnableFloatingSidebar() -> Bool {
@@ -1427,10 +1482,10 @@ final class FloatingSidebarHostViewController: NSViewController {
             guard isPointerInsideFloatingSidebar == false else { return }
             guard isPointerInsideFloatingSidebarTrigger == false else { return }
             // A pointer that ran on out of the window from the panel keeps it
-            // open wherever it goes outside. The panel looks again until the
-            // pointer is back, and then hides over the page.
+            // open while it stays near the window. The panel looks again until
+            // the pointer is back, and then hides over the page.
             if pointerReachedFloatingSidebar, let window = view.window, let location = pointerLocationInWindow(),
-               !NSRect(origin: .zero, size: window.frame.size).contains(location) {
+               Self.isJustOutsideWindow(location, windowSize: window.frame.size) {
                 scheduleFloatingSidebarHide()
                 return
             }

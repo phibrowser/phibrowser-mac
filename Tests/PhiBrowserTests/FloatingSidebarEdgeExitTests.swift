@@ -15,10 +15,13 @@ import XCTest
 /// outside the window and goes straight back still lets the panel hide.
 /// For the same reason a fast pointer leaving the window past that edge
 /// reveals the panel, as a slow one crossing the strip on its way out does.
+/// Either way, the panel shows only if the pointer is still at the edge a
+/// moment later; one passing by, in or out, leaves it hidden.
 /// A pointer that leaves the window from the panel, past its edge or through
-/// the top or bottom, keeps the panel open wherever it goes outside. Coming
-/// back into the window over the page lets the panel hide; coming back over
-/// the sidebar keeps it. The tests set where the pointer is
+/// the top or bottom, keeps the panel open while it stays near the window;
+/// further out, on another display or app, the panel hides. Coming back into
+/// the window over the page lets the panel hide; coming back over the
+/// sidebar keeps it. The tests set where the pointer is
 /// (`pointerLocationInWindow`) and check what the hide check does.
 @MainActor
 final class FloatingSidebarEdgeExitTests: XCTestCase {
@@ -135,8 +138,10 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
     func testAPointerLeavingPastTheSidebarsEdgeRevealsThePanel() throws {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView
+        pointer = point(outside: strip, by: 30)
 
         try sendWindowExit(at: point(outside: strip, by: 30), to: host, in: window)
+        waitPastTheRevealCheck()
 
         XCTAssertTrue(host.isVisible)
         XCTAssertTrue(host.pointerReachedFloatingSidebar,
@@ -146,8 +151,10 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
     func testAPointerLeavingByTheOppositeEdgeLeavesThePanelHidden() throws {
         let (host, window) = try collapsedSidebar()
         let frame = host.view.convert(host.view.bounds, to: nil)
+        pointer = NSPoint(x: frame.maxX + 30, y: frame.midY)
 
         try sendWindowExit(at: NSPoint(x: frame.maxX + 30, y: frame.midY), to: host, in: window)
+        waitPastTheRevealCheck()
 
         XCTAssertFalse(host.isVisible)
     }
@@ -156,7 +163,10 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView.convert(host.floatingSidebarTriggerView.bounds, to: nil)
 
+        pointer = NSPoint(x: strip.minX + 2, y: strip.maxY + 30)
+
         try sendWindowExit(at: NSPoint(x: strip.minX + 2, y: strip.maxY + 30), to: host, in: window)
+        waitPastTheRevealCheck()
 
         XCTAssertFalse(host.isVisible)
     }
@@ -167,7 +177,10 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView
 
+        pointer = point(outside: strip, by: 30)
+
         send(.mouseExited, at: point(outside: strip, by: 30), to: host.view, in: window)
+        waitPastTheRevealCheck()
 
         XCTAssertFalse(host.isVisible)
     }
@@ -204,7 +217,7 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
 
     /// The pointer went out past the edge, then drifted above the window
     /// before the hide check ran.
-    func testAPointerThatLeftPastTheEdgeKeepsThePanelOpenWhereverItGoes() throws {
+    func testAPointerThatLeftPastTheEdgeKeepsThePanelOpenNearTheWindow() throws {
         let (host, panel, window) = try shownPanel()
         send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
         pointer = point(outside: panel, by: 20)
@@ -214,6 +227,86 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         waitPastTheHideCheck()
 
         XCTAssertTrue(host.isVisible)
+    }
+
+    /// PHI-2341: moving on to another display or app past the sidebar's edge.
+    func testAPointerThatRanFarPastTheEdgeLetsThePanelHide() throws {
+        let (host, panel, window) = try shownPanel()
+        let glass = panel.convert(panel.bounds, to: nil)
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+        pointer = point(outside: panel, by: 20)
+        host.scheduleFloatingSidebarHide()
+        waitPastTheHideCheck()
+        XCTAssertTrue(host.isVisible, "precondition: held open while the pointer is just outside")
+
+        pointer = NSPoint(x: -(FloatingSidebarHostViewController.floatingSidebarOvershootDistance + 50), y: glass.midY)
+        waitPastAHideRecheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
+    func testAPointerFarAboveTheWindowLetsThePanelHide() throws {
+        let (host, panel, window) = try shownPanel()
+        let glass = panel.convert(panel.bounds, to: nil)
+        send(.mouseEntered, at: point(inside: panel, by: 40), to: panel, in: window)
+
+        pointer = NSPoint(x: glass.midX,
+                          y: window.frame.height + FloatingSidebarHostViewController.floatingSidebarOvershootDistance + 50)
+        host.scheduleFloatingSidebarHide()
+        waitPastTheHideCheck()
+        waitPastAHideRecheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
+    func testJustOutsideTheWindowReachesOvershootDistanceOnEverySide() {
+        typealias Host = FloatingSidebarHostViewController
+        let size = NSSize(width: 1000, height: 600)
+        let reach = Host.floatingSidebarOvershootDistance
+        XCTAssertFalse(Host.isJustOutsideWindow(NSPoint(x: 500, y: 300), windowSize: size))
+        XCTAssertTrue(Host.isJustOutsideWindow(NSPoint(x: -reach + 1, y: 300), windowSize: size))
+        XCTAssertFalse(Host.isJustOutsideWindow(NSPoint(x: -reach - 1, y: 300), windowSize: size))
+        XCTAssertTrue(Host.isJustOutsideWindow(NSPoint(x: 1000 + reach - 1, y: 300), windowSize: size))
+        XCTAssertTrue(Host.isJustOutsideWindow(NSPoint(x: 500, y: 600 + reach - 1), windowSize: size))
+        XCTAssertFalse(Host.isJustOutsideWindow(NSPoint(x: 500, y: -reach - 1), windowSize: size))
+    }
+
+    /// PHI-2341: a pointer leaving past the edge on its way to another
+    /// display or app.
+    func testAPointerPassingOutPastTheSidebarsEdgeLeavesThePanelHidden() throws {
+        let (host, window) = try collapsedSidebar()
+        let strip = host.floatingSidebarTriggerView
+        try sendWindowExit(at: point(outside: strip, by: 30), to: host, in: window)
+
+        pointer = point(outside: strip, by: FloatingSidebarHostViewController.floatingSidebarRevealReach + 30)
+        waitPastTheRevealCheck()
+
+        XCTAssertFalse(host.isVisible)
+    }
+
+    /// PHI-2341: a pointer coming in from another display across the strip
+    /// and running on over the page.
+    func testAPointerPassingInThroughTheStripLeavesThePanelHidden() throws {
+        let (host, window) = try collapsedSidebar()
+        let strip = host.floatingSidebarTriggerView
+        let page = NSPoint(x: host.view.bounds.midX, y: host.view.bounds.midY)
+        try sendWindowEntry(at: point(inside: strip, by: 2), to: host, in: window)
+        send(.mouseEntered, at: point(inside: strip, by: 2), to: strip, in: window)
+
+        pointer = host.view.convert(page, to: nil)
+        send(.mouseExited, at: host.view.convert(page, to: nil), to: strip, in: window)
+        waitPastTheRevealCheck()
+
+        XCTAssertFalse(host.isVisible)
+        XCTAssertFalse(host.pointerReachedFloatingSidebar)
+
+        // Back from the page onto the strip: the pointer now comes from inside.
+        pointer = point(inside: strip, by: 8)
+        send(.mouseEntered, at: point(inside: strip, by: 8), to: strip, in: window)
+        waitPastTheRevealCheck()
+
+        XCTAssertTrue(host.isVisible, "precondition: the strip revealed the panel")
+        XCTAssertTrue(host.pointerReachedFloatingSidebar)
     }
 
     func testAPointerLeavingTheWindowFromThePanelThroughTheTopKeepsItOpen() throws {
@@ -275,8 +368,11 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
     func testAPointerFromThePageLandingInTheStripsOuterHalfHasReachedThePanel() throws {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView
+        pointer = point(inside: strip, by: 2)
 
         send(.mouseEntered, at: point(inside: strip, by: 2), to: strip, in: window)
+        XCTAssertFalse(host.isVisible, "the panel waits to see whether the pointer passes by")
+        waitPastTheRevealCheck()
 
         XCTAssertTrue(host.isVisible, "precondition: the strip revealed the panel")
         XCTAssertTrue(host.pointerReachedFloatingSidebar)
@@ -287,8 +383,11 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView
 
+        pointer = point(inside: strip, by: 8)
+
         try sendWindowEntry(at: point(inside: strip, by: 8), to: host, in: window)
         send(.mouseEntered, at: point(inside: strip, by: 8), to: strip, in: window)
+        waitPastTheRevealCheck()
 
         XCTAssertTrue(host.isVisible, "precondition: the strip revealed the panel")
         XCTAssertFalse(host.pointerReachedFloatingSidebar)
@@ -299,9 +398,13 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         let (host, window) = try collapsedSidebar()
         let strip = host.floatingSidebarTriggerView
 
+        pointer = point(inside: strip, by: 8)
+
         send(.mouseEntered, at: point(inside: strip, by: 8), to: strip, in: window)
         try sendWindowEntry(at: point(inside: strip, by: 8), to: host, in: window)
+        waitPastTheRevealCheck()
 
+        XCTAssertTrue(host.isVisible, "precondition: the strip revealed the panel")
         XCTAssertFalse(host.pointerReachedFloatingSidebar)
     }
 
@@ -312,9 +415,15 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         // The strip comes on shortly after the collapse.
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
 
+        host.prefersReducedMotion = { false }
         host.hideFloatingSidebar(animated: true)
-        pointer = point(outside: panel, by: 20)
-        try sendWindowExit(at: point(outside: panel, by: 20), to: host, in: window)
+        // The panel's frame is already at its hidden place; the strip is at
+        // the window's edge. Past the reveal reach, so only bringing the
+        // sliding panel straight back keeps it.
+        let pastTheEdge = point(outside: host.floatingSidebarTriggerView,
+                                by: FloatingSidebarHostViewController.floatingSidebarRevealReach + 20)
+        pointer = pastTheEdge
+        try sendWindowExit(at: pastTheEdge, to: host, in: window)
         waitPastTheHideCheck()
 
         XCTAssertTrue(host.isVisible)
@@ -398,6 +507,12 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
     private func waitPastTheHideCheck() {
         RunLoop.main.run(until: Date().addingTimeInterval(
             FloatingSidebarHostViewController.floatingSidebarMinimumVisibleDuration + 0.3))
+    }
+
+    /// Past the check on whether a pointer crossing the window's edge stays.
+    private func waitPastTheRevealCheck() {
+        RunLoop.main.run(until: Date().addingTimeInterval(
+            FloatingSidebarHostViewController.floatingSidebarRevealDelay + 0.2))
     }
 
     /// Past the next look while the hide check holds the panel open, and its

@@ -396,17 +396,22 @@ struct ProfileKeyDTO: Decodable {
 /// Response for `GET /keys/v1/domains/{domain}`. One key per (account, domain);
 /// the Phi settings-sync domain is `"phi"`. `keyStateId` is the key's own binding: the key
 /// state its writer named on the conditional route (or vouched for later). Nil for a key
-/// written on the unconditional route or before key states.
+/// written on the unconditional route or before key states. `accountKeyStateId` is the
+/// account's current key state, read in the same snapshot as the key; nil when the instance
+/// does not report it.
 struct DomainKeyDTO: Decodable {
     let domainKeyEnvelope: Data
     let keyStateId: String?
+    let accountKeyStateId: String?
 
     enum CodingKeys: String, CodingKey {
         case domainKeyEnvelope = "domain_key_envelope", keyStateId = "key_state_id"
+        case accountKeyStateId = "account_key_state_id"
     }
-    init(domainKeyEnvelope: Data, keyStateId: String? = nil) {
+    init(domainKeyEnvelope: Data, keyStateId: String? = nil, accountKeyStateId: String? = nil) {
         self.domainKeyEnvelope = domainKeyEnvelope
         self.keyStateId = KeyEnvelopeAPIClient.keyStateId(keyStateId)
+        self.accountKeyStateId = KeyEnvelopeAPIClient.keyStateId(accountKeyStateId)
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -415,6 +420,8 @@ struct DomainKeyDTO: Decodable {
         }
         domainKeyEnvelope = e
         keyStateId = KeyEnvelopeAPIClient.keyStateId(try c.decodeIfPresent(String.self, forKey: .keyStateId))
+        accountKeyStateId = KeyEnvelopeAPIClient.keyStateId(
+            try c.decodeIfPresent(String.self, forKey: .accountKeyStateId))
     }
 }
 

@@ -19,15 +19,19 @@ import Security
 ///   (`KeyAPIError.keyStateChanged`); an instance without that route (404) gets no write at
 ///   all (`KeyAPIError.http(404)`, retried on a later round). Only an ARK with no known key
 ///   state uses the unconditional route, as released builds do.
-/// - Evidence: a read reports the key's OWN binding, the key state a named writer created it
-///   under or vouched for. When an existing key (the first read, or the winner re-read after
-///   a lost race; never a key this call just created) is bound to K and opens with the
-///   current ARK, a named device wrote it under K with this ARK, so this ARK is K's. If
-///   `AccountKeyManager` holds this ARK with no key state, it is asked to name it. An unbound
-///   key is no evidence.
-/// - Vouching: when an existing key is unbound, opens with the current ARK, and the manager
-///   holds that ARK with key state K, the same envelope bytes are submitted under K, which
-///   binds the key so the account's unnamed devices can name themselves.
+/// - Evidence, for an existing key (the first read, or the winner re-read after a lost race;
+///   never a key this call just created) that opened with the current ARK:
+///   - bound to K (the key's own binding, the key state a named writer created it under or
+///     vouched for): this ARK is K's. An unnamed `AccountKeyManager` holding it is named K.
+///   - unbound, and the manager holds this ARK with key state K: vouching, the same envelope
+///     bytes are submitted under K, which binds the key so the account's unnamed devices can
+///     name themselves.
+///   - unbound, the manager holds this ARK with no key state, and the read reported the
+///     account's current key state K (`account_key_state_id`): the device is named K (the
+///     service checks K is current in that write) and, once that succeeded, vouches for the
+///     key under K. This is how the devices of an account set up before key states name
+///     themselves. The service sends the field only for an account with no recorded reset;
+///     see docs/sync.md, "Account key state".
 /// Naming and vouching run off this call's path: best effort, one attempt per key load, any
 /// failure logged and ignored; they never delay or fail loading this key.
 ///
@@ -124,7 +128,10 @@ final class PhiDomainKeyManager {
     }
 
     /// Called only after `ark` opened `existing`. A bound key names an unnamed manager; an
-    /// unbound key is vouched for by a named one. Neither is awaited.
+    /// unbound key is vouched for by a named one, or, read with the account's key state, names
+    /// an unnamed one which then vouches. An absent or empty account field (an older instance,
+    /// or an account with a recorded reset) is one case: nothing is named from an unbound key.
+    /// Nothing is awaited.
     private func useKeyStateEvidence(of existing: DomainKeyDTO, openedWith ark: SymmetricKey) {
         if let binding = existing.keyStateId {
             // `AccountKeyManager` re-checks that it still holds `ark` unnamed.
@@ -132,20 +139,31 @@ final class PhiDomainKeyManager {
             Task { [keyManager] in await keyManager.nameKeyState(binding, provenFor: ark) }
             return
         }
-        guard keyStateId(of: ark) != nil else { return }
+        guard let held = keyManager.currentARKAndKeyState, held.ark == ark else { return }
         let envelope = existing.domainKeyEnvelope
-        Task { [api] in
-            // Re-checked right before sending: the manager must still hold the ARK that opened
-            // the key, and its key state is read with it.
-            guard let keyStateId = keyStateId(of: ark) else { return }
-            do {
-                switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
-                case .written: AppLogInfo("[phi-sync] vouched for the account's phi key")
-                case .conflict, .routeMissing: AppLogWarn("[phi-sync] could not vouch for the account's phi key")
-                }
-            } catch {
-                AppLogWarn("[phi-sync] could not vouch for the account's phi key (\(PhiSyncLog.describe(error)))")
+        if held.keyStateId != nil {
+            Task { await vouch(for: envelope, openedWith: ark) }
+        } else if let accountKeyStateId = existing.accountKeyStateId {
+            Task { [keyManager] in
+                guard await keyManager.nameKeyState(accountKeyStateId, provenFor: ark) else { return }
+                await vouch(for: envelope, openedWith: ark)
             }
+        }
+    }
+
+    /// Submits `envelope`, an unbound key `ark` opened, under the key state the manager holds
+    /// for `ark`, which binds it.
+    private func vouch(for envelope: Data, openedWith ark: SymmetricKey) async {
+        // Re-checked right before sending: the manager must still hold the ARK that opened the
+        // key, and its key state is read with it.
+        guard let keyStateId = keyStateId(of: ark) else { return }
+        do {
+            switch try await api.putBoundDomainKey(keyStateId: keyStateId, domain: Self.domain, envelope: envelope) {
+            case .written: AppLogInfo("[phi-sync] vouched for the account's phi key")
+            case .conflict, .routeMissing: AppLogWarn("[phi-sync] could not vouch for the account's phi key")
+            }
+        } catch {
+            AppLogWarn("[phi-sync] could not vouch for the account's phi key (\(PhiSyncLog.describe(error)))")
         }
     }
 

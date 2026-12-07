@@ -358,6 +358,11 @@ import SwiftUI
                 DispatchQueue.main.async { sharedDevice?.publish() }
             }
         }
+        // Naming this device's envelope (docs/sync.md, "Account key state") changes nothing in
+        // the item, but Athena makes its key from that envelope: signal it to look again now.
+        stack.manager.onKeyStateNamed = { [weak sharedDevice] in
+            DispatchQueue.main.async { sharedDevice?.signalChange() }
+        }
         // The reset-request journal (docs/sync.md, "Starting over from a Mac that is not set up
         // for sync"): account-scoped, beside `sync.pairingEnrollment`; sign-out keeps it. It
         // writes only while this sign-in is the current one: a later write would save this

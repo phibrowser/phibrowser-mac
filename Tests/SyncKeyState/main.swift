@@ -36,6 +36,12 @@ actor KeyService: KeyEnvelopeAPI {
     var domainKeys: [String: (envelope: Data, binding: String?)] = [:]
     var answersCreatedKeyState = true
     var accountMissing = false
+    /// A domain key read reports the account's current key state (`account_key_state_id`),
+    /// unless the instance predates that field (absent) or the account has a recorded reset
+    /// (`""`); `accountFieldOverride` replaces what it reports.
+    var reportsAccountKeyState = true
+    var resetRecorded = false
+    var accountFieldOverride: String?
     var getAccountCalls = 0
     var boundCalls: [String] = []
     var boundErrors: [Error] = []
@@ -68,9 +74,11 @@ actor KeyService: KeyEnvelopeAPI {
         Snapshot(bound: boundCalls, unconditional: putDomainKeyCalls, namings: putEnvelopeCalls.count, phi: domainKeys["phi"])
     }
     /// An account reset: everything is purged and the next setup gets a new key state.
-    func reset(next: String?) {
+    /// `recorded` false models a reset from before the service kept a record of resets.
+    func reset(next: String?, recorded: Bool = true) {
         account = nil; envelopes = [:]; domainKeys = [:]
         currentKeyState = next
+        if recorded { resetRecorded = true }
     }
     func releasePutEnvelope() { holdPutEnvelope = false; putEnvelopeContinuation?.resume(); putEnvelopeContinuation = nil }
     private func stale(_ named: String?) -> Bool {
@@ -144,7 +152,10 @@ actor KeyService: KeyEnvelopeAPI {
     func replaceProfileKeyEnvelope(uuid: String, expected: Data, envelope: Data) async throws -> Bool { true }
     func getDomainKey(domain: String) async throws -> DomainKeyDTO? {
         if holdGetDomainKey { await withCheckedContinuation { getDomainKeyContinuation = $0 } }
-        return domainKeys[domain].map { DomainKeyDTO(domainKeyEnvelope: $0.envelope, keyStateId: $0.binding) }
+        let accountField = reportsAccountKeyState ? (resetRecorded ? "" : (accountFieldOverride ?? currentKeyState)) : nil
+        return domainKeys[domain].map {
+            DomainKeyDTO(domainKeyEnvelope: $0.envelope, keyStateId: $0.binding, accountKeyStateId: accountField)
+        }
     }
     func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
         putDomainKeyCalls += 1
@@ -197,6 +208,13 @@ actor KeyService: KeyEnvelopeAPI {
     static func bytes(_ key: SymmetricKey?) -> Data? { key.map { $0.withUnsafeBytes { Data($0) } } }
     static func phiEnvelope(ark: SymmetricKey) throws -> Data {
         try ProfileKeyManager.sealProfilePayload(key: Data(repeating: 7, count: 32), name: "phi", ark: ark)
+    }
+
+    /// Counts `onKeyStateNamed` calls, which arrive on whichever thread finished the write.
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock(); private var n = 0
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return n }
     }
 
     @MainActor static func main() async throws {
@@ -543,32 +561,126 @@ actor KeyService: KeyEnvelopeAPI {
         try require(snap.bound.isEmpty && snap.phi != nil && snap.phi?.binding == nil,
                     "an unnamed manager creates on the unconditional route")
 
-        // An unbound key is no evidence, even while the account has a current key state.
+        // An unbound key read with the account's key state (rule 3): the unnamed device is named
+        // with it and then binds the key; a second unnamed device then names itself from the
+        // binding (rule 1), here with an instance that no longer sends the account field.
         (api, m, device, ark) = try await enrolledDevice(phi: .unbound)
+        let signals = Counter()
+        m.onKeyStateNamed = { signals.bump() }
         domain = PhiDomainKeyManager(api: api, keyManager: m)
         _ = try await domain.domainKey()
+        try await eventually("named and bound") { await api.snapshot().phi?.binding == "ks-1" }
+        snap = await api.snapshot()
+        let firstEnvelope = await api.envelope(try device.deviceKeyId())
+        try require(m.currentKeyStateId == "ks-1" && firstEnvelope?.keyStateId == "ks-1"
+                    && snap.namings == 1 && snap.bound == ["ks-1"], "named from the account field, then vouched")
+        try await settle()
+        try require(signals.value == 1, "one change signal after the naming")
+        let peer = DeviceKeyStore("peer")
+        await api.setEnvelope(try peer.deviceKeyId(), try PhiKeyCrypto.sealToPublicKey(bytes(ark)!, recipient: peer.key.publicKey), nil)
+        await api.set { $0.reportsAccountKeyState = false }
+        let peerManager = manager(api, peer)
+        try require(try await peerManager.unlockAtStartup() == .unlocked, "peer unlock")
+        _ = try await PhiDomainKeyManager(api: api, keyManager: peerManager).domainKey()
+        try await eventually("the peer names itself from the binding") { peerManager.currentKeyStateId == "ks-1" }
+        try require(await api.snapshot().bound == ["ks-1"], "the peer does not vouch again")
+
+        // The account field is never used for a bound key: the binding wins.
+        (api, m, device, ark) = try await enrolledDevice(phi: .bound("ks-1"))
+        await api.set { $0.accountFieldOverride = "ks-other" }
+        _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
+        try await eventually("named") { m.currentKeyStateId != nil }
+        let boundNames = await api.putEnvelopeCalls.map(\.keyStateId)
+        try require(m.currentKeyStateId == "ks-1" && boundNames == ["ks-1"], "a bound key names with its binding")
+
+        // No account field: absent (an older instance) or `""` (an account with a recorded
+        // reset). One path: an unbound key names nothing, as before.
+        for (reason, configure) in [
+            ("older instance", { (s: isolated KeyService) in s.reportsAccountKeyState = false }),
+            ("recorded reset", { (s: isolated KeyService) in s.resetRecorded = true }),
+        ] as [(String, (isolated KeyService) -> Void)] {
+            (api, m, device, ark) = try await enrolledDevice(phi: .unbound)
+            await api.set(configure)
+            _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
+            try await settle()
+            snap = await api.snapshot()
+            try require(snap.namings == 0 && snap.bound.isEmpty && m.currentKeyStateId == nil,
+                        "no account field (\(reason)): nothing named")
+        }
+
+        // The ARK does not open the key: the load fails and nothing is named.
+        (api, m, device, ark) = try await enrolledDevice(phi: .none)
+        await api.setDomainKey("phi", try phiEnvelope(ark: SymmetricKey(size: .bits256)), binding: nil)
+        var opened = true
+        do { _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey() } catch { opened = false }
+        try require(!opened, "a key sealed under another ARK does not open")
         try await settle()
         snap = await api.snapshot()
-        try require(snap.namings == 0 && m.currentKeyStateId == nil, "unbound key, nothing to name")
-        try require(snap.bound.isEmpty, "an unnamed manager never vouches")
+        try require(snap.namings == 0 && snap.bound.isEmpty && m.currentKeyStateId == nil, "an unopened key names nothing")
 
-        // Review scenario: after a reset, a device still holding the old ARK registers unnamed
-        // and writes `phi` first; at its next launch it must stay unnamed.
-        let staleAPI = KeyService(), staleDevice = DeviceKeyStore(), stalePending = MemoryRegistrations()
-        let oldARK = SymmetricKey(size: .bits256)
-        stalePending.entries[try staleDevice.deviceKeyId()] = PendingDeviceRegistration(
-            envelope: try PhiKeyCrypto.sealToPublicKey(bytes(oldARK)!, recipient: staleDevice.key.publicKey), keyStateId: nil)
-        await staleAPI.reset(next: "ks-2")
-        let stale = manager(staleAPI, staleDevice, stalePending)
-        try require(try await stale.unlockAtStartup() == .unlocked, "stale device registers unnamed")
-        _ = try await PhiDomainKeyManager(api: staleAPI, keyManager: stale).domainKey()
-        let relaunched = manager(staleAPI, staleDevice)
-        try require(try await relaunched.unlockAtStartup() == .unlocked, "relaunch")
-        _ = try await PhiDomainKeyManager(api: staleAPI, keyManager: relaunched).domainKey()
+        // Naming refused (the account was reset between the read and the write): nothing
+        // recorded, no vouch, no signal.
+        (api, m, device, ark) = try await enrolledDevice(phi: .unbound)
+        let refusedSignals = Counter()
+        m.onKeyStateNamed = { refusedSignals.bump() }
+        await api.set { $0.putEnvelopeErrors = [KeyAPIError.keyStateChanged] }
+        _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
+        try await eventually("the naming attempt runs") { await api.snapshot().namings == 1 }
         try await settle()
-        snap = await staleAPI.snapshot()
-        try require(relaunched.currentKeyStateId == nil && snap.namings == 0 && snap.bound.isEmpty
-                    && snap.phi?.binding == nil, "a stale first writer of phi never names itself")
+        snap = await api.snapshot()
+        try require(m.currentKeyStateId == nil && snap.bound.isEmpty && snap.phi?.binding == nil
+                    && refusedSignals.value == 0, "a refused naming records, vouches and signals nothing")
+
+        // The ARK dropped before the write: nothing is sent. The naming task runs only after this
+        // main-actor code next suspends, so the drop lands first.
+        (api, m, device, ark) = try await enrolledDevice(phi: .unbound)
+        _ = try await PhiDomainKeyManager(api: api, keyManager: m).domainKey()
+        m.discardARK()
+        try await settle()
+        snap = await api.snapshot()
+        try require(snap.namings == 0 && snap.bound.isEmpty, "a dropped ARK sends nothing")
+
+        // After a reset and a new setup, a device from before the reset that names nothing
+        // registers late and is the first to write `phi` (unconditionally, unbound, with its old
+        // ARK); the rebuilt account's real device cannot open that key either way.
+        // (a) The rule (product owner, 2026-12-07): the service has recorded the reset, so it
+        //     answers no account field and the stale device is NOT named.
+        // (b) The remaining historical case: a reset from before the service kept a record. The
+        //     stale device IS named and binds the key. Accepted: for a key state that exists
+        //     today, the time in which a stale device could have been first to write `phi` is
+        //     long past, and Phi sync of such an account is already broken.
+        for recorded in [true, false] {
+            let staleAPI = KeyService(), staleDevice = DeviceKeyStore(), stalePending = MemoryRegistrations()
+            let oldARK = SymmetricKey(size: .bits256)
+            stalePending.entries[try staleDevice.deviceKeyId()] = PendingDeviceRegistration(
+                envelope: try PhiKeyCrypto.sealToPublicKey(bytes(oldARK)!, recipient: staleDevice.key.publicKey), keyStateId: nil)
+            await staleAPI.reset(next: "ks-2", recorded: recorded)
+            let stale = manager(staleAPI, staleDevice, stalePending)
+            try require(try await stale.unlockAtStartup() == .unlocked, "stale device registers unnamed")
+            _ = try await PhiDomainKeyManager(api: staleAPI, keyManager: stale).domainKey()   // creates phi, unbound
+            try await settle()
+            try require(await staleAPI.snapshot().namings == 0, "no naming from the key this call created")
+            let relaunched = manager(staleAPI, staleDevice)
+            try require(try await relaunched.unlockAtStartup() == .unlocked, "relaunch")
+            _ = try await PhiDomainKeyManager(api: staleAPI, keyManager: relaunched).domainKey()
+            if recorded {
+                try await settle()
+                let after = await staleAPI.snapshot()
+                try require(relaunched.currentKeyStateId == nil && after.namings == 0 && after.phi?.binding == nil,
+                            "(a) recorded reset: the stale device is not named")
+            } else {
+                try await eventually("(b) unrecorded reset: the stale device is named") { relaunched.currentKeyStateId == "ks-2" }
+                try await eventually("(b) and binds the key") { await staleAPI.snapshot().phi?.binding == "ks-2" }
+            }
+            let realDevice = DeviceKeyStore("real"), realARK = SymmetricKey(size: .bits256)
+            await staleAPI.setEnvelope(try realDevice.deviceKeyId(),
+                                       try PhiKeyCrypto.sealToPublicKey(bytes(realARK)!, recipient: realDevice.key.publicKey), "ks-2")
+            let real = manager(staleAPI, realDevice)
+            try require(try await real.unlockAtStartup() == .unlocked, "real device")
+            var realOpened = true
+            do { _ = try await PhiDomainKeyManager(api: staleAPI, keyManager: real).domainKey() } catch { realOpened = false }
+            try require(!realOpened, "the rebuilt account's real device cannot open that key")
+        }
 
         // Not when the manager already has a key state.
         let namedAPI = KeyService(), namedDevice = DeviceKeyStore()
@@ -614,7 +726,7 @@ actor KeyService: KeyEnvelopeAPI {
         try await settle()
         try require(m.currentKeyStateId == nil && bytes(m.currentARK) == bytes(other),
                     "a name proven for another ARK is not recorded")
-        print("PASS naming: only after a phi key bound to the key state opened (first or winning read); not after create, from an unbound key, for a stale first writer, or when named; failure changes nothing and retries next unlock; not recorded for a replaced ARK")
+        print("PASS naming: from a bound phi key (first or winning read), or from an unbound one with the account's key state then vouching; one signal on success; not after create, without the field, unopened, refused, dropped ARK, or when named; failure retries next unlock; not recorded for a replaced ARK; stale first writer named only after an unrecorded reset")
     }
 
     @MainActor static func phiCreate() async throws {

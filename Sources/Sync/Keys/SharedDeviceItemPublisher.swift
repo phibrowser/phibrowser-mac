@@ -176,6 +176,15 @@ final class SharedDeviceItemPublisher {
         store.write(item)
     }
 
+    /// Tells the item's readers to look again although the item is unchanged: this device's
+    /// envelope was named on the key service (docs/sync.md, "Account key state"), and Athena
+    /// fetches its key at the signal instead of at its next periodic retry. Only for the
+    /// signed-in account; nothing is written and nothing is reported back.
+    func signalChange() {
+        guard isCurrentAccount() else { return }
+        store.signalChange()
+    }
+
     /// Raises the epoch in Phi Browser's own storage, for the operations after which local sync
     /// state is no longer valid (remove this Mac, reset sync, set up sync again). Synchronous, so
     /// the raise is on disk before the operation goes on; the item follows at the next publish.

@@ -1279,7 +1279,11 @@ the item first and does nothing when it already holds the value; otherwise it is
 one `SecItemUpdate`, falling back to `SecItemAdd` only when there is no item
 (never delete-then-add), and then posts the change signal. The item is always
 written from Phi Browser's own state and never read back as state; an item that
-was deleted is written again with the same epoch.
+was deleted is written again with the same epoch. The signal is also posted
+without a write (`SharedDeviceItemPublisher.signalChange()`, signed-in account
+only) when this device's envelope was named on the key service (see "Account
+key state"): the item is unchanged, but a reader that makes keys from that
+envelope looks again.
 
 **When it is written.** `SharedDeviceItemPublisher.publish()`, only while its
 account is the signed-in one:
@@ -3405,7 +3409,19 @@ downgrade could pair a parked key state id with another envelope. The sixth
 review (also 2026-12-02) found that a device knowing its key state could still
 create `phi` unconditionally with an old ARK: through the fallback on a 404
 from the conditional route, or when the ARK was dropped while the first read
-was in flight. The rules below are the result.
+was in flight.
+
+2026-12-07, decided by the product owner: with only a bound `phi` key as
+evidence, no device of an account set up before key states (or set up later by
+a build that names nothing) named its envelope unless the user joined again with
+the recovery code or reset sync, so Athena's sync never turned on for existing
+users. For an account with no recorded reset, the account's current key state
+reported with an unbound `phi` key is evidence again (rule below), replacing
+"an unbound `phi` key is never evidence" and the consequence that followed from
+it. The service keeps a record of every reset, which survives the reset, and
+sends the account's key state only for an account without one; that rule also
+came from the product owner on 2026-12-07. What remains is stated below. The
+rules below are the result.
 
 - **The ARK and its key state travel together.** `AccountKeyManager` keeps the
   id next to the ARK under `arkLock`; both are set and cleared together
@@ -3462,20 +3478,36 @@ was in flight. The rules below are the result.
   or rollback, a named device's first `phi` create waits for an instance that
   has the route; an account's real devices are never locked out by a key a
   device with a previous ARK wrote.
-- **Evidence comes only from a named `phi` key.** `GET /keys/v1/domains/phi`
-  reports the key's own binding: the key state its writer named on the
-  conditional route, or vouched for later; `""` for a key written on the
-  unconditional route or before key states. When an existing key (the first
-  read, or the winner re-read after a lost create race; never a key the same
-  call just created) is bound to K and opens with this device's ARK, a named
-  device wrote it, or vouched for it, under K with this ARK, so this ARK is K's.
-  If `AccountKeyManager` holds that ARK with no key state it calls
-  `nameKeyState(_:provenFor:)`, which re-seals the ARK to this device's key,
-  sends `PUT /devices/{id}/envelope` with K, and records K next to the ARK only
-  if the manager still holds the same ARK. An unbound `phi` key is never
-  evidence: a device holding an ARK from before a reset that writes `phi` first
-  in the new account (unconditionally, since it has no id) leaves it unbound and
-  stays unnamed.
+- **Evidence for naming an unnamed device.** `GET /keys/v1/domains/phi`
+  reports the key's own binding (`key_state_id`: the key state its writer named
+  on the conditional route, or vouched for later; `""` for a key written on the
+  unconditional route or before key states) and the account's current key state
+  (`account_key_state_id`, read in the same snapshot; absent from an older
+  instance). Only an existing key counts (the first read, or the winner re-read
+  after a lost create race; never a key the same call just created), and only
+  once it has opened with this device's ARK, while `AccountKeyManager` holds
+  that ARK with no key state:
+  - bound to K: a named device wrote it, or vouched for it, under K with this
+    ARK, so this ARK is K's. The device is named K. The account field is not
+    used.
+  - unbound, read with `account_key_state_id` K: the device is named K, and
+    when that succeeded it vouches for the key under K (rule below), so the
+    account's other devices then name themselves from the binding. This is how
+    the first device of an account set up before key states that comes up
+    names itself, with no action from the user. The service sends the field
+    only for an account with no recorded reset, which covers every account as it
+    stands today and every account that is never reset.
+  - unbound, and the field absent (an older instance) or `""` (an account with
+    a recorded reset): nothing is named. An account reset from now on is named
+    only through the strict paths (the id carried from setup, recovery or
+    approval, or a bound `phi` key), so a device from before that reset cannot
+    be named through the `phi` key.
+
+  Naming is `nameKeyState(_:provenFor:)`: it re-seals the ARK to this device's
+  key, sends `PUT /devices/{id}/envelope` with K (the service checks in that
+  write that K is current; `key_state_changed` records nothing and vouches
+  nothing), and records K next to the ARK only if the manager still holds the
+  same ARK.
 - **A named device vouches for an unbound `phi` key.** When an existing key
   reads unbound, opens with this device's ARK, and the manager holds that same
   ARK with key state K (read with `currentARKAndKeyState`, again right before
@@ -3488,16 +3520,32 @@ was in flight. The rules below are the result.
   `key_state_changed` or a 404) is logged and changes nothing, and the next
   load from the server (the next unlock or sync start) tries again. A manager
   that already has an id never names again; a bound key is never vouched for.
-- **Consequence for accounts set up before key states.** Their `phi` key is
-  unbound and every envelope unnamed, so no device is named until one device in
-  a build with this change obtains the id together with its ARK: by joining with
-  the recovery code, or by setting sync up again. The recovery code works on
-  such an account because the service reports a key state for a recovery
-  envelope that has not been replaced since the account was set up: that
-  envelope is the one the key state was created with. An account whose
-  recovery envelope was replaced without a name has only the second way. That device then vouches for
-  the `phi` key at its next key load, and the other devices name themselves at
-  their next unlock.
+- **Athena hears of a naming at once.** After a naming succeeds (from a binding
+  or from the account field), `AccountKeyManager.onKeyStateNamed` fires; the
+  coordinator wires it to `SharedDeviceItemPublisher.signalChange()`, which
+  posts the shared device item's change notification without writing the item
+  (see "Shared device item"). Athena retries its key fetch at that signal
+  instead of at its next periodic retry. `AccountKeyManager` knows nothing of
+  the shared item, and nothing in sync waits on, branches on or fails because
+  of it.
+- **What remains.**
+  - A device from before a reset running a build that names nothing can still
+    register late (for example a parked registration) and be the first to write
+    `phi`, unconditionally and unbound, with its old ARK. That write still
+    succeeds and breaks the account's Phi sync until it is reset again, as
+    before. A build that names its key state cannot do this: its registration
+    and its `phi` create are refused.
+  - For a reset from before the service kept its record, such a device is also
+    named from the account field at its next key load and binds that key, so
+    keys made from its envelope (Athena's Folio key) cannot be opened by the
+    account's real devices. Accepted: for a key state that exists today, the
+    time in which a stale device could have been first to write `phi` is long
+    past, and Phi sync of that account is already broken. The service can
+    withdraw the path entirely by no longer answering `account_key_state_id`.
+  - An account that is reset from now on and set up again by a build that names
+    nothing gets no automatic naming: its devices are named by a recovery-code
+    join once they run this build. One set up again by this build needs none
+    (setup names the key state).
 - **Known gap.** Profile key writes are still unconditional: they do not name a
   key state.
 

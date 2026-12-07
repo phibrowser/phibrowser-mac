@@ -121,6 +121,14 @@ final class DeviceProtocol: URLProtocol {
             let join = try await client.getJoinRequest(id: "r")
             precondition(join.grantedKeyStateId == expected)
         }
+        // The account's current key state beside the key's own binding; the two never mix.
+        for (field, expected) in [(#","account_key_state_id":"\#(ks)""#, ks), ("", nil),
+                                  (#","account_key_state_id":null"#, nil), (#","account_key_state_id":"""#, nil)]
+            as [(String, String?)] {
+            DeviceProtocol.body = Data(#"{"domain_key_envelope":"AQID","key_state_id":""\#(field)}"#.utf8)
+            let domain = try await client.getDomainKey(domain: "phi")
+            precondition(domain?.accountKeyStateId == expected && domain?.keyStateId == nil)
+        }
         DeviceProtocol.status = 404
         let missing = try await client.getDeviceEnvelope(deviceKeyId: "a")
         precondition(missing == nil)

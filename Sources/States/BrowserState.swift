@@ -1457,7 +1457,8 @@ class BrowserState {
     }
     
     
-    func openOrFocusPinnedTab(_ tab: Tab) {
+    /// `url` opens that page in the pinned tab instead of its current one.
+    func openOrFocusPinnedTab(_ tab: Tab, url: String? = nil) {
         // FIXME: FavoriteTabViewController can hand back a different object instance for the same
         // logical tab because it uses DifferenceDatasource. Resolve against `pinnedTabs` first.
         guard let guid = tab.guidInLocalDB, let realTab = pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else {
@@ -1484,9 +1485,12 @@ class BrowserState {
 
         localStore.updateLastSeen(guid)
         if realTab.isOpenned, let wrapper = realTab.webContentWrapper {
+            if let url {
+                wrapper.navigateInPlace(toURL: url)
+            }
             wrapper.setAsActiveTab()
         } else {
-            createTab(realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true)
+            createTab(url ?? realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true)
         }
     }
 

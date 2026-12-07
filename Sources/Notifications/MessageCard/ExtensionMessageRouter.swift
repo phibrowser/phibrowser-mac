@@ -186,6 +186,22 @@ final class ExtensionMessageRouter {
             }
         }
 
+        // Site Preview replies are correlated by requestId; ack at once.
+        register(type: SitePreviewStore.describeResultType) { context in
+            guard context.senderId == ReaderExtensionBridge.extensionId else { return "{}" }
+            MainActor.assumeIsolated {
+                SitePreviewStore.shared.handleDescribeResult(payload: context.payload)
+            }
+            return "{}"
+        }
+        register(type: SitePreviewStore.queryResultType) { context in
+            guard context.senderId == ReaderExtensionBridge.extensionId else { return "{}" }
+            MainActor.assumeIsolated {
+                SitePreviewStore.shared.handleQueryResult(payload: context.payload)
+            }
+            return "{}"
+        }
+
         // Both reader types ack synchronously — the extension's reports are
         // fire-and-forget, and a nil return would leave its sendMessageToApp
         // promise pending until the bridge's 30s timeout rejects it.

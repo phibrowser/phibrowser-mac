@@ -126150,6 +126150,186 @@
         }
       }
     },
+    "sitePreview.calendar.empty" : {
+      "comment" : "Site preview hover card - Google Calendar account with no events left today",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No more events today"
+          }
+        }
+      }
+    },
+    "sitePreview.calendar.newEvent" : {
+      "comment" : "Site preview hover card - Google Calendar account header, + button that creates an event",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Event"
+          }
+        }
+      }
+    },
+    "sitePreview.calendar.noTitle" : {
+      "comment" : "Site preview hover card - Google Calendar event without a title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "(No title)"
+          }
+        }
+      }
+    },
+    "sitePreview.gmail.compose" : {
+      "comment" : "Site preview hover card - Gmail account header, + button that starts a new email",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Email"
+          }
+        }
+      }
+    },
+    "sitePreview.gmail.empty" : {
+      "comment" : "Site preview hover card - Gmail account with no unread emails",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No unread mail"
+          }
+        }
+      }
+    },
+    "sitePreview.gmail.noSubject" : {
+      "comment" : "Site preview hover card - Gmail email without a subject",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "(no subject)"
+          }
+        }
+      }
+    },
+    "sitePreview.gmail.unreadCount" : {
+      "comment" : "Site preview hover card - Gmail account header, number of unread emails",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%d unread"
+          }
+        }
+      }
+    },
+    "sitePreview.linear.assigned" : {
+      "comment" : "Site preview hover card - Linear list of open issues assigned to the user",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Assigned to me"
+          }
+        }
+      }
+    },
+    "sitePreview.linear.created" : {
+      "comment" : "Site preview hover card - Linear list of open issues the user created",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Created by me"
+          }
+        }
+      }
+    },
+    "sitePreview.linear.empty" : {
+      "comment" : "Site preview hover card - Linear list with no open issues",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No open issues"
+          }
+        }
+      }
+    },
+    "sitePreview.loadFailed" : {
+      "comment" : "Site preview hover card - shown when a site's data failed to load",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn't load"
+          }
+        }
+      }
+    },
+    "sitePreview.notion.empty" : {
+      "comment" : "Site preview hover card - Notion workspace with no recently visited pages",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No recent pages"
+          }
+        }
+      }
+    },
+    "sitePreview.notion.newPage" : {
+      "comment" : "Site preview hover card - Notion workspace header, + button that creates a page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Page"
+          }
+        }
+      }
+    },
+    "sitePreview.notion.untitled" : {
+      "comment" : "Site preview hover card - Notion page without a title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Untitled"
+          }
+        }
+      }
+    },
+    "sitePreview.signIn" : {
+      "comment" : "Site preview hover card - row shown when the profile is signed out of the site",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sign in to see recent items"
+          }
+        }
+      }
+    },
     "spaces.builtIn.incognito.numberedName" : {
       "comment" : "Incognito Space name when several are open; %d is its number",
       "extractionState" : "extracted_with_value",

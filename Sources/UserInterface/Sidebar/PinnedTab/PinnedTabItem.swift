@@ -187,6 +187,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private var discardedOutlineHost: TabDecorativeHostingView!
     private var statusBadgeHost: TabDecorativeHostingView!
     private var captureBadgeHost: TabRecordingIconHostingView!
+    private let unreadDot = SitePreviewUnreadDot()
     private let statusModel = TabStatusModel()
     private var tab: Tab?
     private weak var browserState: BrowserState?
@@ -238,6 +239,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         openIndicatorHost.isHidden = true
         openIndicatorHost.alphaValue = 1
         captureBadgeHost.isHidden = true
+        unreadDot.bind(url: nil, browserState: nil)
         tab = nil
         browserState = nil
     }
@@ -347,6 +349,13 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
         }
 
+        backgroundView.addSubview(unreadDot)
+        unreadDot.snp.makeConstraints { make in
+            make.trailing.equalTo(iconImageView).offset(3)
+            make.top.equalTo(iconImageView).offset(-3)
+            make.size.equalTo(SitePreviewUnreadDot.diameter)
+        }
+
         statusBadgeHost = TabDecorativeHostingView(
             rootView: TabCornerBadgeView(model: statusModel)
         )
@@ -397,6 +406,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
         setupFavicon()
         updateOpenIndicatorOpacity()
+        unreadDot.bind(url: tab.pinnedUrl ?? tab.url, browserState: browserState)
         if let browserState {
             tabPreviewRegistration.configure(
                 anchorView: view,

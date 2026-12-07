@@ -120,6 +120,9 @@ struct CustomTooltipConfiguration: Equatable {
     var handoffDelay: TimeInterval
     var handoffGroup: CustomTooltipHandoffGroup
     var handoffFrameAnimationDuration: TimeInterval
+    /// Interactive tooltips take clicks and stay up while the pointer is over
+    /// them, so it can move from the host onto the tooltip.
+    var isInteractive = false
 
     /// - Parameters:
     ///   - showDelay: Time the pointer must remain over a cold host before the
@@ -228,6 +231,14 @@ protocol CustomTooltipPresenting: AnyObject {
         frameAnimationDuration: TimeInterval
     )
     func dismiss()
+    /// Screen frame of the visible surface.
+    var visibleFrame: CGRect? { get }
+    func setInteractive(_ isInteractive: Bool)
+}
+
+extension CustomTooltipPresenting {
+    var visibleFrame: CGRect? { nil }
+    func setInteractive(_ isInteractive: Bool) {}
 }
 
 typealias CustomTooltipPresentationPreparation = @MainActor () -> Bool
@@ -247,6 +258,12 @@ private struct CustomTooltipThemedContent: View {
     }
 }
 
+/// The panel never becomes key, so an interactive tooltip must act on the
+/// first click instead of spending it on activation.
+private final class FirstMouseHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Owns the one reusable panel and hosting view used by a source window.
 @MainActor
 private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
@@ -262,6 +279,15 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
     var surfaceIdentifiers: (panel: ObjectIdentifier, hostingView: ObjectIdentifier)? {
         guard let panel, let hostingView else { return nil }
         return (ObjectIdentifier(panel), ObjectIdentifier(hostingView))
+    }
+
+    var visibleFrame: CGRect? {
+        guard isVisible, let panel else { return nil }
+        return panel.frame
+    }
+
+    func setInteractive(_ isInteractive: Bool) {
+        ensureSurface().0.ignoresMouseEvents = !isInteractive
     }
 
     init(sourceWindow: NSWindow) {
@@ -361,7 +387,7 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         panel.level = .floating
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
 
-        let hostingView = NSHostingView(rootView: AnyView(EmptyView()))
+        let hostingView = FirstMouseHostingView(rootView: AnyView(EmptyView()))
         hostingView.autoresizingMask = [.width, .height]
         panel.contentView = hostingView
 
@@ -587,6 +613,13 @@ final class CustomTooltipController {
         hideActive(preserveWarmth: false)
     }
 
+    /// Re-lays out the visible tooltip of `ownerID`, e.g. after its content
+    /// changed size.
+    func refreshVisible(ownerID: UUID) {
+        guard let activeRequest, activeRequest.ownerID == ownerID else { return }
+        refreshVisibleRequest(activeRequest)
+    }
+
     func dismissAll() {
         pendingTask?.cancel()
         pendingTask = nil
@@ -635,6 +668,7 @@ final class CustomTooltipController {
         warmUntil = nil
         warmHandoffGroup = nil
 
+        presenter.setInteractive(request.configuration.isInteractive)
         presenter.present(
             content: request.content,
             anchorScreenRect: context.anchorScreenRect,
@@ -663,6 +697,7 @@ final class CustomTooltipController {
             return
         }
         cancelHandoffDismissal()
+        presenter.setInteractive(request.configuration.isInteractive)
         presenter.present(
             content: request.content,
             anchorScreenRect: context.anchorScreenRect,
@@ -672,6 +707,8 @@ final class CustomTooltipController {
             drawsCardShadow: request.configuration.drawsCardShadow,
             frameAnimationDuration: 0
         )
+        // Cancelling a hand-off dismissal also cancelled its watch; resume it.
+        startPointerWatchdog()
     }
 
     private func presentationContext(
@@ -689,7 +726,8 @@ final class CustomTooltipController {
         guard !visibleBounds.isEmpty else { return nil }
         let hoverRectInWindow = anchorView.convert(visibleBounds, to: nil)
         let hoverScreenRect = window.convertToScreen(hoverRectInWindow)
-        guard hoverScreenRect.contains(mouseLocation()) else { return nil }
+        guard hoverScreenRect.contains(mouseLocation())
+                || isPointerOverInteractiveSurface(request) else { return nil }
 
         let anchorBounds = (request.anchorRectProvider?(anchorView) ?? anchorView.bounds)
             .intersection(visibleBounds)
@@ -742,9 +780,14 @@ final class CustomTooltipController {
         handoffDismissTask = scheduler(delay) { [weak self] in
             guard let self,
                   self.handoffDismissOwnerID == ownerID,
-                  self.activeRequest?.ownerID == ownerID else { return }
+                  let activeRequest = self.activeRequest,
+                  activeRequest.ownerID == ownerID else { return }
             self.handoffDismissTask = nil
             self.handoffDismissOwnerID = nil
+            if self.isPointerOverInteractiveSurface(activeRequest) {
+                self.startPointerWatchdog()
+                return
+            }
             self.hideActive(preserveWarmth: false)
         }
     }
@@ -787,10 +830,17 @@ final class CustomTooltipController {
         let visibleBounds = anchorView.bounds.intersection(anchorView.visibleRect)
         let rectInWindow = anchorView.convert(visibleBounds, to: nil)
         let anchorScreenRect = window.convertToScreen(rectInWindow)
-        guard anchorScreenRect.contains(mouseLocation()) else {
+        guard anchorScreenRect.contains(mouseLocation())
+                || isPointerOverInteractiveSurface(request) else {
             pointerExited(ownerID: request.ownerID)
             return
         }
+    }
+
+    private func isPointerOverInteractiveSurface(_ request: CustomTooltipRequest) -> Bool {
+        guard request.configuration.isInteractive,
+              let frame = presenter.visibleFrame else { return false }
+        return frame.contains(mouseLocation())
     }
 
     private func observeLifecycle(of window: NSWindow) {

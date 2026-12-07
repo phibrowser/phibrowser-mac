@@ -59,6 +59,9 @@ struct TabPreviewContent {
     let url: String
     let image: NSImage?
     let imageSource: TabPreviewImageSource
+    /// Set for a pinned tab or bookmark whose site Mirage can preview; the
+    /// card then lists the site's items instead of a snapshot.
+    var sitePreviewKey: SitePreviewStore.Key? = nil
 }
 
 enum TabPreviewImageSource: Equatable {
@@ -71,13 +74,21 @@ enum TabPreviewImageSource: Equatable {
 @MainActor
 struct TabPreviewContentResolver {
     typealias ThumbnailProvider = @MainActor (Int64) -> Data?
+    typealias SitePreviewMatcher = @MainActor (_ url: String, _ windowID: Int) -> Bool
 
     private let thumbnailProvider: ThumbnailProvider
+    private let sitePreviewMatcher: SitePreviewMatcher
 
-    init(thumbnailProvider: @escaping ThumbnailProvider = { tabID in
-        ChromiumLauncher.sharedInstance().bridge?.thumbnail(forTab: tabID)
-    }) {
+    init(
+        thumbnailProvider: @escaping ThumbnailProvider = { tabID in
+            ChromiumLauncher.sharedInstance().bridge?.thumbnail(forTab: tabID)
+        },
+        sitePreviewMatcher: @escaping SitePreviewMatcher = { url, windowID in
+            SitePreviewStore.shared.capability(for: url, windowID: windowID) != nil
+        }
+    ) {
         self.thumbnailProvider = thumbnailProvider
+        self.sitePreviewMatcher = sitePreviewMatcher
     }
 
     func isEligible(
@@ -89,15 +100,49 @@ struct TabPreviewContentResolver {
               let resolved = resolvedTarget(for: target, in: browserState) else {
             return false
         }
-        return resolved.liveTab != nil
+        return resolved.liveTab != nil || sitePreviewKey(for: resolved, in: browserState) != nil
     }
 
+    func sitePreviewKey(
+        for target: TabPreviewTarget,
+        in browserState: BrowserState
+    ) -> SitePreviewStore.Key? {
+        resolvedTarget(for: target, in: browserState)
+            .flatMap { sitePreviewKey(for: $0, in: browserState) }
+    }
+
+    private func sitePreviewKey(
+        for resolved: ResolvedTarget,
+        in browserState: BrowserState
+    ) -> SitePreviewStore.Key? {
+        guard resolved.isPinnedOrBookmark,
+              let savedURL = resolved.savedURL,
+              sitePreviewMatcher(savedURL, browserState.windowId) else { return nil }
+        return SitePreviewStore.Key(profileID: browserState.profileId, url: savedURL)
+    }
+
+    /// `includesSitePreview` is decided when the pointer enters, so a card
+    /// configured as a snapshot stays one for that hover.
     func resolve(
         _ target: TabPreviewTarget,
         in browserState: BrowserState,
-        reusing cachedContent: TabPreviewContent? = nil
+        reusing cachedContent: TabPreviewContent? = nil,
+        includesSitePreview: Bool = true
     ) -> TabPreviewContent? {
         guard let resolved = resolvedTarget(for: target, in: browserState) else { return nil }
+        if includesSitePreview,
+           let sitePreviewKey = sitePreviewKey(for: resolved, in: browserState) {
+            let displayURL = TabPreviewURLPolicy.displayURL(for: resolved.url)
+            return TabPreviewContent(
+                id: resolved.id,
+                title: resolved.title.isEmpty ? displayURL : resolved.title,
+                isMemoryReclaimed: false,
+                url: displayURL,
+                image: nil,
+                imageSource: .notRequested,
+                sitePreviewKey: sitePreviewKey
+            )
+        }
         let resolvedImage = image(
             liveTab: resolved.liveTab,
             isForeground: resolved.isForeground,
@@ -131,6 +176,11 @@ struct TabPreviewContentResolver {
         let title: String
         let url: String
         let isForeground: Bool
+        var isPinnedOrBookmark = false
+        /// The pinned tab's or bookmark's saved URL. Keys the site preview, so
+        /// every copy of the item in a profile shares one preview however far
+        /// its tab has navigated.
+        var savedURL: String?
     }
 
     private func resolvedTarget(
@@ -165,7 +215,11 @@ struct TabPreviewContentResolver {
             liveTab: liveTab,
             title: title,
             url: url,
-            isForeground: isForeground(tab: tab, liveTab: liveTab, in: browserState)
+            isForeground: isForeground(tab: tab, liveTab: liveTab, in: browserState),
+            isPinnedOrBookmark: tab.isPinned || browserState.pinnedTabs.contains {
+                $0 === tab || ($0.guidInLocalDB != nil && $0.guidInLocalDB == tab.guidInLocalDB)
+            },
+            savedURL: tab.pinnedUrl ?? tab.url
         )
     }
 
@@ -194,7 +248,9 @@ struct TabPreviewContentResolver {
             title: title,
             url: url,
             isForeground: bookmark.isActive
-                || isForeground(tab: liveTab, persistentID: bookmark.guid, in: browserState)
+                || isForeground(tab: liveTab, persistentID: bookmark.guid, in: browserState),
+            isPinnedOrBookmark: true,
+            savedURL: bookmark.url
         )
     }
 
@@ -320,6 +376,7 @@ struct TabPreviewContentResolver {
 @MainActor
 final class TabPreviewViewModel: ObservableObject {
     @Published private(set) var content: TabPreviewContent?
+    var openURL: (URL) -> Void = { _ in }
 
     func update(_ content: TabPreviewContent) {
         self.content = content
@@ -354,12 +411,30 @@ struct TabPreviewView: View {
 
     private enum Metrics {
         static let width: CGFloat = 280
+        static let sitePreviewWidth: CGFloat = 340
         static let imageHeight: CGFloat = width * 10 / 16
         static let cornerRadius: CGFloat = 14
     }
 
     var body: some View {
-        if let content = viewModel.content {
+        if let content = viewModel.content, let sitePreviewKey = content.sitePreviewKey {
+            VStack(alignment: .leading, spacing: 0) {
+                TabPreviewTitleView(title: content.title, isMemoryReclaimed: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                SitePreviewView(
+                    store: SitePreviewStore.shared,
+                    key: sitePreviewKey,
+                    onOpen: viewModel.openURL
+                )
+                .padding(.bottom, 6)
+            }
+            .frame(width: Metrics.sitePreviewWidth)
+            .themedBackground(.windowBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous))
+            .fixedSize(horizontal: false, vertical: true)
+        } else if let content = viewModel.content {
             VStack(spacing: 0) {
                 if let image = content.image {
                     Image(nsImage: image)
@@ -408,17 +483,25 @@ final class TabPreviewController {
     private let resolver: TabPreviewContentResolver
     private let viewModel = TabPreviewViewModel()
     private lazy var previewView = AnyView(TabPreviewView(viewModel: viewModel))
+    /// Owner of the site preview card on screen, re-laid out as its data lands.
+    private var sitePreviewOwnerID: UUID?
+    private var sitePreviewCancellable: AnyCancellable?
 
-    init(window: NSWindow) {
-        self.window = window
-        presentationController = window.customTooltipController
-        resolver = TabPreviewContentResolver()
+    convenience init(window: NSWindow) {
+        self.init(window: window, resolver: TabPreviewContentResolver())
     }
 
     init(window: NSWindow, resolver: TabPreviewContentResolver) {
         self.window = window
         presentationController = window.customTooltipController
         self.resolver = resolver
+        sitePreviewCancellable = SitePreviewStore.shared.$entries
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, let ownerID = self.sitePreviewOwnerID else { return }
+                self.presentationController.refreshVisible(ownerID: ownerID)
+            }
     }
 
     func pointerEntered(
@@ -439,17 +522,20 @@ final class TabPreviewController {
             presentationController.dismiss(ownerID: ownerID)
             return
         }
+        let sitePreviewKey = refreshSitePreview(for: target, in: browserState)
+        sitePreviewOwnerID = sitePreviewKey == nil ? nil : ownerID
         presentationController.pointerEntered(
             ownerID: ownerID,
             anchorView: anchorView,
             content: previewView,
-            configuration: configuration(placement: placement),
+            configuration: configuration(placement: placement, isInteractive: sitePreviewKey != nil),
             anchorRectProvider: anchorRectProvider,
             prepareForPresentation: preparation(
                 anchorView: anchorView,
                 target: target,
                 browserState: browserState,
-                reuseCurrentImage: false
+                reuseCurrentImage: false,
+                includesSitePreview: sitePreviewKey != nil
             )
         )
     }
@@ -473,19 +559,26 @@ final class TabPreviewController {
             return
         }
         let tooltipController = presentationController
+        let isInteractive = refreshSitePreview(for: target, in: browserState) != nil
+        if isInteractive {
+            sitePreviewOwnerID = ownerID
+        } else if sitePreviewOwnerID == ownerID {
+            sitePreviewOwnerID = nil
+        }
         let isActiveOwner = tooltipController.activeOwnerID == ownerID
         if isActiveOwner || tooltipController.pendingOwnerID == ownerID {
             tooltipController.update(
                 ownerID: ownerID,
                 anchorView: anchorView,
                 content: previewView,
-                configuration: configuration(placement: placement),
+                configuration: configuration(placement: placement, isInteractive: isInteractive),
                 anchorRectProvider: anchorRectProvider,
                 prepareForPresentation: preparation(
                     anchorView: anchorView,
                     target: target,
                     browserState: browserState,
-                    reuseCurrentImage: isActiveOwner
+                    reuseCurrentImage: isActiveOwner,
+                    includesSitePreview: isInteractive
                 )
             )
         } else {
@@ -493,13 +586,14 @@ final class TabPreviewController {
                 ownerID: ownerID,
                 anchorView: anchorView,
                 content: previewView,
-                configuration: configuration(placement: placement),
+                configuration: configuration(placement: placement, isInteractive: isInteractive),
                 anchorRectProvider: anchorRectProvider,
                 prepareForPresentation: preparation(
                     anchorView: anchorView,
                     target: target,
                     browserState: browserState,
-                    reuseCurrentImage: false
+                    reuseCurrentImage: false,
+                    includesSitePreview: isInteractive
                 )
             )
         }
@@ -513,8 +607,11 @@ final class TabPreviewController {
         presentationController.dismiss(ownerID: ownerID)
     }
 
-    private func configuration(placement: CustomTooltipPlacement) -> CustomTooltipConfiguration {
-        CustomTooltipConfiguration(
+    private func configuration(
+        placement: CustomTooltipPlacement,
+        isInteractive: Bool
+    ) -> CustomTooltipConfiguration {
+        var configuration = CustomTooltipConfiguration(
             showDelay: Self.showDelay,
             displayDuration: nil,
             placement: placement,
@@ -522,13 +619,27 @@ final class TabPreviewController {
             handoffGroup: .tabPreview,
             handoffFrameAnimationDuration: Self.handoffFrameAnimationDuration
         )
+        configuration.isInteractive = isInteractive
+        return configuration
+    }
+
+    /// Starts a Site Preview query as the pointer enters, so the data is
+    /// usually there by the time the show delay ends.
+    private func refreshSitePreview(
+        for target: TabPreviewTarget,
+        in browserState: BrowserState
+    ) -> SitePreviewStore.Key? {
+        guard let key = resolver.sitePreviewKey(for: target, in: browserState) else { return nil }
+        SitePreviewStore.shared.refreshIfNeeded(key: key, windowID: browserState.windowId)
+        return key
     }
 
     private func preparation(
         anchorView: NSView,
         target: TabPreviewTarget,
         browserState: BrowserState,
-        reuseCurrentImage: Bool
+        reuseCurrentImage: Bool,
+        includesSitePreview: Bool
     ) -> CustomTooltipPresentationPreparation {
         { [weak self, weak anchorView, weak browserState] in
             guard let self,
@@ -548,9 +659,19 @@ final class TabPreviewController {
             guard let content = self.resolver.resolve(
                 target,
                 in: browserState,
-                reusing: reusableContent
+                reusing: reusableContent,
+                includesSitePreview: includesSitePreview
             ) else {
                 return false
+            }
+            self.viewModel.openURL = { [weak self, weak browserState] url in
+                switch target {
+                case .tab(let tab):
+                    browserState?.openOrFocusPinnedTab(tab, url: url.absoluteString)
+                case .bookmark(let bookmark):
+                    browserState?.openBookmark(bookmark, pageURL: url.absoluteString)
+                }
+                self?.presentationController.dismissAll()
             }
             self.viewModel.update(content)
             return true
@@ -746,6 +867,12 @@ final class TabPreviewRegistration {
             .sink { [weak self] _ in self?.liveTabSetChanged() }
             .store(in: &hoverStateCancellables)
         browserState.$pinnedTabs
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshIfHovering() }
+            .store(in: &hoverStateCancellables)
+        // The first hover asks Mirage what it previews; re-evaluate once it answers.
+        SitePreviewStore.shared.$capabilities
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshIfHovering() }

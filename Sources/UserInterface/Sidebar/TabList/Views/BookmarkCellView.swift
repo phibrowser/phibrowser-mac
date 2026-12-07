@@ -158,6 +158,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         usesSplitTabPreview = false
         tabPreviewRegistration.invalidate()
         splitTabPreviewRegistration.invalidate()
+        rowView.unreadDot.bind(url: nil, browserState: nil)
         peekTabViewModel.prepareForReuse()
         rowView.closeFolderIconPicker()
         resetState()
@@ -636,6 +637,8 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     private func configurePreview(for bookmark: Bookmark, browserState: BrowserState?) {
+        let isPlainBookmark = !bookmark.isFolder && bookmark.secondaryUrl?.isEmpty != false
+        rowView.unreadDot.bind(url: isPlainBookmark ? bookmark.url : nil, browserState: browserState)
         guard let browserState else {
             usesSplitTabPreview = false
             tabPreviewRegistration.invalidate()
@@ -1032,6 +1035,7 @@ final class SidebarBookmarkRowContentView: NSView {
     private let closeButton = SideTabIconButton()
     private var shareInsteadButton: (offer: BrowserTabSharingState.ShareInsteadOffer, view: SideTabIconButton)?
     private let badgeView = SideTabCornerBadgeView()
+    let unreadDot = SitePreviewUnreadDot()
     private var beingSharedOutlineHost: TabDecorativeHostingView?
 
     private var theme: Theme?
@@ -1158,6 +1162,7 @@ final class SidebarBookmarkRowContentView: NSView {
         closeButton.onClick = { [weak self] in self?.onClose() }
         contentView.addSubview(closeButton)
 
+        contentView.addSubview(unreadDot)
         contentView.addSubview(badgeView)
     }
 
@@ -1274,6 +1279,10 @@ final class SidebarBookmarkRowContentView: NSView {
                           liveModel: state.primaryTabIsLive ? primaryTabViewModel : nil,
                           showsSharedDot: isSplit,
                           hoverFill: hoverFill)
+            // Same top-trailing corner as the favicon's recording dot.
+            let dot = SitePreviewUnreadDot.diameter
+            unreadDot.frame = NSRect(x: slotRect.maxX + 3 - dot, y: slotRect.minY - 3,
+                                     width: dot, height: dot)
         }
         renderOpenIndicator(besides: slotRect)
         var x = slotRect.maxX + spacing

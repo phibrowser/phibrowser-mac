@@ -1,0 +1,304 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import XCTest
+@testable import Phi
+
+@MainActor
+final class SitePreviewTests: XCTestCase {
+    private static let describeJSON = """
+    {"requestId":"d1","protocolVersion":1,"capabilitiesVersion":"1","services":[
+      {"service":"gmail","match":[{"host":"mail.google.com","pathPrefix":"/mail"}],"sections":["unread"]},
+      {"service":"notion","match":[{"host":"app.notion.com"},{"host":"www.notion.so"}],"sections":["recent"]},
+      {"service":"linear","match":[{"host":"linear.app"}],"sections":["assigned","created"]},
+      {"service":"calendar","match":[{"host":"calendar.google.com"}],"sections":["upcoming"]}
+    ]}
+    """
+
+    private static let gmailResult = """
+    {"requestId":"REQ","capabilitiesVersion":"1","fetchedAt":"2026-12-02T08:00:00.000Z","preview":{
+      "service":"gmail","status":{"state":"ok"},"accounts":[{
+        "status":{"state":"ok"},
+        "account":{"key":"ada@example.com","email":"ada@example.com","displayName":"Ada",
+                   "avatar":{"kind":"url","url":"https://lh3.googleusercontent.com/a"},"matchesUrl":true,"authUser":1},
+        "inboxUrl":"https://mail.google.com/mail/u/1/#inbox",
+        "composeUrl":"https://mail.google.com/mail/u/1/#inbox?compose=new","unreadCount":42,
+        "messages":[{"id":"1789","subject":"Q4","snippet":"Numbers","from":{"name":"Grace","email":"g@example.com"},
+                     "receivedAt":"2026-12-02T07:58:00Z","url":"https://mail.google.com/mail?message_id=1"}]
+      }]
+    }}
+    """
+
+    private func spin(until condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(2)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    private func decodeDescribe() throws -> SitePreviewCapabilities {
+        let result = try JSONDecoder().decode(
+            SitePreviewDescribeResult.self, from: Data(Self.describeJSON.utf8))
+        return SitePreviewCapabilities(
+            capabilitiesVersion: result.capabilitiesVersion, services: result.services)
+    }
+
+    func testCapabilitiesMatchHostAndPathPrefix() throws {
+        let capabilities = try decodeDescribe()
+        XCTAssertEqual(capabilities.capability(for: "https://mail.google.com/mail/u/0/#inbox")?.service, .gmail)
+        XCTAssertNil(capabilities.capability(for: "https://mail.google.com/chat"))
+        XCTAssertEqual(capabilities.capability(for: "https://app.notion.com/abc")?.service, .notion)
+        XCTAssertEqual(capabilities.capability(for: "https://linear.app/phi/my-issues")?.sections, ["assigned", "created"])
+        XCTAssertNil(capabilities.capability(for: "https://calendar.google.com/"), "unknown services have no UI")
+        XCTAssertNil(capabilities.capability(for: "https://example.com/"))
+    }
+
+    func testDecodesEachServicePreview() throws {
+        let gmail = try JSONDecoder().decode(
+            SitePreviewQueryResult.self,
+            from: Data(Self.gmailResult.replacingOccurrences(of: "REQ", with: "q").utf8))
+        guard case .gmail(let preview) = gmail.preview else { return XCTFail("expected gmail") }
+        XCTAssertEqual(preview.accounts.first?.unreadCount, 42)
+        XCTAssertEqual(
+            preview.accounts.first?.composeUrl?.absoluteString,
+            "https://mail.google.com/mail/u/1/#inbox?compose=new")
+        XCTAssertEqual(preview.accounts.first?.account.title, "Ada")
+        XCTAssertEqual(preview.accounts.first?.messages.first?.from.name, "Grace")
+        XCTAssertNotNil(SitePreviewDate.parse(preview.accounts.first?.messages.first?.receivedAt))
+
+        let notion = """
+        {"requestId":"n","capabilitiesVersion":"1","fetchedAt":"x","preview":{"service":"notion","status":{"state":"ok"},
+          "workspaces":[{"status":{"state":"ok"},"account":{"key":"u","matchesUrl":false},
+            "workspace":{"id":"s","name":"Phi","url":"https://app.notion.com"},
+            "newPageUrl":"https://app.notion.com/new",
+            "pages":[{"id":"p","title":"","icon":{"kind":"emoji","value":"📄"},"kind":"database",
+                      "visitedAt":"2026-12-02T07:00:00.000Z","url":"https://app.notion.com/p"}]}]}}
+        """
+        guard case .notion(let notionPreview) = try JSONDecoder().decode(
+            SitePreviewQueryResult.self, from: Data(notion.utf8)).preview else {
+            return XCTFail("expected notion")
+        }
+        XCTAssertEqual(notionPreview.workspaces.first?.pages.first?.kind, .database)
+        XCTAssertEqual(notionPreview.workspaces.first?.newPageUrl?.absoluteString, "https://app.notion.com/new")
+        XCTAssertEqual(notionPreview.workspaces.first?.pages.first?.icon, .emoji("📄"))
+
+        let linear = """
+        {"requestId":"l","capabilitiesVersion":"1","fetchedAt":"x","preview":{"service":"linear",
+          "status":{"state":"signedOut","signInUrl":"https://linear.app/login"},"workspaces":[]}}
+        """
+        let linearResult = try JSONDecoder().decode(SitePreviewQueryResult.self, from: Data(linear.utf8))
+        XCTAssertEqual(linearResult.preview?.status, .signedOut(signInURL: URL(string: "https://linear.app/login")!))
+    }
+
+    func testDecodesInlinedImage() throws {
+        let json = #"{"kind":"data","dataUrl":"data:image/png;base64,AAEC"}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(SitePreviewImage.self, from: Data(json.utf8)),
+            .data(Data([0, 1, 2])))
+    }
+
+    func testStoreDescribesThenQueriesAndCachesTheResult() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+            },
+            now: { clock }
+        )
+        let url = "https://mail.google.com/mail/u/1/"
+        let key = SitePreviewStore.Key(profileID: "Default", url: url)
+
+        XCTAssertNil(store.capability(for: url, windowID: 3))
+        XCTAssertEqual(sent.map(\.type), [SitePreviewStore.describeType])
+        XCTAssertEqual(sent[0].payload["windowId"] as? Int, 3)
+        let describeID = try XCTUnwrap(sent[0].payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        XCTAssertEqual(store.capability(for: url, windowID: 3)?.service, .gmail)
+
+        store.refreshIfNeeded(key: key, windowID: 3)
+        spin(until: { sent.count == 2 })
+        let query = try XCTUnwrap(sent.last)
+        XCTAssertEqual(query.type, SitePreviewStore.queryType)
+        XCTAssertEqual(query.payload["service"] as? String, "gmail")
+        XCTAssertEqual(query.payload["sections"] as? [String], ["unread"])
+        XCTAssertEqual(store.entry(for: key)?.isLoading, true)
+
+        let queryID = try XCTUnwrap(query.payload["requestId"] as? String)
+        store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        spin(until: { store.entry(for: key)?.isLoading == false })
+        XCTAssertEqual(store.entry(for: key)?.isLoading, false)
+        XCTAssertNotNil(store.entry(for: key)?.preview)
+
+        let sentBefore = sent.count
+        store.refreshIfNeeded(key: key, windowID: 3)
+        XCTAssertEqual(sent.count, sentBefore, "a fresh result is reused")
+        clock = clock.addingTimeInterval(31)
+        store.refreshIfNeeded(key: key, windowID: 3)
+        spin(until: { sent.count == sentBefore + 1 })
+        XCTAssertEqual(sent.count, sentBefore + 1)
+    }
+
+    func testWatchedItemsAreQueriedOnceDescribedAndGmailReportsUnread() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+            },
+            isAppVisible: { true })
+        let gmailKey = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        let notionKey = SitePreviewStore.Key(profileID: "Default", url: "https://app.notion.com/x")
+        let otherKey = SitePreviewStore.Key(profileID: "Default", url: "https://example.com/")
+
+        let watches = [
+            store.watch(key: gmailKey, windowID: 3),
+            store.watch(key: notionKey, windowID: 3),
+            store.watch(key: otherKey, windowID: 3),
+        ]
+        XCTAssertEqual(sent.map(\.type), [SitePreviewStore.describeType])
+        let describeID = try XCTUnwrap(sent[0].payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        spin(until: { sent.count == 3 })
+        XCTAssertEqual(Set(sent.dropFirst().map { $0.payload["url"] as? String }), [gmailKey.url, notionKey.url],
+                       "URLs that match no service are not queried")
+        XCTAssertFalse(store.hasUnreadMail(for: gmailKey))
+
+        let gmailQuery = try XCTUnwrap(sent.first { $0.payload["url"] as? String == gmailKey.url })
+        let queryID = try XCTUnwrap(gmailQuery.payload["requestId"] as? String)
+        store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        spin(until: { store.entry(for: gmailKey)?.preview != nil })
+        XCTAssertTrue(store.hasUnreadMail(for: gmailKey))
+        XCTAssertFalse(store.hasUnreadMail(for: notionKey))
+        watches.forEach { $0.cancel() }
+    }
+
+    func testPollingWaitsForTheServiceIntervalAndAVisibleWindow() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        var visible = true
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+            },
+            now: { clock },
+            isAppVisible: { visible })
+        let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        let watch = store.watch(key: key, windowID: 3)
+        let describeID = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        spin(until: { sent.count == 2 })
+        let queryID = try XCTUnwrap(sent.last?.payload["requestId"] as? String)
+        store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        spin(until: { store.entry(for: key)?.isLoading == false })
+
+        clock += 60
+        store.pollWatched()
+        XCTAssertEqual(sent.count, 2, "Gmail's interval has not passed")
+
+        // Past the interval even in Low Power Mode.
+        clock += 3 * SitePreviewStore.pollInterval(for: .gmail)
+        visible = false
+        store.pollWatched()
+        XCTAssertEqual(sent.count, 2, "no polling while every window is hidden")
+
+        visible = true
+        store.pollWatched()
+        spin(until: { sent.count == 3 })
+        XCTAssertEqual(sent.last?.type, SitePreviewStore.queryType)
+        watch.cancel()
+    }
+
+    func testWatchingWhileHiddenWaitsForAVisibleWindow() {
+        var sent: [String] = []
+        var visible = false
+        let store = SitePreviewStore(
+            broadcast: { type, _ in sent.append(type) },
+            isAppVisible: { visible })
+        let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/0/")
+        let watch = store.watch(key: key, windowID: 3)
+        XCTAssertTrue(sent.isEmpty)
+
+        visible = true
+        store.pollWatched()
+        XCTAssertEqual(sent, [SitePreviewStore.describeType])
+        watch.cancel()
+    }
+
+    func testDecodesGoogleCalendarPreview() throws {
+        let json = """
+        {"requestId":"c","capabilitiesVersion":"2","fetchedAt":"x","preview":{"service":"googleCalendar","status":{"state":"ok"},
+          "accounts":[{"status":{"state":"ok"},"account":{"key":"a@example.com","email":"a@example.com","matchesUrl":true,"authUser":0},
+            "calendarUrl":"https://calendar.google.com/calendar/u/0/r",
+            "newEventUrl":"https://calendar.google.com/calendar/u/0/r/eventedit",
+            "events":[{"id":"e","title":"Standup","start":"2026-12-04T10:00:00+08:00","end":"2026-12-04T10:30:00+08:00",
+                       "color":"#039be5","url":"https://www.google.com/calendar/event?eid=e"}]}]}}
+        """
+        let result = try JSONDecoder().decode(SitePreviewQueryResult.self, from: Data(json.utf8))
+        guard case .googleCalendar(let preview) = result.preview else { return XCTFail("expected calendar") }
+        XCTAssertEqual(preview.accounts.first?.events.first?.title, "Standup")
+        XCTAssertEqual(
+            preview.accounts.first?.newEventUrl?.absoluteString,
+            "https://calendar.google.com/calendar/u/0/r/eventedit")
+    }
+
+    private func calendarEvent(_ id: String, _ start: Date, minutes: Double) -> GoogleCalendarEvent {
+        let formatter = ISO8601DateFormatter()
+        return GoogleCalendarEvent(
+            id: id, title: id,
+            start: formatter.string(from: start),
+            end: formatter.string(from: start.addingTimeInterval(minutes * 60)),
+            color: nil, url: URL(string: "https://calendar.google.com")!)
+    }
+
+    func testCalendarLayoutShowsTodayFromTheCurrentHour() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 4))!
+        let layout = SitePreviewCalendarLayout(
+            events: [
+                calendarEvent("a", day.addingTimeInterval(16 * 3600), minutes: 60),
+                calendarEvent("b", day.addingTimeInterval(16.5 * 3600), minutes: 60),
+                calendarEvent("late", day.addingTimeInterval(22 * 3600), minutes: 30),
+                calendarEvent("tomorrow", day.addingTimeInterval(33 * 3600), minutes: 30),
+            ],
+            now: day.addingTimeInterval(14.5 * 3600), calendar: calendar)
+        XCTAssertEqual(layout.windowStart, day.addingTimeInterval(14 * 3600))
+        XCTAssertEqual(layout.blocks.map(\.id), ["a", "b"])
+        XCTAssertEqual(layout.blocks.map(\.column), [0, 1])
+        XCTAssertEqual(layout.columns, 2)
+        XCTAssertEqual(layout.remainingToday, 3)
+    }
+
+    func testCalendarLayoutIgnoresLaterDaysAndKeepsTheWindowInToday() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 4))!
+        let layout = SitePreviewCalendarLayout(
+            events: [calendarEvent("tomorrow", day.addingTimeInterval(33 * 3600), minutes: 30)],
+            now: day.addingTimeInterval(22.5 * 3600), calendar: calendar)
+        XCTAssertEqual(layout.windowStart, day.addingTimeInterval(18 * 3600))
+        XCTAssertTrue(layout.blocks.isEmpty)
+        XCTAssertEqual(layout.remainingToday, 0)
+    }
+
+    func testCalendarLayoutKeepsTheCurrentHourDuringALongEvent() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 4))!
+        let layout = SitePreviewCalendarLayout(
+            events: [
+                calendarEvent("long", day.addingTimeInterval(8 * 3600), minutes: 9 * 60),
+                calendarEvent("short1", day.addingTimeInterval(15 * 3600), minutes: 15),
+                calendarEvent("short2", day.addingTimeInterval(15.25 * 3600), minutes: 15),
+            ],
+            now: day.addingTimeInterval(14 * 3600), calendar: calendar)
+        XCTAssertEqual(layout.windowStart, day.addingTimeInterval(14 * 3600))
+        XCTAssertEqual(layout.blocks.map(\.id), ["long", "short1", "short2"])
+        XCTAssertEqual(layout.blocks.map(\.column), [0, 1, 2], "short events take 30 minutes on screen")
+    }
+}

@@ -31,15 +31,17 @@ final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
         self.openAccountPage = openAccountPage
     }
 
-    func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+    func presentPrompt(_ request: PendingResetRequestDTO, canApprove: @escaping @MainActor () -> Bool,
+                       isCurrent: @escaping @MainActor () -> Bool,
                        answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
         scheduler {
             MainActor.assumeIsolated {
                 // Answered elsewhere, withdrawn, or the account went away while this waited.
                 guard isCurrent() else { return }
-                let alert = Self.promptAlert(for: request)
+                let approvable = canApprove()
+                let alert = Self.promptAlert(for: request, canApprove: approvable)
                 NSApp.requestUserAttention(.informationalRequest)
-                answer(Self.choice(for: alert.runModal()))
+                answer(Self.choice(for: alert.runModal(), canApprove: approvable))
             }
         }
     }
@@ -90,10 +92,20 @@ final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
     /// "Was that you?" with the requesting Mac's name and platform, the request date and the
     /// date from which that Mac can delete the data. **Yes** hands that Mac the account key, so Return does not press it;
     /// Escape is **Not Now**, which decides nothing.
-    static func promptAlert(for request: PendingResetRequestDTO) -> NSAlert {
+    ///
+    /// After the request's date (`canApprove` false, review finding 4) there is no **Yes**: the
+    /// text says the time to let that Mac join from here has passed, and the buttons are the
+    /// decline (no key equivalent) and **Not Now** (Escape).
+    static func promptAlert(for request: PendingResetRequestDTO, canApprove: Bool = true) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = ResetApprovalStrings.promptTitle
+        guard canApprove else {
+            alert.informativeText = ResetApprovalStrings.promptMessageAfterDate(name: request.requestingName)
+            alert.addButton(withTitle: ResetApprovalStrings.promptDecline).keyEquivalent = ""
+            alert.addButton(withTitle: ResetApprovalStrings.promptNotNow).keyEquivalent = "\u{1b}"
+            return alert
+        }
         alert.informativeText = ResetApprovalStrings.promptMessage(
             name: request.requestingName, platform: DevicesSettingView.platformName(request.requestingPlatform),
             requestedAt: request.createdAt, deletesAt: request.executeAfter)
@@ -105,7 +117,8 @@ final class SyncResetApprovalAlertPresenter: SyncResetApprovalPresenting {
         return alert
     }
 
-    static func choice(for response: NSApplication.ModalResponse) -> SyncResetPromptChoice {
+    static func choice(for response: NSApplication.ModalResponse, canApprove: Bool = true) -> SyncResetPromptChoice {
+        guard canApprove else { return response == .alertFirstButtonReturn ? .decline : .dismiss }
         switch response {
         case .alertFirstButtonReturn: return .approve
         case .alertSecondButtonReturn: return .decline

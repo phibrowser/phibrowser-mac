@@ -834,6 +834,26 @@ the alert, withdrawn, expired) its join row leaves the list together with the
 banner and stays out while a pending-list load still returns it, so it never
 shows as an ordinary join with a code and **Approve** (staging, package 1102).
 
+**After the request's date only Decline is offered** (review finding 4). The request's
+join row expires on the server at `execute_after` (the join approve route refuses an
+expired row with 409 `join_not_pending`; sync-service `internal/data/keys_join.go`,
+`ApproveJoinRequest`, `joinUnexpired`), while the request stays pending for 7 more days
+and its deny route has no date guard (`DenyResetRequest` in
+`internal/data/keys_reset_requests.go` checks only the enrolled device and `pending`).
+So an enrolled Mac that comes online in that window cannot let the other Mac join:
+`SyncResetApprovalCenter.canApprove` is false from `execute_after` by the local clock
+(the client has no server time) and, whatever the clock says, once an approval was
+refused with `join_not_pending` while the request is still pending. Then the alert has
+no **Yes**: it says "“<name>” asked to start sync over, and the time to let it join from
+this Mac has passed. If that was not you, decline now to keep your synced data. If it was
+you and you want to keep your data, cancel the request on that Mac, then set up sync there
+again and approve it in Settings → Sync on this Mac." with the decline (no key
+equivalent) and **Not Now** (Escape). The banner says "“<name>” asked to start sync over.
+It can no longer join from here. Decline if this was not you." with **Decline** only. An
+approval that still arrives (an alert left open across the date, the waiting list) is
+refused before the code step. The waiting list has no row for it: the server's pending
+join list leaves out expired rows. Before the date nothing changes.
+
 **An ordinary Approve never skips the code step** (review finding 1). The join list
 carries nothing that marks a start-over request's row (sync-service's
 `GET /keys/v1/join-requests?status=pending` items are `request_id`, the public key,

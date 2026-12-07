@@ -25,6 +25,15 @@ enum ResetApprovalStrings {
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
     }
 
+    /// The alert's text after the request's date, when this Mac can no longer let that Mac join
+    /// (review finding 4).
+    static func promptMessageAfterDate(name: String) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.prompt.messageAfterDate",
+            value: "“%@” asked to start sync over, and the time to let it join from this Mac has passed. If that was not you, decline now to keep your synced data. If it was you and you want to keep your data, cancel the request on that Mac, then set up sync there again and approve it in Settings → Sync on this Mac.",
+            comment: "Alert text on a Mac set up for sync when another Mac's request to start sync over is past its date and can no longer be approved; %@ is the requesting Mac's name"),
+            name)
+    }
+
     static let promptApprove = NSLocalizedString("sync.resetApproval.prompt.approve",
         value: "Yes, let that Mac join",
         comment: "Alert button: the request to start sync over was the user's own; approves the requesting Mac so it joins sync and nothing is deleted")
@@ -110,6 +119,14 @@ enum ResetApprovalStrings {
             value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. That Mac can delete it from %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data.",
             comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data"),
             name, platform, ResetRequestStrings.formatted(requestedAt), ResetRequestStrings.formatted(deletesAt))
+    }
+
+    /// The banner's text after the request's date: decline only (review finding 4).
+    static func bannerDetailAfterDate(name: String) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.banner.detailAfterDate",
+            value: "“%@” asked to start sync over. It can no longer join from here. Decline if this was not you.",
+            comment: "Settings → Sync - detail of the start over request banner once the request is past its date and can only be declined; %@ is the requesting Mac's name"),
+            name)
     }
 
     static let bannerApprove = NSLocalizedString("sync.resetApproval.banner.approve",

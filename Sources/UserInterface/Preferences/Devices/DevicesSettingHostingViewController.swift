@@ -201,6 +201,7 @@ final class DevicesSettingHostingViewController: NSViewController {
         // Every ordinary Approve goes through the center: a start-over request's join row takes
         // the code step there instead of the ordinary approval.
         if let center = syncKeyController?.resetApprovals {
+            viewModel.canApproveResetRequest = { [weak center] in center?.canApprove($0) ?? false }
             viewModel.approveJoinAction = { [weak center] item in
                 guard AccountController.shared.account?.userID == accountID, let center else {
                     throw DevicesRemoveDeviceError.syncControllerUnavailable

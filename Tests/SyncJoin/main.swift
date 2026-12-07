@@ -584,7 +584,8 @@ actor JoinAPI: KeyEnvelopeAPI {
             var prompts: [PendingResetRequestDTO] = []
             var outcomes: [SyncResetAnswerOutcome] = []
             var held: (isCurrent: () -> Bool, answer: (SyncResetPromptChoice) -> Void)?
-            func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+            func presentPrompt(_ request: PendingResetRequestDTO, canApprove: @escaping @MainActor () -> Bool,
+                               isCurrent: @escaping @MainActor () -> Bool,
                                answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
                 prompts.append(request)
                 guard let choice else { held = (isCurrent, answer); return }

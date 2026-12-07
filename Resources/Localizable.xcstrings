@@ -135832,6 +135832,17 @@
         }
       }
     },
+    "sync.resetApproval.banner.detailAfterDate" : {
+      "comment" : "Settings → Sync - detail of the start over request banner once the request is past its date and can only be declined; %@ is the requesting Mac's name",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” asked to start sync over. It can no longer join from here. Decline if this was not you."
+          }
+        }
+      }
+    },
     "sync.resetApproval.banner.title" : {
       "comment" : "Settings → Sync - title of the banner shown while another Mac's request to delete the account's sync data and start over is pending",
       "localizations" : {
@@ -135982,6 +135993,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. That Mac can delete it from %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.messageAfterDate" : {
+      "comment" : "Alert text on a Mac set up for sync when another Mac's request to start sync over is past its date and can no longer be approved; %@ is the requesting Mac's name",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” asked to start sync over, and the time to let it join from this Mac has passed. If that was not you, decline now to keep your synced data. If it was you and you want to keep your data, cancel the request on that Mac, then set up sync there again and approve it in Settings → Sync on this Mac."
           }
         }
       }

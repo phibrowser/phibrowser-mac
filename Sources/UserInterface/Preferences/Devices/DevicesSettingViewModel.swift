@@ -105,6 +105,10 @@ final class DevicesSettingViewModel: ObservableObject {
     /// until it resolves. Read with the device list on every load and poll.
     @Published private(set) var resetApprovalRequest: PendingResetRequestDTO?
     @Published private(set) var isAnsweringResetRequest = false
+    /// Whether the banner offers **Approve**: false after the request's date (the center's
+    /// `canApprove`); **Decline** stays (review finding 4).
+    @Published private(set) var resetApprovalCanApprove = true
+    var canApproveResetRequest: (PendingResetRequestDTO) -> Bool = { _ in true }
     /// `SyncResetApprovalCenter.check(.settings)` on the shared controller; nil when none.
     var checkResetRequest: () async -> PendingResetRequestDTO? = { nil }
     /// `SyncResetApprovalCenter.answer(_:to:)`, which also shows the outcome.
@@ -385,12 +389,14 @@ final class DevicesSettingViewModel: ObservableObject {
             pending.removeAll { $0.id == shown.joinRequestId }
         }
         resetApprovalRequest = request
+        resetApprovalCanApprove = request.map(canApproveResetRequest) ?? true
     }
 
     /// The banner's **Approve** (`.approve`) and **Decline** (`.decline`). The outcome is shown by
     /// the center's presenter, as after the alert; the pane then reloads what the answer changed.
     func answerResetApproval(_ choice: SyncResetPromptChoice) async {
-        guard let request = resetApprovalRequest, !isAnsweringResetRequest, isCurrentAccount() else { return }
+        guard let request = resetApprovalRequest, !isAnsweringResetRequest, isCurrentAccount(),
+              choice != .approve || resetApprovalCanApprove else { return }
         isAnsweringResetRequest = true
         defer { isAnsweringResetRequest = false }
         await answerResetRequest(choice, request)

@@ -264,6 +264,25 @@ final class DevicesSettingViewModelTests: XCTestCase {
         await failed.stopPolling()
     }
 
+    /// Review finding 4: after the request's date the banner offers Decline only.
+    func testTheBannerAfterTheDateOffersOnlyDecline() async throws {
+        let (_, mgr, svc, _) = try await unlockedStack()
+        let request = DeviceApprovalServiceTests.resetRequest(publicKey: Data(count: 32))
+        var answers: [SyncResetPromptChoice] = []
+        let vm = DevicesSettingViewModel(manager: mgr, approvals: svc)
+        vm.checkResetRequest = { request }
+        vm.canApproveResetRequest = { _ in false }
+        vm.answerResetRequest = { choice, _ in answers.append(choice) }
+        await vm.loadAll()
+        XCTAssertEqual(vm.resetApprovalRequest, request)
+        XCTAssertFalse(vm.resetApprovalCanApprove)
+        await vm.answerResetApproval(.approve)
+        XCTAssertTrue(answers.isEmpty, "no approval after the date")
+        await vm.answerResetApproval(.decline)
+        XCTAssertEqual(answers, [.decline])
+        await vm.stopPolling()
+    }
+
     /// A check that finishes after the pane stopped does not publish.
     func testResetApprovalCheckDoesNotPublishAfterThePaneStops() async throws {
         let (_, mgr, svc, _) = try await unlockedStack()

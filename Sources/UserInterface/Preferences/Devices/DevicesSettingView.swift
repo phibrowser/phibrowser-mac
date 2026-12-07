@@ -292,15 +292,20 @@ struct DevicesSettingView: View {
     private func resetApprovalBanner(_ request: PendingResetRequestDTO) -> some View {
         SettingsDetailCard {
             row(ResetApprovalStrings.bannerTitle) {
-                hintText(ResetApprovalStrings.bannerDetail(name: request.requestingName,
-                    platform: Self.platformName(request.requestingPlatform),
-                    requestedAt: request.createdAt, deletesAt: request.executeAfter))
+                // After the request's date only the decline is offered (review finding 4).
+                hintText(viewModel.resetApprovalCanApprove
+                    ? ResetApprovalStrings.bannerDetail(name: request.requestingName,
+                        platform: Self.platformName(request.requestingPlatform),
+                        requestedAt: request.createdAt, deletesAt: request.executeAfter)
+                    : ResetApprovalStrings.bannerDetailAfterDate(name: request.requestingName))
             } control: {
                 if viewModel.isAnsweringResetRequest { ProgressView().controlSize(.small) }
-                actionButton(ResetApprovalStrings.bannerApprove) {
-                    Task { await viewModel.answerResetApproval(.approve) }
+                if viewModel.resetApprovalCanApprove {
+                    actionButton(ResetApprovalStrings.bannerApprove) {
+                        Task { await viewModel.answerResetApproval(.approve) }
+                    }
+                    .disabled(viewModel.isAnsweringResetRequest)
                 }
-                .disabled(viewModel.isAnsweringResetRequest)
                 actionButton(ResetApprovalStrings.bannerDecline) {
                     Task { await viewModel.answerResetApproval(.decline) }
                 }

@@ -26,7 +26,10 @@ protocol SyncResetApprovalPresenting: AnyObject {
     /// Schedules the "Was that you?" alert for `request`. When it comes up, `isCurrent` says
     /// whether the request is still the pending one (it may have been answered meanwhile, and
     /// then nothing is shown). `answer` is called at most once with the user's choice.
-    func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+    /// `canApprove` is asked when the alert is built: false after the request's date (review
+    /// finding 4), and the alert then offers only the decline and Not Now.
+    func presentPrompt(_ request: PendingResetRequestDTO, canApprove: @escaping @MainActor () -> Bool,
+                       isCurrent: @escaping @MainActor () -> Bool,
                        answer: @escaping @MainActor (SyncResetPromptChoice) -> Void)
     /// Schedules the code step that follows **Yes** (the alert's or the banner's): the
     /// verification code of the requesting Mac's key, to compare with the code that Mac shows.
@@ -90,10 +93,19 @@ final class SyncResetApprovalCenter {
     private var checkTask: Task<PendingResetRequestDTO?, Never>?
     private var answering: Set<String> = []
     private(set) var isRetired = false
+    /// The clock the request's date is compared with. The client has no server time for it; a
+    /// wrong local clock is corrected by the server's refusal (`approvalClosed`).
+    private let now: () -> Date
+    /// Requests whose approval the server refused because their join row expired (it lives until
+    /// the request's date) while the request itself was still pending: proof that the date has
+    /// passed whatever the local clock says.
+    private var approvalClosed: Set<String> = []
 
     init(approvals: DeviceApprovalService, isEnrolled: @escaping @MainActor () -> Bool,
          ledger: SyncResetPromptLedger? = nil,
-         requestsAvailable: Bool = KeyEnvelopeAPIClient.resetRequestsAvailable) {
+         requestsAvailable: Bool = KeyEnvelopeAPIClient.resetRequestsAvailable,
+         now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.approvals = approvals
         self.isEnrolled = isEnrolled
         self.requestsAvailable = requestsAvailable
@@ -163,7 +175,9 @@ final class SyncResetApprovalCenter {
         guard let presenter, !ledger.hasPrompted(operationId), !answering.contains(operationId) else { return }
         ledger.markPrompted(operationId)
         AppLogInfo("[phi-sync] reset request prompt scheduled op=\(operationId)")
-        presenter.presentPrompt(request, isCurrent: { [weak self] in
+        presenter.presentPrompt(request, canApprove: { [weak self] in
+            self?.canApprove(request) ?? false
+        }, isCurrent: { [weak self] in
             guard let self, !self.isRetired, self.isEnrolled() else { return false }
             return self.pending?.operationId == operationId && !self.answering.contains(operationId)
         }, answer: { [weak self] choice in
@@ -184,8 +198,19 @@ final class SyncResetApprovalCenter {
         guard !isRetired, requestsAvailable, !answering.contains(operationId) else { return nil }
         answering.insert(operationId)
         let outcome: SyncResetAnswerOutcome
+        var joinRowRefused = false
         switch choice {
         case .approve:
+            // After the date the join row has expired on the server (it lives until
+            // `execute_after`) while the request stays pending for 7 more days: no approval can
+            // succeed, so none is offered or attempted; decline stays (review finding 4).
+            guard canApprove(request) else {
+                answering.remove(operationId)
+                AppLogInfo("[phi-sync] reset request approval refused after its date op=\(operationId)")
+                let closed = SyncResetAnswerOutcome.failed(ResetApprovalStrings.requestExpiredError)
+                presenter?.presentOutcome(closed)
+                return closed
+            }
             // The code step: nothing is sent unless the user confirms that the requesting Mac
             // shows the code of the key the approval seals to. Cancel decides nothing, like
             // Not Now: the request stays pending and the banner keeps offering it.
@@ -201,6 +226,7 @@ final class SyncResetApprovalCenter {
             } catch {
                 AppLogWarn("[phi-sync] reset request approval failed op=\(operationId): \(PhiSyncLog.describe(error))")
                 outcome = .failed(Self.failureCopy(error))
+                joinRowRefused = (error as? JoinRequestError) == .notPending
             }
         case .decline:
             do {
@@ -221,7 +247,20 @@ final class SyncResetApprovalCenter {
         if outcome == .approved || outcome == .declined, pending?.operationId == operationId { pending = nil }
         presenter?.presentOutcome(outcome)
         await check(.answer, fresh: true)
+        // The join row was refused while the request is still pending: its date has passed on
+        // the server, so this request is no longer offered for approval (review finding 4).
+        if joinRowRefused, pending?.operationId == operationId {
+            approvalClosed.insert(operationId)
+            AppLogInfo("[phi-sync] reset request op=\(operationId) past its date on the server; approval closed")
+        }
         return outcome
+    }
+
+    /// Whether this Mac may still let the requesting Mac join: before the request's date
+    /// (`execute_after`, when its join row expires on the server) and not refused for that
+    /// already. After it only the decline is offered (review finding 4).
+    func canApprove(_ request: PendingResetRequestDTO) -> Bool {
+        now() < request.executeAfter && !approvalClosed.contains(request.operationId)
     }
 
     /// The ordinary **Approve** of a pending join row (Settings → Sync's waiting list). The

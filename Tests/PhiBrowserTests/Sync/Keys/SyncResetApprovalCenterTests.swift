@@ -15,9 +15,12 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         var choice: SyncResetPromptChoice = .dismiss
         var prompts: [PendingResetRequestDTO] = []
         var outcomes: [SyncResetAnswerOutcome] = []
-        func presentPrompt(_ request: PendingResetRequestDTO, isCurrent: @escaping @MainActor () -> Bool,
+        var approvable: [Bool] = []
+        func presentPrompt(_ request: PendingResetRequestDTO, canApprove: @escaping @MainActor () -> Bool,
+                           isCurrent: @escaping @MainActor () -> Bool,
                            answer: @escaping @MainActor (SyncResetPromptChoice) -> Void) {
             prompts.append(request)
+            approvable.append(canApprove())
             if isCurrent() { answer(choice) }
         }
         func presentOutcome(_ outcome: SyncResetAnswerOutcome) { outcomes.append(outcome) }
@@ -46,8 +49,12 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         presenter = RecordingPresenter()
     }
 
+    /// Before the test requests' date (`DeviceApprovalServiceTests.resetRequest` asks at a fixed
+    /// time with `execute_after` 48 hours later).
+    static let beforeTheDate = AccountKeyManagerTests.FakeAPI.fixedCreatedAt.addingTimeInterval(3600)
+
     private func makeCenter(enrolled: Bool = true, ledger: SyncResetPromptLedger? = nil,
-                            available: Bool = true) async throws
+                            available: Bool = true, now: Date = SyncResetApprovalCenterTests.beforeTheDate) async throws
         -> SyncResetApprovalCenter {
         let ledger = ledger ?? SyncResetPromptLedger()
         if enrolled { _ = try await manager.bootstrap() }
@@ -55,7 +62,7 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         let center = SyncResetApprovalCenter(
             approvals: DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider),
             isEnrolled: { manager.currentARK != nil }, ledger: ledger,
-            requestsAvailable: available)
+            requestsAvailable: available, now: { now })
         center.presenter = presenter
         return center
     }
@@ -315,7 +322,8 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         let service = DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider,
                                             resetRequestsAvailable: true)
         let gated = SyncResetApprovalCenter(approvals: service, isEnrolled: { true },
-                                            ledger: SyncResetPromptLedger(), requestsAvailable: true)
+                                            ledger: SyncResetPromptLedger(), requestsAvailable: true,
+                                            now: { Self.beforeTheDate })
         gated.presenter = presenter
         _ = center
         DeviceApprovalServiceTests.serve(pending, on: api)
@@ -349,6 +357,52 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertEqual(api.approveCalls.count, 2)
     }
 
+    // MARK: After the request's date (review finding 4)
+
+    /// Before the date the alert offers Yes; after it, no Yes, the code step is never reached,
+    /// and the decline still goes through.
+    func testAfterTheDateOnlyTheDeclineIsOffered() async throws {
+        let pending = request()
+        let before = try await makeCenter()
+        XCTAssertTrue(before.canApprove(pending))
+        api.pendingResetResults = [.success(pending)]
+        await before.check(.unlock)
+        XCTAssertEqual(presenter.approvable, [true])
+
+        try await setUp()
+        let after = try await makeCenter(now: pending.executeAfter.addingTimeInterval(1))
+        XCTAssertFalse(after.canApprove(pending))
+        api.pendingResetResults = [.success(pending)]
+        await after.check(.unlock)
+        XCTAssertEqual(presenter.approvable, [false], "the alert is built without Yes")
+        let refused = await after.answer(.approve, to: pending)
+        XCTAssertEqual(refused, .failed(ResetApprovalStrings.requestExpiredError))
+        XCTAssertTrue(presenter.codes.isEmpty, "the code step is never reached")
+        XCTAssertTrue(api.approveCalls.isEmpty)
+        api.pendingResetResults = [.success(nil)]
+        let declined = await after.answer(.decline, to: pending)
+        XCTAssertEqual(declined, .declined)
+        XCTAssertEqual(api.resetRequestDenies.count, 1)
+    }
+
+    /// The server refusing the join row while the request is still pending proves the date has
+    /// passed even when the local clock says otherwise: Approve is not offered again.
+    func testARefusedJoinRowClosesTheApprovalWhateverTheLocalClock() async throws {
+        let center = try await makeCenter()
+        let pending = request()
+        DeviceApprovalServiceTests.serve(pending, on: api)
+        api.pendingResetResults = [.success(pending), .success(pending)]
+        api.approveJoinError = JoinRequestError.notPending
+        XCTAssertTrue(center.canApprove(pending))
+        let outcome = await center.answer(.approve, to: pending)
+        XCTAssertEqual(outcome, .failed(ResetApprovalStrings.requestExpiredError))
+        XCTAssertEqual(center.pending, pending, "still pending on the server")
+        XCTAssertFalse(center.canApprove(pending), "no Approve offered again")
+        let again = await center.answer(.approve, to: pending)
+        XCTAssertEqual(presenter.codes.count, 1, "the second Approve reaches no code step")
+        XCTAssertEqual(again, .failed(ResetApprovalStrings.requestExpiredError))
+    }
+
     func testRetiredCenterAsksAndAnswersNothing() async throws {
         let center = try await makeCenter()
         center.retire()
@@ -377,7 +431,7 @@ final class SyncResetApprovalAlertPresenterTests: XCTestCase {
         var scheduled: [() -> Void] = []
         let presenter = SyncResetApprovalAlertPresenter(scheduler: { scheduled.append($0) }, openAccountPage: {})
         var answers: [SyncResetPromptChoice] = []
-        presenter.presentPrompt(pending, isCurrent: { false }, answer: { answers.append($0) })
+        presenter.presentPrompt(pending, canApprove: { true }, isCurrent: { false }, answer: { answers.append($0) })
         XCTAssertEqual(scheduled.count, 1, "The modal session is scheduled, not entered on the caller's stack")
         scheduled[0]()
         XCTAssertTrue(answers.isEmpty, "A request answered meanwhile shows nothing and decides nothing")
@@ -417,6 +471,16 @@ final class SyncResetApprovalAlertPresenterTests: XCTestCase {
         XCTAssertEqual(alert.buttons.map(\.title), [ResetApprovalStrings.codeConfirm, ResetApprovalStrings.codeCancel])
         XCTAssertEqual(alert.buttons[0].keyEquivalent, "", "Return must not confirm")
         XCTAssertEqual(alert.buttons[1].keyEquivalent, "\u{1b}", "Escape cancels")
+    }
+
+    func testThePromptAfterTheDateHasNoYes() {
+        let alert = SyncResetApprovalAlertPresenter.promptAlert(for: pending, canApprove: false)
+        XCTAssertEqual(alert.informativeText, ResetApprovalStrings.promptMessageAfterDate(name: "New Mac"))
+        XCTAssertEqual(alert.buttons.map(\.title), [ResetApprovalStrings.promptDecline, ResetApprovalStrings.promptNotNow])
+        XCTAssertFalse(alert.buttons.contains { $0.keyEquivalent == "\r" }, "Return presses nothing")
+        XCTAssertEqual(alert.buttons[1].keyEquivalent, "\u{1b}")
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertFirstButtonReturn, canApprove: false), .decline)
+        XCTAssertEqual(SyncResetApprovalAlertPresenter.choice(for: .alertSecondButtonReturn, canApprove: false), .dismiss)
     }
 
     func testOutcomeAlerts() {

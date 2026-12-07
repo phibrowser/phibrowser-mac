@@ -21,6 +21,7 @@ struct WebContentHeaderView: View {
     var onBackSecondaryClick: (() -> Void)?
     var onForwardSecondaryClick: (() -> Void)?
     let onRefreshTap: () -> Void
+    var onRefreshSecondaryClick: (() -> Void)?
     let onStopLoadingTap: () -> Void
     let onChatTap: () -> Void
     let onFeedbackTap: () -> Void
@@ -54,6 +55,7 @@ struct WebContentHeaderView: View {
         onBackSecondaryClick: (() -> Void)? = nil,
         onForwardSecondaryClick: (() -> Void)? = nil,
         onRefreshTap: @escaping () -> Void,
+        onRefreshSecondaryClick: (() -> Void)? = nil,
         onStopLoadingTap: @escaping () -> Void,
         onChatTap: @escaping () -> Void,
         onFeedbackTap: @escaping () -> Void,
@@ -74,6 +76,7 @@ struct WebContentHeaderView: View {
         self.onBackSecondaryClick = onBackSecondaryClick
         self.onForwardSecondaryClick = onForwardSecondaryClick
         self.onRefreshTap = onRefreshTap
+        self.onRefreshSecondaryClick = onRefreshSecondaryClick
         self.onStopLoadingTap = onStopLoadingTap
         self.onChatTap = onChatTap
         self.onFeedbackTap = onFeedbackTap
@@ -253,6 +256,7 @@ struct WebContentHeaderView: View {
                 RefreshStopNavigationButton(
                     isProgressVisible: state.isProgressVisible,
                     onRefreshTap: onRefreshTap,
+                    onRefreshSecondaryClick: onRefreshSecondaryClick,
                     onStopLoadingTap: onStopLoadingTap
                 )
             }
@@ -263,6 +267,7 @@ struct WebContentHeaderView: View {
 private struct RefreshStopNavigationButton: View {
     let isProgressVisible: Bool
     let onRefreshTap: () -> Void
+    var onRefreshSecondaryClick: (() -> Void)?
     let onStopLoadingTap: () -> Void
 
     @StateObject private var lottieState = LottieAnimationViewState()
@@ -272,6 +277,7 @@ private struct RefreshStopNavigationButton: View {
     var body: some View {
         ZStack {
             RefreshNavigationButton(lottieState: lottieState, action: onRefreshTap)
+                .overlay(SecondaryClickPassthrough(onSecondaryClick: isProgressVisible ? nil : onRefreshSecondaryClick))
                 .opacity(isProgressVisible ? 0 : 1)
                 .allowsHitTesting(!isProgressVisible)
                 .accessibilityHidden(isProgressVisible)

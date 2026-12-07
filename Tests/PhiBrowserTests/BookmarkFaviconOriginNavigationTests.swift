@@ -445,6 +445,8 @@ private final class BookmarkOriginTestWebContentWrapper: NSObject, WebContentWra
     func goForward() {}
     func goBackInNewTab(foreground: Bool) {}
     func goForwardInNewTab(foreground: Bool) {}
+    func reloadClearingCache() {}
+    var isDevToolsOpen: Bool { false }
     func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
     func goToNavigationHistoryEntry(uniqueId: Int) {}
     func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}

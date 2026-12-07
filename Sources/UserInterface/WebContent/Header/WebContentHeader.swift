@@ -144,6 +144,7 @@ class WebContentHeader: NSView {
     private let state = WebContentHeaderState()
     private let downloadViewModel = DownloadButtonViewModel()
     private let navigationHistoryMenu = NavigationHistoryMenuPresenter()
+    private let reloadMenu = ReloadMenuPresenter()
     private var cancellables = Set<AnyCancellable>()
     /// Subscriptions to `aiChatEnabled` on the other panes of the current
     /// tab's split, rebuilt whenever the tab or split membership changes.
@@ -261,6 +262,10 @@ class WebContentHeader: NSView {
             },
             onRefreshTap: { [weak self] in
                 self?.refreshButtonClicked()
+            },
+            onRefreshSecondaryClick: { [weak self] in
+                guard let self else { return }
+                self.reloadMenu.show(browserState: self.owningBrowserState)
             },
             onStopLoadingTap: { [weak self] in
                 self?.stopLoadingButtonClicked()

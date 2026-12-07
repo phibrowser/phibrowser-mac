@@ -28064,6 +28064,42 @@
         }
       }
     },
+    "browser.reloadMenu.emptyCacheAndHardReload" : {
+      "comment" : "Reload button menu (DevTools open) - Empties the browser cache, then reloads bypassing it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Empty Cache and Hard Reload"
+          }
+        }
+      }
+    },
+    "browser.reloadMenu.hardReload" : {
+      "comment" : "Reload button menu (DevTools open) - Reloads the page bypassing the cache",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hard Reload"
+          }
+        }
+      }
+    },
+    "browser.reloadMenu.normalReload" : {
+      "comment" : "Reload button menu (DevTools open) - Reloads the page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Normal Reload"
+          }
+        }
+      }
+    },
     "browser.screenshot.actualSize" : {
       "comment" : "Screenshot editor - Show one source image pixel per preview point",
       "extractionState" : "manual",

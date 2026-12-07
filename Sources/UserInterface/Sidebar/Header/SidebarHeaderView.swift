@@ -200,6 +200,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     
     
     private let navigationHistoryMenu = NavigationHistoryMenuPresenter()
+    private let reloadMenu = ReloadMenuPresenter()
 
     private lazy var backButton: HoverableButtonNSView = {
         let image = NSImage.configureSymbolImage(systemName: "chevron.left", pointSize: 13, weight: .regular, color: .black)
@@ -256,6 +257,14 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         )
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
+        }
+        let secondaryClick = SecondaryClickPassthroughNSView()
+        secondaryClick.onSecondaryClick = { [weak self] in
+            self?.reloadMenu.show(browserState: self?.browserState)
+        }
+        button.addSubview(secondaryClick)
+        secondaryClick.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
         }
         return button
     }()

@@ -3119,6 +3119,11 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (void)close;
 - (void)reload;
 - (void)reloadBypassingCache;
+/// As Chrome's "Empty Cache and Hard Reload": empties the profile's whole HTTP
+/// cache, not only this site's, then reloads bypassing the cache.
+- (void)reloadClearingCache;
+/// Whether a DevTools window, docked or undocked, inspects this tab.
+@property(nonatomic, readonly) BOOL isDevToolsOpen;
 - (void)goBack;
 - (void)goForward;
 /// Opens a copy of this tab, history included, in a new tab and goes back (or

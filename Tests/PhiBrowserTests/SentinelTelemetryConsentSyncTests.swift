@@ -165,17 +165,17 @@ final class SentinelTelemetryConsentSyncTests: XCTestCase {
             postNotification: { notifications.append($0) }
         )
 
-        XCTAssertFalse(publisher.synchronizeInitialState())
+        XCTAssertFalse(publisher.synchronizeCurrentState())
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
         XCTAssertTrue(notifications.isEmpty)
 
         enabled = true
-        XCTAssertTrue(publisher.synchronizeInitialState())
+        XCTAssertTrue(publisher.synchronizeCurrentState())
         let firstConsent = try store.read()
         let firstBytes = try Data(contentsOf: fileURL)
         XCTAssertEqual(notifications, [channel.notificationName])
 
-        XCTAssertFalse(publisher.synchronizeInitialState())
+        XCTAssertFalse(publisher.synchronizeCurrentState())
         XCTAssertEqual(try store.read(), firstConsent)
         XCTAssertEqual(try Data(contentsOf: fileURL), firstBytes)
         XCTAssertEqual(notifications, [channel.notificationName])
@@ -187,6 +187,33 @@ final class SentinelTelemetryConsentSyncTests: XCTestCase {
             notifications,
             [channel.notificationName, channel.notificationName]
         )
+    }
+
+    func testDisabledIdentityChangesPublishImmediatelyAndRetirePreviousRevision() throws {
+        let store = SharedTelemetryConsentStore(fileURL: temporaryDirectoryURL.appendingPathComponent("consent.plist"))
+        var id: String?
+        var notifications = 0
+        let publisher = SentinelTelemetryConsentPublisher(
+            store: store,
+            channel: .make(browserBundleIdentifier: nil),
+            readMetricsReportingEnabled: { false },
+            readAnonymousDistinctID: { id },
+            postNotification: { _ in notifications += 1 }
+        )
+        publisher.start()
+        XCTAssertNil(try store.read().anonymousDistinctID)
+        id = UUID().uuidString
+        XCTAssertTrue(publisher.synchronizeCurrentState())
+        let first = try store.read()
+        XCTAssertEqual(first.anonymousDistinctID, id)
+        XCTAssertFalse(publisher.synchronizeCurrentState())
+        id = UUID().uuidString
+        XCTAssertTrue(publisher.synchronizeCurrentState())
+        XCTAssertEqual(try store.read().anonymousDistinctID, id)
+        XCTAssertNotEqual(try store.read().revision, first.revision)
+        XCTAssertTrue(publisher.metricsReportingEnabledChanged(true))
+        XCTAssertNil(try store.read().anonymousDistinctID)
+        XCTAssertEqual(notifications, 4)
     }
 
     func testPublisherStartsWithTheCurrentStateAndUsesCallbackUpdates() throws {

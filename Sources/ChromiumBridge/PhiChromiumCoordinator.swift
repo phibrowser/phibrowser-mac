@@ -2767,10 +2767,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func metricsReportingEnabledChanged(_ enabled: Bool) {
+        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #if !PHI_OSS_BUILD
         SentinelTelemetryConsentPublisher.shared.metricsReportingEnabledChanged(
             enabled
         )
-        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #endif
     }
 
     func captureAnalyticsEvent(_ eventName: String, module: String, properties: [String: Any]) {

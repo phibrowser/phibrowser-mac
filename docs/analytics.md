@@ -45,17 +45,17 @@ services can apply the same consent without duplicating the preference.
 | Canary | `telemetry-consent-canary.plist` | `com.phibrowser.canary.telemetryConsentDidChange` |
 | Dev | `telemetry-consent-dev.plist` | `com.phibrowser.dev.telemetryConsentDidChange` |
 
-The atomically written plist contains `SchemaVersion` (`1`), `Enabled`, a UUID
-`Revision`, and `UpdatedAtMillis`. A revision is retained across browser
-restarts while the effective state remains unchanged and replaced whenever the
-state changes or an invalid snapshot is repaired.
+The atomically written plist contains `SchemaVersion` (1), `Enabled`, a UUID
+`Revision`, and `UpdatedAtMillis`. While metrics are disabled, it also contains
+`AnonymousDistinctID` when PostHog has an anonymous identity. Phi preserves the
+SDK's exact UUID string so anonymous counts use the same identity in both
+processes. The field is omitted when metrics are enabled or the ID is unavailable.
 
-The Chromium bridge exposes a live getter but no change callback, so Phi polls
-it once per second after Chromium finishes launching. A temporarily unavailable
-bridge does not overwrite an existing snapshot; consumers fail closed when no
-valid snapshot exists. Distributed notifications are wake-up hints only. A
-consumer must reread and validate the shared plist instead of trusting a
-notification payload.
+Phi reads Chromium's effective preference at startup and publishes changes from
+the bridge delegate. Resetting the PostHog identity also synchronizes the
+snapshot immediately. Changes to either value rotate the revision and wake
+consumers through a distributed notification after the atomic write. Consumers
+reread the plist. Unchanged snapshots retain their revision across restarts.
 
 ## Identity
 

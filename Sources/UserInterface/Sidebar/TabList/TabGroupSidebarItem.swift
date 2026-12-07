@@ -221,21 +221,18 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] renameGroup windowId=\(windowId) " +
             "token=\(group.token) title='\(newTitle)'"
         )
-        bridge?.updateTabGroupTitle(withWindowId: Int64(windowId),
-                                    tokenHex: group.token,
-                                    title: newTitle)
+        browserState?.renameGroup(group.token, to: newTitle)
     }
 
     @MainActor
     @objc private func setGroupColor(_ sender: NSMenuItem) {
-        guard let wire = sender.representedObject as? String else { return }
+        guard let wire = sender.representedObject as? String,
+              let color = GroupColor(rawValue: wire) else { return }
         AppLogDebug(
             "[TAB_GROUPS] setGroupColor windowId=\(windowId) " +
             "token=\(group.token) color=\(wire)"
         )
-        bridge?.updateTabGroupColor(withWindowId: Int64(windowId),
-                                    tokenHex: group.token,
-                                    color: wire)
+        browserState?.setGroupColor(group.token, to: color)
     }
 
     @MainActor
@@ -259,8 +256,11 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] ungroupTabs windowId=\(windowId) " +
             "token=\(group.token) tabIds=\(memberIds)"
         )
+        let regroup = browserState?.tabReorderSnapshot(memberIds)
         bridge?.removeTabsFromGroup(withWindowId: Int64(windowId),
                                     tabIds: ids)
+        browserState?.applyOptimisticGroupMembership(updates: memberIds.map { ($0, nil) })
+        browserState?.recordTabReorder(since: regroup, actionName: TabGroupActionName.ungroup)
     }
 
     @MainActor
@@ -269,6 +269,8 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] closeGroup windowId=\(windowId) " +
             "token=\(group.token)"
         )
+        SpaceSessionControllersManager.shared.getBrowserState(for: windowId)?
+            .expectUndoableGroupClose(token: group.token)
         bridge?.closeGroup(withWindowId: Int64(windowId),
                            tokenHex: group.token)
     }

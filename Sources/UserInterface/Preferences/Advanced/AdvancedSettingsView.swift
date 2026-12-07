@@ -423,9 +423,9 @@ struct AdvancedSettingsView: View {
 final class MV2SupportSectionModel: ObservableObject {
     /// The restart prompt's buttons. The prompt ends with `.cancel` when no
     /// button ended it, for example because its window closed; that keeps the
-    /// change like Not Now, so Cancel needs a response of its own.
+    /// change like Restart Later, so Cancel needs a response of its own.
     static let restartResponse = NSApplication.ModalResponse.alertFirstButtonReturn
-    static let notNowResponse = NSApplication.ModalResponse.alertSecondButtonReturn
+    static let restartLaterResponse = NSApplication.ModalResponse.alertSecondButtonReturn
     static let cancelResponse = NSApplication.ModalResponse.alertThirdButtonReturn
 
     /// Set by a change that makes the setting differ from the value in
@@ -467,7 +467,8 @@ final class MV2SupportSectionModel: ObservableObject {
     }
 
     /// Restart Phi relaunches. Cancel writes the value in effect back, which
-    /// is the value before the change. Not Now, or no button, keeps the change.
+    /// is the value before the change. Restart Later, or no button, keeps the
+    /// change.
     func restartPromptEnded(with response: NSApplication.ModalResponse) {
         isAskingToRestart = false
         switch response {
@@ -503,7 +504,7 @@ private struct MV2SupportSectionView: View {
                     Text(title)
                         .font(.system(size: 13))
                         .themedForeground(.textPrimary)
-                    Text(NSLocalizedString("settings.advanced.mv2Support.description", value: "For extensions built on Manifest V2, which Chromium no longer supports. Applies after Phi restarts.", comment: "Advanced settings - Description under the Manifest V2 extensions toggle: which extensions it covers and that a change takes effect after Phi restarts"))
+                    Text(NSLocalizedString("settings.advanced.mv2Support.description", value: "Turn on support for extensions built on Manifest V2, which Chromium no longer supports. Takes effect when Phi restarts.", comment: "Advanced settings - Description under the Manifest V2 extensions toggle: which extensions it covers and that a change takes effect after Phi restarts"))
                         .font(.system(size: 11))
                         .themedForeground(.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -551,20 +552,24 @@ private struct MV2SupportSectionView: View {
     }
 
     /// Presented like the display language's restart prompt. The alert's
-    /// three-button layout puts Not Now on the left and Cancel and Restart
-    /// Phi on the right, with Escape on Cancel and Return on Restart Phi.
+    /// three-button layout puts Restart Later on the left and Cancel and
+    /// Restart Phi on the right, with Escape on Cancel and Return on Restart
+    /// Phi.
     @MainActor
     private func promptToRestart() {
+        let title = model.isEnabled
+            ? NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOnTitle", value: "Allow Manifest V2 extensions?", comment: "Advanced settings - Title of the prompt shown after the user allows Manifest V2 extensions; the change takes effect only after Phi restarts, and Cancel undoes it")
+            : NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOffTitle", value: "Turn off Manifest V2 extensions?", comment: "Advanced settings - Title of the prompt shown after the user stops allowing Manifest V2 extensions; the change takes effect only after Phi restarts, and Cancel undoes it")
         let message = model.isEnabled
-            ? NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOnMessage", value: "Chromium no longer supports Manifest V2, and a future Phi update may remove it.\n\nThese extensions can read and change traffic on the sites they access and run code from the web, so a harmful one can do more damage.\n\nManifest V2 extensions are allowed after Phi restarts. Restart now?", comment: "Advanced settings - Restart prompt body after the user allows Manifest V2 extensions: the risks, and that the change applies after Phi restarts")
-            : NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOffMessage", value: "After Phi restarts, your Manifest V2 extensions are turned off. They stay installed and come back if you allow Manifest V2 again. Restart now?", comment: "Advanced settings - Restart prompt body after the user stops allowing Manifest V2 extensions: they are turned off after Phi restarts but not removed")
+            ? NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOnMessage", value: "Chromium no longer supports Manifest V2, and a future Phi update may drop it.\n\nManifest V2 extensions can block, redirect, or change your requests to the sites they can access, and can run code fetched from the web. A harmful one can do more damage than a newer extension could.\n\nThe change takes effect when Phi restarts.", comment: "Advanced settings - Restart prompt body after the user allows Manifest V2 extensions: the risks, and that the change applies after Phi restarts")
+            : NSLocalizedString("settings.advanced.mv2Support.restartPrompt.turnOffMessage", value: "Your Manifest V2 extensions will be turned off when Phi restarts. They stay installed, and come back as you left them if you allow Manifest V2 extensions again.", comment: "Advanced settings - Restart prompt body after the user stops allowing Manifest V2 extensions: they are turned off after Phi restarts but not removed")
         let configuration = PhiAlertAppKitConfiguration(
-            title: NSLocalizedString("settings.advanced.mv2Support.restartPrompt.title", value: "Restart Phi?", comment: "Advanced settings - Title of the prompt shown after changing the Manifest V2 extensions setting, which takes effect only after Phi restarts"),
+            title: title,
             message: message,
             icon: .phiAlertIcon,
             leadingAction: PhiAlertAppKitAction(
-                NSLocalizedString("settings.advanced.mv2Support.restartPrompt.notNowButton", value: "Not Now", comment: "Advanced settings - Restart prompt button that keeps the change to the Manifest V2 extensions setting and postpones restarting"),
-                response: MV2SupportSectionModel.notNowResponse
+                NSLocalizedString("settings.advanced.mv2Support.restartPrompt.restartLaterButton", value: "Restart Later", comment: "Advanced settings - Restart prompt button that keeps the change to the Manifest V2 extensions setting and postpones restarting"),
+                response: MV2SupportSectionModel.restartLaterResponse
             ),
             secondaryAction: PhiAlertAppKitAction(
                 NSLocalizedString("settings.advanced.mv2Support.restartPrompt.cancelButton", value: "Cancel", comment: "Advanced settings - Restart prompt button that undoes the change to the Manifest V2 extensions setting"),

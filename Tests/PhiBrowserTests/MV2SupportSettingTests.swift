@@ -128,11 +128,11 @@ final class MV2SupportSectionModelTests: XCTestCase {
         XCTAssertEqual(relaunches, 0)
     }
 
-    func testNotNowKeepsTheChangeAndShowsTheRow() {
+    func testRestartLaterKeepsTheChangeAndShowsTheRow() {
         let (model, bridge) = makeModel(inEffect: false)
         model.setEnabled(true)
 
-        model.restartPromptEnded(with: MV2SupportSectionModel.notNowResponse)
+        model.restartPromptEnded(with: MV2SupportSectionModel.restartLaterResponse)
 
         XCTAssertEqual(bridge.writes, [true])
         XCTAssertTrue(model.isEnabled)

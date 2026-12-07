@@ -6347,6 +6347,8 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
+                        sourceState.recordSpaceMove([sourceState.tabSpaceMoveUndo([tab], to: targetSpaceId)],
+                                                    spaceId: targetSpaceId)
                         let stripIndex = targetState.scheduleSpaceTabMove(tabGuid: tabGuid)
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
                                                 at: stripIndex)
@@ -6458,7 +6460,7 @@ final class SpaceManager: ObservableObject {
 
         @MainActor
         func closeSourceTabsAfterURLRecreation() {
-            tabs.forEach { $0.close() }
+            tabs.forEach { $0.close(recordingUndo: false) }
         }
     }
 
@@ -6553,7 +6555,9 @@ final class SpaceManager: ObservableObject {
             return false
         }
 
-        slot.activate(spaceId: targetSpaceId, onSwapSettled: { [weak slot] in
+        slot.activate(spaceId: targetSpaceId, onActivationFailed: {
+            MainActor.assumeIsolated { completion(false) }
+        }, onSwapSettled: { [weak slot] in
             MainActor.assumeIsolated {
                 guard let slot,
                       let targetState = slot.windowController(for: targetSpaceId)?.browserState else {
@@ -6692,7 +6696,7 @@ final class SpaceManager: ObservableObject {
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
     }
 
-    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil) {
+    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true) {
         guard acceptsStoreAction(from: expectedStoreIdentifier),
               !pendingDeletionSpaceIds.contains(spaceId) else { return }
         // Incognito Spaces have no store rows to delete — "delete" for them
@@ -6730,6 +6734,7 @@ final class SpaceManager: ObservableObject {
             return
         }
         let deletionStoreIdentifier = storeIdentifier
+        let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
         closeSpaceWindows(spaceId: spaceId) { [weak self] succeeded in
             guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
@@ -6737,15 +6742,17 @@ final class SpaceManager: ObservableObject {
                 self.pendingDeletionSpaceIds.remove(spaceId)
                 return
             }
-            self.finishDeletingSpace(spaceId: spaceId)
+            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot)
         }
     }
 
     /// Called only after every slot has finished presenting its replacement.
     /// `completion` (the pairing reset's awaitable entry only) reports whether the cascade
     /// committed; it is called exactly once on every path.
-    private func finishDeletingSpace(spaceId: String, completion: ((Bool) -> Void)? = nil) {
+    private func finishDeletingSpace(spaceId: String, undoSnapshot: SpaceSnapshot? = nil,
+                                     completion: ((Bool) -> Void)? = nil) {
         discardClaimedSpaceContent(spaceId: spaceId)
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         let remainingUserSpaces = userSpaces.filter {
             $0.spaceId != spaceId && !pendingDeletionSpaceIds.contains($0.spaceId)
         }
@@ -6835,6 +6842,7 @@ final class SpaceManager: ObservableObject {
                 self.handleSpacesUpdate(account.localStorage.getAllSpaces())
                 self.pendingDeletionSpaceIds.remove(spaceId)
                 self.reloadURLRulesFromStore()
+                if let undoSnapshot { SpaceUndoCenter.shared.recordSpaceDeletion(undoSnapshot) }
                 completion?(true)
             } catch {
                 // Nothing was delivered, so there is nothing to roll back in sync.
@@ -7756,6 +7764,36 @@ final class SpaceManager: ObservableObject {
     /// Removes all per-Space theme maps' entries for a Space id that is
     /// going away for good; nothing else prunes them and the id never
     /// comes back.
+    func themeRecords(forSpaceId spaceId: String) -> SpaceThemeRecords {
+        guard let defaults = boundAccount?.userDefaults else { return SpaceThemeRecords() }
+        return SpaceThemeRecords(themeId: defaults.spaceThemeIds()[spaceId],
+                                 palette: defaults.spaceThemePalettes()[spaceId],
+                                 overlayOpacities: defaults.spaceOverlayOpacities()[spaceId],
+                                 saturations: defaults.spaceThemeSaturations()[spaceId],
+                                 pureSliderValue: defaults.spacePureThemeSliderValues()[spaceId])
+    }
+
+    func restoreThemeRecords(_ records: SpaceThemeRecords, forSpaceId spaceId: String) {
+        guard let defaults = boundAccount?.userDefaults else { return }
+        if let themeId = records.themeId {
+            defaults.setSpaceThemeIds(defaults.spaceThemeIds().merging([spaceId: themeId]) { $1 })
+        }
+        if let palette = records.palette {
+            _ = defaults.setSpaceThemePalettes(defaults.spaceThemePalettes().merging([spaceId: palette]) { $1 })
+        }
+        if let opacities = records.overlayOpacities {
+            defaults.setSpaceOverlayOpacities(defaults.spaceOverlayOpacities().merging([spaceId: opacities]) { $1 })
+        }
+        if let saturations = records.saturations {
+            defaults.setSpaceThemeSaturations(defaults.spaceThemeSaturations().merging([spaceId: saturations]) { $1 })
+        }
+        if let value = records.pureSliderValue {
+            defaults.setSpacePureThemeSliderValues(defaults.spacePureThemeSliderValues().merging([spaceId: value]) { $1 })
+        }
+        reapplyResolvedTheme(forSpaceId: spaceId)
+        postSpaceThemeDidChange(spaceId: spaceId)
+    }
+
     func clearThemeRecords(forSpaceId spaceId: String) {
         guard let account = boundAccount else { return }
         var palettes = account.userDefaults.spaceThemePalettes()
@@ -8880,6 +8918,7 @@ final class SpaceManager: ObservableObject {
     private func removeIncognitoSpaceDescriptor(_ spaceId: String) {
         guard incognitoSpaces.contains(where: { $0.spaceId == spaceId }) else { return }
         incognitoSpaces.removeAll { $0.spaceId == spaceId }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         claimedSpaceContent.removeValue(forKey: spaceId)
         clearThemeRecords(forSpaceId: spaceId)
         refreshIncognitoSpacePresence()
@@ -9176,6 +9215,8 @@ final class SpaceManager: ObservableObject {
 /// same Space with its own dedicated controller, and both are visible at
 /// once.
 final class SpaceWindowSlot: ObservableObject {
+
+    @MainActor private(set) lazy var undoHistory = WindowUndoHistory()
 
     @MainActor private var storedMediaController: SidebarMediaController?
 
@@ -15265,5 +15306,59 @@ final class PairingResetResumeOnce<Value> {
         timer?.cancel()
         timer = nil
         continuation.resume(returning: value)
+    }
+}
+
+struct SpaceThemeRecords {
+    var themeId: String?
+    var palette: ThemePalette?
+    var overlayOpacities: [String: Double]?
+    var saturations: [String: Double]?
+    var pureSliderValue: Double?
+}
+
+extension SpaceManager {
+    /// What Undo needs to recreate a user Space that is about to be deleted.
+    @MainActor
+    func snapshot(ofSpace spaceId: String) -> SpaceSnapshot? {
+        let ordered = userSpaces
+        guard let index = ordered.firstIndex(where: { $0.spaceId == spaceId }),
+              let store = boundAccount?.localStorage else { return nil }
+        let space = ordered[index]
+        return SpaceSnapshot(space: space,
+                             afterSpaceId: index > 0 ? ordered[index - 1].spaceId : nil,
+                             theme: themeRecords(forSpaceId: spaceId),
+                             rules: rules(forSpaceId: spaceId),
+                             store: store)
+    }
+
+    /// Creates a new Space from `snapshot` and returns its id.
+    @MainActor
+    func recreateSpace(from snapshot: SpaceSnapshot) -> String? {
+        guard let store = boundAccount?.localStorage, store.identifier == snapshot.storeIdentifier,
+              let spaceId = createSpace(name: snapshot.name, colorHex: snapshot.colorHex,
+                                        iconName: snapshot.iconName, profileId: snapshot.profileId,
+                                        makeDefaultActive: false, afterSpaceId: snapshot.afterSpaceId) else {
+            return nil
+        }
+        if snapshot.afterSpaceId == nil {
+            reorder(spaceIds: [spaceId] + spaces.map(\.spaceId).filter { $0 != spaceId })
+        }
+        restoreThemeRecords(snapshot.theme, forSpaceId: spaceId)
+        snapshot.restoreContents(into: spaceId, store: store)
+        let rules = snapshot.rules.map {
+            LocalStore.URLRuleDraft(host: $0.host, pathPrefix: $0.pathPrefix, askBeforeRouting: $0.askBeforeRouting,
+                                    spaceId: spaceId, sortOrder: $0.sortOrder)
+        }
+        if !rules.isEmpty {
+            Task { @MainActor in
+                do {
+                    try await applyRuleEdits(upserts: rules, deletedIds: [])
+                } catch {
+                    AppLogError("[SpaceUndo] Failed to restore URL rules: \(error)")
+                }
+            }
+        }
+        return spaceId
     }
 }

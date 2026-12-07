@@ -5857,10 +5857,14 @@ actor PhiSyncEngine {
         // neither loop above runs for it. A cursor without a server baseline (left by a build
         // before `pendingServer`; the acceptance replay delivers its entity again) would then
         // keep none, never count as at rest, and its duplicate would never merge. Take the
-        // arrival's raw bytes for it: they are the account's entity, and nothing is applied.
+        // arrival's raw bytes for it only when they ARE the baseline: then they record what
+        // both sides already hold and can never start a publication. Any other arrival that
+        // landed nothing was refused or set aside before landing (an illegal rank is refused
+        // in the plan and reaches no outcome set), and taking its bytes would make the durable
+        // republish predicate send the local row over the account's newer entity.
         for (identity, server) in output.serverBytes where !outcome.landed.contains(identity) {
             guard var cursor = table.cursors[identity], cursor.server == nil,
-                  cursor.reconciled != nil, cursor.pendingApply == nil,
+                  cursor.reconciled == server, cursor.pendingApply == nil,
                   !cursor.pendingTombstone, !cursor.pendingDelete, cursor.deletedAtMs == nil,
                   !outcome.parked.contains(identity), !outcome.refused.contains(identity) else {
                 continue
@@ -9526,8 +9530,20 @@ private func urlRulePlan(_ input: OwnedPlanInput, access: any PhiURLRuleLocalAcc
     out.plan = SyncableOwnedItems.plan(URLRuleKind.self, arrivals: arrivals, parked: input.parked,
                                        table: input.table, resolve: input.maps.resolver,
                                        context: context)
-    out.mustRepublish = normalized.normalized.union(out.plan.mustRepublish)
-        .union(claims.mustRepublish)
+    // Only an arrival that passes refusal may be republished for a normalization or a claim. The
+    // plan refuses the others whole and lands nothing, so republishing would send the local row
+    // over the account's entity: a refused `NEW.example` with an illegal rank would be replaced by
+    // the local `old.example`. The plan's own set never holds a refused identity.
+    let refusedArrivals = Set(arrivals.compactMap { item -> String? in
+        let identity = URLRuleKind.identity(of: item.entity)
+        let baseline = input.table.cursors[identity]?.reconciled
+            .flatMap { try? Phi_PhiEntity(serializedBytes: $0) }
+            .flatMap(URLRuleKind.entity(from:))
+        return URLRuleKind.refuses(item.entity, baseline: baseline) == nil ? nil : identity
+    })
+    out.mustRepublish = normalized.normalized.subtracting(refusedArrivals)
+        .union(out.plan.mustRepublish)
+        .union(claims.mustRepublish.subtracting(refusedArrivals))
 
     // §13.2 `yield_no_partner` (R-M3-4a-75(3)) requires both `mergePartnerSyncId == nil` on the
     // current row and a failed `baselineSignature(X)` lookup. The module cannot see either input,

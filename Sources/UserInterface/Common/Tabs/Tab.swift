@@ -766,7 +766,12 @@ class Tab: WebContentRepresentable {
         return true
     }
 
+    /// A user close: it becomes an entry in the Space's Undo history.
     @objc func close() {
+        close(recordingUndo: true)
+    }
+
+    func close(recordingUndo: Bool) {
         // While the agent controls its Space, the watching user cannot close
         // its tabs (the ✕ button, split close, ⌘W all funnel here) — the agent
         // drives tab lifecycle over CDP. Taking control re-enables it.
@@ -774,6 +779,11 @@ class Tab: WebContentRepresentable {
            let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
            MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(state.spaceId) }) {
             return
+        }
+        let recordUndo = { [self] in
+            guard recordingUndo, windowId != 0,
+                  let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { return }
+            MainActor.assumeIsolated { state.expectUndoableClose(of: [self]) }
         }
         if isActive, windowId != 0 {
             let manager = SpaceSessionControllersManager.shared
@@ -796,6 +806,7 @@ class Tab: WebContentRepresentable {
                 }
                 controller.slot?.markTabDrivenClose(for: controller.spaceId)
             }
+            recordUndo()
             state?.prepareForActiveTabClose(tabId: guid)
             // Let Chromium handle active-tab teardown to avoid close flicker.
             ChromiumLauncher.sharedInstance().bridge?.executeCommand(
@@ -803,6 +814,7 @@ class Tab: WebContentRepresentable {
                 windowId: Int64(windowId)
             )
         } else {
+            recordUndo()
             webContentWrapper?.close()
         }
     }

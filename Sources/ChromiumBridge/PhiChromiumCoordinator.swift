@@ -2785,10 +2785,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func metricsReportingEnabledChanged(_ enabled: Bool) {
+        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #if !PHI_OSS_BUILD
         SentinelTelemetryConsentPublisher.shared.metricsReportingEnabledChanged(
             enabled
         )
-        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #endif
     }
 
     func captureAnalyticsEvent(_ eventName: String, module: String, properties: [String: Any]) {
@@ -3681,7 +3683,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let activeTabId = NativeTabCreationContext.intValue(snapshot["activeTabId"])
         // Moves also remove source-window state; Chromium owns destination contents.
         let ids = removals.compactMap { NativeTabCreationContext.intValue($0["id"]) }
-        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId)
+        // The recently-closed entry a close left behind, so Undo can restore the page's history.
+        var restoreEntryIds: [Int: Int] = [:]
+        var movedIds: Set<Int> = []
+        for removal in removals {
+            guard let id = NativeTabCreationContext.intValue(removal["id"]) else { continue }
+            if let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
+                restoreEntryIds[id] = entryId
+            }
+            if (removal["isDeleted"] as? Bool) == false { movedIds.insert(id) }
+        }
+        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId,
+                            restoreEntryIds: restoreEntryIds, movedIds: movedIds)
     }
 
     func getWebContentSuperView() -> NSView? {

@@ -1232,6 +1232,7 @@ extension BrowserState {
         // mismatched state we shouldn't double-write.
         if panes.contains(where: \.isPinned) { return nil }
 
+        let normalIndex = tabListIndexForUndo(of: panes[0].guid)
         splits[groupIndex].isPinned = true
         // Detach the panes from any Chromium tab group before pinning.
         // Phi-side pinning bypasses Chromium's `TabStripModel::SetTabPinned`,
@@ -1265,6 +1266,7 @@ extension BrowserState {
         updateNormalTabs()
 
         persistPinnedSplit(dbGuids: dbGuids, layout: splits[groupIndex].layout)
+        recordSplitPin(group, as: dbGuids, after: anchorGuid, normalIndex: normalIndex)
         return dbGuids
     }
 

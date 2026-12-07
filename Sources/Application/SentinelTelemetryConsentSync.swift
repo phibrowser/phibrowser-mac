@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Foundation
+import PostHog
 
 struct SentinelTelemetryConsentChannel: Equatable {
     let filename: String
@@ -45,7 +46,7 @@ struct SentinelTelemetryConsentChannel: Equatable {
 
 /// The device-scoped Chromium telemetry setting shared with Sentinel.
 ///
-/// `revision` changes only when `enabled` changes or an invalid snapshot is
+/// `revision` changes only when consent or anonymous identity changes, or an invalid snapshot is
 /// repaired. Sentinel uses it to ensure telemetry queued under an older
 /// consent state cannot be delivered after a transition.
 struct SharedTelemetryConsent: Codable, Equatable {
@@ -53,12 +54,14 @@ struct SharedTelemetryConsent: Codable, Equatable {
 
     let schemaVersion: Int
     let enabled: Bool
+    let anonymousDistinctID: String?
     let revision: String
     let updatedAtMillis: Int64
 
-    init(enabled: Bool, revision: UUID, updatedAt: Date) {
+    init(enabled: Bool, anonymousDistinctID: String?, revision: UUID, updatedAt: Date) {
         schemaVersion = Self.currentSchemaVersion
         self.enabled = enabled
+        self.anonymousDistinctID = anonymousDistinctID
         self.revision = revision.uuidString
         updatedAtMillis = Int64(
             (updatedAt.timeIntervalSince1970 * 1_000).rounded(.down)
@@ -74,6 +77,7 @@ struct SharedTelemetryConsent: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "SchemaVersion"
         case enabled = "Enabled"
+        case anonymousDistinctID = "AnonymousDistinctID"
         case revision = "Revision"
         case updatedAtMillis = "UpdatedAtMillis"
     }
@@ -110,10 +114,12 @@ final class SharedTelemetryConsentStore {
     /// normal browser restart.
     func synchronize(
         enabled: Bool,
+        anonymousDistinctID: String? = nil,
         makeRevision: () -> UUID = UUID.init,
         now: () -> Date = Date.init
     ) throws -> SynchronizationResult {
-        if let current = try? read(), current.isValid, current.enabled == enabled {
+        if let current = try? read(), current.isValid, current.enabled == enabled,
+           current.anonymousDistinctID == anonymousDistinctID {
             return SynchronizationResult(consent: current, didWrite: false)
         }
 
@@ -123,6 +129,7 @@ final class SharedTelemetryConsentStore {
 
         let consent = SharedTelemetryConsent(
             enabled: enabled,
+            anonymousDistinctID: anonymousDistinctID,
             revision: makeRevision(),
             updatedAt: now()
         )
@@ -161,6 +168,12 @@ final class SentinelTelemetryConsentPublisher {
                 }
                 return bridge.isMetricsReportingEnabled()
             },
+            readAnonymousDistinctID: {
+                let sdk = PostHogSDK.shared
+                let id = sdk.getAnonymousId()
+                guard id == sdk.getDistinctId(), UUID(uuidString: id) != nil else { return nil }
+                return id
+            },
             postNotification: { notificationName in
                 DistributedNotificationCenter.default().postNotificationName(
                     notificationName,
@@ -175,6 +188,7 @@ final class SentinelTelemetryConsentPublisher {
     private let store: SharedTelemetryConsentStore
     private let channel: SentinelTelemetryConsentChannel
     private let readMetricsReportingEnabled: () -> Bool?
+    private let readAnonymousDistinctID: () -> String?
     private let makeRevision: () -> UUID
     private let now: () -> Date
     private let postNotification: (Notification.Name) -> Void
@@ -185,6 +199,7 @@ final class SentinelTelemetryConsentPublisher {
         store: SharedTelemetryConsentStore,
         channel: SentinelTelemetryConsentChannel,
         readMetricsReportingEnabled: @escaping () -> Bool?,
+        readAnonymousDistinctID: @escaping () -> String? = { nil },
         makeRevision: @escaping () -> UUID = UUID.init,
         now: @escaping () -> Date = Date.init,
         postNotification: @escaping (Notification.Name) -> Void
@@ -192,19 +207,20 @@ final class SentinelTelemetryConsentPublisher {
         self.store = store
         self.channel = channel
         self.readMetricsReportingEnabled = readMetricsReportingEnabled
+        self.readAnonymousDistinctID = readAnonymousDistinctID
         self.makeRevision = makeRevision
         self.now = now
         self.postNotification = postNotification
     }
 
     func start() {
-        synchronizeInitialState()
+        synchronizeCurrentState()
     }
 
     /// Synchronizes the initial setting because Chromium only reports changes
     /// after the bridge delegate has been installed.
     @discardableResult
-    func synchronizeInitialState() -> Bool {
+    func synchronizeCurrentState() -> Bool {
         guard let enabled = readMetricsReportingEnabled() else { return false }
 
         return synchronize(enabled: enabled)
@@ -222,6 +238,7 @@ final class SentinelTelemetryConsentPublisher {
         do {
             let result = try store.synchronize(
                 enabled: enabled,
+                anonymousDistinctID: enabled ? nil : readAnonymousDistinctID(),
                 makeRevision: makeRevision,
                 now: now
             )

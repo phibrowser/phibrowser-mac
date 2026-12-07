@@ -1033,6 +1033,7 @@ extension Tab: ContextMenuRepresentable {
         // Graduate any bookmark-backed member into a plain tab first, matching
         // the drag-into-group path.
         graduateBookmarkBackedMembers(tabIds, state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -1044,6 +1045,7 @@ extension Tab: ContextMenuRepresentable {
                     tabId: member.intValue, newToken: token)
             }
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
     }
 
     /// Move this (already-grouped) tab into a newly created group.
@@ -1060,6 +1062,7 @@ extension Tab: ContextMenuRepresentable {
         let state = SpaceSessionControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -1071,6 +1074,7 @@ extension Tab: ContextMenuRepresentable {
                     tabId: member.intValue, newToken: token)
             }
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
     }
 
     @MainActor
@@ -1086,6 +1090,7 @@ extension Tab: ContextMenuRepresentable {
         // Graduate any bookmark-opened member into a plain tab first; Chromium's
         // `addTabsToGroup` rejects the whole batch if any member is Phi-managed.
         graduateBookmarkBackedMembers(tabIds, state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         bridge.addTabsToGroup(withWindowId: Int64(windowId),
                               tabIds: tabIds,
                               tokenHex: token)
@@ -1094,6 +1099,7 @@ extension Tab: ContextMenuRepresentable {
             state?.applyOptimisticGroupMembership(
                 tabId: member.intValue, newToken: token)
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.addToGroup)
     }
 
     @MainActor
@@ -1105,6 +1111,7 @@ extension Tab: ContextMenuRepresentable {
         let state = SpaceSessionControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         bridge.removeTabsFromGroup(withWindowId: Int64(windowId),
                                    tabIds: tabIds)
         AppLogDebug("[TAB_GROUPS] removeFromTabGroup windowId=\(windowId) tabIds=\(tabIds)")
@@ -1112,6 +1119,7 @@ extension Tab: ContextMenuRepresentable {
             state?.applyOptimisticGroupMembership(
                 tabId: member.intValue, newToken: nil)
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.removeFromGroup)
     }
 
     /// Duplicates a normal split like Duplicate Tabs; re-opens a pinned or

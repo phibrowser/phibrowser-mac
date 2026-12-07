@@ -34,7 +34,8 @@ struct TabEvent: WindowEvent {
         case newTab(_ tab: Tab)
         case newTabWithContext(_ tab: Tab, context: NativeTabCreationContext)
         case closeTab(_ tabId: Int)
-        case tabsRemoved(_ tabIds: [Int], indices: [Int: Int], activeTabId: Int?)
+        case tabsRemoved(_ tabIds: [Int], indices: [Int: Int], activeTabId: Int?, restoreEntryIds: [Int: Int],
+                         movedIds: Set<Int>)
         case tabsInserted(_ snapshot: BrowserState.RestoredWindowSnapshot)
         case focusTab(_ tab: Tab)
         case focusTabWithTabId(_ tabId: Int)
@@ -214,8 +215,9 @@ class EventBus {
             state.handleNewTabFromChromium(tab, context: context)
         case .closeTab(let tabId):
             state.closeTab(tabId)
-        case .tabsRemoved(let tabIds, let indices, let activeTabId):
-            state.applyTabsRemoved(tabIds, indices: indices, activeTabId: activeTabId)
+        case .tabsRemoved(let tabIds, let indices, let activeTabId, let restoreEntryIds, let movedIds):
+            state.applyTabsRemoved(tabIds, indices: indices, activeTabId: activeTabId,
+                                   restoreEntryIds: restoreEntryIds, movedIds: movedIds)
         case .tabsInserted(let snapshot):
             state.handleInsertedTabsSnapshot(snapshot)
         case .focusTab(let tab):

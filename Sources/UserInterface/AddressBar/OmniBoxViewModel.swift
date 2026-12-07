@@ -66,6 +66,9 @@ class OmniBoxViewModel: ObservableObject {
     /// uses it to open the chosen page in a Kiosk that does not exist yet.
     /// Kept across `reset()`; the owner clears it when its session ends.
     var submissionURLHandler: ((String) -> Void)?
+    /// Whether ⌘+Enter (or ⌘-click) opens a page in a background tab. The
+    /// native new tab page turns it off: there is no page to stay on.
+    var opensCommandSubmissionInBackground = true
 
     /// Picking the pane of `BrowserState.pendingSplitPreview`.
     var isChoosingSplitPane: Bool {
@@ -503,7 +506,7 @@ class OmniBoxViewModel: ObservableObject {
             handleNavigationAction(for: selected, commandKeyPressed: commandKeyPressed)
         } else if !state.inputText.isEmpty {
             let url = URLProcessor.processUserInput(state.inputText)
-            openURL(url)
+            openURL(url, commandKeyPressed: commandKeyPressed)
         }
     }
 
@@ -660,7 +663,8 @@ class OmniBoxViewModel: ObservableObject {
         // link-foreground child of `currentTab`; on a bound row that would be
         // diverted straight into a Peek. Claim it as an address-bar tab first.
         // Splits and commands are opened by Phi, never as a new Chromium tab.
-        if disposition == .newForegroundTab, !suggestion.isNativeSplit, suggestion.v2Kind != "command" {
+        if disposition == .newForegroundTab || disposition == .newBackgroundTab,
+           !suggestion.isNativeSplit, suggestion.v2Kind != "command" {
             claimUpcomingNewTab()
         }
         if routesOmniboxV2 {
@@ -695,6 +699,11 @@ class OmniBoxViewModel: ObservableObject {
         if commandKeyPressed, suggestion.hasTabMatch || suggestion.isNativeEntity {
             return .switchToTab
         }
+        // ⌘ on any other page row opens it behind the current tab, as in
+        // Chrome and Safari. Commands run in place whatever the modifier.
+        if commandKeyPressed, opensCommandSubmissionInBackground, suggestion.v2Kind != "command" {
+            return .newBackgroundTab
+        }
         if navigatesCurrentTab {
             return .currentTab
         }
@@ -719,6 +728,12 @@ class OmniBoxViewModel: ObservableObject {
                 browserState.openTab(url)
             } else {
                 browserState.createOrdinaryTab(url)
+            }
+        } else if commandKeyPressed, opensCommandSubmissionInBackground {
+            // ⌘+Enter: a new tab behind the current one.
+            claimUpcomingNewTab()
+            if !routeIfSpaceRuleMatches(url, ordinaryNewTab: true) {
+                browserState.createTab(url, focusAfterCreate: false)
             }
         } else if navigatesCurrentTab {
             navigateCurrentTab(to: url)

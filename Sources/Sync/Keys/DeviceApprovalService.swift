@@ -86,7 +86,17 @@ final class DeviceApprovalService {
             resolvedByDeviceKeyId: try deviceKeyProvider.deviceKeyId(), keyStateId: keyStateId)
     }
 
+    /// The ordinary denial of a pending join row, classified like `approve`: where the sync server
+    /// has reset requests, a fresh `GET /keys/v1/reset-requests/pending` first. The join deny
+    /// route would also end a start-over request linked to the row, but with no resolver (not
+    /// account activity) and without this Mac's compromise warning, so the request's own join
+    /// row throws `ResetApprovalCheckError.startOverRequest` and the caller takes the request's
+    /// decline (`SyncResetApprovalCenter.denyJoin`). A failed read throws and denies nothing.
     func deny(_ approval: PendingApproval) async throws {
+        if resetRequestsAvailable, let request = try await api.getPendingResetRequest(),
+           request.joinRequestId == approval.id {
+            throw ResetApprovalCheckError.startOverRequest(request)
+        }
         try await api.denyJoinRequest(id: approval.id)
     }
 

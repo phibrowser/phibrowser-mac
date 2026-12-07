@@ -263,6 +263,10 @@ final class DevicesSettingViewModelTests: XCTestCase {
         XCTAssertNil(failed.resetApprovalRequest)
         await failed.approve(failed.pending[0])
         XCTAssertEqual(classified, [request.joinRequestId], "the click path classifies")
+        var deniedThroughAction: [String] = []
+        failed.denyJoinAction = { deniedThroughAction.append($0.id) }
+        await failed.deny(failed.pending[0])
+        XCTAssertEqual(deniedThroughAction, [request.joinRequestId], "Deny classifies too")
         await failed.stopPolling()
     }
 

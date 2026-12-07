@@ -405,6 +405,38 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertEqual(again, .failed(ResetApprovalStrings.requestExpiredError))
     }
 
+    /// Second review, finding A: the waiting list's Deny of a start-over request's join row takes
+    /// the request's own decline (this device as resolver, then the compromise warning); an
+    /// ordinary row is denied the ordinary way; a failed read denies nothing.
+    func testTheWaitingListDenyOfAStartOverRowTakesTheRequestsDecline() async throws {
+        _ = try await makeCenter()
+        let pending = request()
+        let row = PendingApproval(id: pending.joinRequestId, name: "New Mac", platform: "macos",
+                                  verificationCode: DeviceApprovalService.verificationCode(for: pending),
+                                  deadline: pending.executeAfter, requestingPublicKey: pending.requestingPublicKey)
+        let service = DeviceApprovalService(api: api, keyManager: manager, deviceKeyProvider: provider,
+                                            resetRequestsAvailable: true)
+        let gated = SyncResetApprovalCenter(approvals: service, isEnrolled: { true },
+                                            ledger: SyncResetPromptLedger(), requestsAvailable: true,
+                                            now: { Self.beforeTheDate })
+        gated.presenter = presenter
+        api.pendingResetResults = [.success(pending), .success(nil)]
+        try await gated.denyJoin(row)
+        XCTAssertEqual(api.resetRequestDenies.map(\.deviceKeyId), [try provider.deviceKeyId()])
+        XCTAssertTrue(api.denyCalls.isEmpty, "not the join deny, which records no resolver")
+        XCTAssertEqual(presenter.outcomes, [.declined], "the compromise warning follows")
+
+        api.pendingResetResults = [.success(nil)]
+        try await gated.denyJoin(PendingApproval(id: "ordinary", name: "Air", platform: "macos",
+            verificationCode: "X", deadline: Date(), requestingPublicKey: Data(count: 32)))
+        XCTAssertEqual(api.denyCalls, ["ordinary"])
+
+        api.pendingResetResults = [.failure(KeyAPIError.transport(URLError(.timedOut)))]
+        do { try await gated.denyJoin(row); XCTFail("a failed read must deny nothing") } catch {}
+        XCTAssertEqual(api.resetRequestDenies.count, 1)
+        XCTAssertEqual(api.denyCalls, ["ordinary"])
+    }
+
     func testRetiredCenterAsksAndAnswersNothing() async throws {
         let center = try await makeCenter()
         center.retire()

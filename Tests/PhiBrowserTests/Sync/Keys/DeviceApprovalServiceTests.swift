@@ -202,6 +202,39 @@ final class DeviceApprovalServiceTests: XCTestCase {
         XCTAssertEqual(api.approveCalls.map(\.id), ["jr"])
     }
 
+    /// Second review, finding A: the ordinary deny is classified like the approval. A start-over
+    /// request's join row is refused (the caller takes the request's decline), another row is
+    /// denied, a failed read denies nothing, and builds without the routes read nothing.
+    func testOrdinaryDenyRefusesAStartOverRequestsJoinRowAndFailsClosed() async throws {
+        let (api, provider, mgr, _) = try await unlockedService()
+        let key = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let request = Self.resetRequest(publicKey: key)
+        let gated = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider, resetRequestsAvailable: true)
+        api.pendingResetResults = [.success(request)]
+        do {
+            try await gated.deny(ordinaryRow(id: request.joinRequestId, key: key))
+            XCTFail("a start-over request's join row must not be denied the ordinary way")
+        } catch ResetApprovalCheckError.startOverRequest(let found) {
+            XCTAssertEqual(found, request)
+        }
+        XCTAssertTrue(api.denyCalls.isEmpty)
+
+        api.pendingResetResults = [.success(request)]
+        try await gated.deny(ordinaryRow(id: "ordinary-join", key: key))
+        XCTAssertEqual(api.denyCalls, ["ordinary-join"])
+
+        api.pendingResetResults = [.failure(KeyAPIError.transport(URLError(.notConnectedToInternet)))]
+        do { try await gated.deny(ordinaryRow(id: "jr", key: key)); XCTFail("a failed read must deny nothing") }
+        catch KeyAPIError.transport {}
+        XCTAssertEqual(api.denyCalls, ["ordinary-join"])
+
+        let legacy = DeviceApprovalService(api: api, keyManager: mgr, deviceKeyProvider: provider, resetRequestsAvailable: false)
+        let before = api.pendingResetGets
+        try await legacy.deny(ordinaryRow(id: "jr", key: key))
+        XCTAssertEqual(api.pendingResetGets, before)
+        XCTAssertEqual(api.denyCalls, ["ordinary-join", "jr"])
+    }
+
     func testApproveResetRequestWhenLockedSendsNothing() async throws {
         let api = FakeAPI()
         let provider = FakeDeviceKeyProvider()

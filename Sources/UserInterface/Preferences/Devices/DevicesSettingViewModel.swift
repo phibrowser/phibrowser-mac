@@ -415,11 +415,15 @@ final class DevicesSettingViewModel: ObservableObject {
     /// the code step; the default (no controller) is the service's classifying approval, which
     /// refuses such a row.
     var approveJoinAction: (PendingApproval) async throws -> Void
+    /// The ordinary **Deny**, its twin: wired to `SyncResetApprovalCenter.denyJoin`; the default is
+    /// the service's classifying denial, which refuses a start-over request's row.
+    var denyJoinAction: (PendingApproval) async throws -> Void
 
     init(manager: AccountKeyManager, approvals: DeviceApprovalService) {
         self.manager = manager
         self.approvals = approvals
         approveJoinAction = { [approvals] in try await approvals.approve($0) }
+        denyJoinAction = { [approvals] in try await approvals.deny($0) }
     }
 
     deinit {
@@ -677,8 +681,11 @@ final class DevicesSettingViewModel: ObservableObject {
         busyRequestIDs.insert(item.id)
         defer { busyRequestIDs.remove(item.id) }
         actionError = nil
-        do { try await approvals.deny(item); await refreshPending() }
-        catch { actionError = Self.requestFailed }
+        do {
+            try await denyJoinAction(item)
+            await refreshPending()
+            await refreshResetApproval()
+        } catch { actionError = Self.requestFailed }
     }
 
     func stopPolling() async {

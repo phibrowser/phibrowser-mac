@@ -869,7 +869,15 @@ ordinary approval, reads `GET /keys/v1/reset-requests/pending` afresh before sea
 step, re-checks, seal); a failed read approves nothing and the pane shows the
 request-failed error with the row left as it was. Its only caller is the waiting
 list's **Approve** (`DevicesSettingViewModel.approve`). Builds without the routes
-approve as before, without the read. In addition, each load publishes the waiting
+approve as before, without the read. **Deny** is its twin (second review, finding A):
+the join deny route would also end the linked start-over request, but with no resolver
+(not account activity) and without this Mac's compromise warning. So
+`DeviceApprovalService.deny` classifies the row with the same fresh read; the request's
+join row throws `startOverRequest` and `SyncResetApprovalCenter.denyJoin` (the pane's
+`denyJoinAction`, called by the waiting list's **Deny**, `DevicesSettingViewModel.deny`,
+its only caller) takes the request's own decline: `POST /reset-requests/{op}/deny` with
+this device's key id, then the compromise warning, as the alert's **No**; a failed read
+denies nothing and shows the request-failed error. In addition, each load publishes the waiting
 list only after the running banner read has settled, so a request's row does not first
 appear as an ordinary one; the load itself does not wait for it (a slow read must not
 hold back the device list).

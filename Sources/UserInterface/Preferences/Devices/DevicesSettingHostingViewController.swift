@@ -208,6 +208,12 @@ final class DevicesSettingHostingViewController: NSViewController {
                 }
                 try await center.approveJoin(item)
             }
+            viewModel.denyJoinAction = { [weak center] item in
+                guard AccountController.shared.account?.userID == accountID, let center else {
+                    throw DevicesRemoveDeviceError.syncControllerUnavailable
+                }
+                try await center.denyJoin(item)
+            }
         }
         viewModel.answerResetRequest = { [weak self] choice, request in
             guard AccountController.shared.account?.userID == accountID,

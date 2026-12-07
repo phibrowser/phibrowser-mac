@@ -283,6 +283,25 @@ final class SyncResetApprovalCenter {
         }
     }
 
+    /// The ordinary **Deny** of a pending join row, the twin of `approveJoin`: an ordinary row is
+    /// denied by the service; a start-over request's join row comes back here and takes the
+    /// request's own decline (as the alert's **No** and the banner's **Decline**: the request's
+    /// deny route with this device's key id, then the compromise warning). A failed read throws
+    /// and denies nothing.
+    func denyJoin(_ item: PendingApproval) async throws {
+        do {
+            try await approvals.deny(item)
+        } catch ResetApprovalCheckError.startOverRequest(let request) {
+            guard !isRetired, requestsAvailable, isEnrolled(),
+                  request.deviceKeyId != approvals.currentDeviceKeyId() else {
+                throw ResetApprovalCheckError.mismatch
+            }
+            AppLogInfo("[phi-sync] reset request op=\(request.operationId) denied from the waiting list; taking its decline")
+            pending = request
+            await answer(.decline, to: request)
+        }
+    }
+
     /// Shows the code of `request.requestingPublicKey` and waits for the user's comparison.
     /// False without a presenter (unwired construction): nothing is approved without the step.
     private func confirmCode(_ request: PendingResetRequestDTO) async -> Bool {

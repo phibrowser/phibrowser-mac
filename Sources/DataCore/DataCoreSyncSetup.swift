@@ -28,6 +28,67 @@ protocol DataCoreSetupWorks: DataCoreReplaceWorks {
 
 extension AccountSession: DataCoreSetupWorks {}
 
+/// The core's works of asking to start sync over (ABI 1.64): a Mac that is not
+/// set up asks the service to delete the account's synced data, waits for the
+/// date, and deletes it on the user's Continue. Apart from `DataCoreSetupWorks`
+/// because the Swift binding of the pinned core has no method for them yet
+/// (docs/phi-data-core.md, "Starting sync over"); `AccountSession` conforms
+/// once it has them.
+protocol DataCoreStartOverWorks {
+    func startOver(name: String, platform: String) async throws -> Phi_Host_V1_StartOverState
+    func readStartOver() async throws -> Phi_Host_V1_StartOverState
+    func cancelStartOver() async throws -> Phi_Host_V1_StartOverState
+    func finishStartOver() async throws -> Phi_Host_V1_StartOverState
+}
+
+/// The user's fresh sign-in before asking to start over (the development
+/// line's `InteractiveReauthenticationResult` at `3d5863f2`).
+enum DataCoreFreshSignIn: Equatable, Sendable {
+    /// New credentials of the same account are stored.
+    case signedIn
+    /// The user left the sign-in.
+    case cancelled
+    /// The browser signed in to another account; nothing was stored.
+    case wrongAccount
+    case failed
+}
+
+/// What the setup needs to offer starting over: the works and the user's
+/// fresh sign-in. Nil offers nothing (`DataCoreSyncBackend.offersStartOver`:
+/// only builds that talk to the staging service).
+struct DataCoreStartOverContext {
+    let works: DataCoreStartOverWorks
+    /// The interactive sign-in that the service checks (a sign-in of about
+    /// the last ten minutes); it returns when the user finished or left it.
+    let signIn: @MainActor () async -> DataCoreFreshSignIn
+    /// Ends a sign-in that still waits in the browser.
+    let cancelSignIn: @MainActor () -> Void
+}
+
+/// How a request to start sync over ended, or why it was not made; each
+/// page offers the way back to the choice of how this Mac joins.
+enum DataCoreStartOverEnd: Equatable, Sendable {
+    /// A device of the account was used recently (`DEVICES_ACTIVE`); when, in
+    /// milliseconds since 1970, 0 when the service did not say.
+    case devicesActive(lastActiveMs: Int64)
+    /// Another device's request waits (`REQUEST_EXISTS`), until its date.
+    case requestExists(executeAfterMs: Int64)
+    /// A device of the account declined it.
+    case denied
+    /// It ran out unanswered; it can be asked again.
+    case expired
+    /// The service refused the deletion: a device of the account was active
+    /// since the request (`BLOCKED`).
+    case blocked(lastActiveMs: Int64)
+}
+
+/// What the explanation page says above its buttons after a sign-in that
+/// did not go through.
+enum DataCoreStartOverNote: Equatable, Sendable {
+    case signInFailed
+    case wrongAccount
+}
+
 /// Who may set up and unlock the core's sync (step A4): an account's store in
 /// a build with sign-in. The guest's store never syncs, and the open-source
 /// build (no sign-in) mounts only the guest's store (`DataCoreAdmission.admits`).
@@ -55,6 +116,17 @@ enum DataCoreSetupProblem: Equatable, Sendable {
     /// attempt. Said on its own page, so that the join does not go back to
     /// the notice without a word (the coordinator's ruling of 2026-12-03).
     case notJoinable
+    /// The request to start sync over was not made, or not as asked
+    /// (`CONFLICT`, `DEVICE_KNOWN`, `NOT_OFFERED`).
+    case startOverNotSent
+    /// The service still found no recent sign-in after the user signed in
+    /// twice (`STALE_AUTHENTICATION` again).
+    case staleSignIn
+    /// Continue went unanswered: whether the data was deleted is read again
+    /// (`ReadStartOver`), never asked again by itself.
+    case startOverNotFinished
+    /// The withdrawal of the request went unanswered.
+    case startOverNotCancelled
     /// The native Profile list could not be read.
     case profilesUnavailable
     /// The core cannot tell yet whether a Profile that the pairing asked for
@@ -113,6 +185,18 @@ enum DataCoreSetupPage: Equatable, Sendable {
     /// Another device denied the request, or nobody approved it in time.
     case approvalDenied
     case approvalExpired
+    /// Starting sync over (ABI 1.64): the explanation, with a note after a
+    /// sign-in that did not go through.
+    case startOverExplanation(DataCoreStartOverNote?)
+    /// The fresh sign-in waits in the browser.
+    case startOverSigningIn
+    /// The request waits for its date (milliseconds since 1970); the code
+    /// that a device of the account shows before it lets this Mac join (no
+    /// secret).
+    case startOverWaiting(executeAfterMs: Int64, code: String)
+    /// The date has come: Continue deletes the account's synced data.
+    case startOverReady(code: String)
+    case startOverEnded(DataCoreStartOverEnd)
     /// The pairing with choices; the rows are `DataCoreSetupFlow.pairing`.
     case pairing(DataCorePairingStep, note: DataCorePairingNote?)
     /// The sync method (the legacy wizard's step): merge, or use the
@@ -149,6 +233,11 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .waitingForApproval: "waitingForApproval"
         case .approvalDenied: "approvalDenied"
         case .approvalExpired: "approvalExpired"
+        case .startOverExplanation(let note): note.map { "startOverExplanation(\($0))" } ?? "startOverExplanation"
+        case .startOverSigningIn: "startOverSigningIn"
+        case .startOverWaiting: "startOverWaiting"
+        case .startOverReady: "startOverReady"
+        case .startOverEnded(let end): "startOverEnded(\(Self.logName(end)))"
         case .pairing(let step, let note): "pairing(\(step), \(note.map { "\($0)" } ?? "-"))"
         case .method: "method"
         case .confirmReplace(_, let changed): changed ? "confirmReplace(planChanged)" : "confirmReplace"
@@ -159,6 +248,25 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .done: "done"
         case .cancelled(let stays): "cancelled(deviceStays: \(stays))"
         case .problem(let problem): "problem(\(problem))"
+        }
+    }
+
+    /// The end's name only: no date reaches a log.
+    private static func logName(_ end: DataCoreStartOverEnd) -> String {
+        switch end {
+        case .devicesActive: "devicesActive"
+        case .requestExists: "requestExists"
+        case .denied: "denied"
+        case .expired: "expired"
+        case .blocked: "blocked"
+        }
+    }
+
+    /// Whether the flow reads the request of this page every interval.
+    var polls: Bool {
+        switch self {
+        case .waitingForApproval, .startOverWaiting: true
+        default: false
         }
     }
 }
@@ -317,10 +425,17 @@ final class DataCoreSetupFlow: ObservableObject {
     /// the registration in the same task.
     private var approvalPolling = false
     private var approvalGeneration = 0
+    /// Also the interval of the reads of a request to start sync over while
+    /// its waiting page shows (the host guide's "every few seconds"; the
+    /// binding does not hand the core's notice to the app).
     private let approvalInterval: Duration
+    /// Starting sync over (ABI 1.64); nil offers nothing.
+    private let startOver: DataCoreStartOverContext?
+    /// Counts the fresh sign-ins, so that one the user left is not taken.
+    private var signInGeneration = 0
 
     init(works: DataCoreSetupWorks, deviceName: String, platform: String = "macos",
-         replace: DataCoreReplaceContext? = nil,
+         replace: DataCoreReplaceContext? = nil, startOver: DataCoreStartOverContext? = nil,
          note: @escaping (String) -> Void = { _ in }, onPaired: @escaping () -> Void = {},
          approvalInterval: Duration = .seconds(3)) {
         self.approvalInterval = approvalInterval
@@ -328,9 +443,13 @@ final class DataCoreSetupFlow: ObservableObject {
         self.deviceName = deviceName
         self.platform = platform
         self.replace = replace
+        self.startOver = startOver
         self.note = note
         self.onPaired = onPaired
     }
+
+    /// Whether the choice of how this Mac joins offers starting over.
+    var offersStartOver: Bool { startOver != nil }
 
     /// Asks the core where the setup stands and shows its page; a setup that an
     /// earlier mount left goes on where it stands. A replace that the record
@@ -375,11 +494,9 @@ final class DataCoreSetupFlow: ObservableObject {
             case .awaitingApproval:
                 show(.waitingForApproval(code: state.verificationCode, expiresMs: 0))
                 await checkApproval()
-            // A request to start sync over waits (ABI 1.64). This branch never
-            // asks for one (it does not set `OpenRequest.start_over_requests`),
-            // so no store of it holds such a request; its page comes with
-            // that work.
-            case .startOverPending: show(.problem(.failed))
+            // A request to start sync over goes on (ABI 1.64): where it
+            // stands now, and its page. Only a flow that can ask holds one.
+            case .startOverPending: await readStartOver()
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {
@@ -528,9 +645,12 @@ final class DataCoreSetupFlow: ObservableObject {
         Task { [weak self] in
             while true {
                 try? await Task.sleep(for: interval)
-                guard let self, self.approvalGeneration == generation,
-                      case .waitingForApproval = self.page else { return }
-                await self.checkApproval()
+                guard let self, self.approvalGeneration == generation, self.page.polls else { return }
+                if case .startOverWaiting = self.page {
+                    await self.readStartOver()
+                } else {
+                    await self.checkApproval()
+                }
             }
         }
     }
@@ -569,6 +689,192 @@ final class DataCoreSetupFlow: ObservableObject {
 
     /// A problem page's Try again: where the setup stands now.
     func retry() async { await start() }
+
+    // MARK: Starting sync over (ABI 1.64)
+
+    /// "Start over without the old data" on the choice of how this Mac
+    /// joins: the explanation. The core withdraws a request to join that
+    /// waits when the request to start over is sent.
+    func showStartOver() {
+        guard startOver != nil, page == .joinMethod else { return }
+        show(.startOverExplanation(nil))
+    }
+
+    /// Back from the explanation or from the end of a request: the choice of
+    /// how this Mac joins. A request whose answer is not known stays with the
+    /// core, and the next setup asks about it.
+    func leaveStartOver() {
+        switch page {
+        case .startOverExplanation, .startOverEnded: show(.joinMethod)
+        default: break
+        }
+    }
+
+    /// "Start over again" after a request ran out: the explanation.
+    func startOverAgain() {
+        guard page == .startOverEnded(.expired) else { return }
+        show(.startOverExplanation(nil))
+    }
+
+    /// The explanation's Continue: the user's fresh sign-in, then the
+    /// request.
+    func continueStartOver() async {
+        guard case .startOverExplanation = page, startOver != nil else { return }
+        await signInThenAsk(staleRetryLeft: true)
+    }
+
+    /// Cancel while the sign-in waits in the browser: the explanation again;
+    /// the sign-in's answer, when it comes, is not taken.
+    func cancelStartOverSignIn() {
+        guard page == .startOverSigningIn else { return }
+        signInGeneration += 1
+        startOver?.cancelSignIn()
+        show(.startOverExplanation(nil))
+    }
+
+    /// The request is sent only after a sign-in that the user made for it;
+    /// after `STALE_AUTHENTICATION` once more after a second one, never in a
+    /// loop.
+    private func signInThenAsk(staleRetryLeft: Bool) async {
+        guard let startOver else { return }
+        signInGeneration += 1
+        let generation = signInGeneration
+        show(.startOverSigningIn)
+        let signedIn = await startOver.signIn()
+        guard generation == signInGeneration, page == .startOverSigningIn else { return }
+        switch signedIn {
+        case .signedIn: await ask(startOver.works, staleRetryLeft: staleRetryLeft)
+        case .cancelled: show(.startOverExplanation(nil))
+        case .wrongAccount: show(.startOverExplanation(.wrongAccount))
+        case .failed: show(.startOverExplanation(.signInFailed))
+        }
+    }
+
+    private func ask(_ works: DataCoreStartOverWorks, staleRetryLeft: Bool) async {
+        show(.working)
+        do {
+            let state = try await works.startOver(name: deviceName, platform: platform)
+            if state.outcome == .staleAuthentication {
+                if staleRetryLeft { return await signInThenAsk(staleRetryLeft: false) }
+                return show(.problem(.staleSignIn))
+            }
+            await take(state)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// One read of where the request stands; it never deletes. At a start
+    /// over a stage `START_OVER_PENDING`, and every interval while the
+    /// waiting page shows.
+    func readStartOver() async {
+        guard let works = startOver?.works else { return show(.problem(.failed)) }
+        let polled = page.polls
+        if !polled { show(.working) }
+        do {
+            await take(try await works.readStartOver())
+        } catch {
+            stopApprovalPoll()
+            fail(error)
+        }
+    }
+
+    /// "Cancel request" on the waiting or the ready page: the request is
+    /// withdrawn, nothing is deleted, and this Mac can join another way.
+    func cancelStartOverRequest() async {
+        switch page {
+        case .startOverWaiting, .startOverReady: break
+        default: return
+        }
+        guard let works = startOver?.works else { return }
+        stopApprovalPoll()
+        show(.working)
+        do {
+            let state = try await works.cancelStartOver()
+            switch state.outcome {
+            case .none: show(.joinMethod)
+            case .unavailable, .busy: show(.problem(.startOverNotCancelled))
+            default: await take(state)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// The ready page's Continue: the only sender of `FinishStartOver`, once
+    /// for each press. The page changes before the work is sent, so a second
+    /// press finds no ready page; no answer sends it again (a lost answer is
+    /// settled by a read, which never deletes).
+    func finishStartOver() async {
+        guard case .startOverReady = page, let works = startOver?.works else { return }
+        show(.working)
+        do {
+            let state = try await works.finishStartOver()
+            switch state.outcome {
+            case .unavailable, .busy: show(.problem(.startOverNotFinished))
+            default: await take(state)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// What a request, a read, a withdrawal or Continue answered. Nothing
+    /// here sends `StartOver` or `FinishStartOver`.
+    private func take(_ state: Phi_Host_V1_StartOverState) async {
+        let waiting: Bool
+        if case .startOverWaiting = page { waiting = true } else { waiting = false }
+        switch state.outcome {
+        case .pending:
+            show(.startOverWaiting(executeAfterMs: state.executeAfterMs, code: state.verificationCode))
+            startApprovalPoll()
+        case .ready:
+            stopApprovalPoll()
+            show(.startOverReady(code: state.verificationCode))
+        // A device of the account let this Mac join instead; nothing is
+        // deleted. The core holds the join by approval of the request's join
+        // request: its check opens it, then the registration and the pairing.
+        case .approved:
+            stopApprovalPoll()
+            show(.working)
+            do {
+                await take(try await works.checkJoinApproval())
+            } catch {
+                fail(error)
+            }
+        case .denied: stopApprovalPoll(); show(.startOverEnded(.denied))
+        case .expired: stopApprovalPoll(); show(.startOverEnded(.expired))
+        case .blocked: stopApprovalPoll(); show(.startOverEnded(.blocked(lastActiveMs: state.lastActiveMs)))
+        case .devicesActive: stopApprovalPoll(); show(.startOverEnded(.devicesActive(lastActiveMs: state.lastActiveMs)))
+        case .requestExists:
+            stopApprovalPoll()
+            show(.startOverEnded(.requestExists(executeAfterMs: state.executeAfterMs)))
+        // The account's synced data was deleted, or the account has no keys:
+        // this Mac makes the account's new keys (the first-device setup).
+        case .executed, .accountEmpty:
+            stopApprovalPoll()
+            await createKeys()
+        // No request any longer (withdrawn elsewhere, or forgotten).
+        case .none: stopApprovalPoll(); show(.joinMethod)
+        // Continue before the date by the service's clock: nothing was
+        // deleted. The waiting page with the service's date; its next read
+        // brings the code back.
+        case .tooEarly:
+            show(.startOverWaiting(executeAfterMs: state.executeAfterMs, code: ""))
+            startApprovalPoll()
+        case .staleAuthentication: stopApprovalPoll(); show(.problem(.staleSignIn))
+        case .deviceKnown, .conflict, .notOffered: stopApprovalPoll(); show(.problem(.startOverNotSent))
+        case .notJoinable: stopApprovalPoll(); show(.problem(.notJoinable))
+        case .notSignedIn: stopApprovalPoll(); show(.problem(.notSignedIn))
+        case .deviceKeyMissing: stopApprovalPoll(); show(.problem(.deviceKeyMissing))
+        // While the page waits, a read that went unanswered or met another
+        // work is tried again by the next read.
+        case .unavailable where waiting, .busy where waiting: startApprovalPoll()
+        case .unavailable: stopApprovalPoll(); show(.problem(.unavailable))
+        case .busy: stopApprovalPoll(); show(.problem(.busy))
+        case .unspecified, .UNRECOGNIZED(_): stopApprovalPoll(); show(.problem(.failed))
+        }
+    }
 
     // MARK: The pairing with choices
 
@@ -651,6 +957,13 @@ final class DataCoreSetupFlow: ObservableObject {
     /// cancelled join the page says what stays at the service.
     func cancel() async -> Bool {
         stopApprovalPoll()
+        // A fresh sign-in that still waits in the browser ends with the sheet.
+        // A request to start sync over stays (its stage is no join): the next
+        // setup shows its page again.
+        if page == .startOverSigningIn {
+            signInGeneration += 1
+            startOver?.cancelSignIn()
+        }
         let joinedStages: Set<Phi_Host_V1_SetupStage> = [.joined, .pairingStaged, .awaitingApproval]
         guard let state = try? await works.inspectSetup(), joinedStages.contains(state.stage) else {
             pairing = nil
@@ -842,9 +1155,8 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .busy: show(.problem(.busy))
-            // Answered only while this store holds a request to start sync
-            // over (ABI 1.64), which this branch never makes.
-            case .startOverPending: show(.problem(.failed))
+            // This store holds a request to start sync over (ABI 1.64).
+            case .startOverPending: await readStartOver()
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {

@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import AppKit
 import PhiDataCore
 import SwiftUI
 
@@ -49,6 +50,18 @@ final class DataCoreSyncPaneModel: ObservableObject {
     @Published private(set) var busyRequests: Set<String> = []
     @Published private(set) var requestMessage: String?
     private var requestPoll: Task<Void, Never>?
+
+    /// Another device's request to start sync over (core ABI 1.61), read
+    /// with the requests to join; only in builds that offer starting over
+    /// (`DataCoreSyncBackend.offersStartOver`).
+    var startOverRequest: Phi_Host_V1_StartOverRequest? { work.startOver }
+    /// The code step after Approve: the request whose code the user
+    /// compares with the one the asking device shows.
+    @Published var comparingStartOver: Phi_Host_V1_StartOverRequest?
+    /// What the last answer to a request to start over says, while its
+    /// message shows.
+    @Published var startOverAnswer: DataCoreStartOverAnswer?
+    @Published private(set) var answeringStartOver = false
 
     /// The account's devices when the list was read, else nil.
     var listedDevices: [Phi_Host_V1_AccountDevice]? {
@@ -109,6 +122,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         guard canSetUp, let core = boundCore, let works = core.setupWorks else { return }
         let flow = DataCoreSetupFlow(works: works, deviceName: Host.current().localizedName ?? "Mac",
                                      replace: core.replaceContext,
+                                     startOver: core.startOverContext,
                                      note: { AppLogInfo($0) },
                                      onPaired: { [weak self, weak core] in
                                          core?.startSync(reason: "setup")
@@ -178,6 +192,42 @@ final class DataCoreSyncPaneModel: ObservableObject {
         busyRequests.insert(request.requestID)
         defer { busyRequests.remove(request.requestID) }
         requestMessage = DataCoreJoinRequestText.message(await work.run { await decision(core) })
+        await refreshRequests()
+        await refreshDevices()
+    }
+
+    /// Approve on a request to start sync over: the code step first. Nothing
+    /// is sent until the user says that the asking device shows the same
+    /// code. Not offered once the request can no longer be approved.
+    func approveStartOver() {
+        guard let request = startOverRequest, request.approvable, !request.verificationCode.isEmpty,
+              !answeringStartOver else { return }
+        comparingStartOver = request
+    }
+
+    /// "Same code, let it join": the request's join request is approved with
+    /// the code that the step showed; the core compares it with the request
+    /// it reads again before it seals the account key.
+    func confirmStartOverCode() async {
+        guard let request = comparingStartOver, let core = boundCore, !answeringStartOver else { return }
+        comparingStartOver = nil
+        await answerStartOver { await core.approveJoinRequest(request.joinRequestID, code: request.verificationCode) }
+    }
+
+    /// Decline: the core declines the request through its own route.
+    func declineStartOver() async {
+        guard let request = startOverRequest, let core = boundCore, !answeringStartOver else { return }
+        await answerStartOver { await core.denyJoinRequest(request.joinRequestID) }
+    }
+
+    /// Sends one answer after the pane's work that runs, shows what it means
+    /// and reads the requests again. The user's press is the only sender.
+    private func answerStartOver(_ decision: @escaping @MainActor () async -> Phi_Host_V1_JoinRequestDecisionOutcome?) async {
+        answeringStartOver = true
+        defer { answeringStartOver = false }
+        let outcome = await work.run { await decision() }
+        AppLogInfo("[DataCoreSync] answer to a request to start sync over: \(outcome.map { "\($0)" } ?? "not sent")")
+        startOverAnswer = DataCoreStartOverAnswer.of(outcome)
         await refreshRequests()
         await refreshDevices()
     }
@@ -260,6 +310,8 @@ final class DataCoreSyncPaneModel: ObservableObject {
         report = nil
         boundCore = nil
         setup = nil
+        comparingStartOver = nil
+        startOverAnswer = nil
         work.reset()
         guard PhiBuildCapabilities.supportsAuthentication else {
             account = .unsupported
@@ -434,9 +486,8 @@ enum DataCoreJoinRequestText {
     static func message(_ outcome: Phi_Host_V1_JoinRequestDecisionOutcome?) -> String? {
         switch outcome {
         case .approved?, .denied?, .alreadyResolved?: nil
-        // The core answers this only to a host that offers starting sync over
-        // (`OpenRequest.start_over_requests`, ABI 1.61), which this branch does
-        // not set; the warning that belongs to it comes with that work.
+        // The decline of a request to start sync over (ABI 1.61): its warning
+        // is the pane's alert (`DataCoreStartOverAnswer.declined`).
         case .declinedStartOver?: nil
         case .expired?:
             NSLocalizedString("sync.devices.error.requestExpired", value: "That request already expired.",
@@ -478,6 +529,8 @@ struct DataCoreDevicesCard: View {
                 Text(NSLocalizedString("sync.devices.title", value: "Devices", comment: "Devices settings - section title"))
                     .font(.system(size: 13, weight: .semibold))
                     .themedForeground(.textPrimary)
+                    .modifier(DataCoreStartOverAlerts(model: model))
+                if let request = model.startOverRequest { startOverBanner(request) }
                 if !model.requests.isEmpty { requestRows }
                 if let message = model.requestMessage { note(message) }
                 switch model.devices {
@@ -600,6 +653,34 @@ struct DataCoreDevicesCard: View {
         }
     }
 
+    /// Another device's request to start sync over (the development line's
+    /// Settings → Sync banner at `3d5863f2`): who asked, when, and from when
+    /// that device can delete the account's sync data, with Approve (that
+    /// device joins instead, nothing is deleted) and Decline. Once the request
+    /// can no longer be approved (`approvable`: its date has come, or its key
+    /// is no other device's), only Decline.
+    private func startOverBanner(_ request: Phi_Host_V1_StartOverRequest) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(DataCoreStartOverText.bannerTitle)
+                .font(.system(size: 12, weight: .semibold))
+                .themedForeground(.textPrimary)
+            Text(request.approvable
+                 ? DataCoreStartOverText.bannerDetail(request)
+                 : DataCoreStartOverText.bannerDetailAfterDate(request))
+                .font(.system(size: 11)).themedForeground(.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if request.approvable, !request.verificationCode.isEmpty {
+                    action(DataCoreStartOverText.bannerApprove) { model.approveStartOver() }
+                }
+                action(DataCoreStartOverText.bannerDecline) { Task { await model.declineStartOver() } }
+                if model.answeringStartOver { ProgressView().controlSize(.small) }
+            }
+            .disabled(model.answeringStartOver)
+            Divider()
+        }
+    }
+
     private func note(_ text: String) -> some View {
         Text(text).font(.system(size: 11)).themedForeground(.textTertiary).fixedSize(horizontal: false, vertical: true)
     }
@@ -654,5 +735,149 @@ struct DataCoreDevicesCard: View {
                 value: "This Mac’s sync setup is cleared, and you set it up again from the start. This Mac stays in your account’s list of devices. Your browsing data stays on this Mac.",
                 comment: "Sync settings - reconfiguration confirmation message")
         }
+    }
+}
+
+/// The code step after Approve on a request to start sync over, and the
+/// message after an answer (the development line's alerts at `3d5863f2`,
+/// `SyncResetApprovalAlertPresenter`). Attached to a view that the Devices
+/// card always shows, so that a request that the next poll no longer lists
+/// does not take its message away.
+private struct DataCoreStartOverAlerts: ViewModifier {
+    @ObservedObject var model: DataCoreSyncPaneModel
+
+    func body(content: Content) -> some View {
+        content
+            .alert(DataCoreStartOverText.codeTitle,
+                   isPresented: Binding(get: { model.comparingStartOver != nil },
+                                        set: { if !$0 { model.comparingStartOver = nil } })) {
+                // It hands the account key to that device, so it is not the
+                // default button; Cancel decides nothing.
+                Button(DataCoreStartOverText.codeConfirm, role: .destructive) {
+                    Task { await model.confirmStartOverCode() }
+                }
+                Button(DataCoreStartOverText.codeCancel, role: .cancel) { model.comparingStartOver = nil }
+            } message: {
+                Text(model.comparingStartOver.map(DataCoreStartOverText.codeMessage) ?? "")
+            }
+            .background(Color.clear.alert(DataCoreStartOverText.answerTitle(model.startOverAnswer),
+                                          isPresented: Binding(get: { model.startOverAnswer != nil },
+                                                               set: { if !$0 { model.startOverAnswer = nil } })) {
+                if model.startOverAnswer == .declined {
+                    Button(DataCoreStartOverText.openAccountPage) {
+                        model.startOverAnswer = nil
+                        NSWorkspace.shared.open(DataCoreStartOverText.accountPageURL)
+                    }
+                    Button(DataCoreStartOverText.close, role: .cancel) { model.startOverAnswer = nil }
+                } else {
+                    Button(DataCoreStartOverText.ok, role: .cancel) { model.startOverAnswer = nil }
+                }
+            } message: {
+                Text(model.startOverAnswer == .declined ? DataCoreStartOverText.compromiseMessage : "")
+            })
+    }
+}
+
+/// The copy of answering another device's request to start sync over: the
+/// development line's `ResetApprovalStrings` at `3d5863f2`, with its catalog
+/// keys and wording ("Mac" as there).
+enum DataCoreStartOverText {
+    static let bannerTitle = NSLocalizedString("sync.resetApproval.banner.title",
+        value: "A Mac asked to start sync over",
+        comment: "Settings → Sync - title of the banner shown while another Mac's request to delete the account's sync data and start over is pending")
+
+    static func bannerDetail(_ request: Phi_Host_V1_StartOverRequest) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.banner.detail",
+            value: "“%1$@” (%2$@) asked on %3$@ to delete this account’s sync data and start over. That Mac can delete it from %4$@. Approve only if you asked for this on that Mac: that Mac then gets access to your synced data.",
+            comment: "Settings → Sync - detail of the start over request banner; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data"),
+            request.name, request.platform, formatted(ms: request.createdMs), formatted(ms: request.executeAfterMs))
+    }
+
+    static func bannerDetailAfterDate(_ request: Phi_Host_V1_StartOverRequest) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.banner.detailAfterDate",
+            value: "“%@” asked to start sync over. It can no longer join from here. Decline if this was not you.",
+            comment: "Settings → Sync - detail of the start over request banner once the request is past its date and can only be declined; %@ is the requesting Mac's name"),
+            request.name)
+    }
+
+    static let bannerApprove = NSLocalizedString("sync.resetApproval.banner.approve",
+        value: "Approve",
+        comment: "Settings → Sync - banner button that lets the Mac that asked to start sync over join instead; nothing is deleted")
+
+    static let bannerDecline = NSLocalizedString("sync.resetApproval.banner.decline",
+        value: "Decline",
+        comment: "Settings → Sync - banner button that declines another Mac's request to start sync over")
+
+    static let codeTitle = NSLocalizedString("sync.resetApproval.code.title",
+        value: "Check the code",
+        comment: "Title of the step after Yes on another Mac's request to start sync over: compare the verification code with the one that Mac shows")
+
+    /// The step's text with the code below it.
+    static func codeMessage(_ request: Phi_Host_V1_StartOverRequest) -> String {
+        String(format: NSLocalizedString("sync.resetApproval.code.message",
+            value: "“%@” shows this code on its start-over page or in Settings → Sync. Let it join only if it shows the same code. If the codes are different, cancel, then decline the request in Settings → Sync.",
+            comment: "Text of the code step after Yes on another Mac's request to start sync over; %@ is the requesting Mac's name; the code is shown below the text"),
+            request.name) + "\n\n" + request.verificationCode
+    }
+
+    static let codeConfirm = NSLocalizedString("sync.resetApproval.code.confirm",
+        value: "Same code, let it join",
+        comment: "Button of the code step: the requesting Mac shows the same code; lets that Mac join sync")
+
+    static let codeCancel = NSLocalizedString("sync.resetApproval.code.cancel",
+        value: "Cancel",
+        comment: "Button of the code step that closes it without answering; the request stays in Settings → Sync")
+
+    static func answerTitle(_ answer: DataCoreStartOverAnswer?) -> String {
+        switch answer {
+        case .approved?:
+            NSLocalizedString("sync.resetApproval.approved",
+                value: "That Mac can now set up sync. Nothing was deleted.",
+                comment: "Shown after the user approved another Mac's request to start sync over")
+        case .declined?:
+            NSLocalizedString("sync.resetApproval.compromise.title",
+                value: "Someone may have access to your account.",
+                comment: "Shown after the user declined a request to start sync over that they did not make")
+        case .failed(let outcome)?:
+            DataCoreJoinRequestText.message(outcome)
+                ?? DataCoreJoinRequestText.message(.unavailable) ?? ""
+        case nil:
+            ""
+        }
+    }
+
+    static let compromiseMessage = NSLocalizedString("sync.resetApproval.compromise.message",
+        value: "Change your password and review your signed-in devices.",
+        comment: "Text under the warning shown after the user declined a request to start sync over that they did not make")
+
+    static let openAccountPage = NSLocalizedString("sync.resetApproval.compromise.openAccount",
+        value: "Open Account Page",
+        comment: "Button on the warning shown after declining a request to start sync over; opens the Phi account web page")
+
+    static let close = NSLocalizedString("sync.resetApproval.close",
+        value: "Close",
+        comment: "Button that closes an alert about another Mac's request to start sync over")
+
+    static let ok = NSLocalizedString("sync.resetApproval.ok",
+        value: "OK",
+        comment: "Button that closes the message shown after answering another Mac's request to start sync over")
+
+    /// The Phi account web page (password, signed-in devices) on this build's
+    /// account host, as the development line's `SyncHelpLinks.accountPageURL`.
+    static var accountPageURL: URL {
+        #if DEBUG
+        URL(string: AuthManager.useStagingAuth0 ? "https://account.stag.phibrowser.com/" : "https://account.phibrowser.com/")!
+        #elseif NIGHTLY_BUILD
+        URL(string: "https://account.stag.phibrowser.com/")!
+        #else
+        URL(string: "https://account.phibrowser.com/")!
+        #endif
+    }
+
+    /// A date of the service, in milliseconds since 1970, in the user's
+    /// locale (medium date, short time, as the development line shows it).
+    static func formatted(ms: Int64) -> String {
+        DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000),
+                                      dateStyle: .medium, timeStyle: .short)
     }
 }

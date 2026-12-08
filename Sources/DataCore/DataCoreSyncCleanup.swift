@@ -405,6 +405,13 @@ final class DataCoreDevicePaneWork {
     private(set) var requests: [Phi_Host_V1_PendingJoinRequest] = [] {
         willSet { willChange() }
     }
+    /// Another device's request to start sync over (core ABI 1.61), listed
+    /// apart from `requests`; only where the mount offers starting over
+    /// (`OpenRequest.start_over_requests`), and only while this Mac can
+    /// answer it (its sync is ready).
+    private(set) var startOver: Phi_Host_V1_StartOverRequest? {
+        willSet { willChange() }
+    }
     /// A list read that the core answered `busy`: the next poll reads again.
     private(set) var devicesOwed = false
     /// Called before `devices` or `requests` change (the pane's
@@ -433,6 +440,7 @@ final class DataCoreDevicePaneWork {
         devicesOwed = false
         if devices != .loading { devices = .loading }
         if !requests.isEmpty { requests = [] }
+        if startOver != nil { startOver = nil }
     }
 
     /// Reads the account's devices. A list already shown stays while the read
@@ -466,19 +474,26 @@ final class DataCoreDevicePaneWork {
         }
     }
 
-    /// Reads the waiting requests; none while this Mac cannot approve
-    /// (`mayApprove` false: its sync is not ready).
+    /// Reads the waiting requests and a request to start sync over; none
+    /// while this Mac cannot approve (`mayApprove` false: its sync is not
+    /// ready).
     func refreshRequests(_ source: DataCoreDevicePaneSource?, mayApprove: Bool) async {
         guard mayApprove, let source else {
             if !requests.isEmpty { requests = [] }
+            if startOver != nil { startOver = nil }
             return
         }
         let generation = generation
         let answer = await run { await source.listJoinRequests() }
         guard generation == self.generation, let answer else { return }
         switch answer.outcome {
-        case .listed: if requests != answer.requests { requests = answer.requests }
-        case .notSignedIn: if !requests.isEmpty { requests = [] }
+        case .listed:
+            if requests != answer.requests { requests = answer.requests }
+            let pending = answer.hasStartOver ? answer.startOver : nil
+            if startOver != pending { startOver = pending }
+        case .notSignedIn:
+            if !requests.isEmpty { requests = [] }
+            if startOver != nil { startOver = nil }
         // Unanswered or busy: the rows stay until the next read.
         case .unavailable, .busy, .unspecified, .UNRECOGNIZED(_): break
         }
@@ -489,5 +504,33 @@ final class DataCoreDevicePaneWork {
     func poll(_ source: DataCoreDevicePaneSource?, mayApprove: Bool) async {
         if devicesOwed, let source { await refreshDevices(source) }
         await refreshRequests(source, mayApprove: mayApprove)
+    }
+}
+
+/// What the Sync pane tells the user after answering another device's
+/// request to start sync over (core ABI 1.61; the development line's
+/// `SyncResetAnswerOutcome` at `3d5863f2`). The approval is the request's
+/// join request approved with the code that the user compared; the decline is
+/// the core's own route for the request.
+enum DataCoreStartOverAnswer: Equatable, Sendable {
+    /// That device joins instead, and nothing is deleted.
+    case approved
+    /// Declined: somebody else may have signed in to the account, and the
+    /// user is warned so.
+    case declined
+    /// The answer did not go through, or the request no longer waits; the
+    /// pane says why with the outcome's text (`DataCoreJoinRequestText`).
+    case failed(Phi_Host_V1_JoinRequestDecisionOutcome?)
+
+    /// The answer of an approval or a decline. A request that no longer
+    /// waits reads as expired, as on the development line ("That request
+    /// already expired.").
+    static func of(_ outcome: Phi_Host_V1_JoinRequestDecisionOutcome?) -> DataCoreStartOverAnswer {
+        switch outcome {
+        case .approved?: .approved
+        case .declinedStartOver?, .denied?: .declined
+        case .alreadyResolved?: .failed(.expired)
+        default: .failed(outcome)
+        }
     }
 }

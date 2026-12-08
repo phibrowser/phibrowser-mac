@@ -24,6 +24,18 @@ enum DataCoreSyncBackend {
         usesStagingSyncBackend ? "staging" : "production"
     }
 
+    /// Whether this build offers starting sync over (PHI-2002) and answers
+    /// another device's request to start over: the builds that talk to the
+    /// staging service, which has the routes (`/keys/v1/reset-requests`);
+    /// production does not yet. It follows `baseURL` branch for branch, as the
+    /// development line's `KeyEnvelopeAPIClient.resetRequestsAvailable` at
+    /// `3d5863f2` does, and the owner's decision of 2026-12-08 keeps asking to
+    /// start over to test builds. The mount passes it to the core as
+    /// `OpenRequest.start_over_requests` (`DataCoreAdmission.request`).
+    static var offersStartOver: Bool {
+        usesStagingSyncBackend
+    }
+
     private static var usesStagingSyncBackend: Bool {
         #if DEBUG
         return AuthManager.useStagingAuth0

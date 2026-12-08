@@ -727,3 +727,102 @@ private final class OneReadyPassphrase: DataCorePassphraseSource, @unchecked Sen
         return answer
     }
 }
+
+/// A pane source whose request list carries another device's request to
+/// start sync over (core ABI 1.61), or answers as scripted.
+private final class StartOverListing: DataCoreDevicePaneSource, @unchecked Sendable {
+    var outcome: Phi_Host_V1_JoinRequestsOutcome = .listed
+    var startOver: Phi_Host_V1_StartOverRequest?
+
+    func listDevices() async -> Phi_Host_V1_AccountDevices? { nil }
+
+    func listJoinRequests() async -> Phi_Host_V1_JoinRequests? {
+        var answer = Phi_Host_V1_JoinRequests()
+        answer.outcome = outcome
+        if let startOver { answer.startOver = startOver }
+        return answer
+    }
+}
+
+/// Answering another device's request to start sync over (PHI-2002, core
+/// ABI 1.61 to 1.64): the mount offers it only where the build says so, the
+/// pane keeps the request apart from the requests to join, and each answer
+/// has its message.
+final class StartOverAnsweringTests: XCTestCase {
+    func testOnlyAnAccountsMountOfABuildThatOffersItSetsTheFlag() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-core-start-over-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let account = root.appendingPathComponent("acct-1", isDirectory: true)
+        let guest = root.appendingPathComponent("default-account-id", isDirectory: true)
+        for directory in [account, guest] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let owner = DataCoreMountOwner.account(id: "acct-1", backend: "staging")
+        XCTAssertTrue(try DataCoreAdmission.request(owner: owner, accountDirectory: account,
+                                                    startOverRequests: true).startOverRequests)
+        XCTAssertFalse(try DataCoreAdmission.request(owner: owner, accountDirectory: account,
+                                                     startOverRequests: false).startOverRequests)
+        XCTAssertFalse(try DataCoreAdmission.request(owner: owner, accountDirectory: account).startOverRequests)
+        // The guest's store never syncs and never offers it.
+        XCTAssertFalse(try DataCoreAdmission.request(owner: .guest, accountDirectory: guest,
+                                                     startOverRequests: true).startOverRequests)
+    }
+
+    @MainActor
+    func testThePaneKeepsTheRequestApartAndDropsItWhenItCannotAnswer() async {
+        var request = Phi_Host_V1_StartOverRequest()
+        request.joinRequestID = "join-9"
+        request.name = "Old Mac"
+        request.platform = "macOS"
+        request.verificationCode = "K7QP-3M2A"
+        request.createdMs = 1_796_000_000_000
+        request.executeAfterMs = 1_796_172_800_000
+        request.approvable = true
+        let source = StartOverListing()
+        source.startOver = request
+        let work = DataCoreDevicePaneWork()
+        await work.refreshRequests(source, mayApprove: true)
+        XCTAssertEqual(work.startOver, request)
+        XCTAssertTrue(work.requests.isEmpty)
+        // An unanswered read keeps it; a list without it drops it.
+        source.outcome = .unavailable
+        await work.refreshRequests(source, mayApprove: true)
+        XCTAssertEqual(work.startOver, request)
+        source.outcome = .listed
+        source.startOver = nil
+        await work.refreshRequests(source, mayApprove: true)
+        XCTAssertNil(work.startOver)
+        // Not while this Mac's sync is not ready, not signed in, or after
+        // another account was bound.
+        source.startOver = request
+        await work.refreshRequests(source, mayApprove: true)
+        await work.refreshRequests(source, mayApprove: false)
+        XCTAssertNil(work.startOver)
+        await work.refreshRequests(source, mayApprove: true)
+        source.outcome = .notSignedIn
+        await work.refreshRequests(source, mayApprove: true)
+        XCTAssertNil(work.startOver)
+        source.outcome = .listed
+        await work.refreshRequests(source, mayApprove: true)
+        XCTAssertNotNil(work.startOver)
+        work.reset()
+        XCTAssertNil(work.startOver)
+    }
+
+    func testEachAnswerHasItsMessage() {
+        XCTAssertEqual(DataCoreStartOverAnswer.of(.approved), .approved)
+        // The decline of the request's own route warns; so does a decline
+        // that the core answered as an ordinary denial.
+        XCTAssertEqual(DataCoreStartOverAnswer.of(.declinedStartOver), .declined)
+        XCTAssertEqual(DataCoreStartOverAnswer.of(.denied), .declined)
+        // A request that no longer waits reads as expired.
+        XCTAssertEqual(DataCoreStartOverAnswer.of(.alreadyResolved), .failed(.expired))
+        XCTAssertEqual(DataCoreStartOverAnswer.of(.expired), .failed(.expired))
+        for outcome in [Phi_Host_V1_JoinRequestDecisionOutcome.changed, .notReady, .notEnrolled, .notSignedIn,
+                        .unavailable, .busy] {
+            XCTAssertEqual(DataCoreStartOverAnswer.of(outcome), .failed(outcome))
+        }
+        XCTAssertEqual(DataCoreStartOverAnswer.of(nil), .failed(nil))
+    }
+}

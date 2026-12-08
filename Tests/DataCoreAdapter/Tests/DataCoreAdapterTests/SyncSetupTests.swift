@@ -1469,3 +1469,355 @@ final class JoinByApprovalSessionTests: XCTestCase {
         return "\(text.prefix(4))-\(text.suffix(4))"
     }
 }
+
+/// The core's works of asking to start sync over (ABI 1.64), scripted: the
+/// answers of each work in order (the last one repeats), and every work sent.
+final class ScriptedStartOverWorks: DataCoreStartOverWorks, @unchecked Sendable {
+    var asks: [Phi_Host_V1_StartOverState] = [ScriptedStartOverWorks.state(.pending)]
+    var reads: [Phi_Host_V1_StartOverState] = [ScriptedStartOverWorks.state(.pending)]
+    var cancels: [Phi_Host_V1_StartOverState] = [ScriptedStartOverWorks.state(.none)]
+    var finishes: [Phi_Host_V1_StartOverState] = [ScriptedStartOverWorks.state(.executed)]
+    private(set) var calls: [String] = []
+    /// What `StartOver` sent.
+    private(set) var sent: [(name: String, platform: String)] = []
+    /// Run inside `FinishStartOver`, before it answers.
+    var duringFinish: () async -> Void = {}
+
+    static let executeAfterMs: Int64 = 1_796_172_800_000
+
+    static func state(_ outcome: Phi_Host_V1_StartOverOutcome, code: String = "M4QX-7TZB",
+                      executeAfterMs: Int64 = ScriptedStartOverWorks.executeAfterMs,
+                      lastActiveMs: Int64 = 0) -> Phi_Host_V1_StartOverState {
+        var state = Phi_Host_V1_StartOverState()
+        state.outcome = outcome
+        if outcome == .pending || outcome == .ready { state.verificationCode = code }
+        if [.pending, .ready, .requestExists, .tooEarly].contains(outcome) { state.executeAfterMs = executeAfterMs }
+        state.lastActiveMs = lastActiveMs
+        return state
+    }
+
+    private func next(_ answers: [Phi_Host_V1_StartOverState], _ name: String) -> Phi_Host_V1_StartOverState {
+        let index = calls.filter { $0 == name }.count
+        calls.append(name)
+        return answers[min(index, answers.count - 1)]
+    }
+
+    func startOver(name: String, platform: String) async throws -> Phi_Host_V1_StartOverState {
+        sent.append((name, platform))
+        return next(asks, "startOver")
+    }
+
+    func readStartOver() async throws -> Phi_Host_V1_StartOverState {
+        next(reads, "readStartOver")
+    }
+
+    func cancelStartOver() async throws -> Phi_Host_V1_StartOverState {
+        next(cancels, "cancelStartOver")
+    }
+
+    func finishStartOver() async throws -> Phi_Host_V1_StartOverState {
+        let answer = next(finishes, "finishStartOver")
+        await duringFinish()
+        return answer
+    }
+}
+
+/// The user's fresh sign-in, scripted: the answers in order (the last one
+/// repeats), or one that waits until `cancelSignIn`.
+@MainActor
+final class ScriptedSignIn {
+    var answers: [DataCoreFreshSignIn] = [.signedIn]
+    var waits = false
+    private(set) var count = 0
+    private(set) var cancels = 0
+    private var waiting: CheckedContinuation<DataCoreFreshSignIn, Never>?
+
+    func signIn() async -> DataCoreFreshSignIn {
+        defer { count += 1 }
+        if waits {
+            return await withCheckedContinuation { waiting = $0 }
+        }
+        return answers[min(count, answers.count - 1)]
+    }
+
+    func cancel() {
+        cancels += 1
+        waiting?.resume(returning: .cancelled)
+        waiting = nil
+    }
+}
+
+/// Asking to start sync over from a Mac that is not set up (PHI-2002, core
+/// ABI 1.64): the offer, the fresh sign-in, the request and its waiting page
+/// with the date and the code, the reads, the end of a request, the
+/// withdrawal, and the deletion only on Continue, once for each press.
+@MainActor
+final class StartOverSetupTests: XCTestCase {
+    private func flow(_ works: ScriptedSetupWorks, _ startOver: ScriptedStartOverWorks?,
+                      signIn given: ScriptedSignIn? = nil,
+                      paired: @escaping () -> Void = {}) -> DataCoreSetupFlow {
+        let signIn = given ?? ScriptedSignIn()
+        let context = startOver.map { works in
+            DataCoreStartOverContext(works: works, signIn: { await signIn.signIn() }, cancelSignIn: { signIn.cancel() })
+        }
+        return DataCoreSetupFlow(works: works, deviceName: "Synthetic Mac", startOver: context, onPaired: paired,
+                                 approvalInterval: .milliseconds(10))
+    }
+
+    /// To the choice of how this Mac joins an account with keys.
+    private func joinMethod(_ setup: DataCoreSetupFlow) async {
+        await setup.start()
+        await setup.begin()
+        setup.noticeAccepted()
+    }
+
+    func testWithoutTheOfferNothingChanges() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        let setup = flow(works, nil)
+        await joinMethod(setup)
+        XCTAssertEqual(setup.page, .joinMethod)
+        XCTAssertFalse(setup.offersStartOver)
+        setup.showStartOver()
+        XCTAssertEqual(setup.page, .joinMethod)
+        // A stage that only a flow that can ask leaves is a problem here.
+        works.stage = .startOverPending
+        await setup.start()
+        XCTAssertEqual(setup.page, .problem(.failed))
+    }
+
+    func testAMacAsksAfterASignInWaitsAndStartsOverOnlyOnContinue() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        let startOver = ScriptedStartOverWorks()
+        startOver.reads = [ScriptedStartOverWorks.state(.pending), ScriptedStartOverWorks.state(.ready)]
+        let signIn = ScriptedSignIn()
+        let setup = flow(works, startOver, signIn: signIn)
+        await joinMethod(setup)
+        XCTAssertTrue(setup.offersStartOver)
+        setup.showStartOver()
+        XCTAssertEqual(setup.page, .startOverExplanation(nil))
+        // Nothing is sent before the explanation's Continue and the sign-in.
+        XCTAssertTrue(startOver.calls.isEmpty)
+        await setup.continueStartOver()
+        XCTAssertEqual(signIn.count, 1)
+        XCTAssertEqual(startOver.calls, ["startOver"])
+        XCTAssertEqual(startOver.sent.map(\.name), ["Synthetic Mac"])
+        XCTAssertEqual(startOver.sent.map(\.platform), ["macos"])
+        XCTAssertEqual(setup.page, .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs,
+                                                     code: "M4QX-7TZB"))
+        // The reads every interval; the date comes, and the page waits for
+        // the user's Continue: no read deletes anything.
+        await waitUntil(seconds: 5) { setup.page == .startOverReady(code: "M4QX-7TZB") }
+        XCTAssertEqual(setup.page, .startOverReady(code: "M4QX-7TZB"))
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(startOver.calls.contains("finishStartOver"))
+        let readsAtReady = startOver.calls.filter { $0 == "readStartOver" }.count
+        XCTAssertEqual(readsAtReady, 2)
+        // Continue: the deletion once, then the account's new keys here.
+        works.keys = .recoveryCode
+        await setup.finishStartOver()
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 1)
+        XCTAssertEqual(setup.page, .recoveryCode(works.code))
+        XCTAssertEqual(works.calls.filter { $0 == "createKeys" }.count, 2)
+    }
+
+    func testContinuePressedTwiceDeletesOnceAndNoAnswerDeletesAgain() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        let startOver = ScriptedStartOverWorks()
+        startOver.reads = [ScriptedStartOverWorks.state(.ready)]
+        startOver.finishes = [ScriptedStartOverWorks.state(.unavailable)]
+        let setup = flow(works, startOver)
+        // A request that the core holds: its page at a start.
+        await setup.start()
+        XCTAssertEqual(setup.page, .startOverReady(code: "M4QX-7TZB"))
+        // A second press while the first one's work runs sends nothing.
+        startOver.duringFinish = {
+            let second = Task { @MainActor in await setup.finishStartOver() }
+            await second.value
+        }
+        await setup.finishStartOver()
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 1)
+        // An answer that went missing: nothing is sent again by itself; Try
+        // again reads where it stands, which never deletes.
+        XCTAssertEqual(setup.page, .problem(.startOverNotFinished))
+        await setup.retry()
+        XCTAssertEqual(setup.page, .startOverReady(code: "M4QX-7TZB"))
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 1)
+        // Before the date by the service's clock: nothing deleted; the
+        // waiting page with the service's date.
+        startOver.finishes = [ScriptedStartOverWorks.state(.tooEarly)]
+        startOver.reads = [ScriptedStartOverWorks.state(.pending)]
+        await setup.finishStartOver()
+        await waitUntil(seconds: 5) {
+            setup.page == .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs, code: "M4QX-7TZB")
+        }
+        XCTAssertEqual(setup.page, .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs,
+                                                     code: "M4QX-7TZB"))
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 2)
+        // A device of the account was used since: refused, nothing deleted.
+        startOver.reads = [ScriptedStartOverWorks.state(.ready)]
+        await waitUntil(seconds: 5) { setup.page == .startOverReady(code: "M4QX-7TZB") }
+        startOver.finishes = [ScriptedStartOverWorks.state(.blocked, lastActiveMs: 1_796_100_000_000)]
+        await setup.finishStartOver()
+        XCTAssertEqual(setup.page, .startOverEnded(.blocked(lastActiveMs: 1_796_100_000_000)))
+        setup.leaveStartOver()
+        XCTAssertEqual(setup.page, .joinMethod)
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 3)
+    }
+
+    func testAStaleSignInAsksForOneMoreSignInAndNeverLoops() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        let startOver = ScriptedStartOverWorks()
+        startOver.asks = [ScriptedStartOverWorks.state(.staleAuthentication)]
+        let signIn = ScriptedSignIn()
+        let setup = flow(works, startOver, signIn: signIn)
+        await joinMethod(setup)
+        setup.showStartOver()
+        await setup.continueStartOver()
+        XCTAssertEqual(signIn.count, 2)
+        XCTAssertEqual(startOver.calls, ["startOver", "startOver"])
+        XCTAssertEqual(setup.page, .problem(.staleSignIn))
+        // The second sign-in goes through: the request after it.
+        let again = ScriptedStartOverWorks()
+        again.asks = [ScriptedStartOverWorks.state(.staleAuthentication), ScriptedStartOverWorks.state(.pending)]
+        let second = flow(works, again, signIn: ScriptedSignIn())
+        await joinMethod(second)
+        second.showStartOver()
+        await second.continueStartOver()
+        XCTAssertEqual(again.calls, ["startOver", "startOver"])
+        XCTAssertEqual(second.page, .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs,
+                                                      code: "M4QX-7TZB"))
+    }
+
+    func testASignInThatDidNotGoThroughSendsNothing() async {
+        for (answer, page) in [(DataCoreFreshSignIn.cancelled, DataCoreSetupPage.startOverExplanation(nil)),
+                               (.wrongAccount, .startOverExplanation(.wrongAccount)),
+                               (.failed, .startOverExplanation(.signInFailed))] {
+            let works = ScriptedSetupWorks()
+            works.keys = .joinRequired
+            let startOver = ScriptedStartOverWorks()
+            let signIn = ScriptedSignIn()
+            signIn.answers = [answer]
+            let setup = flow(works, startOver, signIn: signIn)
+            await joinMethod(setup)
+            setup.showStartOver()
+            await setup.continueStartOver()
+            XCTAssertEqual(setup.page, page, "\(answer)")
+            XCTAssertTrue(startOver.calls.isEmpty, "\(answer)")
+        }
+        // Cancel while the browser waits: the explanation at once, and the
+        // sign-in's late answer is not taken.
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        let startOver = ScriptedStartOverWorks()
+        let signIn = ScriptedSignIn()
+        signIn.waits = true
+        let setup = flow(works, startOver, signIn: signIn)
+        await joinMethod(setup)
+        setup.showStartOver()
+        let asking = Task { @MainActor in await setup.continueStartOver() }
+        await waitUntil(seconds: 5) { setup.page == .startOverSigningIn }
+        setup.cancelStartOverSignIn()
+        await asking.value
+        XCTAssertEqual(setup.page, .startOverExplanation(nil))
+        XCTAssertEqual(signIn.cancels, 1)
+        XCTAssertTrue(startOver.calls.isEmpty)
+    }
+
+    func testAnApprovalJoinsInsteadAndNothingIsDeleted() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        works.approvals = [ScriptedSetupWorks.approval(.approved)]
+        let startOver = ScriptedStartOverWorks()
+        startOver.reads = [ScriptedStartOverWorks.state(.pending), ScriptedStartOverWorks.state(.approved)]
+        var pairedCount = 0
+        let setup = flow(works, startOver, paired: { pairedCount += 1 })
+        await setup.start()
+        XCTAssertEqual(setup.page, .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs,
+                                                     code: "M4QX-7TZB"))
+        await waitUntil(seconds: 5) { setup.page == .done }
+        XCTAssertEqual(setup.page, .done)
+        XCTAssertEqual(pairedCount, 1)
+        XCTAssertTrue(works.calls.contains("checkJoinApproval"))
+        XCTAssertTrue(works.calls.contains("register macos"))
+        XCTAssertFalse(startOver.calls.contains("finishStartOver"))
+    }
+
+    func testEachEndHasItsPageAndItsWayBack() async {
+        let cases: [(Phi_Host_V1_StartOverState, DataCoreSetupPage)] = [
+            (ScriptedStartOverWorks.state(.devicesActive, lastActiveMs: 1_796_000_000_000),
+             .startOverEnded(.devicesActive(lastActiveMs: 1_796_000_000_000))),
+            (ScriptedStartOverWorks.state(.requestExists),
+             .startOverEnded(.requestExists(executeAfterMs: ScriptedStartOverWorks.executeAfterMs))),
+            (ScriptedStartOverWorks.state(.denied), .startOverEnded(.denied)),
+            (ScriptedStartOverWorks.state(.expired), .startOverEnded(.expired)),
+            (ScriptedStartOverWorks.state(.deviceKnown), .problem(.startOverNotSent)),
+            (ScriptedStartOverWorks.state(.conflict), .problem(.startOverNotSent)),
+            (ScriptedStartOverWorks.state(.notOffered), .problem(.startOverNotSent)),
+            (ScriptedStartOverWorks.state(.notJoinable), .problem(.notJoinable)),
+            (ScriptedStartOverWorks.state(.notSignedIn), .problem(.notSignedIn)),
+            (ScriptedStartOverWorks.state(.unavailable), .problem(.unavailable)),
+            (ScriptedStartOverWorks.state(.deviceKeyMissing), .problem(.deviceKeyMissing)),
+            (ScriptedStartOverWorks.state(.busy), .problem(.busy)),
+        ]
+        for (answer, page) in cases {
+            let works = ScriptedSetupWorks()
+            works.keys = .joinRequired
+            let startOver = ScriptedStartOverWorks()
+            startOver.asks = [answer]
+            let setup = flow(works, startOver)
+            await joinMethod(setup)
+            setup.showStartOver()
+            await setup.continueStartOver()
+            XCTAssertEqual(setup.page, page, "\(answer.outcome)")
+            XCTAssertEqual(startOver.calls, ["startOver"], "\(answer.outcome)")
+            if page == .startOverEnded(.expired) {
+                setup.startOverAgain()
+                XCTAssertEqual(setup.page, .startOverExplanation(nil))
+            } else if case .startOverEnded = page {
+                setup.leaveStartOver()
+                XCTAssertEqual(setup.page, .joinMethod)
+            }
+        }
+        // An account that has no keys any more: the first-device setup.
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        let startOver = ScriptedStartOverWorks()
+        startOver.asks = [ScriptedStartOverWorks.state(.accountEmpty)]
+        let setup = flow(works, startOver)
+        await joinMethod(setup)
+        setup.showStartOver()
+        works.keys = .recoveryCode
+        await setup.continueStartOver()
+        XCTAssertEqual(setup.page, .recoveryCode(works.code))
+    }
+
+    func testTheRequestIsWithdrawnOnlyOnCancelRequestAndClosingKeepsIt() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        let startOver = ScriptedStartOverWorks()
+        let setup = flow(works, startOver)
+        await setup.start()
+        guard case .startOverWaiting = setup.page else { return XCTFail("\(setup.page)") }
+        // Close keeps the request: the sheet closes, nothing is sent.
+        let closes = await setup.cancel()
+        XCTAssertTrue(closes)
+        XCTAssertFalse(startOver.calls.contains("cancelStartOver"))
+        // A withdrawal that goes unanswered says so.
+        await setup.start()
+        startOver.cancels = [ScriptedStartOverWorks.state(.unavailable)]
+        await setup.cancelStartOverRequest()
+        XCTAssertEqual(setup.page, .problem(.startOverNotCancelled))
+        // Withdrawn: the choice of how this Mac joins.
+        await setup.start()
+        startOver.cancels = [ScriptedStartOverWorks.state(.none)]
+        await setup.cancelStartOverRequest()
+        XCTAssertEqual(setup.page, .joinMethod)
+        XCTAssertEqual(startOver.calls.filter { $0 == "cancelStartOver" }.count, 2)
+        XCTAssertFalse(startOver.calls.contains("finishStartOver"))
+        XCTAssertFalse(startOver.calls.contains("startOver"))
+    }
+}

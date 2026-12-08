@@ -132,8 +132,15 @@ enum DataCoreAdmission {
     /// legacy data durably; a claimed directory is mounted again without a
     /// new discovery. The guest's directory follows the same rule as an
     /// account's.
+    ///
+    /// `startOverRequests` says that the build's sync service has the routes
+    /// of a request to start sync over and that the app answers and makes
+    /// such requests (`OpenRequest.start_over_requests`, core ABI 1.61 to
+    /// 1.64; `DataCoreSyncBackend.offersStartOver`, the builds that talk to
+    /// the staging service). The guest's store never syncs and never sets it.
     static func request(owner: DataCoreMountOwner,
                         accountDirectory: URL,
+                        startOverRequests: Bool = false,
                         fileManager: FileManager = .default) throws -> Phi_Host_V1_OpenRequest {
         let core = accountDirectory.appendingPathComponent(directoryName, isDirectory: true)
         let store = core.appendingPathComponent(storeDirectoryName, isDirectory: true)
@@ -162,6 +169,7 @@ enum DataCoreAdmission {
         // whose legacy data was imported never says that it had none: its
         // control records the source, and its authority is the core's.
         request.noLegacySource = !imported
+        request.startOverRequests = startOverRequests && owner.syncs
         return request
     }
 

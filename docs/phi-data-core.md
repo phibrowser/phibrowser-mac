@@ -668,6 +668,55 @@ opens that request. The setup's introduction, shown before the core says whether
 already has keys, says that a recovery code is saved first only when the account doesn't sync yet.
 Closing the sheet keeps the request: the next setup shows its page again.
 
+## Starting sync over (PHI-2002, core ABI 1.61 to 1.64, 2026-12-08)
+
+A Mac that is not set up, on an account with keys, whose user has neither the recovery code nor
+another device that can approve, asks the service to delete the account's synced data and sets
+sync up anew; a Mac that is set up sees such a request of another device and lets that device join
+instead or declines it. The core does the work (core `docs/host-integration.md`, "Asking to start
+sync over (ABI 1.64)", and `docs/sync-design.md`, "Answering a request to start sync over"); the
+app sends the works, shows the pages and reacts. Pages, wording, catalog keys and order of steps
+are the development line's at `3d5863f2` (`ResetRequestStrings`, `ResetApprovalStrings`,
+`ResetRequestViews`, `SyncResetApprovalAlert`); its journal, API client and state machine are not
+ported: the core owns them.
+
+| Part | Rule |
+| --- | --- |
+| Which builds | `DataCoreSyncBackend.offersStartOver`: the builds that talk to the staging service (DEBUG with staging Auth0, Nightly/Canary), branch for branch as `baseURL` and as the development line's `KeyEnvelopeAPIClient.resetRequestsAvailable`; never a build that talks to production, which has no routes (the owner's decision of 2026-12-08: asking is offered in test builds only). No user-facing switch |
+| The flag | `DataCoreAdmission.request(…, startOverRequests:)` sets `OpenRequest.start_over_requests` for an account's mount of such a build; never for the guest's store. Without it nothing changes: the core lists, approves and denies such a request's join request as an ordinary one, and the setup offers no "Start over" |
+| Answering (Settings → Sync) | The pane's 3-second request poll (`DataCoreDevicePaneWork.refreshRequests`, only while this Mac's sync is ready) keeps `JoinRequests.start_over` apart from the requests to join. The Devices card shows the banner "A Mac asked to start sync over" with the asking device's name and platform, when it asked, from when it can delete, and Approve and Decline; once the core says it can no longer be approved (`approvable` false) only Decline, with the after-date text. Approve shows the code step ("Check the code", the request's code, "Same code, let it join" / Cancel); only "Same code" sends `ApproveJoinRequest(join_request_id, code)`. Decline sends `DenyJoinRequest(join_request_id)`, which the core answers `DECLINED_START_OVER`. After an answer an alert says what it means (`DataCoreStartOverAnswer`): approved ("That Mac can now set up sync. Nothing was deleted."), declined (the warning that someone may have access, with "Open Account Page"), or why it failed (`DataCoreJoinRequestText`; a request that no longer waits reads "That request already expired."). The app never answers for the user |
+| Asking (the setup sheet) | The join-method page offers a third choice, "Start over without the old data", only when the flow has a start-over context (`AccountDataCore.startOverContext`). Explanation (five statements) → Continue → the fresh sign-in ("Sign in to continue", Cancel) → `StartOver(name, "macos")`. `PENDING`: the waiting page "Start over requested" with the date (`execute_after_ms`, medium date and short time) and this Mac's code, "Cancel request", and the sheet's button reads Close (closing keeps the request; the next setup shows its page again, as `START_OVER_PENDING` at a start reads it with `ReadStartOver`). While it shows, `ReadStartOver` every 3 seconds (the binding does not hand `start_over_notice` to the app). `READY`: "Ready to start over" with Cancel request and Continue (not the default button). `APPROVED`: `CheckJoinApproval`, then the registration and the pairing, as a join by approval. `DENIED`, `EXPIRED`, `BLOCKED`, `DEVICES_ACTIVE`, `REQUEST_EXISTS`: the development line's refusal pages, Back to the join choice ("Start over again" after `EXPIRED`). `EXECUTED` or `ACCOUNT_EMPTY`: `CreateAccountKeys`, the first-device setup with its recovery code. `CONFLICT`, `DEVICE_KNOWN`, `NOT_OFFERED`: "Couldn’t send the request to start over." with Try again |
+| The deletion | `FinishStartOver` only from the ready page's Continue (`DataCoreSetupFlow.finishStartOver`), once for each press: the page changes before the work is sent, so a second press sends nothing; no answer sends it again. An unanswered one shows "Couldn’t start sync over. Try again.", whose Try again reads where the request stands (`ReadStartOver`, which never deletes) and shows the ready page again for a new press. `TOO_EARLY` goes back to the waiting page |
+| The fresh sign-in | `AuthManager.reauthenticateInteractively()`, the development line's at `3d5863f2` (Auth0 web auth with `prompt=login` and `max_age=0`; another account's sign-in is refused and stores nothing; the current session stays on any failure). `StartOver` is sent only after it answers `signedIn`. `STALE_AUTHENTICATION` asks for one more sign-in and one more `StartOver`; a second `STALE_AUTHENTICATION` shows "Couldn’t confirm a recent sign-in. Try again in a few minutes." and sends nothing more. Cancel while the browser waits ends the sign-in and takes no late answer |
+| Logs | Page names and the core's outcome names only; no code, date, name, token or identifier |
+
+**Not wired yet (2026-12-08).** The Swift binding of the pinned core (`bindings/swift`,
+`AccountSession`) has no method for `StartOver`, `ReadStartOver`, `CancelStartOver` or
+`FinishStartOver` and drops `Event.start_over_notice` (its event switch has no case for it), and
+its generic submission is private. So `AccountSession` does not conform to
+`DataCoreStartOverWorks`, `AccountDataCore.startOverContext` is nil, and the setup offers no
+"Start over" in the app; the flow, its pages and the fresh sign-in are built and run only in the
+hostless witnesses over scripted works. Once the binding has the four works (as
+`startOver(name:platform:)`, `readStartOver()`, `cancelStartOver()`, `finishStartOver()`, each
+answering `Phi_Host_V1_StartOverState`), `extension AccountSession: DataCoreStartOverWorks {}`
+turns it on. The answering side needs no binding change and is live in the offering builds.
+
+**Not built.** The development line's app-wide "Was that you?" alert (shown at unlock, on the
+account event, at stream `ready` and on a fallback tick): the binding hands the app no notice, so
+a set-up Mac sees another device's request only in Settings → Sync. The "Start over pending" and
+"Ready to start over" rows of Settings → Sync: the setup sheet shows the request instead. The
+"Learn more" link of the explanation (the Help Center link helper is not on this branch). The code
+step is a SwiftUI alert, so its confirming button may take Return, where the development line's
+`NSAlert` gave it none.
+
+Hostless witnesses: `StartOverAnsweringTests` (the flag only for an account's mount that offers
+it; the pane keeps the request apart and drops it when it cannot answer; each answer's message)
+and `StartOverSetupTests` (no offer without the context; sign-in, request, waiting page with date
+and code, reads, ready page and the deletion only on Continue; a second press and an unanswered
+Continue send no second deletion; one more sign-in after a stale one and no loop; a sign-in that
+did not go through sends nothing; an approval joins and deletes nothing; each end's page; Close
+keeps the request and Cancel request withdraws it).
+
 ## Device management (step A7b)
 
 Core ABI 1.42 and 1.43. The Sync pane lists the account's devices and offers three actions on

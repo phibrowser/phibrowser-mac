@@ -266,6 +266,23 @@ final class AccountDataCore: @unchecked Sendable {
         return readModel?.session
     }
 
+    /// Asking to start sync over (ABI 1.64) in the setup of the current mount:
+    /// only in builds that offer it (`DataCoreSyncBackend.offersStartOver`,
+    /// which also sets `OpenRequest.start_over_requests`), with the user's
+    /// fresh sign-in. Nil while the session has no start-over works: the
+    /// Swift binding of the pinned core does not have them yet, so
+    /// `AccountSession` does not conform to `DataCoreStartOverWorks` and the
+    /// setup offers no "Start over" (docs/phi-data-core.md, "Starting sync
+    /// over"). The conformance alone turns it on.
+    @MainActor
+    var startOverContext: DataCoreStartOverContext? {
+        guard syncAllowed, DataCoreSyncBackend.offersStartOver,
+              let works = readModel?.session as? DataCoreStartOverWorks else { return nil }
+        return DataCoreStartOverContext(works: works,
+                                        signIn: { await AuthManager.shared.reauthenticateInteractively() },
+                                        cancelSignIn: { AuthManager.shared.cancelOngoingWebAuthentication() })
+    }
+
     /// Asks the mount to unlock the core's sync (step A4): after each mount and
     /// after a setup paired this Mac. A store that is not paired answers
     /// `notEnrolled` and asks nothing; a paired one reports its progress
@@ -1059,7 +1076,8 @@ final class AccountDataCore: @unchecked Sendable {
             throw Unavailable.mount("a build without sign-in mounts only the guest's store")
         }
         do {
-            return try DataCoreAdmission.request(owner: owner, accountDirectory: accountDirectory)
+            return try DataCoreAdmission.request(owner: owner, accountDirectory: accountDirectory,
+                                                 startOverRequests: DataCoreSyncBackend.offersStartOver)
         } catch DataCoreAdmission.Refusal.legacyData {
             throw Unavailable.legacyData
         } catch DataCoreAdmission.Refusal.directory(let reason) {

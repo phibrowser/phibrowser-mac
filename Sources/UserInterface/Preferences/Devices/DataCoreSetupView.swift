@@ -34,9 +34,13 @@ struct DataCoreSetupView: View {
                     .keyboardShortcut(.cancelAction)
                 } else if flow.page != .replacing {
                     // Not while the replace runs, as the legacy wizard refuses
-                    // closing then.
-                    Button(NSLocalizedString("sync.core.setup.cancel", value: "Cancel",
-                                             comment: "Sync setup - button that leaves the setup")) {
+                    // closing then. On the pages of a request to start sync
+                    // over it is Close: the request stays (the legacy page's
+                    // button).
+                    Button(Self.keepsRequest(flow.page)
+                           ? DataCoreStartOverRequestText.close
+                           : NSLocalizedString("sync.core.setup.cancel", value: "Cancel",
+                                               comment: "Sync setup - button that leaves the setup")) {
                         typed = ""
                         Task { if await flow.cancel() { onClose() } }
                     }
@@ -51,6 +55,64 @@ struct DataCoreSetupView: View {
     private static func isCancelled(_ page: DataCoreSetupPage) -> Bool {
         if case .cancelled = page { return true }
         return false
+    }
+
+    private static func keepsRequest(_ page: DataCoreSetupPage) -> Bool {
+        switch page {
+        case .startOverWaiting, .startOverReady: true
+        default: false
+        }
+    }
+
+    /// The explanation of starting over (the legacy page's five statements),
+    /// with Back and Continue, which starts the fresh sign-in.
+    private func startOverExplanationPage(_ note: DataCoreStartOverNote?) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(DataCoreStartOverRequestText.explanationTitle)
+                .font(.title2.bold())
+                .themedForeground(.textPrimaryStrong)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(DataCoreStartOverRequestText.explanationStatements.enumerated()), id: \.offset) { _, statement in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: "•")
+                        Text(statement).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.body)
+                    .themedForeground(.textPrimary)
+                }
+            }
+            if let note {
+                Text(DataCoreStartOverRequestText.note(note)).font(.callout).foregroundColor(.red)
+            }
+            HStack(spacing: 12) {
+                Button(DataCoreStartOverRequestText.back) { flow.leaveStartOver() }
+                    .buttonStyle(.bordered)
+                Button(DataCoreStartOverRequestText.explanationContinue) {
+                    Task { await flow.continueStartOver() }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    /// The code of this Mac's request, which a device of the account shows
+    /// before it lets this Mac join; nothing while the core has not said it.
+    @ViewBuilder
+    private func startOverCode(_ code: String) -> some View {
+        if !code.isEmpty {
+            Text(DataCoreStartOverRequestText.verificationCodeHint)
+                .font(.body).themedForeground(.textPrimary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            // Not selectable, as the join's waiting page: the poll can
+            // replace the page mid-drag.
+            Text(code)
+                .font(.system(.title, design: .monospaced))
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
+                .cornerRadius(8)
+        }
     }
 
     @ViewBuilder
@@ -101,6 +163,47 @@ struct DataCoreSetupView: View {
                     flow.chooseRecoveryCode()
                 }
                 .buttonStyle(.bordered)
+                if flow.offersStartOver {
+                    Button(DataCoreStartOverRequestText.joinMethodChoice) { flow.showStartOver() }
+                        .buttonStyle(.bordered)
+                }
+            }
+        case .startOverExplanation(let note):
+            startOverExplanationPage(note)
+        case .startOverSigningIn:
+            page(DataCoreStartOverRequestText.signInTitle, DataCoreStartOverRequestText.signInMessage) {
+                ProgressView().controlSize(.small)
+                Button(DataCoreStartOverRequestText.signInCancel) { flow.cancelStartOverSignIn() }
+                    .buttonStyle(.bordered)
+            }
+        case .startOverWaiting(let executeAfterMs, let code):
+            page(DataCoreStartOverRequestText.waitingTitle,
+                 DataCoreStartOverRequestText.waitingMessage(executeAfterMs: executeAfterMs)) {
+                startOverCode(code)
+                Button(DataCoreStartOverRequestText.cancelRequest) { Task { await flow.cancelStartOverRequest() } }
+                    .buttonStyle(.bordered)
+            }
+        case .startOverReady(let code):
+            // Continue deletes the account's synced data: never the default
+            // button, and sent once for each press.
+            page(DataCoreStartOverRequestText.readyTitle, DataCoreStartOverRequestText.readyDetail) {
+                startOverCode(code)
+                HStack(spacing: 12) {
+                    Button(DataCoreStartOverRequestText.cancelRequest) { Task { await flow.cancelStartOverRequest() } }
+                        .buttonStyle(.bordered)
+                    Button(DataCoreStartOverRequestText.continueAction) { Task { await flow.finishStartOver() } }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        case .startOverEnded(let end):
+            page(DataCoreStartOverRequestText.title(end), DataCoreStartOverRequestText.message(end)) {
+                if end == .expired {
+                    Button(DataCoreStartOverRequestText.startOverAgain) { flow.startOverAgain() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button(DataCoreStartOverRequestText.back) { flow.leaveStartOver() }
+                        .buttonStyle(.borderedProminent)
+                }
             }
         case .waitingForApproval(let code, let expiresMs):
             waitingPage(code: code, expiresMs: expiresMs)
@@ -427,6 +530,14 @@ struct DataCoreSetupView: View {
             NSLocalizedString("sync.core.setup.problem.notJoinable",
                 value: "This Mac couldn’t join your account’s sync. Try again later.",
                 comment: "Sync setup - error when this Mac's join of the account by recovery code was not admitted")
+        case .startOverNotSent:
+            DataCoreStartOverRequestText.requestFailed
+        case .startOverNotCancelled:
+            DataCoreStartOverRequestText.cancelFailed
+        case .staleSignIn:
+            DataCoreStartOverRequestText.staleSignIn
+        case .startOverNotFinished:
+            DataCoreStartOverRequestText.executeFailed
         case .profilesUnavailable:
             NSLocalizedString("sync.core.setup.problem.profiles", value: "Phi couldn’t read this Mac’s profiles yet. Try again in a moment.",
                               comment: "Sync setup - error when the profile list could not be read")
@@ -989,5 +1100,185 @@ private struct DataCoreReplaceConfirmPage: View {
         return String(format: NSLocalizedString("sync.pairing.replaceLocal.removedProfiles", value: "%1$d profiles: %2$@",
             comment: "Sync setup replace confirmation - row naming the profiles deleted from this Mac because the account has no profile for them; %1$d is their number (2 or more), %2$@ their names separated by commas"),
                       names.count, joined)
+    }
+}
+
+/// The copy of asking to start sync over from a Mac that is not set up: the
+/// development line's `ResetRequestStrings` at `3d5863f2`, with its catalog
+/// keys and wording ("Mac" as there). The rules it states (30 days unused,
+/// 48 hours, 7 days) are the service's, in the app's words; the dates shown
+/// are the ones the core answers.
+enum DataCoreStartOverRequestText {
+    static let joinMethodChoice = NSLocalizedString("sync.resetRequest.joinMethod.startOver",
+        value: "Start over without the old data",
+        comment: "Sync setup - third option on the page that asks how this Mac joins the account, shown when the account exists but no Mac can approve this one; opens the explanation of deleting the account's sync data")
+
+    static let explanationTitle = NSLocalizedString("sync.resetRequest.explanation.title",
+        value: "Start over without the old data?",
+        comment: "Sync setup - title of the page that explains deleting the account's sync data so sync can start over from this Mac")
+
+    static let explanationStatements: [String] = [
+        NSLocalizedString("sync.resetRequest.explanation.dataDeleted",
+            value: "The data stored for this account on the sync server will be deleted. It can’t be recovered.",
+            comment: "Sync setup - start over explanation, first statement: what is deleted and that it is permanent"),
+        NSLocalizedString("sync.resetRequest.explanation.inactivity",
+            value: "This is only possible when every Mac set up for sync has been unused for 30 days.",
+            comment: "Sync setup - start over explanation, second statement: the inactivity condition"),
+        NSLocalizedString("sync.resetRequest.explanation.signIn",
+            value: "You’ll sign in again to confirm it’s you.",
+            comment: "Sync setup - start over explanation, third statement: a fresh sign-in is required"),
+        NSLocalizedString("sync.resetRequest.explanation.delay",
+            value: "Nothing is deleted for 48 hours after you ask. After that, you finish starting over on this Mac.",
+            comment: "Sync setup - start over explanation, fourth statement: the waiting period before deletion, and that the user comes back to this Mac to finish"),
+        NSLocalizedString("sync.resetRequest.explanation.otherMacsAsked",
+            value: "If a Mac set up for sync comes online before then, it’s asked whether this was you.",
+            comment: "Sync setup - start over explanation, fifth statement: other Macs are asked first"),
+    ]
+
+    static let explanationContinue = NSLocalizedString("sync.resetRequest.explanation.continue",
+        value: "Continue",
+        comment: "Sync setup - button on the start over explanation page that starts the fresh sign-in")
+
+    static let back = NSLocalizedString("sync.resetRequest.back",
+        value: "Back",
+        comment: "Sync setup - button on the start over pages that returns to the choice of how this Mac joins the account")
+
+    static let signInTitle = NSLocalizedString("sync.resetRequest.signIn.title",
+        value: "Sign in to continue",
+        comment: "Sync setup - title shown while the user completes a fresh sign-in in the browser before asking to start over")
+
+    static let signInMessage = NSLocalizedString("sync.resetRequest.signIn.message",
+        value: "Finish signing in in your browser. This window continues when you’re done.",
+        comment: "Sync setup - message shown while the user completes a fresh sign-in in the browser before asking to start over")
+
+    static let signInCancel = NSLocalizedString("sync.resetRequest.signIn.cancel",
+        value: "Cancel",
+        comment: "Sync setup - button that stops waiting for the fresh sign-in and returns to the start over explanation")
+
+    static func note(_ note: DataCoreStartOverNote) -> String {
+        switch note {
+        case .signInFailed:
+            NSLocalizedString("sync.resetRequest.signIn.failed",
+                value: "Couldn’t confirm your sign-in. Try again.",
+                comment: "Sync setup - error on the start over explanation page when the fresh sign-in did not complete")
+        case .wrongAccount:
+            NSLocalizedString("sync.resetRequest.signIn.wrongAccount",
+                value: "Sign in with the account you’re setting up sync for.",
+                comment: "Sync setup - error on the start over explanation page when the fresh sign-in used a different account")
+        }
+    }
+
+    static let staleSignIn = NSLocalizedString("sync.resetRequest.error.staleSignIn",
+        value: "Couldn’t confirm a recent sign-in. Try again in a few minutes.",
+        comment: "Sync setup - error shown when the sync server still did not accept the fresh sign-in after signing in twice")
+
+    static let waitingTitle = NSLocalizedString("sync.resetRequest.waiting.title",
+        value: "Start over requested",
+        comment: "Sync setup - title of the page shown while a request to start sync over waits for its date")
+
+    static func waitingMessage(executeAfterMs: Int64) -> String {
+        String(format: NSLocalizedString("sync.resetRequest.waiting.message",
+            value: "You can finish starting over on this Mac from %@. Nothing is deleted until you do. Any Mac set up for sync that comes online before then is asked whether this was you.",
+            comment: "Sync setup - message on the page shown while a request to start sync over waits; %@ is the date and time from which the user can come back and confirm deleting the account's sync data"),
+            DataCoreStartOverText.formatted(ms: executeAfterMs))
+    }
+
+    static let cancelRequest = NSLocalizedString("sync.resetRequest.cancelRequest",
+        value: "Cancel request",
+        comment: "Button that withdraws this Mac's pending request to start sync over, on the setup waiting page and in Settings → Sync")
+
+    static let close = NSLocalizedString("sync.resetRequest.waiting.close",
+        value: "Close",
+        comment: "Sync setup - button that closes the window and keeps the pending request to start sync over")
+
+    static let cancelFailed = NSLocalizedString("sync.resetRequest.cancelFailed",
+        value: "Couldn’t cancel the request. Check your connection and try again.",
+        comment: "Error shown when withdrawing this Mac's pending request to start sync over failed, on the setup waiting page and in Settings → Sync")
+
+    static let readyTitle = NSLocalizedString("sync.resetRequest.settings.readyTitle",
+        value: "Ready to start over",
+        comment: "Settings → Sync - title of the row shown once the waiting period of this Mac's request to start sync over has ended")
+
+    static let readyDetail = NSLocalizedString("sync.resetRequest.settings.readyDetail",
+        value: "The waiting period is over. Continue to delete the old sync data and set up sync on this Mac.",
+        comment: "Settings → Sync - detail of the ready to start over row; Continue opens sync setup, which deletes the account's sync data and then sets up sync on this Mac")
+
+    static let continueAction = NSLocalizedString("sync.resetRequest.settings.continue",
+        value: "Continue",
+        comment: "Settings → Sync - button on the ready to start over row; opens sync setup, which deletes the account's old sync data and continues with setting up sync on this Mac")
+
+    static let verificationCodeHint = NSLocalizedString("sync.resetRequest.verificationCode.hint",
+        value: "A Mac set up for sync will ask whether this was you and show this code. Let this Mac join there only if the codes are the same.",
+        comment: "Shown above the verification code of this Mac's pending request to start sync over, on the setup waiting and ready pages and in Settings → Sync")
+
+    static let startOverAgain = NSLocalizedString("sync.resetRequest.expired.startOverAgain",
+        value: "Start over again",
+        comment: "Sync setup - button on the expired start over request page that returns to the start over explanation")
+
+    static let requestFailed = NSLocalizedString("sync.resetRequest.error.requestFailed",
+        value: "Couldn’t send the request to start over. Try again.",
+        comment: "Sync setup - error shown when the request to start sync over could not be sent or was not accepted")
+
+    static let executeFailed = NSLocalizedString("sync.resetRequest.error.executeFailed",
+        value: "Couldn’t start sync over. Try again.",
+        comment: "Sync setup - error shown when deleting the account's sync data at the end of the waiting period failed")
+
+    /// How long after its date a request that nobody finished runs out (the
+    /// service's `PendingExpiry`, as the development line states it).
+    static let pendingExpiryMs: Int64 = 7 * 24 * 60 * 60 * 1000
+
+    static func title(_ end: DataCoreStartOverEnd) -> String {
+        switch end {
+        case .devicesActive, .blocked:
+            NSLocalizedString("sync.resetRequest.devicesActive.title",
+                value: "A Mac set up for sync is still in use",
+                comment: "Sync setup - title shown when the request to start over was refused because a Mac set up for sync was used recently")
+        case .requestExists:
+            NSLocalizedString("sync.resetRequest.requestExists.title",
+                value: "Another Mac already asked",
+                comment: "Sync setup - title shown when another Mac already asked to start sync over for this account")
+        case .denied:
+            NSLocalizedString("sync.resetRequest.denied.title",
+                value: "Request declined",
+                comment: "Sync setup - title shown when a Mac set up for sync declined this Mac's request to start over")
+        case .expired:
+            NSLocalizedString("sync.resetRequest.expired.title",
+                value: "Request ran out",
+                comment: "Sync setup - title shown when this Mac's request to start over expired before it was finished")
+        }
+    }
+
+    static func message(_ end: DataCoreStartOverEnd) -> String {
+        switch end {
+        case .devicesActive(let lastActiveMs), .blocked(let lastActiveMs):
+            guard lastActiveMs > 0 else {
+                return NSLocalizedString("sync.resetRequest.devicesActive.messageNoDate",
+                    value: "A Mac set up for sync was used recently. Use that Mac to approve this one, or remove it there.",
+                    comment: "Sync setup - shown when the request to start over was refused because a Mac set up for sync was used recently and the time is unknown")
+            }
+            return String(format: NSLocalizedString("sync.resetRequest.devicesActive.message",
+                value: "A Mac set up for sync was used on %@. Use that Mac to approve this one, or remove it there.",
+                comment: "Sync setup - shown when the request to start over was refused because a Mac set up for sync was used recently; %@ is the date and time it was last used"),
+                DataCoreStartOverText.formatted(ms: lastActiveMs))
+        case .requestExists(let executeAfterMs):
+            guard executeAfterMs > 0 else {
+                return NSLocalizedString("sync.resetRequest.requestExists.messageNoDate",
+                    value: "Another Mac already asked to start over. Try again later.",
+                    comment: "Sync setup - shown when another Mac already asked to start sync over and its date is unknown")
+            }
+            return String(format: NSLocalizedString("sync.resetRequest.requestExists.message",
+                value: "Another Mac already asked to start over. It can finish from %1$@; if it never does, you can ask again from %2$@.",
+                comment: "Sync setup - shown when another Mac already asked to start sync over; %1$@ is when that Mac can finish, %2$@ is when this Mac can ask again (7 days later)"),
+                DataCoreStartOverText.formatted(ms: executeAfterMs),
+                DataCoreStartOverText.formatted(ms: executeAfterMs + pendingExpiryMs))
+        case .denied:
+            return NSLocalizedString("sync.resetRequest.denied.message",
+                value: "Another Mac declined this request.",
+                comment: "Sync setup - shown when a Mac set up for sync declined this Mac's request to start over")
+        case .expired:
+            return NSLocalizedString("sync.resetRequest.expired.message",
+                value: "This request ran out. You can start over again.",
+                comment: "Sync setup - shown when this Mac's request to start over expired before it was finished")
+        }
     }
 }

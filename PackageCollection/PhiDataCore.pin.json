@@ -1,8 +1,8 @@
 {
   "abi_major": 1,
-  "abi_minor": 62,
+  "abi_minor": 63,
   "architecture": "arm64",
-  "core_revision": "a2c912adccc8145cabdabe340e3237a8ea9eb1d2",
+  "core_revision": "92aa96899446da55dbec1f98a5ffa027d0ccc2e3",
   "crypto": {
     "aes-gcm": "0.11.1",
     "chacha20": "0.10.2",
@@ -17,11 +17,11 @@
     "subtle": "2.6.1",
     "zeroize": "1.9.1"
   },
-  "data_schema": 12,
+  "data_schema": 13,
   "deployment_target": "14.0",
   "host_schema": 1,
   "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-  "source_baseline": "5a995fb5116fa310a720956c0441a9d326157a4ffff7c36a65ec0f3d7772b352",
+  "source_baseline": "253f989f053fec1be8f876baec78ef1875182a2613353a25c7e4c3d4661f86dc",
   "sqlite": {
     "bundled": "3.53.2",
     "libsqlite3-sys": "0.38.2",

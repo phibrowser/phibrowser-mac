@@ -301,7 +301,7 @@ import PostHog
     private func reconcileTrialAthenaSession() {
         applyTrialAthenaExtensionPolicy()
         guard ApplicationState.shared.isAuthenticated else {
-            if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.enabled.loadValue() {
+            if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.mode == .full {
                 requestTrialAthena(.quit)
             }
             handledTrialAthenaSignIn = false
@@ -309,15 +309,16 @@ import PostHog
         }
         guard !handledTrialAthenaSignIn else { return }
         handledTrialAthenaSignIn = true
-        if PhiPreferences.AthenaSettings.enabled.loadValue() {
+        if PhiPreferences.AthenaSettings.mode == .full {
             requestTrialAthena(PhiPreferences.AthenaSettings.openAtStartup.loadValue() ? .startInBackground : .installOnly)
         }
     }
 
     @MainActor
-    func trialAthenaEnabledDidChange(_ enabled: Bool) {
+    func setTrialAthenaMode(_ mode: PhiPreferences.AthenaSettings.Mode) {
+        PhiPreferences.AthenaSettings.mode = mode
         applyTrialAthenaExtensionPolicy()
-        requestTrialAthena(enabled ? .startInBackground : .quit)
+        requestTrialAthena(mode == .full ? .startInBackground : .quit)
     }
 
     @MainActor

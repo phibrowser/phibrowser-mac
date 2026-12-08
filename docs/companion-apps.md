@@ -188,10 +188,13 @@ The trial CRXs omit the regular staging update feed. Ship updates in a newer
 trial bundle. Replace the staged framework's `Versions/Current/Default Apps`
 directory with the output and sign the framework before the enclosing app.
 
-In Settings → Athena, enabling Athena for a signed-in user prepares the
-companion and enables Sidecar, Lexington and Kensington. Athena defaults to
-off. An explicit choice in the shared Canary preferences is preserved.
-When an enabled session starts, including after a browser OTA restart, Phi
+Settings → Athena offers three modes for a signed-in user, stored as
+`PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
+Athena (the companion runs and Sidecar shows its chat page, full mode). The
+default is Cloud chat. Trial builds from before the mode stored only
+`PhiAthenaEnabled`; when `PhiAthenaMode` is unset, true reads as Athena and
+false as Cloud chat. Choosing Athena prepares the companion.
+When an Athena session starts, including after a browser OTA restart, Phi
 reads the numeric Athena build from the embedded ZIP. A verified installation
 in user or system Applications or the old trial directory qualifies if its
 build is at least as new. Otherwise Phi verifies the ZIP digest, stages and
@@ -205,31 +208,30 @@ or timed-out quit defers installation until the next preparation. A previously
 running companion is reopened even when automatic background startup is off.
 
 Browser AI surfaces (chat sidebar, site memory and tab organization) and
-Sidecar, Lexington and Kensington follow sign-in, not the Athena switch: a
-signed-in user with Athena off gets Sidecar's basic mode, the cloud chat page.
-The browser publishes the signed-in value under the existing AI preference in
-its process-local defaults domain, preserving the saved ordinary Canary
-setting. Signing out closes open browser AI panels and disables those
-extensions. Mirage remains enabled as the browser's web store customizer. For
-a signed-in user the Athena switch runs the companion, resolves its engine
-socket, and reaches the extensions as `athenaEnabled` in the native settings;
-Sidecar reads it to show Athena's chat page (full mode) instead of the cloud
-one. Disabling Athena quits the companion and sets `athenaEnabled` to false;
-open panels stay and Sidecar goes back to the cloud page. Builds without
-`ATHENA_CANARY_TRIAL` leave `athenaEnabled` out. With Athena off nothing
-local serves phi-memory or phi-agent, so the trial also hides the memory
-surfaces (`AISettings.memoryAvailable`: the Memory button and the site
-memory menu) and sends `enableEmailProtection` as false, which stops
+Sidecar, Lexington and Kensington are on for a signed-in user in Cloud chat or
+Athena mode. The browser publishes that value under the existing AI preference
+in its process-local defaults domain, preserving the saved ordinary Canary
+setting. Signing out or choosing Off closes open browser AI panels and
+disables those extensions. Mirage remains enabled as the browser's web store
+customizer. Athena mode runs the companion, resolves its engine socket, and
+reaches the extensions as `athenaEnabled` in the native settings; Sidecar
+reads it to show Athena's chat page instead of the cloud one. Leaving Athena
+mode quits the companion and sets `athenaEnabled` to false; going to Cloud
+chat keeps open panels and Sidecar goes back to the cloud page. Builds without
+`ATHENA_CANARY_TRIAL` leave `athenaEnabled` out. Outside Athena mode nothing
+local serves phi-memory or phi-agent, so in Cloud chat the trial also hides
+the memory surfaces (`AISettings.memoryAvailable`: the Memory button and the
+site memory menu) and sends `enableEmailProtection` as false, which stops
 Kensington's mail guard instead of having it mark every message as not
-checked (decided 2026-12-08). Lexington stays enabled; its
-phi-memory uplink keeps buffering and retrying until Athena is back. A separate preference
+checked (decided 2026-12-08). Lexington stays enabled; its phi-memory uplink
+keeps buffering and retrying until Athena is back. A separate preference
 controls background startup of Athena at browser launch or sign-in. Phi uses
 Athena's login-item launch behavior to start its services with the main window
 closed. If Athena is already running, Phi leaves its windows as they are.
 Choose Open Athena in Settings to bring up the main window. Background startup
-defaults to on once Athena is enabled. Athena owns its Runner, service updates
+defaults to on once Athena mode is chosen. Athena owns its Runner, service updates
 and chat UI.
-Guest sessions only open the browser. For a signed-in user with Athena enabled,
+Guest sessions only open the browser. For a signed-in user in Athena mode,
 the existing authenticated Service Broker client resolves the current account's
 Athena engine data socket. The storage root is
 `~/Library/Application Support/com.phibrowser.canary.athena/engine/<sanitized subject>`

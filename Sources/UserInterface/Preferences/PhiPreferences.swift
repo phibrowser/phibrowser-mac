@@ -455,20 +455,37 @@ extension PhiPreferences {
     
     #if ATHENA_CANARY_TRIAL
     enum AthenaSettings: String {
-        case enabled = "PhiAthenaEnabled"
         case openAtStartup = "PhiAthenaOpenAtStartup"
 
-        /// Browser AI follows sign-in, not the Athena switch: with Athena off
-        /// the browser keeps Sidecar's cloud chat (basic mode).
+        /// What a signed-in person gets: no AI, Sidecar's cloud chat (basic
+        /// mode), or Athena with its chat page in Sidecar (full mode).
+        enum Mode: String, CaseIterable {
+            case off, basic, full
+        }
+
+        static let modeKey = "PhiAthenaMode"
+        /// Trial builds before the mode stored only whether Athena was on.
+        private static let legacyEnabledKey = "PhiAthenaEnabled"
+
+        static var mode: Mode {
+            get {
+                let defaults = UserDefaults.standard
+                if let raw = defaults.string(forKey: modeKey), let mode = Mode(rawValue: raw) { return mode }
+                return defaults.bool(forKey: legacyEnabledKey) ? .full : .basic
+            }
+            set { UserDefaults.standard.set(newValue.rawValue, forKey: modeKey) }
+        }
+
+        /// Browser AI and the Phi extensions: signed in and not off.
         static var browserAIEnabled: Bool {
-            ApplicationState.shared.isAuthenticated
+            ApplicationState.shared.isAuthenticated && mode != .off
         }
 
         /// Whether the companion runs and Sidecar shows Athena's chat page
         /// (full mode). Extensions read it as `athenaEnabled` in the native
         /// settings.
         static var athenaActive: Bool {
-            ApplicationState.shared.isAuthenticated && enabled.loadValue()
+            ApplicationState.shared.isAuthenticated && mode == .full
         }
 
         /// Browser UI and extension settings already read phiAIEnabled. Publish
@@ -482,7 +499,7 @@ extension PhiPreferences {
         }
 
         func loadValue() -> Bool {
-            UserDefaults.standard.bool(forKey: rawValue, default: self == .openAtStartup)
+            UserDefaults.standard.bool(forKey: rawValue, default: true)
         }
     }
     #endif

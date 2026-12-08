@@ -6273,7 +6273,9 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             let target = split.panes[Self.splitSegmentIndex(at: location.x,
                                                             in: cellRect,
                                                             paneCount: split.paneCount)]
-            tabSectionController.closeTab(target)
+            if !browserState.closeSplitSavedInSidebar(containingTabId: target.guid) {
+                tabSectionController.closeTab(target)
+            }
             return
         }
         if let bookmark = bookmark(from: item), !bookmark.isFolder {

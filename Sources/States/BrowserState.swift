@@ -1499,10 +1499,19 @@ class BrowserState {
         }
     }
 
+    /// Closes the open tab of a pinned entry. For a pinned split this closes
+    /// every open pane, including when the clicked pane itself was already
+    /// closed.
     func closeOpenPinnedTab(_ tab: Tab) {
-        guard let guid = tab.guidInLocalDB,
-              let liveTab = tabs.first(where: { $0.guidInLocalDB == guid }) else { return }
-        liveTab.close()
+        guard let guid = tab.guidInLocalDB else { return }
+        let dbGuids = pinnedTabs.first { $0.guidInLocalDB == guid }
+            .flatMap { pinnedSplitDBGuids(forPinnedTab: $0) } ?? [guid]
+        let liveTabs = dbGuids.compactMap { db in tabs.first { $0.guidInLocalDB == db } }
+        if liveTabs.count > 1 {
+            closeTabs(liveTabs)
+        } else {
+            liveTabs.first?.close()
+        }
     }
 
     func navigatePinnedTabToOriginalURL(_ tab: Tab) {

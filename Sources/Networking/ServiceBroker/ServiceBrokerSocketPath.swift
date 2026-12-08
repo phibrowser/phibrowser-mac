@@ -53,7 +53,7 @@ enum ServiceBrokerSocketPath {
             return nil
         }
         #if ATHENA_CANARY_TRIAL
-        guard PhiPreferences.AthenaSettings.browserAIEnabled else { return nil }
+        guard PhiPreferences.AthenaSettings.athenaActive else { return nil }
         let subject = sanitizePathComponent(auth0Subject)
         guard subject != ".", subject != ".." else { return nil }
         let storage = URL(fileURLWithPath: applicationSupportPath, isDirectory: true)

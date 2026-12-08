@@ -321,7 +321,7 @@ import PhiDataCore
     private func reconcileTrialAthenaSession() {
         applyTrialAthenaExtensionPolicy()
         guard ApplicationState.shared.isAuthenticated else {
-            if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.enabled.loadValue() {
+            if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.mode == .full {
                 requestTrialAthena(.quit)
             }
             handledTrialAthenaSignIn = false
@@ -329,15 +329,16 @@ import PhiDataCore
         }
         guard !handledTrialAthenaSignIn else { return }
         handledTrialAthenaSignIn = true
-        if PhiPreferences.AthenaSettings.enabled.loadValue() {
+        if PhiPreferences.AthenaSettings.mode == .full {
             requestTrialAthena(PhiPreferences.AthenaSettings.openAtStartup.loadValue() ? .startInBackground : .installOnly)
         }
     }
 
     @MainActor
-    func trialAthenaEnabledDidChange(_ enabled: Bool) {
+    func setTrialAthenaMode(_ mode: PhiPreferences.AthenaSettings.Mode) {
+        PhiPreferences.AthenaSettings.mode = mode
         applyTrialAthenaExtensionPolicy()
-        requestTrialAthena(enabled ? .startInBackground : .quit)
+        requestTrialAthena(mode == .full ? .startInBackground : .quit)
     }
 
     @MainActor
@@ -378,7 +379,7 @@ import PhiDataCore
                 }
                 return
             }
-            guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled else { return }
+            guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive else { return }
             let preparation = Task.detached(priority: .userInitiated) {
                 try await AthenaCanaryInstaller.prepare { build in
                     try await self.stopTrialAthena(olderThan: build)
@@ -392,7 +393,7 @@ import PhiDataCore
             }
             do {
                 let prepared = try await preparation.value
-                guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled,
+                guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive,
                       request != .installOnly || prepared.stoppedOlderInstance else { return }
                 let configuration = NSWorkspace.OpenConfiguration()
                 if request != .openWindow {
@@ -409,7 +410,7 @@ import PhiDataCore
                 }
                 _ = try await NSWorkspace.shared.openApplication(at: prepared.url, configuration: configuration)
             } catch {
-                guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.browserAIEnabled else { return }
+                guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive else { return }
                 AppLogError("Athena preparation or launch failed: \(error)")
                 reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
             }

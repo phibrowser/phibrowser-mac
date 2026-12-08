@@ -434,6 +434,10 @@ enum DataCoreJoinRequestText {
     static func message(_ outcome: Phi_Host_V1_JoinRequestDecisionOutcome?) -> String? {
         switch outcome {
         case .approved?, .denied?, .alreadyResolved?: nil
+        // The core answers this only to a host that offers starting sync over
+        // (`OpenRequest.start_over_requests`, ABI 1.61), which this branch does
+        // not set; the warning that belongs to it comes with that work.
+        case .declinedStartOver?: nil
         case .expired?:
             NSLocalizedString("sync.devices.error.requestExpired", value: "That request already expired.",
                               comment: "Devices settings - error shown when approving a request that already expired")

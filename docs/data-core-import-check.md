@@ -199,9 +199,10 @@ Today the release tooling has to:
 3. Use a DerivedData folder of its own for those builds, apart from the builds
    without the check (the open-source build).
 
-How official builds obtain the library is being decided. The core is public at
-`https://github.com/phibrowser/phi-data-core`; its tag `v0.1.0` is older than the
-pinned `b8ae84d`, so the revision this check needs is not published yet. The
+The pin names a revision of the public repository
+`https://github.com/phibrowser/phi-data-core`: `44a486c` (ABI 1.60), prepared
+for publication and not pushed there yet; its tag `v0.1.0` is older. How official
+builds obtain the library is being decided. The
 likely end is a prebuilt XCFramework fetched from a public release and verified
 by its checksum, in the style of `scripts/download_phi_framework.sh`. That
 download does not exist yet.

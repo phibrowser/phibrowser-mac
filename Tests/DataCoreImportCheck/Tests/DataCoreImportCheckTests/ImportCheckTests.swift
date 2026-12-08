@@ -230,7 +230,7 @@ final class ImportCheckTests: XCTestCase {
     private func exported(tabs: Int = 8, attempts: Int = 1, sealSource: String = "simulated_trusted",
                           proven: Bool = false) -> [String: Any] {
         [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "copy_attempts": attempts, "store_format": 15,
             "rows_profile": 1, "rows_space": 2, "rows_tab": tabs, "rows_data_settings": 1,
             "rows_default": proven ? 3 : 2,
@@ -346,7 +346,7 @@ final class ImportCheckTests: XCTestCase {
         let errorType = try XCTUnwrap(properties.removeValue(forKey: "source_error_type") as? String)
         XCTAssertEqual(errorType, "swift_data_error")
         XCTAssertEqual(properties as NSDictionary, [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "outcome": "source_unreadable", "source_problem": "unreadable_store", "store_format": 16,
             "copy_attempts": 1, "other_sync_entries": 0, "has_sync_state": false, "settings_proven": false,
             "device_seal_source": "simulated_trusted",
@@ -360,7 +360,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "no_legacy_data"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "outcome": "no_legacy_data", "copy_attempts": 0,
         ] as NSDictionary)
         XCTAssertEqual(tree(device.dataRoot), before)
@@ -409,7 +409,7 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertEqual(perform(check(device, events: events, driver: configuration), device),
                        .reported(outcome: "store_busy"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "outcome": "store_busy", "copy_attempts": 3, "other_sync_entries": 0, "has_sync_state": false,
             "settings_proven": false, "device_seal_source": "simulated_trusted",
         ] as NSDictionary)
@@ -504,7 +504,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events, free: 4 * source + DataCoreImportCheck.reservedFreeBytes - 1)
         XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "low_disk_space",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
@@ -525,7 +525,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events, maxSourceBytes: 1), device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "b8ae84d51648", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "store_too_large",
         ] as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
@@ -547,7 +547,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events)
         XCTAssertEqual(perform(check, device), .reported(outcome: "interrupted"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "b8ae84d51648", "outcome": "interrupted",
+            "check_version": 1, "core_revision": "44a486c3802d", "outcome": "interrupted",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)

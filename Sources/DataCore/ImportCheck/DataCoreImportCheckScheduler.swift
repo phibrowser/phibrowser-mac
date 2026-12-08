@@ -34,8 +34,7 @@ final class DataCoreImportCheckScheduler {
     #endif
 
     private static var workRoot: URL {
-        URL(fileURLWithPath: FileSystemUtils.cacheDirctory(), isDirectory: true)
-            .appendingPathComponent("data-core-import-check", isDirectory: true)
+        DataCoreImportCheckLiveInputs.workRoot(cachesDirectory: FileSystemUtils.cacheDirctory())
     }
 
     /// Starts following the bound account when the check can report: PostHog
@@ -150,19 +149,11 @@ final class DataCoreImportCheckScheduler {
                 PostHogSDK.shared.isFeatureEnabled(DataCoreImportCheck.featureFlagKey, sendFeatureFlagEvent: false)
             },
             guestMigrationPending: {
-                // A journal that cannot be read counts as pending.
-                (try? GuestDataMigrationJournalStore.live.load()).map { $0 != nil } ?? true
+                DataCoreImportCheckLiveInputs.guestMigrationPending { try GuestDataMigrationJournalStore.live.load() }
             },
-            availableCapacity: { url in
-                var probe = url
-                while !FileManager.default.fileExists(atPath: probe.path), probe.pathComponents.count > 1 {
-                    probe.deleteLastPathComponent()
-                }
-                let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForOpportunisticUsageKey])
-                return values?.volumeAvailableCapacityForOpportunisticUsage
-            },
+            availableCapacity: { DataCoreImportCheckLiveInputs.availableBytes(at: $0) },
             devicePersistentDomain: DataCoreDeviceDefaultsSeal.appPersistentDomain,
-            backend: KeyEnvelopeAPIClient.syncBaseURL.contains(".stag.") ? "staging" : "production",
+            backend: DataCoreImportCheckLiveInputs.backend(syncBaseURL: KeyEnvelopeAPIClient.syncBaseURL),
             appBuild: SystemUtils.appVersionWithBuild,
             workRoot: workRoot,
             note: { AppLogInfo($0) })

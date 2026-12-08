@@ -109,9 +109,9 @@ check whose PostHog is configured. It follows the bound account:
 | --- | --- |
 | PostHog flag `data-core-import-check` not enabled, unknown or not loaded | Not run, nothing reported or stored |
 | Already reported for this account, app build and core revision | Not run |
-| Guest data migration journal pending or unreadable | Not run; tried at a later bind |
+| Guest data migration journal (`Phi/guestDataMigration/pending.json`) present or unreadable; no journal is not pending | Not run; tried at a later bind |
 | Legacy files over 512 MiB | Reported as `skipped`, `store_too_large` |
-| Free space below four times the legacy files plus 1 GiB, or unknown | Reported as `skipped`, `low_disk_space` |
+| The volume's available capacity (`volumeAvailableCapacity`, not the opportunistic figure) below four times the legacy files plus 1 GiB, or unknown | Reported as `skipped`, `low_disk_space` |
 | The previous run of this check never finished (a crash) | Reported once as `interrupted`, not run again for this build |
 
 The app's standard defaults hold one key, `phi.dataCoreImportCheck`: a random
@@ -178,6 +178,16 @@ the prefix `[ImportCheck]`: in the app's log files,
 `~/Library/Application Support/com.phibrowser.canary.Mac/Phi/PhiLogs/`, and in
 the unified log (`log show --last 30m --predicate 'eventMessage CONTAINS "[ImportCheck]"'`).
 A check that is not run logs `[ImportCheck] not run: <reason>`.
+
+Found in the first run in the virtual machine (2026-12-07), in the app's live
+inputs that the hostless suites inject: "no journal" read as a pending guest
+migration (a `try?` flattened the optional of the journal read), so the check
+never ran; and the free space was the capacity for opportunistic usage, which
+answered 50 MB on a volume with 12.3 GB free, so the check was skipped. Both
+decisions are now functions of their inputs (`DataCoreImportCheckLiveInputs`)
+with their own tests; after the fix the run reported `would_import` for a store
+of the released client in 0.5 s and left the data root and the Caches directory
+as they were.
 
 The trigger exists only in DEBUG builds: its file is wrapped in `#if DEBUG`, and
 every use of it is inside `#if DEBUG`. `scripts/check_data_core_import_check_debug_only.py`

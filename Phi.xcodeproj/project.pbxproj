@@ -12,6 +12,7 @@
 		DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */; };
 		DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */; };
 		DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */; };
+		DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */; };
 		032F940519944127A19A4AD6 /* ShortcutsStatusSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02871C6C7E9D44C08F43D639 /* ShortcutsStatusSection.swift */; };
 		04FE4637EFE3A1396687DD63 /* AISettingsConnectorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FCAEAE328C802016D87943 /* AISettingsConnectorViewModel.swift */; };
 		05170D58572AD0BE6C62021E /* KeyEnvelopeAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */; };
@@ -1739,6 +1740,7 @@
 		DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckDriver.swift; sourceTree = "<group>"; };
 		DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckScheduler.swift; sourceTree = "<group>"; };
 		DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLocalTrigger.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLiveInputs.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -3604,6 +3606,7 @@
 			children = (
 				DC1C00000000000000000001 /* DataCoreImportCheck.swift */,
 				DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */,
+				DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */,
 				DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */,
 				DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */,
 			);
@@ -3911,6 +3914,7 @@
 				DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */,
 				DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */,
 				DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */,
+				DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */,
 				9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */,
 				DA2484AC034A4B8B8720361A /* LocalArchiveProvider.swift in Sources */,
 				D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */,

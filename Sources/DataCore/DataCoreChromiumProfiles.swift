@@ -30,8 +30,36 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
 
     func profiles() async -> [DataCoreNativeProfile]? {
         await MainActor.run {
-            ProfileManager.readProfiles()?.map { DataCoreNativeProfile(id: $0.profileId, name: $0.displayName) }
+            ProfileManager.readProfiles()?.map(Self.native)
         }
+    }
+
+    /// The app's rule for a native Profile that it keeps on this device only
+    /// (core ABI 1.63, `NativeProfile.device_only`; docs/phi-data-core.md,
+    /// "Device-only Profiles"). It is the one place that decides the mark for
+    /// every list that the app gives the core.
+    ///
+    /// On this branch it is the agent's fallback Profile, by the rule that
+    /// hides it from every user-facing list
+    /// (`PhiPreferences.AgentSpaces.isAgentFallbackProfile`, used by
+    /// `ProfileManager.userAssignableProfiles`), so that what the user does
+    /// not see is what stays on the device. When the branch takes the Mac
+    /// development line's agent-only Profiles (PHI-2264), this function, and
+    /// only this one, changes: to `PhiPreferences.AgentSpaces.isAgentProfile`
+    /// (the reserved name, or an ID of `PhiAgentOnlyProfileIds`, which holds
+    /// `PhiAgentFallbackProfileId`). `Default` is never marked.
+    static func deviceOnly(id: String, name: String) -> Bool {
+        DataCoreNativeProfile.isDeviceOnly(id: id, name: name) {
+            PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0, displayName: $1)
+        }
+    }
+
+    /// A Chromium Profile as an entry of a list that the core is given, with
+    /// its device-only mark: the native list of the executors and the first
+    /// rows (`SpaceManager.ensureDataCoreFirstRowsIfReady`).
+    static func native(_ profile: PhiBrowserProfile) -> DataCoreNativeProfile {
+        DataCoreNativeProfile(id: profile.profileId, name: profile.displayName,
+                              deviceOnly: deviceOnly(id: profile.profileId, name: profile.displayName))
     }
 
     /// Reads the identity of the Profile's directory under Chromium's user

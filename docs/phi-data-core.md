@@ -109,7 +109,7 @@ started").
 | `http` | Sends the core's method, path, query and body to the sync host of the build (`KeyEnvelopeAPIClient.syncBaseURL`; the key service and the sync command share it) with the bearer token, `Cache-Control: no-cache` on a `GET`, the body's content type, a timeout of 45 seconds, no cookies, no cache and no redirect. It answers the status, the body and the `Date` and `Retry-After` values, or "no response" on a transport failure | `DataCoreHTTP.swift` |
 | `readDeviceKey`, `createDeviceKey` | Reads the account's device key from the Keychain (`DeviceKeyStore.loadPrivateKey`, which writes nothing, or `loadOrCreatePrivateKey`) and hands its 32 bytes to the session's secret call from a buffer that is wiped right after it; `deviceKeyMissing` when there is none | `DataCoreDeviceKey.swift` |
 | `openInvalidationStream` | Opens one connection: a `GET` of the core's path and query with the bearer token, `Accept: text/event-stream`, no cookies, no cache, no redirect. It answers the head, hands the body over as it arrives in parts of at most 65536 bytes (`streamBytes`) and its end (`streamEnded`), and closes the connection when the core says so (`onStreamClosed`), when a delivery is not taken, when a new open comes and when the session closes | `DataCoreStream.swift` |
-| The native Profiles: `observeProfiles`, `checkProfileNames`, `compareProfileNames`, `createProfile`, `renameProfile`, `observeProfile`, `deleteProfile` | Answered with the app's record of its native Profiles ("The native Profile record" below) | `DataCoreProfiles.swift` |
+| The native Profiles: `observeProfiles`, `checkProfileNames`, `compareProfileNames`, `createProfile`, `renameProfile`, `observeProfile`, `deleteProfile` | Answered with the app's record of its native Profiles ("The native Profile record" below); every list carries each Profile's device-only mark ("Device-only Profiles" below) | `DataCoreProfiles.swift` |
 | `observeSpace` | `present` with `importing` (an import into a Space of the bound account, `ImportTargetLock`); `unavailable` when the windows are not the mount's (the signed-in account is not the mount's, or the Space manager is bound to another account) or the app cannot read the import | `DataCoreSpaceEffects.swift`, glue `DataCoreAppBridges.swift` |
 | `hideSpace` | Only while the windows are the mount's: takes every window off the Space as a deletion does (`closeSpaceWindows`) and drops its parked windows, within 30 seconds. `HIDDEN` only when no window of the Space is left afterwards; `UNKNOWN` when the retreat failed, a window stays, the deadline passed or the windows are another account's. `NOT_HIDDEN` ("the windows stay ... the operation is finished") is never answered: the contract names no case in which the app keeps that promise. With `lookup`: `HIDDEN` when no window shows the Space now, otherwise the windows are taken off now. It removes no row of the legacy store and deletes no Space | `DataCoreSpaceEffects.swift`, `SpaceManager.takeWindowsOff` |
 | An effect of a kind that the app does not know | Declined at once (`Phi_Host_V1_Effect.declined()`) | `DataCoreEffects.swift` |
@@ -2110,7 +2110,7 @@ its alert, the agent API answers it as the failure):
 | Pickers | `ProfileManager.userAssignableProfiles` (every user-facing Profile picker) and `ProfileManager.shownProfiles` (the Profiles settings list, the Delete Profile menu) leave out the Profiles that the bound store holds as unavailable (`coreUnavailableProfileIds`, from every Profiles snapshot of the mount's read model, `DataCoreAvailability.profileUpdates`). A native Profile that the store does not know yet stays shown. Without a mount nothing is left out |
 | Spaces | `handleSpacesUpdate` leaves the Spaces whose `profileAvailable` is false out of `spaces` (the strip, the switchers, `userSpaces`, the Spaces settings list, the URL-rule targets and the ^1…^9 shortcuts), in the place where it leaves out hidden Spaces; `bind` filters its seed the same way (`DataCoreAvailability.unavailableSpaces`, `DataCoreSpaceUpdate.unavailable`) |
 | A window on a Space that becomes unavailable | The existing reconcile of a Space that left the strip, as for a deleted Space: the slot activates the persisted active Space when it is a regular Space that is shown, otherwise the first regular Space; no window is closed, and the Space's own window stays parked in the slot until the Profile returns |
-| The default Space (Q6, the coordinator's) | `DataCoreSpaceFallback.decide` over the read model's rows: an available holder keeps the role; while the holder's Profile is unavailable the first available user Space in the strip's order is the app's default Space (`coreDefaultSpaceRole`), and the core keeps the role (no `SetDefaultSpace` is sent), so the holder is the default again when its Profile returns; when no user Space is available, the app creates a Space ("Default", the first rows' colour and icon) for `Default` through `CreateSpace`, or for the first available Profile in the core's order when the device has no available `Default` (the implementer's choice for a case that Q6 does not name), never for the agent's fallback Profile. One creation per pair of revisions (Spaces, Profiles) and none while the Space that it made is shown; it becomes the persisted active Space, so the reconciled slots land on it. Nothing is decided before the first rows (an empty strip) |
+| The default Space (Q6, the coordinator's) | `DataCoreSpaceFallback.decide` over the read model's rows: an available holder keeps the role; while the holder's Profile is unavailable the first available user Space in the strip's order is the app's default Space (`coreDefaultSpaceRole`), and the core keeps the role (no `SetDefaultSpace` is sent), so the holder is the default again when its Profile returns; when no user Space is available, the app creates a Space ("Default", the first rows' colour and icon) for `Default` through `CreateSpace`, or for the first available Profile in the core's order when the device has no available `Default` (the implementer's choice for a case that Q6 does not name), never for the agent's fallback Profile nor for a Profile that the store keeps device-only (`DataCoreProfileValue.deviceOnly`). One creation per pair of revisions (Spaces, Profiles) and none while the Space that it made is shown; it becomes the persisted active Space, so the reconciled slots land on it. Nothing is decided before the first rows (an empty strip) |
 
 The guest and an account behave the same: both go through `bind`, the mount and the
 same executors.
@@ -2143,6 +2143,38 @@ time a Profile that came back stays hidden and one that left stays shown. The Q6
 creation can make a Space in that time when every user Space belongs to a Profile that
 is only missing for the moment; that Space stays when the Profile returns. A Profile
 that Chromium lists after a lost deletion mark keeps its name taken in the prompts.
+
+### Device-only Profiles (core ABI 1.63, slice A4)
+
+The core keeps a Profile that the host marks device-only on this device with everything
+it owns: it is never registered, mapped, published, paired or adopted onto, and never
+pauses sync (core `docs/host-integration.md`, section 9, item 7; `docs/sync-design.md`,
+"Device-only Profiles"). The store follows the latest list, so a list without the mark
+makes the Profile ordinary again, and it then enters the account. The app keeps its
+agent's Profile this way, as the legacy client keeps its agents' Profiles out of sync.
+
+| Concern | Rule |
+| --- | --- |
+| The rule | `DataCoreChromiumProfiles.deviceOnly(id:name:)`, the one function that decides the mark. On this branch: the agent's fallback Profile, by the rule that hides it from every user-facing list (`PhiPreferences.AgentSpaces.isAgentFallbackProfile`, the filter of `ProfileManager.userAssignableProfiles`: the reserved name or `PhiAgentFallbackProfileId`), so that what the user does not see is what stays on the device. `Default` is never marked (`DataCoreNativeProfile.isDeviceOnly(id:name:agent:)`, which the core would refuse anyway). When the branch takes the Mac development line's agent-only Profiles (PHI-2264), only that function changes, to `PhiPreferences.AgentSpaces.isAgentProfile` (the reserved name or an ID of `PhiAgentOnlyProfileIds`) |
+| Where the mark is set | On every list the app gives the core: the answers of `observeProfiles`, `checkProfileNames` and `compareProfileNames` (`DataCoreProfiles`, from the bridge's list, `DataCoreChromiumProfiles.native`), and the first rows' `InitializeAccount` (`SpaceManager.ensureDataCoreFirstRowsIfReady`, the same function). Each entry is built by `DataCoreNativeProfile.message`. A Profile that the record proves deleted is still left out; the name checks still count a device-only Profile's name as taken |
+| What the app shows | Unchanged: the app hides the agent's Profile by its own rule on Chromium's surfaces and pickers. The read model's Profile values carry `deviceOnly` (`ProfileRow.device_only`); the only reader is the default-Space fallback, which never creates a Space in such a Profile. No new UI |
+| A Profile that is already in the account | The core refuses the mark and the Profile stays an account Profile (for example the agent's fallback Profile that an earlier build of this branch registered on a test account). Nothing on this branch cleans such a Profile up |
+| The legacy export | The device domain carries `PhiAgentOnlyProfileIds` (an array of strings) and `PhiAgentFallbackProfileId` (a string) as the device holds them, each only when the device's persistent domain has it (`DataCoreLegacyExport.deviceDefaultsKeys`). This branch writes only `PhiAgentFallbackProfileId`; `PhiAgentOnlyProfileIds` exists on a device that ran a build of the development line with PHI-2264. The core's import keeps a legacy Profile device-only when its ID is in the set or is the fallback ID, or its name is the reserved name. The keys come from the device-level seal of the defaults (the M6-4 section above), as every listed device key |
+
+Hostless witnesses: `ProfileTests.testEveryListCarriesTheDeviceOnlyMarkAndDefaultIsNeverMarked`
+(the rule's `Default` guard and the marks in the three answers),
+`ProfileSessionTests.testARealStoreKeepsTheProfilesThatTheAppMarksOnTheDevice` (a real store
+takes the marked first rows, follows a newly marked Profile and a cleared mark),
+`ReadModelTests.testTheProfileValuesCarryTheDeviceOnlyMark`,
+`AvailabilityRuleTests.testANewSpaceNeverTakesADeviceOnlyProfile`, and in `LegacyImportTests`
+the export of the two keys and the import of a legacy store whose agents' Profiles arrive
+device-only. The app's own rule (`DataCoreChromiumProfiles.deviceOnly`, over `PhiPreferences`)
+is witnessed by nothing hostless; the client is not run.
+
+Limit: the device-level seal of the defaults is taken once per data root and never rewritten,
+so a device whose seal an earlier build of this branch took, before the two keys were listed,
+exports neither; its legacy agents' Profiles are then imported as ordinary unmapped Profiles,
+and the store marks the fallback Profile at the next native list by this branch's rule.
 
 ### R6: the legacy Profile rows
 

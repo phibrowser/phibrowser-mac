@@ -92,9 +92,23 @@ final class LegacyImportTests: XCTestCase {
     /// under the Space scope with a split pair and a dormant Pin, the Pin
     /// scope row and appearance defaults; text with NUL, non-ASCII and empty
     /// values; with `rule`, one URL rule as the earlier version writes it.
+    /// With `agents`, three more Profiles that belong to the device's agents
+    /// (one by `PhiAgentOnlyProfileIds`, one by `PhiAgentFallbackProfileId`
+    /// under another name, one by the reserved name) and an ordinary one,
+    /// with the two device defaults as the Mac stores them.
     private func neverSynced(_ account: Account, syncIdentity: Bool = false, dangling: Bool = false,
-                             rule: Bool = false, archives: Bool = false, extraBookmark: String? = nil) throws {
+                             rule: Bool = false, archives: Bool = false, extraBookmark: String? = nil,
+                             agents: Bool = false) throws {
         try writeStore(account) { context in
+            if agents {
+                for (guid, id, name) in [("work-guid", "Profile 1", "Work"), ("agent-guid", "Profile 2", "Helper"),
+                                         ("fallback-guid", "Profile 3", "Renamed helper"),
+                                         ("reserved-guid", "Profile 4", "Phi Agent (reserved)")] {
+                    let profile = ProfileModel(guid: guid, profileId: id, displayName: name)
+                    profile.createdDate = Self.date(1)
+                    context.insert(profile)
+                }
+            }
             if archives {
                 // The development line's device-local tab archives (format 15).
                 for (index, space) in ["work", "default-space"].enumerated() {
@@ -176,6 +190,10 @@ final class LegacyImportTests: XCTestCase {
             .write(to: defaults.appendingPathComponent("account_defaults.plist"))
         account.device.set("sidebar", forKey: "layoutMode")
         account.device.set(Data([1, 2, 3]), forKey: "phi.sync.pendingDeviceRegistration.DEVICE")
+        if agents {
+            account.device.set(["Profile 2"], forKey: DataCoreLegacyExport.agentOnlyProfileIdsKey)
+            account.device.set("Profile 3", forKey: DataCoreLegacyExport.agentFallbackProfileIdKey)
+        }
     }
 
     /// SHA-256 of every file of the legacy store and of `sync/`, by path.
@@ -267,6 +285,50 @@ final class LegacyImportTests: XCTestCase {
         // The parked device registration never entered the export: the
         // export accepted by the core carries only listed keys (a key off
         // the list would have been refused).
+    }
+
+    /// The device's defaults that mark the agents' Profiles (core ABI 1.63)
+    /// are listed, each only when present, and travel in the device's domain
+    /// as the Mac stores them: an array of strings and a string, which the
+    /// core reads as `stringArray(forKey:)` and `string(forKey:)` do.
+    func testTheAgentProfileDefaultsAreListedAndExportedAsTheMacStoresThem() throws {
+        let domain: [String: Any] = [
+            "PhiAgentOnlyProfileIds": ["Profile 2", "Profile 5"],
+            "PhiAgentFallbackProfileId": "Profile 3",
+            "PhiUnlistedSyntheticKey": ["Profile 1"],
+        ]
+        let listed = DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: domain)
+        XCTAssertEqual(Set(listed.keys), ["PhiAgentOnlyProfileIds", "PhiAgentFallbackProfileId"])
+        XCTAssertEqual(Set(DataCoreLegacyExport.listedDeviceDefaults(
+            persistentDomain: ["PhiAgentFallbackProfileId": "Profile 3"]).keys), ["PhiAgentFallbackProfileId"])
+        let (records, entries) = try DataCoreLegacyExport.defaultRecords(account: [:], device: listed)
+        XCTAssertEqual(Set(entries.map(\.key)), ["PhiAgentOnlyProfileIds", "PhiAgentFallbackProfileId"])
+        XCTAssertTrue(entries.allSatisfy { $0.domain == .device })
+        var values: [String: Any] = [:]
+        for record in records {
+            guard case .defaultValue(let entry)? = record.body else { return XCTFail("\(record)") }
+            XCTAssertEqual(entry.domain, .device)
+            values[entry.key] = try PropertyListSerialization.propertyList(from: entry.value, format: nil)
+        }
+        XCTAssertEqual(values["PhiAgentOnlyProfileIds"] as? [String], ["Profile 2", "Profile 5"])
+        XCTAssertEqual(values["PhiAgentFallbackProfileId"] as? String, "Profile 3")
+    }
+
+    /// A legacy store with Profiles of the device's agents (core ABI 1.63):
+    /// the export carries the two device defaults, and the core imports the
+    /// agents' Profiles device-only (by the ID set, by the fallback ID under
+    /// another name, by the reserved name); `Default` and the ordinary
+    /// Profile are ordinary Profiles of the store.
+    func testTheAgentsProfilesOfALegacyStoreAreImportedDeviceOnly() async throws {
+        let account = try account()
+        try neverSynced(account, agents: true)
+        XCTAssertEqual(driver(account).run(), .activated)
+        let snapshots = try await mountedSnapshots(account)
+        let marks = Dictionary(uniqueKeysWithValues: (snapshots[.profiles]?.profiles.profiles ?? []).map {
+            ($0.id, $0.deviceOnly)
+        })
+        XCTAssertEqual(marks, ["Default": false, "Profile 1": false, "Profile 2": true, "Profile 3": true,
+                               "Profile 4": true])
     }
 
     /// The same never-synced store with one URL rule: the rule carries the

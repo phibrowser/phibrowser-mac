@@ -27,14 +27,13 @@ final class TemporaryStore {
         session = try await AccountSession.open(request)
     }
 
-    /// The first rows of an empty account: the Profile `Default` and the
-    /// default Space, with the host's ten settings.
-    func writeFirstRows() async throws {
+    /// The first rows of an empty account: the Profile `Default` (or the
+    /// native `profiles`, as the app gives them) and the default Space, with
+    /// the host's ten settings.
+    func writeFirstRows(profiles: [DataCoreNativeProfile] = [DataCoreNativeProfile(id: "Default", name: "Person 1")])
+        async throws {
         let outcome = try await session.execute(operation: UUID()) {
-            var native = Phi_Host_V1_NativeProfile()
-            native.id = "Default"
-            native.name = "Person 1"
-            $0.initializeAccount.profiles = [native]
+            $0.initializeAccount.profiles = profiles.map(\.message)
             $0.initializeAccount.owner = "Default"
             $0.initializeAccount.rootTitle = "Bookmarks"
             func captured(_ key: Phi_Host_V1_SettingKey,
@@ -108,6 +107,26 @@ final class ReadModelTests: XCTestCase {
         XCTAssertEqual(model.profiles?.profiles,
                        [DataCoreProfileValue(id: "Default", displayName: "Person 1", available: true)])
         await eventually { model.settings?.settings.count == 11 }
+        model.end()
+        await store.close()
+    }
+
+    /// The Profiles' values carry the store's device-only mark (core ABI
+    /// 1.63, `ProfileRow.device_only`), as the first rows' marked list asked.
+    func testTheProfileValuesCarryTheDeviceOnlyMark() async throws {
+        let store = try await TemporaryStore()
+        let model = DataCoreReadModel(session: store.session)
+        model.start()
+        await loaded(model)
+        try await store.writeFirstRows(profiles: [
+            DataCoreNativeProfile(id: "Default", name: "Person 1"),
+            DataCoreNativeProfile(id: "Profile 2", name: "Helper", deviceOnly: true),
+        ])
+        await eventually { model.profiles?.profiles.count == 2 }
+        let values = Dictionary(uniqueKeysWithValues: (model.profiles?.profiles ?? []).map { ($0.id, $0) })
+        XCTAssertEqual(values["Default"], DataCoreProfileValue(id: "Default", displayName: "Person 1", available: true))
+        XCTAssertEqual(values["Profile 2"],
+                       DataCoreProfileValue(id: "Profile 2", displayName: "Helper", available: true, deviceOnly: true))
         model.end()
         await store.close()
     }

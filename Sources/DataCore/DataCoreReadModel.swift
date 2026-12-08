@@ -38,6 +38,9 @@ struct DataCoreProfileValue: Equatable, Sendable {
     let displayName: String?
     /// False while the Profile is being deleted or is absent natively.
     let available: Bool
+    /// The store keeps this Profile on this device only (core ABI 1.63,
+    /// `ProfileRow.device_only`), as the app's mark asked.
+    var deviceOnly = false
 }
 
 struct DataCoreProfileList: Equatable, Sendable {
@@ -194,7 +197,7 @@ final class DataCoreReadModel {
         case .profiles(let list)?:
             let next = DataCoreProfileList(revision: snapshot.revision, profiles: list.profiles.map {
                 DataCoreProfileValue(id: $0.id, displayName: $0.hasDisplayName ? $0.displayName : nil,
-                                     available: $0.available)
+                                     available: $0.available, deviceOnly: $0.deviceOnly)
             })
             let changed = profiles == nil || next.profiles != profiles?.profiles
             profiles = next

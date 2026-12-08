@@ -79,7 +79,8 @@ enum DataCoreSpaceFallback: Equatable {
     /// The decision over the read model's rows. `isUserSpace` says which
     /// Spaces of the strip can be the default (not an agent's);
     /// `excludedProfiles` are Profiles that a new Space must not take (the
-    /// agent's fallback Profile).
+    /// agent's fallback Profile, by the app's own rule). A Profile that the
+    /// store keeps on this device only (`deviceOnly`) never takes it either.
     static func decide(strip: DataCoreSpaceStrip?, profiles: DataCoreProfileList?,
                        isUserSpace: (DataCoreSpaceValue) -> Bool,
                        excludedProfiles: Set<String> = []) -> DataCoreSpaceFallback {
@@ -93,7 +94,9 @@ enum DataCoreSpaceFallback: Equatable {
         }
         // Not loaded: no Profile can be chosen yet.
         guard let profiles else { return .none }
-        let available = profiles.profiles.filter { $0.available && !excludedProfiles.contains($0.id) }
+        let available = profiles.profiles.filter {
+            $0.available && !$0.deviceOnly && !excludedProfiles.contains($0.id)
+        }
         // `Default` first, as Q6 says; when the device has no `Default`, the
         // first available Profile in the core's order (the implementer's
         // choice for the case that Q6 does not name).

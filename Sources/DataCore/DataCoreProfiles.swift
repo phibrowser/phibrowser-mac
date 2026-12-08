@@ -10,6 +10,33 @@ import PhiDataCore
 struct DataCoreNativeProfile: Equatable, Sendable {
     let id: String
     let name: String
+    /// The app keeps this Profile on this device only (core ABI 1.63,
+    /// `NativeProfile.device_only`): neither it nor anything it owns enters
+    /// the account. The app's bridge sets it from the app's rule
+    /// (`DataCoreChromiumProfiles.deviceOnly(id:name:)`, through
+    /// `DataCoreNativeProfile.isDeviceOnly(id:name:agent:)`); false otherwise.
+    var deviceOnly = false
+
+    /// Whether the app keeps the native Profile `id` named `name` on this
+    /// device only: a Profile that belongs to the device's agents by the
+    /// app's own rule `agent` (the rule that also hides it from the user's
+    /// lists), and never `Default`, whose mark the core would refuse anyway.
+    static func isDeviceOnly(id: String, name: String, agent: (_ id: String, _ name: String) -> Bool) -> Bool {
+        id != DataCoreProfiles.defaultProfile && agent(id, name)
+    }
+
+    /// The entry of a native Profile list that the core is given: in the
+    /// answers of `observe_profiles`, `check_profile_names` and
+    /// `compare_profile_names`, and in `InitializeAccount`. The mark is set
+    /// on every list, because the store follows the latest list: a list
+    /// without it makes the Profile ordinary again.
+    var message: Phi_Host_V1_NativeProfile {
+        var profile = Phi_Host_V1_NativeProfile()
+        profile.id = id
+        profile.name = name
+        profile.deviceOnly = deviceOnly
+        return profile
+    }
 }
 
 /// What the Profile executors need of the app's native Profiles. The app's
@@ -134,13 +161,20 @@ final class DataCoreProfiles: Sendable {
         switch effect.kind {
         case .observeProfiles?:
             guard let profiles = await listed()?.shown else { return effect.profilesUnavailable() }
-            return effect.profilesObserved(profiles.map { (id: $0.id, name: $0.name) })
+            // The binding's helper carries the ID and the name; the entries
+            // are set again with the device-only mark (`message`).
+            var observed = effect.profilesObserved(profiles.map { (id: $0.id, name: $0.name) })
+            observed.profiles.observed.profiles = profiles.map(\.message)
+            return observed
         case .checkProfileNames(let check)?:
             return await checkNames(effect, check)
         case .compareProfileNames(let compare)?:
             guard let profiles = await listed()?.shown else { return effect.profileNamesNotCompared() }
             let same = compare.names.filter { DataCoreProfileNames.same($0, compare.name) }
-            return effect.profileNamesCompared(profiles: profiles.map { (id: $0.id, name: $0.name) }, same: same)
+            var compared = effect.profileNamesCompared(profiles: profiles.map { (id: $0.id, name: $0.name) },
+                                                       same: same)
+            compared.profileNamesCompared.compared.profiles = profiles.map(\.message)
+            return compared
         case .createProfile(let create)?:
             return await createProfile(effect, create)
         case .renameProfile(let rename)?:
@@ -194,7 +228,10 @@ final class DataCoreProfiles: Sendable {
                 || DataCoreProfileNames.taken(candidate, in: lists.native, excluding: excluding)
                 || check.reserved.contains { DataCoreProfileNames.same($0, candidate) }
         }
-        return effect.profileNamesChecked(profiles: lists.shown.map { (id: $0.id, name: $0.name) }, refused: refused)
+        var checked = effect.profileNamesChecked(profiles: lists.shown.map { (id: $0.id, name: $0.name) },
+                                                 refused: refused)
+        checked.profileNames.checked.profiles = lists.shown.map(\.message)
+        return checked
     }
 
     // MARK: - The physical Profile

@@ -34,11 +34,9 @@ final class AccountDataCore: @unchecked Sendable {
         case mount(String)
     }
 
-    /// A native Profile as the first rows name it.
-    struct NativeProfile {
-        let id: String
-        let name: String
-    }
+    /// A native Profile as the first rows name it, with the device-only mark
+    /// that every list given to the core carries (`DataCoreNativeProfile`).
+    typealias NativeProfile = DataCoreNativeProfile
 
     /// The directory of the core inside the account directory. It holds the
     /// claim and the store directory.
@@ -847,12 +845,7 @@ final class AccountDataCore: @unchecked Sendable {
                 // A new operation for every attempt is safe for this one
                 // command: the core accepts it only for a store without rows.
                 let outcome = try await session.execute(operation: UUID()) {
-                    $0.initializeAccount.profiles = profiles.map { native in
-                        var profile = Phi_Host_V1_NativeProfile()
-                        profile.id = native.id
-                        profile.name = native.name
-                        return profile
-                    }
+                    $0.initializeAccount.profiles = profiles.map(\.message)
                     $0.initializeAccount.owner = owner
                     $0.initializeAccount.rootTitle = rootTitle
                     $0.initializeAccount.preferences = preferences

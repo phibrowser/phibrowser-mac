@@ -4507,7 +4507,8 @@ final class SpaceManager: ObservableObject {
               let preferences = DataCoreSettings.capture() else { return }
         account.dataCore.ensureFirstRows(
             owner: owner,
-            profiles: profiles.map { .init(id: $0.profileId, name: $0.displayName) },
+            // Each with its device-only mark, as every list the core is given.
+            profiles: profiles.map(DataCoreChromiumProfiles.native),
             rootTitle: NSLocalizedString("localData.bookmarks.rootFolderTitle",
                                          value: "Bookmarks",
                                          comment: "Default root bookmarks folder title"),

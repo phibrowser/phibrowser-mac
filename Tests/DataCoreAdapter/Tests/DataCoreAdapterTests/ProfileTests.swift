@@ -114,8 +114,18 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
+    /// The Profiles that the app's rule keeps on this device only: the
+    /// bridge lists them with the device-only mark, as the app's bridge does
+    /// (`DataCoreChromiumProfiles.native`).
+    var deviceOnlyProfiles: Set<String> = []
+
     func profiles() async -> [DataCoreNativeProfile]? {
-        lock.withLock { readable ? listed : nil }
+        lock.withLock { () -> [DataCoreNativeProfile]? in
+            guard readable else { return nil }
+            return listed.map {
+                DataCoreNativeProfile(id: $0.id, name: $0.name, deviceOnly: deviceOnlyProfiles.contains($0.id))
+            }
+        }
     }
 
     func identity(of basename: String) async -> DataCoreDirectoryIdentity? {
@@ -304,6 +314,56 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(listed.profiles.kind, .unavailable(Phi_Host_V1_Empty()))
         checked = await run.answer(effect { $0.checkProfileNames.candidates = ["Play"] })
         XCTAssertEqual(checked.profileNames.kind, .unavailable(Phi_Host_V1_Empty()))
+    }
+
+    /// The device-only mark (core ABI 1.63): the app's rule never marks
+    /// `Default` and asks the app's agent rule for every other Profile, and
+    /// every list that the executors answer carries each Profile's mark as
+    /// the bridge gives it, at each answer anew.
+    func testEveryListCarriesTheDeviceOnlyMarkAndDefaultIsNeverMarked() async throws {
+        var asked: [String] = []
+        XCTAssertFalse(DataCoreNativeProfile.isDeviceOnly(id: "Default", name: "Helper") { _, _ in true })
+        XCTAssertTrue(DataCoreNativeProfile.isDeviceOnly(id: "Profile 2", name: "Helper") { id, name in
+            asked.append("\(id)|\(name)")
+            return true
+        })
+        XCTAssertFalse(DataCoreNativeProfile.isDeviceOnly(id: "Profile 1", name: "Work") { _, _ in false })
+        XCTAssertEqual(asked, ["Profile 2|Helper"])
+        let entry = DataCoreNativeProfile(id: "Profile 2", name: "Helper", deviceOnly: true).message
+        XCTAssertEqual([entry.id, entry.name], ["Profile 2", "Helper"])
+        XCTAssertTrue(entry.deviceOnly)
+        XCTAssertFalse(DataCoreNativeProfile(id: "Profile 1", name: "Work").message.deviceOnly)
+
+        let fake = try FakeProfiles(names: [("Default", "Person 1"), ("Profile 1", "Work"), ("Profile 2", "Helper")])
+        fake.deviceOnlyProfiles = ["Profile 2"]
+        let run = profilesRun(fake, file: file)
+        func marks(_ list: [Phi_Host_V1_NativeProfile]) -> [String: Bool] {
+            Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.deviceOnly) })
+        }
+        let marked = ["Default": false, "Profile 1": false, "Profile 2": true]
+        let observe = effect { $0.observeProfiles = Phi_Host_V1_Empty() }
+        let observed = await run.answer(observe)
+        XCTAssertEqual(observed.token, observe.token)
+        XCTAssertEqual(observed.profiles.observed.profiles.map(\.id), ["Default", "Profile 1", "Profile 2"])
+        XCTAssertEqual(observed.profiles.observed.profiles.map(\.name), ["Person 1", "Work", "Helper"])
+        XCTAssertEqual(marks(observed.profiles.observed.profiles), marked)
+        // The name checks: the marks, and a device-only Profile's name is
+        // still taken on this device.
+        let checked = await run.answer(effect { $0.checkProfileNames.candidates = ["helper", "Play"] })
+        XCTAssertEqual(marks(checked.profileNames.checked.profiles), marked)
+        XCTAssertEqual(checked.profileNames.checked.refused, ["helper"])
+        let compared = await run.answer(effect {
+            $0.compareProfileNames.name = "work"
+            $0.compareProfileNames.names = ["Work", "Helper"]
+        })
+        XCTAssertEqual(marks(compared.profileNamesCompared.compared.profiles), marked)
+        XCTAssertEqual(compared.profileNamesCompared.compared.same, ["Work"])
+        // The rule's answer is read at each list: a Profile that it no longer
+        // marks is listed as an ordinary one.
+        fake.deviceOnlyProfiles = []
+        let again = await run.answer(observe)
+        XCTAssertEqual(marks(again.profiles.observed.profiles),
+                       ["Default": false, "Profile 1": false, "Profile 2": false])
     }
 
     func testACreationIsKeptAndAnsweredAfterARestart() async throws {
@@ -616,11 +676,34 @@ final class LockedLines: @unchecked Sendable {
 /// A real session of the core on a temporary store makes and renames a
 /// Profile through the executors and the fake Profiles.
 final class ProfileSessionTests: XCTestCase {
-    func testARealSessionMakesAndRenamesAProfileThroughTheExecutors() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("data-core-profile-session-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+    /// The host's capture of the ordinary settings for the first rows.
+    private static func capturedPreferences() -> [Phi_Host_V1_EditSetting] {
+        func captured(_ key: Phi_Host_V1_SettingKey,
+                      _ fill: (inout Phi_Host_V1_EditSetting) -> Void) -> Phi_Host_V1_EditSetting {
+            var setting = Phi_Host_V1_EditSetting()
+            setting.key = key
+            fill(&setting)
+            return setting
+        }
+        return [
+            captured(.openNewTabPageOnCmdT) { $0.boolean = true },
+            captured(.alwaysShowURLPath) { $0.boolean = false },
+            captured(.alwaysShowBookmarkBar) { $0.boolean = false },
+            captured(.showBookmarkBarOnNewTabPage) { $0.boolean = true },
+            captured(.suppressCloseIncognitoSpaceWarning) { $0.boolean = false },
+            captured(.layoutMode) { $0.text = "balanced" },
+            captured(.autoPictureInPictureMode) { $0.text = "normal" },
+            captured(.appearance) { $0.integer = 0 },
+            captured(.theme) { $0.text = "default" },
+            captured(.selectionTint) { $0.boolean = true },
+            captured(.newTabsAtTop) { $0.boolean = false },
+        ]
+    }
+
+    /// A real session on a temporary store whose effects the executors
+    /// answer over `fake`; the directory is removed by the caller.
+    private func openSession(_ directory: URL, _ fake: FakeProfiles) async throws
+        -> (session: AccountSession, effects: DataCoreEffects) {
         let storeDirectory = directory.appendingPathComponent("store", isDirectory: true)
         try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
         var request = Phi_Host_V1_OpenRequest()
@@ -630,7 +713,6 @@ final class ProfileSessionTests: XCTestCase {
         request.dataFile = "data.sqlite"
         request.noLegacySource = true
         let session = try await AccountSession.open(request)
-        let fake = try FakeProfiles(names: [("Default", "Person 1")])
         let profiles = DataCoreProfiles(
             record: DataCoreProfileRecord(fileURL: directory.appendingPathComponent(DataCoreProfileRecord.fileName)),
             bridge: fake, store: session.mounted.store)
@@ -640,6 +722,16 @@ final class ProfileSessionTests: XCTestCase {
                                       streamTransport: DataCoreURLSessionStreams(configuration: FakeHost.configuration()),
                                       profiles: profiles)
         session.onEffect { effects.handle($0) }
+        return (session, effects)
+    }
+
+    func testARealSessionMakesAndRenamesAProfileThroughTheExecutors() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-core-profile-session-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fake = try FakeProfiles(names: [("Default", "Person 1")])
+        let (session, effects) = try await openSession(directory, fake)
         let rows = try await session.execute(operation: UUID()) {
             var native = Phi_Host_V1_NativeProfile()
             native.id = "Default"
@@ -647,27 +739,7 @@ final class ProfileSessionTests: XCTestCase {
             $0.initializeAccount.profiles = [native]
             $0.initializeAccount.owner = "Default"
             $0.initializeAccount.rootTitle = "Bookmarks"
-            // The host's capture of the ten ordinary settings.
-            func captured(_ key: Phi_Host_V1_SettingKey,
-                          _ fill: (inout Phi_Host_V1_EditSetting) -> Void) -> Phi_Host_V1_EditSetting {
-                var setting = Phi_Host_V1_EditSetting()
-                setting.key = key
-                fill(&setting)
-                return setting
-            }
-            $0.initializeAccount.preferences = [
-                captured(.openNewTabPageOnCmdT) { $0.boolean = true },
-                captured(.alwaysShowURLPath) { $0.boolean = false },
-                captured(.alwaysShowBookmarkBar) { $0.boolean = false },
-                captured(.showBookmarkBarOnNewTabPage) { $0.boolean = true },
-                captured(.suppressCloseIncognitoSpaceWarning) { $0.boolean = false },
-                captured(.layoutMode) { $0.text = "balanced" },
-                captured(.autoPictureInPictureMode) { $0.text = "normal" },
-                captured(.appearance) { $0.integer = 0 },
-                captured(.theme) { $0.text = "default" },
-                captured(.selectionTint) { $0.boolean = true },
-                captured(.newTabsAtTop) { $0.boolean = false },
-            ]
+            $0.initializeAccount.preferences = Self.capturedPreferences()
         }
         guard case .changed? = rows.kind else { return XCTFail("\(rows)") }
         let added = try await session.addProfile(operation: UUID(), name: "Work")
@@ -679,6 +751,58 @@ final class ProfileSessionTests: XCTestCase {
         XCTAssertEqual(renamed.name, "Desk")
         XCTAssertEqual(fake.names["Profile 1"], "Desk")
         XCTAssertEqual(fake.calls, ["create", "rename"])
+        effects.closeStreams()
+        _ = try await session.close()
+    }
+
+    /// The device-only mark on a real session (core ABI 1.63): the first
+    /// rows take the marked list as the app builds it, the store follows the
+    /// executors' list with its marks (a newly listed Profile is taken in
+    /// device-only, a Profile whose mark the rule no longer gives becomes
+    /// ordinary), and the Profiles snapshot shows the marks. `Default` is
+    /// never marked.
+    func testARealStoreKeepsTheProfilesThatTheAppMarksOnTheDevice() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-core-profile-device-only-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fake = try FakeProfiles(names: [("Default", "Person 1"), ("Profile 1", "Work"), ("Profile 2", "Helper")])
+        fake.deviceOnlyProfiles = ["Profile 2"]
+        let (session, effects) = try await openSession(directory, fake)
+        let natives = await fake.profiles() ?? []
+        let rows = try await session.execute(operation: UUID()) {
+            $0.initializeAccount.profiles = natives.map(\.message)
+            $0.initializeAccount.owner = "Default"
+            $0.initializeAccount.rootTitle = "Bookmarks"
+            $0.initializeAccount.preferences = Self.capturedPreferences()
+        }
+        guard case .changed? = rows.kind else { return XCTFail("\(rows)") }
+        func marks() async throws -> [String: Bool] {
+            let snapshot = try await session.refresh(.profiles)
+            return Dictionary(uniqueKeysWithValues: snapshot.profiles.profiles.map { ($0.id, $0.deviceOnly) })
+        }
+        var expected = ["Default": false, "Profile 1": false, "Profile 2": true]
+        var shown = try await marks()
+        XCTAssertEqual(shown, expected)
+
+        // A Profile that Chromium lists later and the rule marks.
+        try fake.make("Profile 3", "Helper 2")
+        fake.deviceOnlyProfiles = ["Profile 2", "Profile 3"]
+        let taken = try await session.followNativeProfiles()
+        XCTAssertEqual(taken.outcome, .changed, "\(taken)")
+        XCTAssertEqual(taken.takenIn, ["Profile 3"])
+        expected["Profile 3"] = true
+        shown = try await marks()
+        XCTAssertEqual(shown, expected)
+
+        // The rule no longer marks Profile 2: it becomes an ordinary
+        // Profile of the store, which then enters the account by the
+        // existing rules.
+        fake.deviceOnlyProfiles = ["Profile 3"]
+        _ = try await session.followNativeProfiles()
+        expected["Profile 2"] = false
+        shown = try await marks()
+        XCTAssertEqual(shown, expected)
         effects.closeStreams()
         _ = try await session.close()
     }

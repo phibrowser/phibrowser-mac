@@ -80,6 +80,26 @@ final class AvailabilityRuleTests: XCTestCase {
                        DataCoreSpaceFallback.none)
     }
 
+    /// A Profile that the store keeps on this device only (core ABI 1.63)
+    /// never takes the new Space, as the agent's fallback Profile does not,
+    /// even when the app's own rule does not exclude it.
+    func testANewSpaceNeverTakesADeviceOnlyProfile() {
+        let rows = strip([space("default-space", "Profile 1", available: false)])
+        var list = DataCoreProfileList(revision: 4, profiles: [
+            DataCoreProfileValue(id: "Profile 3", displayName: nil, available: true, deviceOnly: true),
+            DataCoreProfileValue(id: "Default", displayName: nil, available: false),
+            DataCoreProfileValue(id: "Profile 4", displayName: nil, available: true),
+        ])
+        XCTAssertEqual(DataCoreSpaceFallback.decide(strip: rows, profiles: list, isUserSpace: notAgent),
+                       .create(profile: "Profile 4"))
+        list = DataCoreProfileList(revision: 4, profiles: [
+            DataCoreProfileValue(id: "Profile 3", displayName: nil, available: true, deviceOnly: true),
+            DataCoreProfileValue(id: "Default", displayName: nil, available: false),
+        ])
+        XCTAssertEqual(DataCoreSpaceFallback.decide(strip: rows, profiles: list, isUserSpace: notAgent),
+                       DataCoreSpaceFallback.none)
+    }
+
     func testNothingIsDecidedBeforeTheFirstRowsOrWithoutAStrip() {
         let list = profiles([("Default", true)])
         // Before the first rows the strip is loaded and empty, and the role

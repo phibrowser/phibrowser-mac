@@ -213,7 +213,7 @@ with metrics reporting off are reported anonymously, as for every native event.
 | --- | --- | --- |
 | `outcome` | always | `would_import`, `needs_repair`, `would_not_mount`, `source_unreadable`, `failed`, `store_busy`, `timed_out`, `no_legacy_data`, `skipped`, `interrupted` |
 | `check_version` | always | `1`; raised when the check's logic or this event changes |
-| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.60`) |
+| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.63`) |
 | `store_size_bucket` | not `interrupted` | `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
 | `skip_reason` | `skipped` | `low_disk_space`, `store_too_large` |
 | `duration_seconds` | a run | Seconds, one decimal |

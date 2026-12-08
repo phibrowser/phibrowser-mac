@@ -164,11 +164,28 @@ enum DataCoreLegacyExport {
     /// the parked device registration (`phi.sync.pendingDeviceRegistration.*`,
     /// secret material, `SECRET_KEY_PREFIXES`) and no presence flag for it, so
     /// nothing of it is read or exported (ruling R8(c)).
+    ///
+    /// The last two mark the Profiles that the device keeps for its agents
+    /// (core ABI 1.63, `phi_core::legacy_agent_profiles`): the import keeps
+    /// such a Profile, with everything it owns, on the device. They travel as
+    /// the device holds them: `PhiAgentOnlyProfileIds` an array of strings
+    /// and `PhiAgentFallbackProfileId` a string, which the core reads as the
+    /// Mac's `stringArray(forKey:)` and `string(forKey:)` do. As every listed
+    /// key, each is exported only when the device's persistent domain holds
+    /// it; this branch writes only `PhiAgentFallbackProfileId`
+    /// (`PhiPreferences.AgentSpaces.agentFallbackProfileId`), and
+    /// `PhiAgentOnlyProfileIds` is the Mac development line's (PHI-2264),
+    /// present on a device that ran such a build.
     static let deviceDefaultsKeys = [
         "phi.sync.cursorAccount", "phi.sync.entityId", "phi.sync.hasAdopted", "phi.sync.hlcMax",
         "phi.sync.lastEntity", "phi.sync.tombstoneRounds", "phi.sync.unreadableSettings", "phi.sync.version",
-        "phi.sync.wallClockOffsetMs",
+        "phi.sync.wallClockOffsetMs", agentOnlyProfileIdsKey, agentFallbackProfileIdKey,
     ]
+    /// The device's defaults keys of the agents' Profiles
+    /// (`phi_core::legacy_agent_profiles::AGENT_ONLY_IDS_KEY` and
+    /// `FALLBACK_ID_KEY`).
+    static let agentOnlyProfileIdsKey = "PhiAgentOnlyProfileIds"
+    static let agentFallbackProfileIdKey = "PhiAgentFallbackProfileId"
     /// The synced settings' keys (`phi_core::settings::ALL`) with their
     /// sidecars (`MAC_SETTING_SIDECARS`).
     static let settingKeys = [

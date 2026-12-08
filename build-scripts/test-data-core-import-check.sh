@@ -20,6 +20,8 @@ task_binding="$task_core/bindings/swift"
 # The negative controls of the pin check on a synthetic tree, then the pin
 # check itself against the sibling checkout.
 python3 "$task_root/scripts/test_check_phi_data_core.py"
+# The download of the pinned release, offline against a synthetic repository and asset.
+python3 "$task_root/scripts/test_download_phi_data_core.py"
 # The local trigger exists only in DEBUG builds (docs/data-core-import-check.md).
 python3 "$task_root/scripts/check_data_core_import_check_debug_only.py"
 if [[ ! -d "$task_binding/PhiCore.xcframework" ]]; then

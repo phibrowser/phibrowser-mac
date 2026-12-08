@@ -230,7 +230,7 @@ final class ImportCheckTests: XCTestCase {
     private func exported(tabs: Int = 8, attempts: Int = 1, sealSource: String = "simulated_trusted",
                           proven: Bool = false) -> [String: Any] {
         [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "copy_attempts": attempts, "store_format": 15,
             "rows_profile": 1, "rows_space": 2, "rows_tab": tabs, "rows_data_settings": 1,
             "rows_default": proven ? 3 : 2,
@@ -346,7 +346,7 @@ final class ImportCheckTests: XCTestCase {
         let errorType = try XCTUnwrap(properties.removeValue(forKey: "source_error_type") as? String)
         XCTAssertEqual(errorType, "swift_data_error")
         XCTAssertEqual(properties as NSDictionary, [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "outcome": "source_unreadable", "source_problem": "unreadable_store", "store_format": 16,
             "copy_attempts": 1, "other_sync_entries": 0, "has_sync_state": false, "settings_proven": false,
             "device_seal_source": "simulated_trusted",
@@ -360,7 +360,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "no_legacy_data"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "outcome": "no_legacy_data", "copy_attempts": 0,
         ] as NSDictionary)
         XCTAssertEqual(tree(device.dataRoot), before)
@@ -409,7 +409,7 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertEqual(perform(check(device, events: events, driver: configuration), device),
                        .reported(outcome: "store_busy"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "outcome": "store_busy", "copy_attempts": 3, "other_sync_entries": 0, "has_sync_state": false,
             "settings_proven": false, "device_seal_source": "simulated_trusted",
         ] as NSDictionary)
@@ -504,7 +504,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events, free: 4 * source + DataCoreImportCheck.reservedFreeBytes - 1)
         XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "low_disk_space",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
@@ -525,7 +525,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events, maxSourceBytes: 1), device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "44a486c3802d", "store_size_bucket": "lt_1mb",
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "store_too_large",
         ] as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
@@ -547,7 +547,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events)
         XCTAssertEqual(perform(check, device), .reported(outcome: "interrupted"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "44a486c3802d", "outcome": "interrupted",
+            "check_version": 1, "core_revision": "39249645c073", "outcome": "interrupted",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
@@ -647,6 +647,47 @@ final class ImportCheckTests: XCTestCase {
         expected["refusal_unsupported_value"] = 1
         expected["refusal_total"] = 1
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
+        assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
+    }
+
+    /// The device defaults that mark the agents' Profiles (exporter of Mac
+    /// `678e53e7`) pass the check's device seal and reach the export, as at
+    /// the real import, and their values (Profile IDs) reach neither the
+    /// event nor the log.
+    func testTheAgentProfileDefaultsAreExportedAndNeverReported() throws {
+        let device = try device()
+        try legacyStore(device)
+        let agentOnly = "agent-profile-only-5d1c"
+        let fallback = "agent-profile-fallback-9e2a"
+        device.defaults.set([agentOnly], forKey: "PhiAgentOnlyProfileIds")
+        device.defaults.set(fallback, forKey: "PhiAgentFallbackProfileId")
+        let seal = DataCoreImportCheckDriver.deviceSeal(
+            dataRoot: device.dataRoot,
+            persistentDomain: { [suite = device.suite] in UserDefaults().persistentDomain(forName: suite) }).seal
+        XCTAssertEqual(seal["PhiAgentOnlyProfileIds"] as? [String], [agentOnly])
+        XCTAssertEqual(seal["PhiAgentFallbackProfileId"] as? String, fallback)
+        let before = tree(device.dataRoot)
+        let defaultsBefore = domain(device)
+        let events = Box(Captured())
+        var lines: [String] = []
+        var configuration = DataCoreImportCheckDriver.Configuration()
+        configuration.copyRetryDelays = [0]
+        let check = DataCoreImportCheck(environment: .init(
+            defaults: device.defaults,
+            capture: { name, properties in events.value.events.append((name, properties)) },
+            isRemotelyEnabled: { true }, guestMigrationPending: { false }, availableCapacity: { _ in 1 << 40 },
+            devicePersistentDomain: { [suite = device.suite] in UserDefaults().persistentDomain(forName: suite) },
+            backend: "staging", appBuild: "1.2.3 (456)", workRoot: device.workRoot,
+            note: { lines.append($0) }, driver: configuration))
+        XCTAssertEqual(perform(check, device), .reported(outcome: "would_import"))
+        var expected = exported()
+        expected["outcome"] = "would_import"
+        expected["rows_default"] = 4
+        XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
+        let reported = try JSONSerialization.data(withJSONObject: events.value.events[0].1)
+        for text in [String(decoding: reported, as: UTF8.self)] + lines {
+            XCTAssertNil(text.range(of: "agent-profile"), "a Profile identifier was reported: \(text)")
+        }
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
     }
 }

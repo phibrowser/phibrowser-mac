@@ -68,8 +68,16 @@ def main():
         write(good)
         pinned = run(tree, "--pin")
         assert pinned.returncode == 0, pinned.stderr
+        assert run(tree).returncode != 0, "not refused: a pin without its release"
+        released = run(tree, "--release", "v1.2.3", "d" * 64)
+        assert released.returncode == 0, released.stderr
         passed = run(tree)
         assert passed.returncode == 0, passed.stderr
+        # A re-pin keeps the release.
+        assert run(tree, "--pin").returncode == 0 and run(tree).returncode == 0
+        assert run(tree, "--release", "1.2.3", "d" * 64).returncode != 0, "not refused: a tag without v"
+        assert run(tree, "--release", "v1.2.3", "D" * 64).returncode != 0, "not refused: an upper-case sha256"
+        assert run(tree, "--release", "v1.2.3", "d" * 63).returncode != 0, "not refused: a short sha256"
 
         def changed(change):
             manifest = copy.deepcopy(good)
@@ -109,12 +117,21 @@ def main():
         # A pin of the form before 2026-12-01 names too few keys.
         pin = tree / "phibrowser-mac" / "PackageCollection" / "PhiDataCore.pin.json"
         full = json.loads(pin.read_text())
+        # A release whose asset is another tag's, or that lacks its checksum.
+        releases = {
+            "an asset of another tag": dict(full["release"],
+                                            asset=full["release"]["asset"].replace("v1.2.3", "v1.2.4")),
+            "a release without its sha256": {k: v for k, v in full["release"].items() if k != "sha256"},
+        }
+        for name, release in releases.items():
+            pin.write_text(json.dumps(dict(full, release=release)))
+            assert run(tree).returncode != 0, f"not refused: {name}"
         pin.write_text(json.dumps({key: full[key] for key in
                                    ["core_revision", "abi_major", "abi_minor", "host_schema", "data_schema"]}))
         assert run(tree).returncode != 0, "not refused: a pin without the build keys"
         pin.write_text(json.dumps(full))
         assert run(tree).returncode == 0
-        print(f"check_phi_data_core: {len(controls) + len(files) + 1} negative controls refused, the pinned tree passes")
+        print(f"check_phi_data_core: {len(controls) + len(files) + len(releases) + 5} negative controls refused, the pinned tree passes")
 
 
 if __name__ == "__main__":

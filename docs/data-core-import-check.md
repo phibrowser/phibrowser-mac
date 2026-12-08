@@ -134,6 +134,14 @@ properties are listed in [Analytics](analytics.md#data-core-import-check). Users
 who turned usage statistics off are reported anonymously, as for every native
 event. Local log lines carry the same tags only.
 
+The export also carries the device defaults `PhiAgentOnlyProfileIds` and
+`PhiAgentFallbackProfileId` when the device holds them (exporter of the
+integration branch at `678e53e7`), so that the core's import keeps the agents'
+Profiles on the device. Their values are Profile identifiers: they go only into
+the export inside the check's work directory and count as rows in
+`rows_default`. They never reach the event, the log or the local trigger's file
+(`ImportCheckTests.testTheAgentProfileDefaultsAreExportedAndNeverReported`).
+
 ## Where the check differs from the real import
 
 | Point | Real import (integration branch) | Check |
@@ -197,12 +205,16 @@ none of its names.
 
 ## What an official build needs
 
-Today the release tooling has to:
+The release tooling has to:
 
-1. Check out `phi-data-core` beside this repository (`../phi-data-core`) at the
-   revision of `PackageCollection/PhiDataCore.pin.json` and build its
-   `bindings/swift/PhiCore.xcframework` there; the pin phase refuses any other
-   binary.
+1. Run `scripts/download_phi_data_core.sh` once before the build. It reads
+   `PackageCollection/PhiDataCore.pin.json` and installs the core beside this
+   repository (`../phi-data-core`): a shallow clone of the pinned tag of the
+   public repository, whose commit must be the pinned revision, and the release
+   asset `PhiCore.xcframework.zip`, whose SHA-256 must be the pinned one before
+   it is unpacked into `bindings/swift/PhiCore.xcframework`. It ends with the
+   pin check, leaves an installation of the pinned revision as it is, and never
+   overwrites a directory that is not a clean clone of the pin.
 2. Run `xcodebuild` for Release and Release-Canary with
    `PHI_DATA_CORE_IMPORT_CHECK=YES` in the environment (the configurations set
    the build setting themselves).
@@ -210,12 +222,15 @@ Today the release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core`: `44a486c` (ABI 1.60), prepared
-for publication and not pushed there yet; its tag `v0.1.0` is older. How official
-builds obtain the library is being decided. The
-likely end is a prebuilt XCFramework fetched from a public release and verified
-by its checksum, in the style of `scripts/download_phi_framework.sh`. That
-download does not exist yet.
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.2.0,
+`39249645` (ABI 1.63, data schema 13), tag `v0.2.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.2.0/PhiCore.xcframework.zip`
+with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
+well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
+`scripts/test_download_phi_data_core.py` runs the download offline against a
+synthetic repository and asset. The release is not published yet; until it is,
+the download script fails and a build machine needs the clone and its built
+library at the sibling path by other means.
 
 ## Verification
 

@@ -30,7 +30,7 @@ final class DataCoreImportCheck {
     static let featureFlagKey = "data-core-import-check"
     /// The core revision of `PackageCollection/PhiDataCore.pin.json`; the
     /// build phase "Check Phi Data Core Pin" fails when the two differ.
-    static let pinnedCoreRevision = "44a486c3802d13e25a9fc6fcd754ca866c227b07"
+    static let pinnedCoreRevision = "39249645c073b1a43719853e9d969bed1e872fca"
     /// The free space a check leaves untouched beyond four times the store.
     static let reservedFreeBytes: Int64 = 1 << 30
     /// Stores larger than this are not checked: the export holds the store's

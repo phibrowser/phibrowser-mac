@@ -29,6 +29,11 @@ final class SitePreviewStore: ObservableObject {
         var failed = false
         /// When the last query started, whether or not it succeeded.
         var requestedAt: Date?
+        /// The site queried, so turning it off drops the entry even while
+        /// Mirage's services are unknown.
+        var service: SitePreviewService?
+        /// The query the entry waits for; replies to any other are ignored.
+        var requestID: String?
     }
 
     static let describeType = "sitePreview.describe"
@@ -48,6 +53,9 @@ final class SitePreviewStore: ObservableObject {
 
     @Published private(set) var capabilities: SitePreviewCapabilities?
     @Published private(set) var entries: [Key: Entry] = [:]
+    /// Settings; see `SitePreviewSiteSettings`.
+    @Published private(set) var fetchingServices: Set<SitePreviewService>
+    @Published private(set) var showsDot: Bool
 
     private let broadcast: @MainActor (String, String) -> Void
     private let now: () -> Date
@@ -58,6 +66,8 @@ final class SitePreviewStore: ObservableObject {
     private var watchers: [Key: [Int: Int]] = [:]
     private var pollTimer: Timer?
     private var occlusionObserver: AnyCancellable?
+    private let defaults: UserDefaults
+    private var defaultsObserver: AnyCancellable?
 
     init(
         broadcast: @escaping @MainActor (String, String) -> Void = { type, payload in
@@ -66,21 +76,56 @@ final class SitePreviewStore: ObservableObject {
         now: @escaping () -> Date = Date.init,
         isAppVisible: @escaping @MainActor () -> Bool = {
             NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-        }
+        },
+        defaults: UserDefaults = .standard
     ) {
         self.broadcast = broadcast
         self.now = now
         self.isAppVisible = isAppVisible
+        self.defaults = defaults
+        fetchingServices = SitePreviewSiteSettings.fetchingServices(in: defaults)
+        showsDot = SitePreviewSiteSettings.showsDot(in: defaults)
+        defaultsObserver = NotificationCenter.default
+            .publisher(for: UserDefaults.didChangeNotification, object: defaults)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.siteSettingsChanged() }
+            }
     }
 
-    /// The service that previews `url`. Nil until Mirage has described its
-    /// services; the first call asks it to.
+    /// The service that previews `url`. Nil for a site turned off in
+    /// settings, and until Mirage has described its services; the first
+    /// call asks it to.
     func capability(for url: String, windowID: Int) -> SitePreviewCapability? {
+        guard !fetchingServices.isEmpty else { return nil }
         guard let capabilities else {
             requestDescribe(windowID: windowID)
             return nil
         }
-        return capabilities.capability(for: url)
+        guard let capability = capabilities.capability(for: url),
+              let service = capability.service,
+              fetchingServices.contains(service) else { return nil }
+        return capability
+    }
+
+    private func isFetching(_ url: String) -> Bool {
+        guard let service = capabilities?.capability(for: url)?.service else { return false }
+        return fetchingServices.contains(service)
+    }
+
+    /// Drops what turned-off sites had fetched, so their dots and subtitles
+    /// clear, and queries sites turned back on right away.
+    func siteSettingsChanged() {
+        let dot = SitePreviewSiteSettings.showsDot(in: defaults)
+        if dot != showsDot {
+            showsDot = dot
+        }
+        let fetching = SitePreviewSiteSettings.fetchingServices(in: defaults)
+        guard fetching != fetchingServices else { return }
+        fetchingServices = fetching
+        entries = entries.filter { $0.value.service.map(fetching.contains) ?? true }
+        updatePolling()
+        pollWatched()
     }
 
     func entry(for key: Key) -> Entry? {
@@ -113,19 +158,34 @@ final class SitePreviewStore: ObservableObject {
         if !ignoresMaxAge, let fetchedAt = entry.fetchedAt, now().timeIntervalSince(fetchedAt) < Self.maxAge {
             return
         }
+        let requestID = UUID().uuidString
         entry.isLoading = true
         entry.requestedAt = now()
+        entry.service = service
+        entry.requestID = requestID
         entries[key] = entry
         Task {
+            // The site may have been turned off before this task ran, possibly
+            // before the defaults notification reached the store.
+            guard SitePreviewSiteSettings.fetchingServices(in: defaults).contains(service),
+                  entries[key]?.requestID == requestID else { return }
             let result = await query(
-                service: service, url: key.url, sections: capability.sections, windowID: windowID)
-            apply(result, for: key)
+                requestID: requestID, service: service, url: key.url,
+                sections: capability.sections, windowID: windowID)
+            apply(result, for: key, requestID: requestID)
         }
     }
 
-    private func apply(_ result: SitePreviewQueryResult?, for key: Key) {
-        var entry = entries[key] ?? Entry()
+    /// Ignores a reply the entry no longer waits for: its site was turned
+    /// off, or a newer query replaced it.
+    private func apply(_ result: SitePreviewQueryResult?, for key: Key, requestID: String) {
+        if let result, result.capabilitiesVersion != capabilities?.capabilitiesVersion {
+            capabilities = nil
+            updatePolling()
+        }
+        guard var entry = entries[key], entry.requestID == requestID else { return }
         entry.isLoading = false
+        entry.requestID = nil
         if let preview = result?.preview {
             entry.preview = preview
             entry.fetchedAt = now()
@@ -135,10 +195,6 @@ final class SitePreviewStore: ObservableObject {
             AppLogWarn("[SitePreview] query failed url=\(key.url) error=\(result?.error ?? "timeout")")
         }
         entries[key] = entry
-        if let result, result.capabilitiesVersion != capabilities?.capabilitiesVersion {
-            capabilities = nil
-            updatePolling()
-        }
     }
 
     private func requestDescribe(windowID: Int) {
@@ -155,12 +211,12 @@ final class SitePreviewStore: ObservableObject {
     }
 
     private func query(
+        requestID: String,
         service: SitePreviewService,
         url: String,
         sections: [String],
         windowID: Int
     ) async -> SitePreviewQueryResult? {
-        let requestID = UUID().uuidString
         broadcast(Self.queryType, Self.json([
             "requestId": requestID,
             "windowId": windowID,
@@ -213,12 +269,13 @@ final class SitePreviewStore: ObservableObject {
     }
 
     /// One timer for every watched key, so due queries go out together and
-    /// wake Mirage once. It runs only while a watched URL has a service (or
-    /// capabilities are still unknown). Nothing is queried while every Phi
+    /// wake Mirage once. It runs only while some site is turned on and a
+    /// watched URL has one of them (or capabilities are still unknown).
+    /// Nothing is queried while every Phi
     /// window is hidden or covered; the first window back on screen catches up.
     private func updatePolling() {
-        let needed = watchers.keys.contains { key in
-            capabilities.map { $0.capability(for: key.url) != nil } ?? true
+        let needed = !fetchingServices.isEmpty && watchers.keys.contains { key in
+            capabilities == nil || isFetching(key.url)
         }
         guard needed else {
             pollTimer?.invalidate()
@@ -306,8 +363,9 @@ final class SitePreviewSidebarWatch {
     private var watch: AnyCancellable?
     private var entriesSubscription: AnyCancellable?
 
-    /// `onChange` gets the entry now and whenever the store publishes, so a
-    /// time-based reading of it stays current. Unbinds when `url` is nil.
+    /// `onChange` gets the entry now and whenever the store publishes its
+    /// entries or the dot setting, so a time-based reading of it stays current.
+    /// Unbinds when `url` is nil.
     func bind(url: String?, browserState: BrowserState?, onChange: @escaping (SitePreviewStore.Entry?) -> Void) {
         let key = url.flatMap { url in
             browserState.map { SitePreviewStore.Key(profileID: $0.profileId, url: url) }
@@ -323,6 +381,7 @@ final class SitePreviewSidebarWatch {
         let store = SitePreviewStore.shared
         watch = store.watch(key: key, windowID: browserState.windowId)
         entriesSubscription = store.$entries
+            .combineLatest(store.$showsDot) { entries, _ in entries }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] entries in
                 MainActor.assumeIsolated {

@@ -52,6 +52,8 @@ final class TabArchiveCoordinator {
     /// Drafts whose tabs are still closing; readers hide them until the close settles.
     private(set) var closingArchiveIds = Set<String>()
     static let creationPrefix = "phi-archive-open:"
+    /// Mirrored for the launch `user_defaults_snapshot`, which runs before the store loads.
+    static let autoArchiveEnabledMirrorKey = "metrics.tabArchive.autoArchiveEnabled"
 
     func start() {
         guard timer == nil else { return }
@@ -285,6 +287,7 @@ final class TabArchiveCoordinator {
             let preferences = try await store.tabArchivePreferences()
             guard isCurrent(store) else { return }
             preferencesByProfile = preferences
+            Self.mirrorAutoArchiveEnabled(preferences.values.contains { $0.interval != .off })
             if timer != nil {
                 let shortest = (preferences.values.map(\.interval.checkInterval)
                     + [kioskPreferenceProvider().interval.checkInterval]).min()
@@ -414,6 +417,11 @@ final class TabArchiveCoordinator {
 
     private func activityKey(_ tab: Tab, in state: BrowserState) -> String {
         TabArchiveActivity.key(profileId: state.profileId, spaceId: state.spaceId, url: tab.url ?? "")
+    }
+
+    private static func mirrorAutoArchiveEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: autoArchiveEnabledMirrorKey) as? Bool != enabled else { return }
+        defaults.set(enabled, forKey: autoArchiveEnabledMirrorKey)
     }
 
     private func resetActivityIfNeeded(for store: LocalStore) {

@@ -475,13 +475,34 @@ extension AppController {
             "bitwarden_enabled": PhiPreferences.PasswordManagerSettings.bitwardenEnabled.loadValue(),
             "open_external_links_in_kiosk": PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue(),
             "open_kiosk_on_command_option_click": PhiPreferences.GeneralSettings.openKioskOnCommandOptionClick.loadValue(),
-            "auto_tab_groups_enabled": PhiPreferences.GeneralSettings.groupTabsOpenedFromLinks.loadValue()
+            "auto_tab_groups_enabled": PhiPreferences.GeneralSettings.groupTabsOpenedFromLinks.loadValue(),
+            "kiosk_auto_archive_enabled": PhiPreferences.GeneralSettings.loadKioskArchivePreference().interval != .off,
+            "site_previews_enabled": SitePreviewSiteSettings.isEnabled(in: .standard),
+            "site_previews_dot_enabled": SitePreviewSiteSettings.showsDot(in: .standard)
         ]
+        let sitePreviewServices = SitePreviewSiteSettings.fetchingServices(in: .standard)
+        for service in SitePreviewService.allCases {
+            properties["site_previews_\(Self.analyticsName(for: service))_enabled"] = sitePreviewServices.contains(service)
+        }
+        // Per-Profile and stored with the account's data, which is not loaded
+        // yet; read the coordinator's mirror. Unknown until its first check.
+        if let tabAutoArchive = UserDefaults.standard.object(forKey: TabArchiveCoordinator.autoArchiveEnabledMirrorKey) as? Bool {
+            properties["tab_auto_archive_enabled"] = tabAutoArchive
+        }
         // Chromium owns these switches and is not up yet; read the Mac-side mirror.
         properties.merge(ContentBlockingAnalytics.snapshotProperties()) { current, _ in current }
         // The account and its keys are not loaded yet; read the sync layer's mirror.
         properties.merge(SyncLaunchAnalytics.snapshotProperties()) { current, _ in current }
         PostHogSDK.shared.capture("user_defaults_snapshot", properties: properties)
+    }
+
+    private static func analyticsName(for service: SitePreviewService) -> String {
+        switch service {
+        case .gmail: return "gmail"
+        case .googleCalendar: return "google_calendar"
+        case .linear: return "linear"
+        case .notion: return "notion"
+        }
     }
 
     private static func analyticsValue(for appearance: UserAppearanceChoice) -> String {

@@ -44,7 +44,7 @@ enum SitePreviewSiteSettings {
         }
     }
 
-    private static func isEnabled(in defaults: UserDefaults) -> Bool {
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? true
     }
 

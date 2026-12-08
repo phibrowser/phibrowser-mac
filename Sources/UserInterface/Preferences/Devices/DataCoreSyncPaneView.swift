@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import Combine
 import PhiDataCore
 import SwiftUI
 
@@ -62,6 +63,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// message shows.
     @Published var startOverAnswer: DataCoreStartOverAnswer?
     @Published private(set) var answeringStartOver = false
+    /// The core's notices about requests to start sync over
+    /// (`AccountDataCore.startOverNotices`): the pane reads again at once,
+    /// beside its 3-second poll.
+    private var noticeObservation: AnyCancellable?
 
     /// The account's devices when the list was read, else nil.
     var listedDevices: [Phi_Host_V1_AccountDevice]? {
@@ -105,6 +110,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         reportObservation = nil
         storeObservation?.cancel()
         storeObservation = nil
+        noticeObservation = nil
         if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
         accountObserver = nil
     }
@@ -165,6 +171,17 @@ final class DataCoreSyncPaneModel: ObservableObject {
     private func pollOnce() async {
         guard setup == nil else { return }
         await work.poll(boundCore, mayApprove: state == .ready)
+    }
+
+    /// The core's notice about a request to start sync over: the setup's
+    /// waiting or ready page reads its own request again; without the setup
+    /// sheet the requests of other devices are read again.
+    private func startOverNoticed() {
+        if let setup {
+            Task { await setup.startOverNoticed() }
+        } else {
+            Task { await refreshRequests() }
+        }
     }
 
     /// Reads the waiting requests again; none while this Mac's sync is not
@@ -306,6 +323,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         reportObservation = nil
         storeObservation?.cancel()
         storeObservation = nil
+        noticeObservation = nil
         storeProblem = nil
         report = nil
         boundCore = nil
@@ -327,6 +345,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
         boundCore = signedIn.dataCore
         cleanupPending = (try? signedIn.dataCore.cleanupRecord.read())?.pending != nil
         Task { await refreshDevices() }
+        // On the main thread already (`AccountDataCore.startOverNotices`).
+        noticeObservation = signedIn.dataCore.startOverNotices.sink { [weak self] in
+            MainActor.assumeIsolated { self?.startOverNoticed() }
+        }
         observation = signedIn.dataCore.syncStatus.observe { [weak self] state in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

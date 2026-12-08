@@ -1795,6 +1795,57 @@ final class StartOverSetupTests: XCTestCase {
         XCTAssertEqual(setup.page, .recoveryCode(works.code))
     }
 
+    func testAfterARestartTheRequestThatTheStoreHoldsShowsItsPageAndIsOnlyRead() async {
+        // A new flow on a new mount (the app was quit with the request
+        // waiting): the stage says so, and the page comes from one read.
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        let startOver = ScriptedStartOverWorks()
+        let setup = flow(works, startOver)
+        await setup.start()
+        XCTAssertEqual(setup.page, .startOverWaiting(executeAfterMs: ScriptedStartOverWorks.executeAfterMs,
+                                                     code: "M4QX-7TZB"))
+        XCTAssertEqual(Array(works.calls.prefix(1)), ["inspect"])
+        XCTAssertEqual(Array(startOver.calls.prefix(1)), ["readStartOver"])
+        // Or the keys' answer says so (a stage that reads the account first).
+        let joined = ScriptedSetupWorks()
+        joined.stage = .joinRequired
+        joined.keys = .startOverPending
+        let readyWorks = ScriptedStartOverWorks()
+        readyWorks.reads = [ScriptedStartOverWorks.state(.ready)]
+        let again = flow(joined, readyWorks)
+        await again.start()
+        XCTAssertEqual(again.page, .startOverReady(code: "M4QX-7TZB"))
+        XCTAssertEqual(joined.calls, ["inspect", "createKeys"])
+        XCTAssertEqual(readyWorks.calls, ["readStartOver"])
+        for sent in [startOver, readyWorks] {
+            XCTAssertFalse(sent.calls.contains("startOver"))
+            XCTAssertFalse(sent.calls.contains("finishStartOver"))
+        }
+    }
+
+    func testTheCoresNoticeReadsAtOnceOnlyOnTheRequestsPages() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        let startOver = ScriptedStartOverWorks()
+        startOver.reads = [ScriptedStartOverWorks.state(.pending), ScriptedStartOverWorks.state(.denied)]
+        // A long interval: only the notice reads.
+        let context = DataCoreStartOverContext(works: startOver, signIn: { .signedIn }, cancelSignIn: {})
+        let setup = DataCoreSetupFlow(works: works, deviceName: "Synthetic Mac", startOver: context,
+                                      approvalInterval: .seconds(600))
+        await setup.start()
+        guard case .startOverWaiting = setup.page else { return XCTFail("\(setup.page)") }
+        await setup.startOverNoticed()
+        XCTAssertEqual(setup.page, .startOverEnded(.denied))
+        // Elsewhere it reads nothing.
+        let reads = startOver.calls.count
+        await setup.startOverNoticed()
+        setup.leaveStartOver()
+        await setup.startOverNoticed()
+        XCTAssertEqual(startOver.calls.count, reads)
+        XCTAssertEqual(setup.page, .joinMethod)
+    }
+
     func testTheRequestIsWithdrawnOnlyOnCancelRequestAndClosingKeepsIt() async {
         let works = ScriptedSetupWorks()
         works.stage = .startOverPending

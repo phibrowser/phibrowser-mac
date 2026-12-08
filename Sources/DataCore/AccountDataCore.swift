@@ -266,18 +266,20 @@ final class AccountDataCore: @unchecked Sendable {
         return readModel?.session
     }
 
+    /// The core's notices about requests to start sync over (ABI 1.62), on
+    /// the main thread; they name nothing and can come when nothing changed.
+    /// The Sync pane and its setup read again on each, beside their 3-second
+    /// reads.
+    let startOverNotices = PassthroughSubject<Void, Never>()
+
     /// Asking to start sync over (ABI 1.64) in the setup of the current mount:
     /// only in builds that offer it (`DataCoreSyncBackend.offersStartOver`,
     /// which also sets `OpenRequest.start_over_requests`), with the user's
-    /// fresh sign-in. Nil while the session has no start-over works: the
-    /// Swift binding of the pinned core does not have them yet, so
-    /// `AccountSession` does not conform to `DataCoreStartOverWorks` and the
-    /// setup offers no "Start over" (docs/phi-data-core.md, "Starting sync
-    /// over"). The conformance alone turns it on.
+    /// fresh sign-in. Nil otherwise: the setup offers no "Start over"
+    /// (docs/phi-data-core.md, "Starting sync over").
     @MainActor
     var startOverContext: DataCoreStartOverContext? {
-        guard syncAllowed, DataCoreSyncBackend.offersStartOver,
-              let works = readModel?.session as? DataCoreStartOverWorks else { return nil }
+        guard syncAllowed, DataCoreSyncBackend.offersStartOver, let works = readModel?.session else { return nil }
         return DataCoreStartOverContext(works: works,
                                         signIn: { await AuthManager.shared.reauthenticateInteractively() },
                                         cancelSignIn: { AuthManager.shared.cancelOngoingWebAuthentication() })
@@ -669,6 +671,12 @@ final class AccountDataCore: @unchecked Sendable {
                 // Step A6: what the app may hold changed; ask again.
                 session.onChromiumKeysChanged { [weak self] in
                     Task { @MainActor in self?.refreshChromiumKeys() }
+                }
+                // A request to start sync over was made or ended, or the
+                // stream connected anew (ABI 1.62; only where the mount
+                // offers starting over): the Sync pane reads again.
+                session.onStartOverNotice { [weak self] in
+                    DispatchQueue.main.async { self?.startOverNotices.send() }
                 }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 // A runtime that ends without the app's close (it was

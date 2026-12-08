@@ -31,15 +31,16 @@ extension AccountSession: DataCoreSetupWorks {}
 /// The core's works of asking to start sync over (ABI 1.64): a Mac that is not
 /// set up asks the service to delete the account's synced data, waits for the
 /// date, and deletes it on the user's Continue. Apart from `DataCoreSetupWorks`
-/// because the Swift binding of the pinned core has no method for them yet
-/// (docs/phi-data-core.md, "Starting sync over"); `AccountSession` conforms
-/// once it has them.
+/// so that only a flow of a build that offers it can send them
+/// (`DataCoreStartOverContext`; docs/phi-data-core.md, "Starting sync over").
 protocol DataCoreStartOverWorks {
     func startOver(name: String, platform: String) async throws -> Phi_Host_V1_StartOverState
     func readStartOver() async throws -> Phi_Host_V1_StartOverState
     func cancelStartOver() async throws -> Phi_Host_V1_StartOverState
     func finishStartOver() async throws -> Phi_Host_V1_StartOverState
 }
+
+extension AccountSession: DataCoreStartOverWorks {}
 
 /// The user's fresh sign-in before asking to start over (the development
 /// line's `InteractiveReauthenticationResult` at `3d5863f2`).
@@ -426,8 +427,8 @@ final class DataCoreSetupFlow: ObservableObject {
     private var approvalPolling = false
     private var approvalGeneration = 0
     /// Also the interval of the reads of a request to start sync over while
-    /// its waiting page shows (the host guide's "every few seconds"; the
-    /// binding does not hand the core's notice to the app).
+    /// its waiting page shows (the host guide's "every few seconds"), beside
+    /// the read at once on the core's notice (`startOverNoticed`).
     private let approvalInterval: Duration
     /// Starting sync over (ABI 1.64); nil offers nothing.
     private let startOver: DataCoreStartOverContext?
@@ -776,6 +777,18 @@ final class DataCoreSetupFlow: ObservableObject {
         } catch {
             stopApprovalPoll()
             fail(error)
+        }
+    }
+
+    /// The core's notice that a request to start sync over was made or ended
+    /// (ABI 1.62): while the waiting or the ready page shows, one read at
+    /// once (an approval, a decline or a withdrawal elsewhere shows without
+    /// waiting for the next interval). Never while a work of the page runs:
+    /// the page is then `working`.
+    func startOverNoticed() async {
+        switch page {
+        case .startOverWaiting, .startOverReady: await readStartOver()
+        default: break
         }
     }
 

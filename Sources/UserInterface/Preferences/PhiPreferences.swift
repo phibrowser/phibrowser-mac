@@ -458,7 +458,16 @@ extension PhiPreferences {
         case enabled = "PhiAthenaEnabled"
         case openAtStartup = "PhiAthenaOpenAtStartup"
 
+        /// Browser AI follows sign-in, not the Athena switch: with Athena off
+        /// the browser keeps Sidecar's cloud chat (basic mode).
         static var browserAIEnabled: Bool {
+            ApplicationState.shared.isAuthenticated
+        }
+
+        /// Whether the companion runs and Sidecar shows Athena's chat page
+        /// (full mode). Extensions read it as `athenaEnabled` in the native
+        /// settings.
+        static var athenaActive: Bool {
             ApplicationState.shared.isAuthenticated && enabled.loadValue()
         }
 
@@ -523,6 +532,9 @@ extension PhiPreferences {
                 .forEach {
                 result[$0.rawValue] = $0.loadValue()
             }
+            #if ATHENA_CANARY_TRIAL
+            result["athenaEnabled"] = AthenaSettings.athenaActive
+            #endif
             let data = try? JSONSerialization.data(withJSONObject: result, options: [])
             return String(data: data ?? Data(), encoding: .utf8) ?? "{}"
         }

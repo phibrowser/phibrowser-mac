@@ -8,8 +8,8 @@ import Cocoa
 
 extension BrowserState {
     func onAIEnabledChanged(_ enabled: Bool, sentinelOnLogin: Bool) {
-        // Athena owns the app and extension lifecycle. Each window still
-        // dismisses its own AI panels when the effective switch turns off.
+        // AppController owns the trial's extension and Athena lifecycle. AI
+        // turns off only on sign-out; each window dismisses its own AI panels.
         if PhiBuildCapabilities.usesAthenaCanary {
             if !enabled { closeAllAIContent() }
             return

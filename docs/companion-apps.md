@@ -204,12 +204,19 @@ Before switching builds, Phi asks any running, signed older Athena Canary
 or timed-out quit defers installation until the next preparation. A previously
 running companion is reopened even when automatic background startup is off.
 
-Browser AI surfaces (chat sidebar, site memory and tab organization) and the extensions'
-native settings follow the effective Athena switch. The browser publishes the
-signed-in value under the existing AI preference in its process-local defaults
-domain, preserving the saved ordinary Canary setting. Disabling Athena closes
-open browser AI panels, quits the companion and disables those extensions. Mirage
-remains enabled as the browser's web store customizer. A separate preference
+Browser AI surfaces (chat sidebar, site memory and tab organization) and
+Sidecar, Lexington and Kensington follow sign-in, not the Athena switch: a
+signed-in user with Athena off gets Sidecar's basic mode, the cloud chat page.
+The browser publishes the signed-in value under the existing AI preference in
+its process-local defaults domain, preserving the saved ordinary Canary
+setting. Signing out closes open browser AI panels and disables those
+extensions. Mirage remains enabled as the browser's web store customizer. For
+a signed-in user the Athena switch runs the companion, resolves its engine
+socket, and reaches the extensions as `athenaEnabled` in the native settings;
+Sidecar reads it to show Athena's chat page (full mode) instead of the cloud
+one. Disabling Athena quits the companion and sets `athenaEnabled` to false;
+open panels stay and Sidecar goes back to the cloud page. Builds without
+`ATHENA_CANARY_TRIAL` leave `athenaEnabled` out. A separate preference
 controls background startup of Athena at browser launch or sign-in. Phi uses
 Athena's login-item launch behavior to start its services with the main window
 closed. If Athena is already running, Phi leaves its windows as they are.

@@ -453,7 +453,7 @@ struct WebContentAddressBarView: View {
            SiteMemoryMenuActions(
             urlString: currentTab?.url ?? "", profileID: browserState.profileId,
             isIncognito: browserState.isIncognito,
-            isPhiAIEnabled: PhiPreferences.AISettings.phiAIEnabled.loadValue(),
+            isPhiAIEnabled: PhiPreferences.AISettings.memoryAvailable,
             service: nil
            ) != nil {
             let title = NSLocalizedString("browser.webContentAddressBar.manageSiteMemoriesTooltip", value: "Manage Site Memories", comment: "Address bar - Button tooltip for opening memory controls for the current website")

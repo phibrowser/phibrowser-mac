@@ -431,8 +431,9 @@ class SideAddressBar: NSView {
             .combineLatest(
                 browserState.$isInPlaceholderMode,
                 NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-                    .map { _ in PhiPreferences.AISettings.phiAIEnabled.loadValue() }
-                    .prepend(PhiPreferences.AISettings.phiAIEnabled.loadValue())
+                    .receive(on: DispatchQueue.main)
+                    .map { _ in PhiPreferences.AISettings.memoryAvailable }
+                    .prepend(PhiPreferences.AISettings.memoryAvailable)
                     .removeDuplicates(),
                 NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
                     .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
@@ -440,12 +441,12 @@ class SideAddressBar: NSView {
                     .prepend(())
             )
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] url, isPlaceholder, isPhiAIEnabled, _ in
+            .sink { [weak self] url, isPlaceholder, memoryAvailable, _ in
                 guard let self else { return }
                 let visible = !isPlaceholder && SiteMemoryMenuActions(
                     urlString: url ?? "", profileID: browserState.profileId,
                     isIncognito: browserState.isIncognito,
-                    isPhiAIEnabled: isPhiAIEnabled, service: nil
+                    isPhiAIEnabled: memoryAvailable, service: nil
                 ) != nil
                 self.memoryMenuButton.isHidden = !visible
                 guard visible else { return }

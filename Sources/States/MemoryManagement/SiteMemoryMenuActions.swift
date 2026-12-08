@@ -57,7 +57,7 @@ struct SiteMemoryMenuActions {
             urlString: urlString,
             profileID: browserState.profileId,
             isIncognito: browserState.isIncognito,
-            isPhiAIEnabled: PhiPreferences.AISettings.phiAIEnabled.loadValue(),
+            isPhiAIEnabled: PhiPreferences.AISettings.memoryAvailable,
             service: try? SiteMemoryService.currentAccount()
         )
     }

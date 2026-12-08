@@ -375,6 +375,11 @@ final class DataCoreSetupFlow: ObservableObject {
             case .awaitingApproval:
                 show(.waitingForApproval(code: state.verificationCode, expiresMs: 0))
                 await checkApproval()
+            // A request to start sync over waits (ABI 1.64). This branch never
+            // asks for one (it does not set `OpenRequest.start_over_requests`),
+            // so no store of it holds such a request; its page comes with
+            // that work.
+            case .startOverPending: show(.problem(.failed))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {
@@ -837,6 +842,9 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .busy: show(.problem(.busy))
+            // Answered only while this store holds a request to start sync
+            // over (ABI 1.64), which this branch never makes.
+            case .startOverPending: show(.problem(.failed))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
         } catch {

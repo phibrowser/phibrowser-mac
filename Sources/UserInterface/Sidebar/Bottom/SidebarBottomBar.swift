@@ -64,6 +64,10 @@ class SidebarBottomBarState: ObservableObject {
 
     /// Whether the downloads popover is visible.
     @Published var isDownloadPopoverShown: Bool = false
+
+    /// The right-sidebar layout mirrors the row, so the edge buttons stay at
+    /// the window's edge and Chat stays beside the page.
+    @Published var isMirrored: Bool = SidebarPosition.isOnRight
 }
 
 /// SwiftUI implementation of the sidebar bottom bar.
@@ -87,16 +91,6 @@ struct SidebarBottomBarSwiftUI: View {
     private var showsMemory = PhiPreferences.GeneralSettings.sidebarBottomBarShowsMemory.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.rawValue)
     private var showsFeedback = PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.defaultValue
-    @AppStorage(PhiPreferences.GeneralSettings.sidebarPositionKey)
-    private var sidebarPosition = SidebarPosition.left.rawValue
-
-    /// The right-sidebar layout mirrors the row, so the edge buttons stay at
-    /// the window's edge and Chat stays beside the page.
-    private var isMirrored: Bool {
-        sidebarPosition == SidebarPosition.right.rawValue
-            && !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
-    }
-
     var body: some View {
         GeometryReader { geometry in
             regularLayout(availableWidth: geometry.size.width)
@@ -137,7 +131,7 @@ struct SidebarBottomBarSwiftUI: View {
         let spacing = min(4, max(0, (availableWidth - controlsWidth
             - 2 * WebContentConstant.edgesSpacing) / CGFloat(gapCount)))
         return HStack(spacing: spacing) {
-            if isMirrored {
+            if state.isMirrored {
                 pageSideButtons(showsFeedbackButton: showsFeedbackButton, mirrored: true)
                 Spacer(minLength: 0)
                 edgeButtons(mirrored: true)
@@ -633,6 +627,11 @@ class SidebarBottomBarSwiftUIView: NSView {
     func setChatSlotReserved(_ reserved: Bool) {
         guard state.isChatSlotReserved != reserved else { return }
         state.isChatSlotReserved = reserved
+    }
+
+    func setMirrored(_ mirrored: Bool) {
+        guard state.isMirrored != mirrored else { return }
+        state.isMirrored = mirrored
     }
 
     /// Hides or shows the AI memory button. Should be hidden when Phi AI is disabled.

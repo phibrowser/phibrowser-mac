@@ -625,6 +625,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updatePageEdgeShadow()
+                self?.bottomBarSwiftUI.setMirrored(SidebarPosition.isOnRight)
                 self?.updateChatButtonVisibility()
                 self?.updateMemoryButtonVisibility()
                 self?.updateSpaceStripPlacement()

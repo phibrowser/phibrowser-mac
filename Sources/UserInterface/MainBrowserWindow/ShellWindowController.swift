@@ -49,6 +49,17 @@ final class ShellWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    /// Same contract as the Chromium browser window's property of this name:
+    /// an `NSUserInterfaceLayoutDirection` raw value, nil keeps AppKit's.
+    /// Set through `NSWindow.setTitlebarLayoutDirection(_:)`.
+    @objc var phiTitlebarLayoutDirection: NSNumber?
+
+    override var windowTitlebarLayoutDirection: NSUserInterfaceLayoutDirection {
+        phiTitlebarLayoutDirection
+            .flatMap { NSUserInterfaceLayoutDirection(rawValue: $0.intValue) }
+            ?? super.windowTitlebarLayoutDirection
+    }
+
     /// Every session of the slot is built with this window, and
     /// `NSWindowController.init(window:)` makes each one the window's
     /// `nextResponder`; reassigning `windowController` later leaves that link

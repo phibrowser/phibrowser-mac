@@ -89,11 +89,28 @@ final class SitePreviewStore: ObservableObject {
 
     /// Queries Mirage unless a fresh result or a query is already there.
     func refreshIfNeeded(key: Key, windowID: Int) {
+        refresh(key: key, windowID: windowID, ignoresMaxAge: false)
+    }
+
+    /// Re-queries the watched items of the service `url` belongs to, now:
+    /// leaving its tab may have read mail or updated issues, so the dots and
+    /// subtitles should not wait for the next poll.
+    func refreshWatched(leaving url: String, profileID: String) {
+        guard let capabilities,
+              let service = capabilities.capability(for: url)?.service else { return }
+        for (key, windows) in watchers where key.profileID == profileID {
+            guard capabilities.capability(for: key.url)?.service == service,
+                  let windowID = windows.keys.first else { continue }
+            refresh(key: key, windowID: windowID, ignoresMaxAge: true)
+        }
+    }
+
+    private func refresh(key: Key, windowID: Int, ignoresMaxAge: Bool) {
         guard let capability = capability(for: key.url, windowID: windowID),
               let service = capability.service else { return }
         var entry = entries[key] ?? Entry()
         if entry.isLoading { return }
-        if let fetchedAt = entry.fetchedAt, now().timeIntervalSince(fetchedAt) < Self.maxAge {
+        if !ignoresMaxAge, let fetchedAt = entry.fetchedAt, now().timeIntervalSince(fetchedAt) < Self.maxAge {
             return
         }
         entry.isLoading = true

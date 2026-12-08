@@ -251,6 +251,44 @@ final class SitePreviewTests: XCTestCase {
         watch.cancel()
     }
 
+    func testLeavingATabRequeriesWatchedItemsOfItsServiceAtOnce() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+            },
+            isAppVisible: { true })
+        let gmailKey = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        let otherProfileKey = SitePreviewStore.Key(profileID: "Work", url: "https://mail.google.com/mail/u/0/")
+        let notionKey = SitePreviewStore.Key(profileID: "Default", url: "https://app.notion.com/x")
+        let watches = [
+            store.watch(key: gmailKey, windowID: 3),
+            store.watch(key: otherProfileKey, windowID: 4),
+            store.watch(key: notionKey, windowID: 3),
+        ]
+        let describeID = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        spin(until: { sent.count == 4 })
+        // Any decodable preview settles each entry; the payload's service does not matter here.
+        for query in sent.dropFirst() {
+            let queryID = try XCTUnwrap(query.payload["requestId"] as? String)
+            store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        }
+        let keys = [gmailKey, otherProfileKey, notionKey]
+        spin(until: { keys.allSatisfy { store.entry(for: $0)?.fetchedAt != nil } })
+        XCTAssertTrue(keys.allSatisfy { store.entry(for: $0)?.isLoading == false })
+        let isLoading = { keys.map { store.entry(for: $0)?.isLoading == true } }
+
+        store.refreshWatched(leaving: "https://example.com/", profileID: "Default")
+        XCTAssertEqual(isLoading(), [false, false, false], "a tab with no service re-queries nothing")
+
+        store.refreshWatched(leaving: "https://mail.google.com/mail/u/1/#inbox/abc", profileID: "Default")
+        XCTAssertEqual(isLoading(), [true, false, false],
+                       "only the same service in the same profile, even with a fresh result")
+        watches.forEach { $0.cancel() }
+    }
+
     func testWatchingWhileHiddenWaitsForAVisibleWindow() {
         var sent: [String] = []
         var visible = false

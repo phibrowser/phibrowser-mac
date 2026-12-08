@@ -323,6 +323,11 @@ class BrowserState {
                 MainActor.assumeIsolated {
                     AppController.shared?.tabArchiveCoordinator.noteUse(oldValue, in: self)
                     AppController.shared?.tabArchiveCoordinator.noteUse(focusingTab, in: self)
+                    // Incognito windows report the parent profile's id; their
+                    // tabs must not drive the regular profile's queries.
+                    if !isIncognito, let url = oldValue?.url {
+                        SitePreviewStore.shared.refreshWatched(leaving: url, profileID: profileId)
+                    }
                 }
                 clearMultiSelection()
             }

@@ -555,8 +555,8 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     /// Hide the AI memory button when Phi AI is disabled or in incognito mode.
     private func updateMemoryButtonVisibility() {
-        let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
-        let shouldHideMemory = state.isIncognito || !phiAIEnabled
+        let memoryAvailable = PhiPreferences.AISettings.memoryAvailable
+        let shouldHideMemory = state.isIncognito || !memoryAvailable
         bottomBarSwiftUI.setMemoryHidden(shouldHideMemory)
     }
 

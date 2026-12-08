@@ -76144,19 +76144,55 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "When you enable Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings."
+            "value" : "When you choose Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings."
           }
         }
       }
     },
-    "settings.athena.enable" : {
-      "comment" : "Athena settings - Switch that opens the paired app or quits it and its services",
+    "settings.athena.mode" : {
+      "comment" : "Athena settings - Picker between no AI, the cloud chat, and Athena",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Enable Athena"
+            "value" : "AI in Phi"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.basic" : {
+      "comment" : "Athena settings - Mode with Phi's cloud chat in the sidebar and Athena closed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cloud chat"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.full" : {
+      "comment" : "Athena settings - Mode that runs Athena and shows its chat in the sidebar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.off" : {
+      "comment" : "Athena settings - Mode with no AI features in Phi",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
           }
         }
       }

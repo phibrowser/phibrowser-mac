@@ -128,7 +128,7 @@ struct AISettingView: View {
 
 #if ATHENA_CANARY_TRIAL
 struct AthenaSettingsView: View {
-    @AppStorage(PhiPreferences.AthenaSettings.enabled.rawValue) private var enabled = false
+    @State private var mode = PhiPreferences.AthenaSettings.mode
     @AppStorage(PhiPreferences.AthenaSettings.openAtStartup.rawValue) private var openAtStartup = true
     @State private var signedIn = ApplicationState.shared.isAuthenticated
     @State private var preparingAthena = false
@@ -136,13 +136,21 @@ struct AthenaSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             AIContainerView {
-                Toggle(isOn: Binding(get: { enabled }, set: { value in
-                    enabled = value
-                    AppController.shared.trialAthenaEnabledDidChange(value)
+                Picker(selection: Binding(get: { mode }, set: { value in
+                    mode = value
+                    AppController.shared.setTrialAthenaMode(value)
                 })) {
-                    Text(NSLocalizedString("settings.athena.enable", value: "Enable Athena", comment: "Athena settings - Switch that opens the paired app or quits it and its services"))
+                    Text(NSLocalizedString("settings.athena.mode.off", value: "Off", comment: "Athena settings - Mode with no AI features in Phi"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.off)
+                    Text(NSLocalizedString("settings.athena.mode.basic", value: "Cloud chat", comment: "Athena settings - Mode with Phi's cloud chat in the sidebar and Athena closed"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.basic)
+                    Text(NSLocalizedString("settings.athena.mode.full", value: "Athena", comment: "Athena settings - Mode that runs Athena and shows its chat in the sidebar"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.full)
+                } label: {
+                    Text(NSLocalizedString("settings.athena.mode", value: "AI in Phi", comment: "Athena settings - Picker between no AI, the cloud chat, and Athena"))
                 }
-                .accessibilityIdentifier("athena.enabled")
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("athena.mode")
                 .padding(.vertical, 12)
                 Divider()
                 Toggle(isOn: $openAtStartup) {
@@ -150,11 +158,11 @@ struct AthenaSettingsView: View {
                 }
                 .accessibilityIdentifier("athena.openAtStartup")
                 .padding(.vertical, 12)
-                .disabled(!enabled)
+                .disabled(mode != .full)
             }
             AISectionView(title: NSLocalizedString("settings.athena.appSection", value: "Athena app", comment: "Athena settings - Section with an action to open the companion app")) {
                 AIContainerView {
-                    AINavigationRow(title: NSLocalizedString("settings.athena.openApp", value: "Open Athena", comment: "Athena settings - Open the paired Athena app to use chat or manage its settings"), enabled: enabled && signedIn && !preparingAthena) {
+                    AINavigationRow(title: NSLocalizedString("settings.athena.openApp", value: "Open Athena", comment: "Athena settings - Open the paired Athena app to use chat or manage its settings"), enabled: mode == .full && signedIn && !preparingAthena) {
                         AppController.shared.requestTrialAthena(.openWindow)
                     }
                     if !signedIn {
@@ -164,7 +172,7 @@ struct AthenaSettingsView: View {
                 }
                 Text(preparingAthena
                      ? NSLocalizedString("settings.athena.preparing", value: "Preparing Athena…", comment: "Athena settings - Progress while checking or installing the companion")
-                     : NSLocalizedString("settings.athena.appSettingsHint", value: "When you enable Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings.", comment: "Athena settings - Explains on-demand installation and how to open the companion settings"))
+                     : NSLocalizedString("settings.athena.appSettingsHint", value: "When you choose Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings.", comment: "Athena settings - Explains on-demand installation and how to open the companion settings"))
                     .font(.system(size: 12))
                     .themedForeground(.textSecondary)
             }

@@ -12,7 +12,7 @@ import Combine
 /// the results: a hover shows the cached preview at once and refreshes it
 /// when it is older than `maxAge`. Pinned tabs and bookmarks in the sidebar
 /// are also watched and re-queried every `pollInterval(for:)`, so the card
-/// is current when it opens and Gmail's unread dot stays right.
+/// is current when it opens and the pinned tab's dot stays right.
 @MainActor
 final class SitePreviewStore: ObservableObject {
     static let shared = SitePreviewStore()
@@ -163,9 +163,9 @@ final class SitePreviewStore: ObservableObject {
 
     // MARK: Watching
 
-    /// How often a watched item is re-queried. Gmail feeds the pinned tab's
-    /// unread dot, so it is the most frequent; the bookmark subtitles of the
-    /// others can lag by an interval.
+    /// How often a watched item is re-queried. New Gmail mail cannot be
+    /// foreseen, so it is the most frequent; Calendar events are known ahead,
+    /// so its dot can lag by an interval, as can the bookmark subtitles.
     static func pollInterval(for service: SitePreviewService) -> TimeInterval {
         switch service {
         case .gmail: 3 * 60

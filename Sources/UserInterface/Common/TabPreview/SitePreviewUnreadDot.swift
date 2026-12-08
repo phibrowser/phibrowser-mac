@@ -5,8 +5,9 @@
 
 import AppKit
 
-/// Red dot in a Gmail pinned tab's corner while unread inbox mail has arrived
-/// in the last hour. Hidden for every other URL. Binding also registers the item with
+/// Red dot in a pinned tab's corner while Gmail has unread inbox mail from the
+/// last hour or Google Calendar has an event starting in the next hour. Hidden
+/// for every other URL. Binding also registers the item with
 /// `SitePreviewStore.watch`, which keeps its preview polled.
 final class SitePreviewUnreadDot: NSView {
     static let diameter: CGFloat = 6
@@ -37,11 +38,12 @@ final class SitePreviewUnreadDot: NSView {
     @MainActor
     func bind(url: String?, browserState: BrowserState?) {
         sidebarWatch.bind(url: url, browserState: browserState) { [weak self] entry in
-            guard case .recentUnreadMail = SitePreviewActivity(entry?.preview, now: Date()) else {
+            switch SitePreviewActivity(entry?.preview, now: Date()) {
+            case .recentUnreadMail, .upcomingEvents:
+                self?.isHidden = false
+            default:
                 self?.isHidden = true
-                return
             }
-            self?.isHidden = false
         }
     }
 }

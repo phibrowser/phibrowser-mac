@@ -518,6 +518,17 @@ extension PhiPreferences {
             }
         }
 
+        /// The memory surfaces (Memory button, site memory menu) need the
+        /// local phi-memory service, which in the Athena Canary trial only
+        /// Athena provides.
+        static var memoryAvailable: Bool {
+            #if ATHENA_CANARY_TRIAL
+            phiAIEnabled.loadValue() && AthenaSettings.athenaActive
+            #else
+            phiAIEnabled.loadValue()
+            #endif
+        }
+
         func loadValue() -> Bool {
             if self == .phiAIEnabled && !PhiBuildCapabilities.supportsAI {
                 return false
@@ -534,6 +545,11 @@ extension PhiPreferences {
             }
             #if ATHENA_CANARY_TRIAL
             result["athenaEnabled"] = AthenaSettings.athenaActive
+            // Kensington's AI mail check needs Athena; without it the mail
+            // guard would only say it could not check each message.
+            if !AthenaSettings.athenaActive {
+                result[enableEmailProtection.rawValue] = false
+            }
             #endif
             let data = try? JSONSerialization.data(withJSONObject: result, options: [])
             return String(data: data ?? Data(), encoding: .utf8) ?? "{}"

@@ -216,7 +216,13 @@ socket, and reaches the extensions as `athenaEnabled` in the native settings;
 Sidecar reads it to show Athena's chat page (full mode) instead of the cloud
 one. Disabling Athena quits the companion and sets `athenaEnabled` to false;
 open panels stay and Sidecar goes back to the cloud page. Builds without
-`ATHENA_CANARY_TRIAL` leave `athenaEnabled` out. A separate preference
+`ATHENA_CANARY_TRIAL` leave `athenaEnabled` out. With Athena off nothing
+local serves phi-memory or phi-agent, so the trial also hides the memory
+surfaces (`AISettings.memoryAvailable`: the Memory button and the site
+memory menu) and sends `enableEmailProtection` as false, which stops
+Kensington's mail guard instead of having it mark every message as not
+checked (decided 2026-12-08). Lexington stays enabled; its
+phi-memory uplink keeps buffering and retrying until Athena is back. A separate preference
 controls background startup of Athena at browser launch or sign-in. Phi uses
 Athena's login-item launch behavior to start its services with the main window
 closed. If Athena is already running, Phi leaves its windows as they are.

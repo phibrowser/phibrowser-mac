@@ -100,6 +100,15 @@ enum SitePreviewImage: Decodable, Equatable {
     }
 }
 
+extension KeyedDecodingContainer {
+    /// Images are decoration: the synthesized decoders of the preview models
+    /// pick this overload, so one that cannot be read is dropped instead of
+    /// failing the whole preview.
+    func decodeIfPresent(_ type: SitePreviewImage.Type, forKey key: Key) throws -> SitePreviewImage? {
+        try? decode(type, forKey: key)
+    }
+}
+
 enum SitePreviewStatus: Decodable, Equatable {
     case ok
     case signedOut(signInURL: URL)
@@ -259,6 +268,13 @@ struct LinearIssue: Decodable, Equatable, Identifiable {
     struct State: Decodable, Equatable {
         enum Kind: String, Decodable {
             case triage, backlog, unstarted, started, completed, canceled
+            /// A state type this build does not know; Linear adds them over time.
+            case unknown
+
+            init(from decoder: Decoder) throws {
+                let rawValue = try decoder.singleValueContainer().decode(String.self)
+                self = Kind(rawValue: rawValue) ?? .unknown
+            }
         }
 
         let id: String

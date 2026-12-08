@@ -511,7 +511,7 @@ private struct LinearStateIcon: View {
             switch state.type {
             case .triage, .backlog:
                 Circle().strokeBorder(color, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
-            case .unstarted:
+            case .unstarted, .unknown:
                 Circle().strokeBorder(color, lineWidth: 1.5)
             case .started:
                 Circle().strokeBorder(color, lineWidth: 1.5)

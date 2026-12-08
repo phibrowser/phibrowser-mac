@@ -99,6 +99,43 @@ final class SitePreviewTests: XCTestCase {
             .data(Data([0, 1, 2])))
     }
 
+    func testUnreadableImageIsDroppedWithoutFailingThePreview() throws {
+        let json = """
+        {"requestId":"n","capabilitiesVersion":"1","preview":{"service":"notion","status":{"state":"ok"},
+          "workspaces":[{"status":{"state":"ok"},
+            "account":{"key":"u","avatar":{"kind":"svg","markup":"<svg/>"},"matchesUrl":false},
+            "workspace":{"id":"s","name":"Phi","icon":{"kind":"url","url":""},"url":"https://app.notion.com"},
+            "pages":[{"id":"p","title":"Roadmap","icon":{"kind":"data","dataUrl":"not a data URL"},"kind":"page",
+                      "visitedAt":"2026-12-02T07:00:00.000Z","url":"https://app.notion.com/p"},
+                     {"id":"q","title":"Notes","icon":{"kind":"emoji","value":"📄"},"kind":"page",
+                      "visitedAt":"2026-12-02T06:00:00.000Z","url":"https://app.notion.com/q"}]}]}}
+        """
+        guard case .notion(let preview) = try decodePreview(json) else { return XCTFail("expected notion") }
+        let section = try XCTUnwrap(preview.workspaces.first)
+        XCTAssertNil(section.account.avatar)
+        XCTAssertNil(section.workspace.icon)
+        XCTAssertEqual(section.pages.map(\.title), ["Roadmap", "Notes"])
+        XCTAssertEqual(section.pages.map(\.icon), [nil, .emoji("📄")])
+    }
+
+    func testUnknownLinearStateTypeDoesNotFailThePreview() throws {
+        let json = """
+        {"requestId":"l","capabilitiesVersion":"1","preview":{"service":"linear","status":{"state":"ok"},"workspaces":[{
+          "status":{"state":"ok"},"account":{"key":"a","matchesUrl":true},
+          "organization":{"id":"o","name":"Phi","urlKey":"phi"},
+          "assigned":{"url":"https://linear.app/phi/my-issues/assigned","issues":[
+            {"id":"1","identifier":"PHI-1","title":"t","url":"https://linear.app/phi/issue/PHI-1",
+             "state":{"id":"s","name":"Duplicate","type":"duplicate","color":"#95a2b3"},"priority":0,
+             "team":{"id":"t","key":"PHI","name":"Phi"},"labels":[],"updatedAt":"2026-12-02T07:30:00Z"},
+            {"id":"2","identifier":"PHI-2","title":"t","url":"https://linear.app/phi/issue/PHI-2",
+             "state":{"id":"s2","name":"In Progress","type":"started","color":"#f2c94c"},"priority":0,
+             "team":{"id":"t","key":"PHI","name":"Phi"},"labels":[],"updatedAt":"2026-12-02T07:00:00Z"}]}}]}}
+        """
+        guard case .linear(let preview) = try decodePreview(json) else { return XCTFail("expected linear") }
+        XCTAssertEqual(preview.workspaces.first?.assigned?.issues.map(\.state.type), [.unknown, .started])
+        XCTAssertEqual(preview.workspaces.first?.assigned?.issues.first?.state.name, "Duplicate")
+    }
+
     func testStoreDescribesThenQueriesAndCachesTheResult() throws {
         var sent: [(type: String, payload: [String: Any])] = []
         var clock = Date(timeIntervalSince1970: 1_000)

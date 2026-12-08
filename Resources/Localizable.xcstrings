@@ -4,102 +4,6 @@
     "" : {
 
     },
-    "settings.advanced.sitePreviews.description" : {
-      "comment" : "Advanced settings - Explanation under the Site previews toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Show recent items from these sites in the sidebar, and in preview cards when “Show a preview card when hovering over a tab” is on. Phi uses the accounts you are signed in to and never checks a site that is turned off."
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.dotDescription" : {
-      "comment" : "Advanced settings - Explains when Gmail and Google Calendar pinned tabs show the red activity dot",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Gmail pinned tabs show a red dot for mail from the last hour, and Google Calendar pinned tabs for events in the next hour."
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.dotToggle" : {
-      "comment" : "Advanced settings - Toggle title for the red dot on Gmail and Google Calendar pinned tabs",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Show activity dots on pinned tabs"
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.site.gmail" : {
-      "comment" : "Advanced settings - Site previews toggle title",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Gmail"
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.site.googleCalendar" : {
-      "comment" : "Advanced settings - Site previews toggle title",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Google Calendar"
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.site.linear" : {
-      "comment" : "Advanced settings - Site previews toggle title",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Linear"
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.site.notion" : {
-      "comment" : "Advanced settings - Site previews toggle title",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Notion"
-          }
-        }
-      }
-    },
-    "settings.advanced.sitePreviews.title" : {
-      "comment" : "Advanced settings - Master toggle for site previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Site previews"
-          }
-        }
-      }
-    },
     "・" : {
       "shouldTranslate" : false
     },
@@ -72488,6 +72392,486 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從側邊欄控制背景分頁中播放的媒體。"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.description" : {
+      "comment" : "Advanced settings - Explanation under the Site previews toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt aktuelle Elemente von diesen Websites in der Seitenleiste an und in Vorschaukarten, wenn „Vorschaukarte anzeigen, wenn du den Mauszeiger über einen Tab bewegst“ aktiviert ist. Phi verwendet die Accounts, bei denen du angemeldet bist, und fragt eine deaktivierte Website niemals ab."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show recent items from these sites in the sidebar, and in preview cards when “Show a preview card when hovering over a tab” is on. Phi uses the accounts you are signed in to and never checks a site that is turned off."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra los elementos recientes de estos sitios en la barra lateral y, cuando la opción “Mostrar una tarjeta de vista previa al pasar el cursor sobre una pestaña” está activada, en las tarjetas de vista previa. Phi usa las cuentas en las que has iniciado sesión y nunca consulta un sitio que esté desactivado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les éléments récents de ces sites dans la barre latérale, ainsi que dans les cartes d'aperçu lorsque l'option « Afficher une carte d'aperçu au survol d'un onglet » est activée. Phi utilise les comptes auxquels vous êtes connecté et n'interroge jamais un site désactivé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのサイトの最近の項目をサイドバーに表示します。「タブにポインタを合わせたときにプレビューカードを表示」がオンの場合は、プレビューカードにも表示します。Phiはサインイン中のアカウントを使用し、オフにしたサイトには一切接続しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 사이트들의 최근 항목을 사이드바에 표시하고, “탭 위에 마우스를 올리면 미리보기 카드 표시”가 켜져 있으면 미리보기 카드에도 표시해요. Phi는 로그인되어 있는 계정을 사용하며, 꺼 둔 사이트는 절대 확인하지 않아요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon recente items van deze sites in de zijbalk, en in voorbeeldkaarten wanneer “Toon een voorbeeldkaart wanneer je de aanwijzer op een tabblad houdt” aanstaat. Phi gebruikt de accounts waarbij je bent ingelogd en raadpleegt nooit een site die uitstaat."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在侧边栏中显示这些网站的最近项目；开启「鼠标悬停在标签页上时显示预览卡片」后，也会在预览卡片中显示。Phi 使用你已登录的账户，绝不会访问你在此处关闭的网站。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在側邊欄顯示這些網站的最近項目；開啟「游標停留在分頁上時顯示預覽卡片」時，也會顯示在預覽卡片中。Phi 會使用你已登入的帳號，絕不會連線到你在此處關閉的網站。"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.dotDescription" : {
+      "comment" : "Advanced settings - Explains when Gmail and Google Calendar pinned tabs show the red activity dot",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angeheftete Tabs von Gmail zeigen einen roten Punkt bei E-Mails aus der letzten Stunde, angeheftete Tabs von Google Calendar bei Terminen in der nächsten Stunde."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Gmail pinned tabs show a red dot for mail from the last hour, and Google Calendar pinned tabs for events in the next hour."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas fijadas de Gmail muestran un punto rojo cuando hay correos de la última hora, y las de Google Calendar cuando hay eventos en la próxima hora."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les onglets épinglés Gmail affichent un point rouge pour les e-mails de la dernière heure, et les onglets épinglés Google Calendar pour les événements de l'heure à venir."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmailの固定タブには過去1時間以内に届いたメールがあるとき、Google Calendarの固定タブには今後1時間以内に予定があるときに、赤いドットが表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail 고정 탭은 지난 1시간 동안 받은 이메일이 있으면, Google Calendar 고정 탭은 앞으로 1시간 안에 일정이 있으면 빨간 점을 표시해요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vastgezette Gmail-tabbladen tonen een rode stip bij e-mail van het afgelopen uur, en vastgezette Google Calendar-tabbladen bij afspraken in het komende uur."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail 固定标签页在有过去 1 小时内收到的邮件时显示红色圆点，Google Calendar 固定标签页在未来 1 小时内有活动时显示红色圆点。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過去 1 小時內有收到郵件時，Gmail 釘選分頁會顯示紅色小圓點；接下來 1 小時內有活動時，Google Calendar 釘選分頁也會顯示。"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.dotToggle" : {
+      "comment" : "Advanced settings - Toggle title for the red dot on Gmail and Google Calendar pinned tabs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktivitätspunkte auf angehefteten Tabs anzeigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show activity dots on pinned tabs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar puntos de actividad en las pestañas fijadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les points d'activité sur les onglets épinglés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定タブにアクティビティのドットを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정된 탭에 활동 점 표시"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon activiteitsstippen op vastgezette tabbladen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在固定标签页上显示动态圆点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在釘選分頁上顯示新動態小圓點"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.site.gmail" : {
+      "comment" : "Advanced settings - Site previews toggle title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Gmail"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gmail"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.site.googleCalendar" : {
+      "comment" : "Advanced settings - Site previews toggle title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Google Calendar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Calendar"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.site.linear" : {
+      "comment" : "Advanced settings - Site previews toggle title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Linear"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.site.notion" : {
+      "comment" : "Advanced settings - Site previews toggle title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Notion"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notion"
+          }
+        }
+      }
+    },
+    "settings.advanced.sitePreviews.title" : {
+      "comment" : "Advanced settings - Master toggle for site previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Website-Vorschauen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Site previews"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vistas previas de sitios"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçus des sites"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイトプレビュー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이트 미리보기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitevoorbeelden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网站预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網站預覽"
           }
         }
       }

@@ -215,6 +215,11 @@ The release tooling has to:
    it is unpacked into `bindings/swift/PhiCore.xcframework`. It ends with the
    pin check, leaves an installation of the pinned revision as it is, and never
    overwrites a directory that is not a clean clone of the pin.
+   `PHI_DATA_CORE_DIR` names another destination for a trial (the pin check
+   follows it; the build uses only the sibling). It needs `curl`, `git` with
+   HTTPS access to GitHub (no credentials: the repository is public), `ditto`,
+   `shasum` and `/usr/bin/python3`. Git warns that the annotated tag "is not a
+   commit" when it clones it shallowly; the script checks the commit itself.
 2. Run `xcodebuild` for Release and Release-Canary with
    `PHI_DATA_CORE_IMPORT_CHECK=YES` in the environment (the configurations set
    the build setting themselves).
@@ -228,9 +233,10 @@ The pin names a revision of the public repository
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a
-synthetic repository and asset. The release is not published yet; until it is,
-the download script fails and a build machine needs the clone and its built
-library at the sibling path by other means.
+synthetic repository and asset. The release is published; the first real
+download (2026-12-08) took 28 seconds, verified the asset's SHA-256, cloned the
+tag at the pinned commit, passed the pin check, and a second run changed
+nothing.
 
 ## Verification
 

@@ -28,13 +28,16 @@ unpacked and removed, which the download script verifies before unpacking.
 """
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PIN = ROOT / "PackageCollection" / "PhiDataCore.pin.json"
-CORE = ROOT.parent / "phi-data-core"
+# The core checkout: the sibling that the build uses, or PHI_DATA_CORE_DIR
+# (scripts/download_phi_data_core.sh into another destination).
+CORE = pathlib.Path(os.environ.get("PHI_DATA_CORE_DIR") or ROOT.parent / "phi-data-core")
 FRAMEWORK = CORE / "bindings" / "swift" / "PhiCore.xcframework"
 MANIFEST = FRAMEWORK / "manifest.json"
 KEYS = ["core_revision", "abi_major", "abi_minor", "host_schema", "data_schema"]

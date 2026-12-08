@@ -146,6 +146,17 @@ def main():
         refused = run(good)
         assert refused.returncode != 0 and (destination / "notes.txt").is_file()
         controls += 1
+        # Another destination: the default sibling is not touched.
+        shutil.rmtree(destination)
+        elsewhere = tree / "elsewhere" / "phi-data-core"
+        elsewhere.parent.mkdir()
+        environment["PHI_DATA_CORE_DIR"] = str(elsewhere)
+        named = run(good)
+        assert named.returncode == 0, named.stderr + named.stdout
+        assert git(elsewhere, "rev-parse", "HEAD") == revision and not destination.exists()
+        assert (elsewhere / "bindings" / "swift" / "PhiCore.xcframework" / "manifest.json").is_file()
+        again = run(good)
+        assert again.returncode == 0 and "is installed" in again.stdout, again.stderr + again.stdout
         print(f"download_phi_data_core: installed, idempotent and restored; {controls} refusals left nothing behind")
 
 

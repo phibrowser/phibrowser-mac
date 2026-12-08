@@ -16,8 +16,11 @@
 # overwrites a directory that is not a clean clone of the pinned revision.
 #
 #   scripts/download_phi_data_core.sh
+#   PHI_DATA_CORE_DIR=/elsewhere/phi-data-core scripts/download_phi_data_core.sh
 #
-# For tests only: PHI_DATA_CORE_REPOSITORY overrides the repository to clone and
+# PHI_DATA_CORE_DIR names another destination than the default sibling
+# `../phi-data-core` (the build uses only the sibling; the pin check follows the
+# same variable). For tests only: PHI_DATA_CORE_REPOSITORY overrides the repository to clone and
 # PHI_DATA_CORE_ASSET_URL the asset's URL (both may be file: URLs).
 
 set -eu
@@ -27,7 +30,12 @@ export GIT_OPTIONAL_LOCKS
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 pin="$root/PackageCollection/PhiDataCore.pin.json"
-destination="$(cd "$root/.." && pwd)/phi-data-core"
+destination=${PHI_DATA_CORE_DIR:-"$(cd "$root/.." && pwd)/phi-data-core"}
+case $destination in
+    /*) ;;
+    *) destination="$(pwd)/$destination" ;;
+esac
+export PHI_DATA_CORE_DIR="$destination"
 framework_path="bindings/swift/PhiCore.xcframework"
 
 pinned() {

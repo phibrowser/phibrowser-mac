@@ -309,7 +309,6 @@ final class SitePreviewTests: XCTestCase {
         XCTAssertEqual(layout.blocks.map(\.id), ["a", "b"])
         XCTAssertEqual(layout.blocks.map(\.column), [0, 1])
         XCTAssertEqual(layout.columns, 2)
-        XCTAssertEqual(layout.remainingToday, 3)
     }
 
     func testCalendarLayoutIgnoresLaterDaysAndKeepsTheWindowInToday() throws {
@@ -321,7 +320,6 @@ final class SitePreviewTests: XCTestCase {
             now: day.addingTimeInterval(22.5 * 3600), calendar: calendar)
         XCTAssertEqual(layout.windowStart, day.addingTimeInterval(18 * 3600))
         XCTAssertTrue(layout.blocks.isEmpty)
-        XCTAssertEqual(layout.remainingToday, 0)
     }
 
     func testCalendarLayoutKeepsTheCurrentHourDuringALongEvent() throws {

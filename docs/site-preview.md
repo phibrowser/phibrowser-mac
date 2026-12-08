@@ -8,6 +8,12 @@ today's events around the current time of the Calendar account in the URL
 (`/calendar/u/{n}`). Rows are clickable
 and open in the hovered pinned tab or bookmark.
 
+Each list shows up to 10 items, the limit the store asks Mirage for. The
+card grows with its content up to the height of five Gmail messages, then
+scrolls. There is no account header: Gmail and Calendar only cover the URL's
+account, and Notion and Linear name each workspace only when there are
+several.
+
 The data comes from Mirage, which fetches it with the profile's own web
 session — no connectors or OAuth. The message protocol is documented in
 phi-ai `ai-extension/mirage/docs/site-preview.md`.
@@ -66,18 +72,17 @@ dismisses the card: an open tab navigates in place, otherwise the pinned tab
 or bookmark opens at that URL (`openOrFocusPinnedTab(_:url:)`,
 `openBookmark(_:pageURL:)`).
 
-Gmail account, Notion workspace and Calendar account headers have a +
-button that opens the section's `composeUrl` / `newPageUrl` / `newEventUrl`
-the same way. Notion's `/new` creates
-the page in the user's last active workspace, whichever header was used.
+Gmail, Notion and Calendar cards have a + button floating in the
+bottom-right corner that opens `composeUrl` / `newPageUrl` / `newEventUrl`
+the same way. Notion uses the hovered workspace's URL, but `/new` creates
+the page in the user's last active workspace anyway.
 
 ## Google Calendar timeline
 
 The Calendar card shows six hours of today from the current hour (the last
 six hours of the day late in the evening), with a current-time line. Only
 today's events are shown; those in the window are drawn as blocks,
-overlapping ones side by side, and open the event when clicked. The header
-says so when no events are left today.
+overlapping ones side by side, and open the event when clicked.
 
 ## Polling
 

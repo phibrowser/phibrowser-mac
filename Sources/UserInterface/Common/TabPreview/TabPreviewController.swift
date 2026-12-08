@@ -419,18 +419,12 @@ struct TabPreviewView: View {
 
     var body: some View {
         if let content = viewModel.content, let sitePreviewKey = content.sitePreviewKey {
-            VStack(alignment: .leading, spacing: 0) {
-                TabPreviewTitleView(title: content.title, isMemoryReclaimed: false)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                SitePreviewView(
-                    store: SitePreviewStore.shared,
-                    key: sitePreviewKey,
-                    onOpen: viewModel.openURL
-                )
-                .padding(.bottom, 6)
-            }
+            SitePreviewView(
+                store: SitePreviewStore.shared,
+                key: sitePreviewKey,
+                onOpen: viewModel.openURL
+            )
+            .padding(.vertical, 6)
             .frame(width: Metrics.sitePreviewWidth)
             .clipShape(RoundedRectangle(cornerRadius: Metrics.sitePreviewCornerRadius))
             .background(SitePreviewCardBackground(cornerRadius: Metrics.sitePreviewCornerRadius))

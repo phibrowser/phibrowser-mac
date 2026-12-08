@@ -126220,20 +126220,8 @@
         }
       }
     },
-    "sitePreview.calendar.empty" : {
-      "comment" : "Site preview hover card - Google Calendar account with no events left today",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "No more events today"
-          }
-        }
-      }
-    },
     "sitePreview.calendar.newEvent" : {
-      "comment" : "Site preview hover card - Google Calendar account header, + button that creates an event",
+      "comment" : "Site preview hover card - + button that creates a Google Calendar event",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
@@ -126257,7 +126245,7 @@
       }
     },
     "sitePreview.gmail.compose" : {
-      "comment" : "Site preview hover card - Gmail account header, + button that starts a new email",
+      "comment" : "Site preview hover card - + button that starts a new Gmail email",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
@@ -126288,18 +126276,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "(no subject)"
-          }
-        }
-      }
-    },
-    "sitePreview.gmail.unreadCount" : {
-      "comment" : "Site preview hover card - Gmail account header, number of unread emails",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%d unread"
           }
         }
       }
@@ -126365,7 +126341,7 @@
       }
     },
     "sitePreview.notion.newPage" : {
-      "comment" : "Site preview hover card - Notion workspace header, + button that creates a page",
+      "comment" : "Site preview hover card - + button that creates a Notion page",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {

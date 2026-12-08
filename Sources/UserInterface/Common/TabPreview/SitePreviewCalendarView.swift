@@ -22,8 +22,6 @@ struct SitePreviewCalendarLayout {
     let hours: Int
     let blocks: [Block]
     let columns: Int
-    /// Today's events that have not ended, in the window or not.
-    let remainingToday: Int
 
     var windowEnd: Date { windowStart.addingTimeInterval(TimeInterval(hours) * 3600) }
 
@@ -41,7 +39,6 @@ struct SitePreviewCalendarLayout {
         }.sorted { $0.1 < $1.1 }
 
         self.hours = hours
-        remainingToday = timed.count
         let startHour = min(calendar.component(.hour, from: now), 24 - hours)
         windowStart = calendar.date(byAdding: .hour, value: startHour, to: day) ?? day
         let windowEnd = windowStart.addingTimeInterval(TimeInterval(hours) * 3600)

@@ -224,9 +224,12 @@ final class DataCoreSyncPaneModel: ObservableObject {
 
     /// "Same code, let it join": the request's join request is approved with
     /// the code that the step showed; the core compares it with the request
-    /// it reads again before it seals the account key.
-    func confirmStartOverCode() async {
-        guard let request = comparingStartOver, let core = boundCore, !answeringStartOver else { return }
+    /// it reads again before it seals the account key. The request comes
+    /// with the press: the alert clears `comparingStartOver` when one of its
+    /// buttons is pressed, before the button's task runs (seen on a device
+    /// on 2026-12-08: the alert closed and nothing was sent).
+    func confirmStartOverCode(_ request: Phi_Host_V1_StartOverRequest) async {
+        guard let core = boundCore, !answeringStartOver else { return }
         comparingStartOver = nil
         await answerStartOver { await core.approveJoinRequest(request.joinRequestID, code: request.verificationCode) }
     }
@@ -772,15 +775,17 @@ private struct DataCoreStartOverAlerts: ViewModifier {
         content
             .alert(DataCoreStartOverText.codeTitle,
                    isPresented: Binding(get: { model.comparingStartOver != nil },
-                                        set: { if !$0 { model.comparingStartOver = nil } })) {
+                                        set: { if !$0 { model.comparingStartOver = nil } }),
+                   presenting: model.comparingStartOver) { request in
                 // It hands the account key to that device, so it is not the
-                // default button; Cancel decides nothing.
+                // default button; Cancel decides nothing. The alert keeps the
+                // request that it presents for its buttons.
                 Button(DataCoreStartOverText.codeConfirm, role: .destructive) {
-                    Task { await model.confirmStartOverCode() }
+                    Task { await model.confirmStartOverCode(request) }
                 }
                 Button(DataCoreStartOverText.codeCancel, role: .cancel) { model.comparingStartOver = nil }
-            } message: {
-                Text(model.comparingStartOver.map(DataCoreStartOverText.codeMessage) ?? "")
+            } message: { request in
+                Text(DataCoreStartOverText.codeMessage(request))
             }
             .background(Color.clear.alert(DataCoreStartOverText.answerTitle(model.startOverAnswer),
                                           isPresented: Binding(get: { model.startOverAnswer != nil },

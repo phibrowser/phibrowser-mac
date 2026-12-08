@@ -67,22 +67,31 @@ struct SitePreviewCalendarTimeline: View {
     let now: Date
     let onOpen: (URL) -> Void
 
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+
     private static let hourHeight: CGFloat = 36
-    private static let labelWidth: CGFloat = 52
+    private static let minimumLabelWidth: CGFloat = 52
+    private static let labelLeading: CGFloat = 12
+    private static let labelTrailing: CGFloat = 8
+    private static let labelFontSize: CGFloat = 11
     private static let verticalInset: CGFloat = 6
 
     var body: some View {
         GeometryReader { proxy in
-            let eventsWidth = proxy.size.width - Self.labelWidth - 8
+            let labels = hourLabels
+            let labelWidth = labelColumnWidth(labels)
+            let eventsWidth = proxy.size.width - labelWidth - 8
             ZStack(alignment: .topLeading) {
-                ForEach(0..<layout.hours, id: \.self) { index in
-                    hourRow(index)
+                ForEach(labels.indices, id: \.self) { index in
+                    hourRow(index, label: labels[index])
                 }
                 ForEach(layout.blocks) { block in
-                    eventBlock(block, width: eventsWidth)
+                    eventBlock(block, width: eventsWidth, labelWidth: labelWidth)
                 }
                 if now >= layout.windowStart && now <= layout.windowEnd {
-                    nowLine(width: proxy.size.width)
+                    nowLine(width: proxy.size.width, labelWidth: labelWidth)
                 }
             }
             .padding(.vertical, Self.verticalInset)
@@ -94,21 +103,40 @@ struct SitePreviewCalendarTimeline: View {
         CGFloat(date.timeIntervalSince(layout.windowStart) / 3600) * Self.hourHeight
     }
 
-    private func hourRow(_ index: Int) -> some View {
-        let date = layout.windowStart.addingTimeInterval(TimeInterval(index) * 3600)
-        return VStack(alignment: .leading, spacing: 3) {
+    /// Formatted once so the column is measured from the strings it shows.
+    private var hourLabels: [String] {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour()
+        return (0..<layout.hours).map { index in
+            layout.windowStart.addingTimeInterval(TimeInterval(index) * 3600).formatted(style)
+        }
+    }
+
+    /// Wide enough for the longest hour label, which varies by locale, e.g.
+    /// Chinese 12-hour labels are wider than English ones.
+    private func labelColumnWidth(_ labels: [String]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: Self.labelFontSize)
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return max(Self.minimumLabelWidth, ceil(Self.labelLeading + widest + Self.labelTrailing))
+    }
+
+    private func hourRow(_ index: Int, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 1)
-            Text(date, format: .dateTime.hour())
-                .font(.system(size: 11))
+            Text(verbatim: label)
+                .font(.system(size: Self.labelFontSize))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 12)
+                .padding(.leading, Self.labelLeading)
         }
         .offset(y: CGFloat(index) * Self.hourHeight)
     }
 
-    private func eventBlock(_ block: SitePreviewCalendarLayout.Block, width: CGFloat) -> some View {
+    private func eventBlock(
+        _ block: SitePreviewCalendarLayout.Block,
+        width: CGFloat,
+        labelWidth: CGFloat
+    ) -> some View {
         let columnWidth = width / CGFloat(layout.columns)
         let height = y(block.end) - y(block.start) - 2
         let color = block.event.color.map { Color(nsColor: NSColor(hexString: $0)) } ?? .accentColor
@@ -119,17 +147,17 @@ struct SitePreviewCalendarTimeline: View {
             onOpen: onOpen
         )
         .frame(width: columnWidth - 2, height: height)
-        .offset(x: Self.labelWidth + CGFloat(block.column) * columnWidth, y: y(block.start) + 1)
+        .offset(x: labelWidth + CGFloat(block.column) * columnWidth, y: y(block.start) + 1)
     }
 
-    private func nowLine(width: CGFloat) -> some View {
+    private func nowLine(width: CGFloat, labelWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
             Circle().frame(width: 8, height: 8)
             Rectangle().frame(height: 2)
         }
         .foregroundStyle(Color.accentColor)
-        .frame(width: width - Self.labelWidth + 4)
-        .offset(x: Self.labelWidth - 4, y: y(now) - 4)
+        .frame(width: width - labelWidth + 4)
+        .offset(x: labelWidth - 4, y: y(now) - 4)
     }
 }
 

@@ -1,9 +1,12 @@
 # Phi data core integration
 
 Status: **integration branch only.** This page describes the branch
-`integration/phi-data-core`. Nothing here ships: the branch stays local, unmerged
-and unpushed until the coordinated delivery of both clients (milestone M7 of
-`phi-data-core`). No production account uses the new store before that.
+`integration/phi-data-core`. Nothing here ships: the branch stays unmerged until the
+coordinated delivery of both clients (milestone M7 of `phi-data-core`). No production
+account uses the new store before that. Since 2026-12-08 the branch is pushed to
+`origin`, on the owner's instruction, so that colleagues can build and try it
+("Trying this branch"); before that it was local only. Its last merge of `dev` is at
+`461fd42d` (2026-11-17).
 
 ## What the core is
 
@@ -44,6 +47,17 @@ revision need not give the same library bytes. The app target runs the check as 
 phase ("Check Phi Data Core Pin"), whose inputs name those files for the script
 sandbox; its negative controls are `scripts/test_check_phi_data_core.py` (a synthetic
 tree, 20 refusals), which `build-scripts/test-data-core-adapter.sh` runs.
+
+## Trying this branch
+
+For a colleague who builds the branch to look at it. Every build of it is a pre-release.
+
+| Item | What to do |
+| --- | --- |
+| The core | The pinned revision is ahead of the core's public release, so the build needs the core's internal development repository, checked out beside this checkout as `../phi-data-core` at exactly the `core_revision` of the pin and without local changes (the pin check refuses another revision and a changed tree), built with the compiler that the pin names (`rustc`). Then run the three commands of "Dependency" |
+| The account | Sign in with a test account only, not with the account that holds everyday data; the setup says so itself. Canary and Nightly builds, and DEBUG builds with the staging sign-in, talk to the staging service |
+| The data on the Mac | Use a Mac, a macOS user or a virtual machine without everyday Phi data. The branch imports an account's legacy data at the bind ("The import of legacy data"), no long-used legacy store has been imported so far, and browser data cannot be backed up, imported or restored from Phi's Time Machine on this branch ("The data folder guards") |
+| The baseline | Changes of `dev` after `461fd42d` are not on this branch |
 
 ## Rules for code on this branch
 

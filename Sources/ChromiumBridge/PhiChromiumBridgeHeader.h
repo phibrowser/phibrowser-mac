@@ -1382,7 +1382,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Restores pages as unloaded background tabs in one batch, delivered as a
 /// single tabsInsertedSnapshot. `order` is the desired order: each entry is
 /// either @{@"tabId"} for a live anchor tab or @{@"key", @"url", @"title"}
-/// for a page to restore. `groups` entries hold @"keys" plus @"tokenHex" to
+/// for a page to restore, plus an optional @"customTitle" (see
+/// updateTabCustomTitle:). `groups` entries hold @"keys" plus @"tokenHex" to
 /// rejoin a live group, or @"title", @"color" and @"collapsed" to create one.
 /// `splits` entries hold @"keys" (two to four, in pane order), @"layout"
 /// and @"fractions". Returns the new tab id for each restored key.
@@ -3183,6 +3184,11 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// moveSelfToWindow:atIndex:.
 - (void)moveSplitToWindow:(int64_t)targetWindowId atIndex:(NSInteger)insertIndex;
 - (void)updateTabCustomValue:(NSString *)customValue;
+/// The name the user gave this tab, shown in place of the page title. Chromium
+/// keeps it with the session and the tab's recently-closed entry and hands it
+/// back as `customTitle` in the newTabCreatedWithInfo payload. An empty string
+/// clears it.
+- (void)updateTabCustomTitle:(NSString *)title;
 /// Marks/unmarks this tab as the Mac client's floating Peek surface.
 /// While marked, Chromium suppresses link-open surfaces that assume a
 /// normally hosted pane (split view via context menu or Option-click,

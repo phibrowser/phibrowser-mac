@@ -1355,6 +1355,7 @@ private final class KioskTestWebContentWrapper: NSObject, WebContentWrapper {
     ) {}
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
+    func updateTabCustomTitle(_ title: String) {}
     func updateTabCustomValue(_ customValue: String) {}
     func updateIsPeekSurface(_ isPeekSurface: Bool) {}
     func updateIsPeekPresented(_ presented: Bool) {}

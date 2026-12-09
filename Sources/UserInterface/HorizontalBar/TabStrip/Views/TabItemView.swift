@@ -106,6 +106,8 @@ final class TabItemView: NSView {
     private let pageAppearanceState = TabItemPageAppearanceState()
 
     private let backgroundLayer = TabBackgroundLayer()
+    private let titleEditor = TabTitleEditor()
+    private var isEditingTitle = false
     
     // Unified Data Layer
     private let viewModel = TabViewModel()
@@ -367,6 +369,7 @@ final class TabItemView: NSView {
         addSubview(muteButtonHostingView)
         addSubview(recordingIconHostingView)
         addSubview(titleHostingView)
+        addSubview(titleEditor.field)
         addSubview(statusBadgeHostingView)
         addSubview(closeButtonHostingView)
         addSubview(shareInsteadButtonHostingView)
@@ -758,8 +761,40 @@ final class TabItemView: NSView {
             }
         }
 
+        layoutTitleEditor(mode: mode, titleStartX: titleStartX)
         layoutStatusBadge()
         updatePaneToolTips(mode: mode)
+    }
+
+    /// The field takes the title's place; a compact tab has no title, so it
+    /// spans the whole tab instead of its favicon and media icons.
+    private func layoutTitleEditor(mode: LayoutMode, titleStartX: CGFloat) {
+        let field = titleEditor.field
+        guard isEditingTitle, mode != .pinned, !isMergedSplitCell else {
+            field.isHidden = true
+            return
+        }
+        let metrics = TabStripMetrics.Content.self
+        let startX: CGFloat
+        if mode == .compact {
+            for view in [faviconHostingView, openIndicatorHostingView, muteButtonHostingView, recordingIconHostingView] {
+                view.isHidden = true
+            }
+            startX = metrics.faviconLeading
+        } else {
+            startX = titleStartX
+        }
+        titleHostingView.isHidden = true
+        closeButtonHostingView.isHidden = true
+        shareInsteadButtonHostingView.isHidden = true
+        let height: CGFloat = 22
+        field.isHidden = false
+        field.frame = CGRect(
+            x: startX,
+            y: (bounds.height - height) / 2,
+            width: max(0, bounds.width - metrics.titleTrailing - startX),
+            height: height
+        )
     }
 
     /// Lays out one pane's title and hover close button inside its column
@@ -825,6 +860,7 @@ final class TabItemView: NSView {
             muteButtonHostingView,
             recordingIconHostingView,
             titleHostingView,
+            titleEditor.field,
             statusBadgeHostingView,
             closeButtonHostingView,
             shareInsteadButtonHostingView,
@@ -1071,6 +1107,18 @@ final class TabItemView: NSView {
         updateAppearance()
         
         tabSharingState = browserState?.tabSharingState
+        if let tab = data.sourceTab, !data.isPinned, data.mergedSplitPanes.isEmpty {
+            titleEditor.bind(tab, host: self) { [weak self] isEditing in
+                guard let self else { return }
+                if isEditing {
+                    self.cancelPreviewForInteraction()
+                }
+                self.isEditingTitle = isEditing
+                self.layoutContent()
+            }
+        } else {
+            titleEditor.reset()
+        }
         if let tab = data.sourceTab {
             viewModel.configure(with: tab, in: browserState)
             viewModel.onToggleMute = { [weak tab] in

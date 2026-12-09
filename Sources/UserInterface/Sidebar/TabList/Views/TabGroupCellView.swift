@@ -1195,9 +1195,11 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             makeIfNecessary: false
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
-        if clickCount == 2, let tab = tabsByGuid[key],
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = tabsByGuid[key] {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || configuredBrowserState?.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) == true {
+                return
+            }
         }
         if modifierFlags.isPureOptionClick,
            let tab = tabsByGuid[key],
@@ -1228,6 +1230,7 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             if state.multiSelection.isActive {
                 state.clearMultiSelection()
             }
+            state.endTabTitleEditing(except: tabsByGuid[key])
         }
         activateMemberRow(for: key)
     }

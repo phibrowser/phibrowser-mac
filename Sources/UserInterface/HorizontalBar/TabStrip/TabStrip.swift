@@ -3318,7 +3318,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         modifierFlags: NSEvent.ModifierFlags
     ) {
         if !isPinned {
-            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
+            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags),
+               !browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
                 handleTabClick(tab: tab, isPinned: false, modifierFlags: modifierFlags)
             }
             return
@@ -3339,6 +3340,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         isPinned: Bool,
         modifierFlags: NSEvent.ModifierFlags
     ) {
+        browserState.endTabTitleEditing(except: tab)
         if modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {
                 tab.performSplitAction(in: browserState)

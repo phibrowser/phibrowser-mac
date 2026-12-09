@@ -684,6 +684,12 @@ extension SpaceSessionController: NSMenuItemValidation {
         browserState.toggleTabPinStatus(tab.guid, guidInDB: tab.guidInLocalDB)
     }
 
+    @objc func renameTab(_ item: NSMenuItem) {
+        guard let tab = item.representedObject as? Tab,
+              browserState.canRenameTitle(tab) else { return }
+        browserState.beginTitleEditing(for: tab)
+    }
+
     @objc func togglePinSplit(_ item: NSMenuItem) {
         guard let splitId = item.representedObject as? String else {
             return

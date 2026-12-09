@@ -3,6 +3,8 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import AppKit
+import Combine
 import Foundation
 import SwiftUI
 extension Tab: SidebarItem {
@@ -189,6 +191,16 @@ extension Tab: ContextMenuRepresentable {
                 applyCopyURLShortcut(to: copyUrlItem)
             }
             items.append(copyUrlItem)
+        }
+
+        if browserStateForMenu?.canRenameTitle(self) == true {
+            let renameItem = NSMenuItem(
+                title: NSLocalizedString("sidebar.tabContextMenu.renameAction", value: "Rename...",
+                    comment: "Tab context menu - Rename an ordinary tab in place"),
+                action: #selector(SpaceSessionController.renameTab(_:)),
+                keyEquivalent: "")
+            renameItem.representedObject = self
+            items.append(renameItem)
         }
 
         items.append(.separator())
@@ -1269,6 +1281,157 @@ extension Tab: ContextMenuRepresentable {
               let dbGuids = sender.representedObject as? [String], dbGuids.count >= 2 else { return }
         let layout = state.pinnedSplitLayout(dbGuids: dbGuids)
         state.updatePinnedSplitLayout(dbGuids: dbGuids, layout: layout.toggled)
+    }
+}
+
+/// Inline rename of ordinary tabs. Pinned tabs and bookmarks keep their own
+/// rename; a split's cell shows one title per pane.
+extension BrowserState {
+    func canRenameTitle(_ tab: Tab) -> Bool {
+        !tab.isPinned
+            && splitGroup(forTabId: tab.guid) == nil
+            && normalTabs.contains { $0 === tab }
+    }
+
+    func beginTitleEditingOnDoubleClick(_ tab: Tab, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        guard modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+              canRenameTitle(tab) else { return false }
+        beginTitleEditing(for: tab)
+        return true
+    }
+
+    func beginTitleEditing(for tab: Tab) {
+        endTabTitleEditing(except: tab)
+        for bookmark in bookmarkManager.getAllBookmarks() where bookmark.isEditing {
+            bookmark.isEditing = false
+        }
+        tab.isEditingTitle = true
+    }
+
+    func endTabTitleEditing(except keptTab: Tab? = nil) {
+        for tab in tabs where tab.isEditingTitle && tab !== keptTab {
+            tab.isEditingTitle = false
+        }
+    }
+}
+
+/// Drives a tab's inline title field: it opens when `Tab.isEditingTitle`
+/// turns on, renames on Return or focus loss, and reverts on Esc. The host
+/// view places `field` and shows it while editing.
+@MainActor
+final class TabTitleEditor: NSObject, NSTextFieldDelegate {
+    let field = NSTextField()
+    private weak var tab: Tab?
+    private weak var host: NSView?
+    private var onEditingChanged: ((Bool) -> Void)?
+    private var subscription: AnyCancellable?
+    private var isActive = false
+
+    override init() {
+        super.init()
+        field.configureAsInlineRenameField()
+        field.delegate = self
+    }
+
+    func bind(_ tab: Tab, host: NSView, onEditingChanged: @escaping (Bool) -> Void) {
+        self.host = host
+        self.onEditingChanged = onEditingChanged
+        // Hosts reconfigure on every tab update; a rebind must not reset the
+        // text being typed.
+        guard self.tab !== tab || subscription == nil else { return }
+        reset()
+        self.host = host
+        self.onEditingChanged = onEditingChanged
+        self.tab = tab
+        subscription = tab.$isEditingTitle
+            .removeDuplicates()
+            .sink { [weak self] isEditing in
+                self?.update(isEditing)
+            }
+    }
+
+    /// The tab keeps `isEditingTitle`, so the view that shows it next opens
+    /// the field again.
+    func reset() {
+        subscription = nil
+        tab = nil
+        isActive = false
+        field.abortEditing()
+        onEditingChanged?(false)
+    }
+
+    private func update(_ isEditing: Bool) {
+        guard let tab else { return }
+        guard isEditing else {
+            // Ended from outside the field, such as a click on another tab:
+            // keep what was typed, as Finder does.
+            if isActive {
+                isActive = false
+                rename(tab, to: field.stringValue)
+                if field.currentEditor() != nil {
+                    field.window?.makeFirstResponder(nil)
+                }
+            }
+            onEditingChanged?(false)
+            return
+        }
+        field.stringValue = tab.title
+        onEditingChanged?(true)
+        DispatchQueue.main.async { [weak self, weak tab] in
+            guard let self, let tab, tab.isEditingTitle, self.tab === tab,
+                  let window = self.field.window else { return }
+            self.host?.layoutSubtreeIfNeeded()
+            guard window.makeFirstResponder(self.field) else { return }
+            self.field.selectText(nil)
+            self.field.configureInlineRenameFieldEditor()
+            self.isActive = self.field.currentEditor() != nil
+        }
+    }
+
+    private func commit(_ rawTitle: String) {
+        guard let tab else { return }
+        isActive = false
+        tab.isEditingTitle = false
+        rename(tab, to: rawTitle)
+    }
+
+    private func cancel() {
+        isActive = false
+        tab?.isEditingTitle = false
+    }
+
+    /// An empty name gives the tab back its page title.
+    private func rename(_ tab: Tab, to rawTitle: String) {
+        let newTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard newTitle != tab.title else { return }
+        tab.rename(to: newTitle)
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        isActive = true
+        field.configureInlineRenameFieldEditor()
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard isActive else { return }
+        if let movement = obj.userInfo?["NSTextMovement"] as? Int,
+           movement == NSTextMovement.cancel.rawValue {
+            cancel()
+            return
+        }
+        commit(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            commit(textView.string)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            cancel()
+            return true
+        }
+        return false
     }
 }
 

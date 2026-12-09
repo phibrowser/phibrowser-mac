@@ -3410,6 +3410,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         if let groupIdHex {
             tab.groupToken = groupIdHex
         }
+        if let customTitle = tabInfo["customTitle"] as? String, !customTitle.isEmpty {
+            tab.applyStoredTitle(customTitle)
+        }
         tab.restoredAIChatPanel = (tabInfo["aiChatPanelRecord"] as? String)
             .flatMap(AIChatPanelRecord.init(encoded:))
         let creationPayload = (tabInfo["creationContext"] as? [AnyHashable: Any]) ?? tabInfo

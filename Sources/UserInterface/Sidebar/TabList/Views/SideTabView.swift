@@ -46,6 +46,16 @@ final class SideTabView: NSView {
     private let badgeView = SideTabCornerBadgeView()
     private var splitPlaceholder: SideTabSplitPlaceholderView?
     private var beingSharedOutlineHost: TabDecorativeHostingView?
+    /// Takes the title's place while `model.isEditingTitle`.
+    var titleEditor: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let titleEditor {
+                contentView.addSubview(titleEditor)
+            }
+            needsLayout = true
+        }
+    }
 
     private var theme: Theme?
     private var phiAppearance: Appearance = .light
@@ -229,9 +239,10 @@ final class SideTabView: NSView {
         }
 
         var titleMaxX = tabRect.maxX - Self.contentTrailingInset
-        let showsPeek = model.showsPeek
+        let isEditingTitle = model.isEditingTitle && titleEditor != nil
+        let showsPeek = model.showsPeek && !isEditingTitle
         let showsClose = (model.isHovered || model.isTouchRevealed)
-            && !showsPeek && splitDropSide == nil
+            && !showsPeek && splitDropSide == nil && !isEditingTitle
         peekButton.isHidden = !showsPeek
         closeButton.isHidden = !showsClose
         if showsPeek {
@@ -268,6 +279,17 @@ final class SideTabView: NSView {
             height: titleHeight
         )
         titleView.render(title: model.displayTitle, isShimmering: model.isShimmering)
+        titleView.isHidden = isEditingTitle
+        if let titleEditor {
+            titleEditor.isHidden = !isEditingTitle
+            let editorHeight: CGFloat = 22
+            titleEditor.frame = NSRect(
+                x: x,
+                y: midY - editorHeight / 2,
+                width: max(0, tabRect.maxX - Self.contentTrailingInset - x),
+                height: editorHeight
+            )
+        }
 
         let badgeSize = TabCornerBadgeMetrics.visualSize
         badgeView.frame = NSRect(

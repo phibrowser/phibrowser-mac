@@ -289,6 +289,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private var isTabPreviewConfigured = false
     private var activeSuppressed = false
     private var touchPressObserver: TouchPressObserver?
+    private let titleEditor = TabTitleEditor()
     weak var delegate: TabCellDelegate?
 
 
@@ -318,6 +319,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
         // Peek attachment is tab identity, not preservable visual state — a
         // reused row must never show the previous tab's peek indicator.
         viewModel.showsPeek = false
+        titleEditor.reset()
         peekTabViewModel.prepareForReuse()
         tabPreviewRegistration.invalidate()
         isTabPreviewConfigured = false
@@ -386,6 +388,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
         tabView.frame = bounds
         tabView.autoresizingMask = [.width, .height]
         addSubview(tabView)
+        tabView.titleEditor = titleEditor.field
 
         tabPreviewRegistration.onEligibilityChanged = { [weak self] isEligible in
             self?.viewModel.showsTabPreview = isEligible
@@ -481,6 +484,13 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
         viewModel.onToggleMute = { [weak tab] in
             guard let tab else { return }
             tab.toggleAudioMuted()
+        }
+        titleEditor.bind(tab, host: tabView) { [weak self] isEditing in
+            guard let self else { return }
+            if isEditing {
+                self.tabPreviewRegistration.cancelForInteraction()
+            }
+            self.viewModel.isEditingTitle = isEditing
         }
 
         if let state {

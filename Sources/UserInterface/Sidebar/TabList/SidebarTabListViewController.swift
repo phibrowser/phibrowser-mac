@@ -1068,6 +1068,7 @@ class SidebarTabListViewController: NSViewController {
     private func handleSidebarBlankAreaClick() {
         cancelPendingBookmarkRenameClick()
         endBookmarkEditing(except: nil)
+        browserState.endTabTitleEditing()
         multiSelectionRangeAnchor = nil
         browserState.clearMultiSelection()
     }
@@ -1342,6 +1343,7 @@ class SidebarTabListViewController: NSViewController {
     private func itemClicked(_ item: SidebarItem) {
         cancelPendingBookmarkEditRequest()
         endBookmarkEditing(except: bookmark(from: item))
+        browserState.endTabTitleEditing(except: item as? Tab)
         if item.isSelectable {
             userSelectedItem(item)
         } else {
@@ -1408,6 +1410,7 @@ class SidebarTabListViewController: NSViewController {
 
     private func requestBookmarkRename(_ bookmark: Bookmark) {
         cancelPendingBookmarkRenameClick()
+        browserState.endTabTitleEditing()
         browserState.bookmarkManager.triggerRename(for: bookmark)
     }
 
@@ -6162,9 +6165,11 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             return
         }
         cancelTabPreview(at: row, in: outlineView)
-        if clickCount == 2, let tab = item as? Tab,
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = item as? Tab {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
+                return
+            }
         }
         if let tab = item as? Tab, modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {

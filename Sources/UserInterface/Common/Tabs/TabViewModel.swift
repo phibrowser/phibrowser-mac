@@ -238,6 +238,8 @@ final class TabViewModel {
     /// A live Peek is attached to this tab — drives the trailing peek
     /// indicator on the sidebar row.
     var showsPeek: Bool = false
+    /// The sidebar row shows its inline rename field instead of the title.
+    var isEditingTitle: Bool = false
     var isPressed: Bool = false
     /// Progress-gated visual loading used by sidebar title effects.
     /// Raw Chromium loading can lag or pulse after progress reaches completion.
@@ -324,6 +326,7 @@ final class TabViewModel {
         isTouchRevealed = false
         showsTabPreview = false
         showsPeek = false
+        isEditingTitle = false
         isPressed = false
         rawIsLoading = false
         isLoading = false

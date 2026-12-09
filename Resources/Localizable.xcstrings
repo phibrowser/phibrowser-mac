@@ -124180,6 +124180,18 @@
         }
       }
     },
+    "sidebar.tabContextMenu.renameAction" : {
+      "comment" : "Tab context menu - Rename an ordinary tab in place",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename..."
+          }
+        }
+      }
+    },
     "sidebar.tabContextMenu.removeFromGroup" : {
       "comment" : "Tab context menu - Remove this tab from its tab group",
       "extractionState" : "extracted_with_value",

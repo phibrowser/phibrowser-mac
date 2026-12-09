@@ -101,6 +101,41 @@ private final class VerticallyCenteredBookmarkTextFieldCell: NSTextFieldCell {
     }
 }
 
+/// The inline rename field of a bookmark or tab.
+extension NSTextField {
+    func configureAsInlineRenameField() {
+        // Borderless NSTextField still draws text a little high by default, so
+        // use a custom cell to keep the visible text and live editor centered.
+        cell = VerticallyCenteredBookmarkTextFieldCell()
+        font = NSFont.systemFont(ofSize: 13)
+        textColor = .labelColor
+        isEditable = true
+        isSelectable = true
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        backgroundColor = .clear
+        focusRingType = .none
+        usesSingleLineMode = true
+        lineBreakMode = .byClipping
+        cell?.isScrollable = true
+        cell?.wraps = false
+        cell?.isBordered = false
+        cell?.isBezeled = false
+        cell?.focusRingType = .none
+        isHidden = true
+    }
+
+    func configureInlineRenameFieldEditor() {
+        guard let editor = currentEditor() as? NSTextView else { return }
+        editor.drawsBackground = false
+        editor.backgroundColor = .clear
+        editor.textColor = .labelColor
+        editor.insertionPointColor = .labelColor
+        editor.focusRingType = .none
+    }
+}
+
 class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     /// Identifier stamped on every sidebar bookmark row's content view.
     static let accessibilityIdentifier = "sidebarBookmark"
@@ -358,27 +393,8 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     private func setupEditField() {
-        // Borderless NSTextField still draws text a little high by default, so
-        // use a custom cell to keep the visible text and live editor centered.
-        editField.cell = VerticallyCenteredBookmarkTextFieldCell()
-        editField.font = NSFont.systemFont(ofSize: 13)
-        editField.textColor = .labelColor
-        editField.isEditable = true
-        editField.isSelectable = true
-        editField.isBordered = false
-        editField.isBezeled = false
-        editField.drawsBackground = false
-        editField.backgroundColor = .clear
-        editField.focusRingType = .none
-        editField.usesSingleLineMode = true
-        editField.lineBreakMode = .byClipping
-        editField.cell?.isScrollable = true
-        editField.cell?.wraps = false
-        editField.cell?.isBordered = false
-        editField.cell?.isBezeled = false
-        editField.cell?.focusRingType = .none
+        editField.configureAsInlineRenameField()
         editField.delegate = self
-        editField.isHidden = true
     }
 
     private func updateEditFieldLayout() {
@@ -940,7 +956,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
                 // AppKit flow and avoids losing the first activation.
                 guard self.window?.makeFirstResponder(self.editField) == true else { return }
                 self.editField.selectText(nil)
-                self.configureFieldEditor()
+                self.editField.configureInlineRenameFieldEditor()
                 self.isEditingActive = self.editField.currentEditor() != nil
             }
         } else {
@@ -972,15 +988,6 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         bookmark.isEditing = false
         viewState.editText = bookmark.title
         editField.stringValue = bookmark.title
-    }
-
-    private func configureFieldEditor() {
-        guard let editor = editField.currentEditor() as? NSTextView else { return }
-        editor.drawsBackground = false
-        editor.backgroundColor = .clear
-        editor.textColor = .labelColor
-        editor.insertionPointColor = .labelColor
-        editor.focusRingType = .none
     }
 }
 
@@ -1808,7 +1815,7 @@ private final class NavigatedAwaySeparatorView: SideTabPassthroughView {
 extension BookmarkCellView: NSTextFieldDelegate {
     func controlTextDidBeginEditing(_ obj: Notification) {
         isEditingActive = true
-        configureFieldEditor()
+        editField.configureInlineRenameFieldEditor()
     }
 
     func controlTextDidChange(_ obj: Notification) {

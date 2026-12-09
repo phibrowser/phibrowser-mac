@@ -22,6 +22,17 @@ final class LiveInputsTests: XCTestCase {
                       "an unreadable journal counts as pending")
     }
 
+    /// The Canary build runs the check without asking the flag; a release
+    /// build follows the flag.
+    func testOnlyAReleaseBuildAsksTheRemoteFlag() {
+        var asked = 0
+        XCTAssertTrue(DataCoreImportCheckLiveInputs.enabled(needsRemoteSwitch: false) { asked += 1; return false })
+        XCTAssertEqual(asked, 0, "the Canary build never asks the flag")
+        XCTAssertFalse(DataCoreImportCheckLiveInputs.enabled(needsRemoteSwitch: true) { asked += 1; return false })
+        XCTAssertTrue(DataCoreImportCheckLiveInputs.enabled(needsRemoteSwitch: true) { asked += 1; return true })
+        XCTAssertEqual(asked, 2)
+    }
+
     /// The volume's free space as `statfs` reports it to an ordinary process.
     private func statfsAvailable(_ url: URL) throws -> Int64 {
         var info = statfs()

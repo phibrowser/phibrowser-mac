@@ -111,7 +111,7 @@ check whose PostHog is configured. It follows the bound account:
 
 | Condition | Result |
 | --- | --- |
-| PostHog flag `data-core-import-check` not enabled, unknown or not loaded | Not run, nothing reported or stored |
+| A release build, and the PostHog flag `data-core-import-check` not enabled, unknown or not loaded | Not run, nothing reported or stored |
 | Already reported for this account, app build and core revision | Not run |
 | Guest data migration journal (`Phi/guestDataMigration/pending.json`) present or unreadable; no journal is not pending | Not run; tried at a later bind |
 | Legacy files over 512 MiB | Reported as `skipped`, `store_too_large` |
@@ -132,11 +132,21 @@ triples, and the digest of a run in progress. The account's identifier is never
 stored. The exporter's closed lists do not name this key, so an import never
 carries it.
 
-The flag is the remote off switch. It is read without an exposure event, and
-anything but an enabled flag keeps the check from running. Release and
-Release-Canary both compile the check; the rollout (Canary first, the release a
-week later) is the flag's targeting: `$app_namespace` contains `.canary.` first,
-then all namespaces, optionally bounded by `$app_version`.
+Release and Release-Canary both compile the check, and they differ in its
+switch:
+
+- The official Canary build (Release-Canary, the compilation condition
+  `NIGHTLY_BUILD`) has no switch: the check runs for every signed-in account and
+  the flag is never asked. Nothing remote turns it off there; a Canary build
+  without it does.
+- The release build, and any other build with the check (a Debug-Canary build
+  made with `PHI_DATA_CORE_IMPORT_CHECK=YES`), runs it only while the PostHog
+  flag `data-core-import-check` is enabled. The flag is read without an
+  exposure event, and anything but an enabled flag keeps the check from
+  running. Its targeting may bound the rollout by `$app_version`.
+
+The rollout is Canary first and the release a week later: the first by the
+Canary build itself, the second by enabling the flag.
 
 ## The event
 

@@ -8,9 +8,16 @@ import Foundation
 /// The decisions inside the app's live environment of the import check
 /// (`DataCoreImportCheckScheduler.liveEnvironment`), as functions of their
 /// inputs so that the hostless tests run the same code that the app does
-/// (docs/data-core-import-check.md). The first run in the test virtual
-/// machine found two of them wrong while every injected test passed.
+/// (docs/data-core-import-check.md). The first run on a device found two of
+/// them wrong while every injected test passed.
 enum DataCoreImportCheckLiveInputs {
+    /// Whether the build's switch lets a check run. The official Canary build
+    /// has no switch (`needsRemoteSwitch` is false) and never asks the flag;
+    /// a release build runs the check only while the remote flag is enabled.
+    static func enabled(needsRemoteSwitch: Bool, remoteFlag: () -> Bool) -> Bool {
+        !needsRemoteSwitch || remoteFlag()
+    }
+
     /// Whether the guest data migration is pending, from a journal read that
     /// returns nil without a journal: no journal is not pending, a journal is,
     /// and a journal that cannot be read counts as pending. (`try?` would

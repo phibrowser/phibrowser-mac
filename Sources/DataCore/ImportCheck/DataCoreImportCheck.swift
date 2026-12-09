@@ -25,8 +25,9 @@ final class DataCoreImportCheck {
     /// The one key of the app's standard defaults that the check owns. It is
     /// not a key of the exporter's closed lists, so the import never carries it.
     static let defaultsKey = "phi.dataCoreImportCheck"
-    /// The PostHog feature flag that lets the check run; anything but an
-    /// enabled flag (off, unknown, not yet loaded) keeps it from running.
+    /// The PostHog feature flag that lets the check run in a release build;
+    /// anything but an enabled flag (off, unknown, not yet loaded) keeps it
+    /// from running there. The official Canary build does not ask it.
     static let featureFlagKey = "data-core-import-check"
     /// The core revision of `PackageCollection/PhiDataCore.pin.json`; the
     /// build phase "Check Phi Data Core Pin" fails when the two differ.
@@ -44,7 +45,8 @@ final class DataCoreImportCheck {
     struct Environment {
         var defaults: UserDefaults
         var capture: PostHogCapture
-        /// Whether the remote switch lets the check run.
+        /// Whether the build's switch lets the check run: always in the
+        /// official Canary build, the remote flag in a release build.
         var isRemotelyEnabled: () -> Bool
         /// Whether the guest data migration's journal is pending.
         var guestMigrationPending: () -> Bool

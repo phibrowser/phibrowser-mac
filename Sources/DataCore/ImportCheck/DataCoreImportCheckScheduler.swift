@@ -13,7 +13,9 @@ import PostHog
 /// app's termination cancels a run, which then cleans up and reports nothing.
 /// Started from `AppController` in builds with `PHI_DATA_CORE_IMPORT_CHECK`;
 /// it runs only when PostHog is configured, or, in a DEBUG build, when the
-/// local trigger was asked for (`DataCoreImportCheckLocalTrigger`).
+/// local trigger was asked for (`DataCoreImportCheckLocalTrigger`). The
+/// official Canary build checks without a switch; the release build checks
+/// only while the PostHog flag is enabled (`needsRemoteSwitch`).
 final class DataCoreImportCheckScheduler {
     static let shared = DataCoreImportCheckScheduler()
 
@@ -31,6 +33,16 @@ final class DataCoreImportCheckScheduler {
     private var observers: [NSObjectProtocol] = []
     #if DEBUG
     private var localRequest: DataCoreImportCheckLocalTrigger.Request?
+    #endif
+
+    /// Whether this build asks the remote flag before a check: not the
+    /// official Canary build (Release-Canary, `NIGHTLY_BUILD`), where the
+    /// check runs for every signed-in account; every other build with the
+    /// check, the release among them, runs it only while the flag is enabled.
+    #if NIGHTLY_BUILD
+    private static let needsRemoteSwitch = false
+    #else
+    private static let needsRemoteSwitch = true
     #endif
 
     private static var workRoot: URL {
@@ -143,10 +155,14 @@ final class DataCoreImportCheckScheduler {
         DataCoreImportCheck.Environment(
             defaults: .standard,
             capture: { event, properties in PostHogSDK.shared.capture(event, properties: properties) },
-            // An operational switch, not an experiment: read without an
-            // exposure event, and off unless the flag is known and enabled.
+            // A Canary build checks without a switch; a release build checks
+            // when the remote flag lets it. The flag is an operational switch,
+            // not an experiment: read without an exposure event, and off
+            // unless it is known and enabled.
             isRemotelyEnabled: {
-                PostHogSDK.shared.isFeatureEnabled(DataCoreImportCheck.featureFlagKey, sendFeatureFlagEvent: false)
+                DataCoreImportCheckLiveInputs.enabled(needsRemoteSwitch: needsRemoteSwitch) {
+                    PostHogSDK.shared.isFeatureEnabled(DataCoreImportCheck.featureFlagKey, sendFeatureFlagEvent: false)
+                }
             },
             guestMigrationPending: {
                 DataCoreImportCheckLiveInputs.guestMigrationPending { try GuestDataMigrationJournalStore.live.load() }

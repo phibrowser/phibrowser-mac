@@ -91,7 +91,7 @@ Feature flag payloads are resolved through `ExperimentConfigProvider`. The live 
 | Flag key | Payload keys | Defaults | Allowed range | Consumer |
 | --- | --- | --- | --- | --- |
 | `auth0-refresh-timing` | `refresh_check_interval_seconds`, `refresh_urgent_window_seconds` | `3600`, `3600` | check interval: `300...86400`; urgent window: `300...604800` | `AuthManager` refresh timer and renew preflight |
-| `data-core-import-check` | none (boolean) | off: an unknown, unloaded or disabled flag keeps the check from running | — | `DataCoreImportCheckScheduler`; an operational switch, not an experiment, so it is read with `isFeatureEnabled(_:sendFeatureFlagEvent: false)` and records no exposure ([Data core import check](data-core-import-check.md)) |
+| `data-core-import-check` | none (boolean) | off: in a release build an unknown, unloaded or disabled flag keeps the check from running; the Canary build runs the check without asking the flag | — | `DataCoreImportCheckScheduler`; an operational switch, not an experiment, so it is read with `isFeatureEnabled(_:sendFeatureFlagEvent: false)` and records no exposure ([Data core import check](data-core-import-check.md)) |
 
 ## Events
 

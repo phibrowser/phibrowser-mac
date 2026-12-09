@@ -2,7 +2,7 @@
   "abi_major": 1,
   "abi_minor": 64,
   "architecture": "arm64",
-  "core_revision": "c58b29af02959ce6a41486818dc48119dbefde57",
+  "core_revision": "580d488dd41ceb1126e48f1d0bc0267ff8430832",
   "crypto": {
     "aes-gcm": "0.11.1",
     "chacha20": "0.10.2",
@@ -20,8 +20,13 @@
   "data_schema": 13,
   "deployment_target": "14.0",
   "host_schema": 1,
+  "release": {
+    "asset": "https://github.com/phibrowser/phi-data-core/releases/download/v0.3.0/PhiCore.xcframework.zip",
+    "sha256": "cb8f6a8a2afc7bd3e3823a555c00891e283cee301f647d27057837f633328c01",
+    "tag": "v0.3.0"
+  },
   "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-  "source_baseline": "d669fafbd3aa6ca5b55afda641d1341d51da0d958269bd4f0d0c6533b3332935",
+  "source_baseline": "157f6ddabd1f13de7d9bf8bcd68c88609732e460e95d6a84e11d632bf239557b",
   "sqlite": {
     "bundled": "3.53.2",
     "libsqlite3-sys": "0.38.2",

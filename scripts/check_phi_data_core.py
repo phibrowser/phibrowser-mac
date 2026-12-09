@@ -15,20 +15,35 @@ library, its header and module map, and the host schema of the checkout). The
 hashes are not part of the pin: two builds of one revision need not give the
 same library bytes, and the manifest that comes with a library names its own.
 
-    python3 scripts/check_phi_data_core.py            check
-    python3 scripts/check_phi_data_core.py --pin      write the pin from the binary
+The pin also names the public release that official builds fetch the binary
+from (`scripts/download_phi_data_core.sh`): its tag, the URL of its asset
+`PhiCore.xcframework.zip` and the asset's SHA-256. The check refuses a pin
+without them or with a malformed one; it cannot hash an asset that was
+unpacked and removed, which the download script verifies before unpacking.
+
+    python3 scripts/check_phi_data_core.py                         check
+    python3 scripts/check_phi_data_core.py --pin                   write the pin from the binary,
+                                                                   keeping the pinned release
+    python3 scripts/check_phi_data_core.py --release TAG SHA256    name the release in the pin
 """
 import hashlib
 import json
+import os
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PIN = ROOT / "PackageCollection" / "PhiDataCore.pin.json"
-CORE = ROOT.parent / "phi-data-core"
+# The core checkout: the sibling that the build uses, or PHI_DATA_CORE_DIR
+# (scripts/download_phi_data_core.sh into another destination).
+CORE = pathlib.Path(os.environ.get("PHI_DATA_CORE_DIR") or ROOT.parent / "phi-data-core")
 FRAMEWORK = CORE / "bindings" / "swift" / "PhiCore.xcframework"
 MANIFEST = FRAMEWORK / "manifest.json"
 KEYS = ["core_revision", "abi_major", "abi_minor", "host_schema", "data_schema"]
+# The public repository whose releases carry the prebuilt binary.
+REPOSITORY = "https://github.com/phibrowser/phi-data-core"
+ASSET = "PhiCore.xcframework.zip"
 # What the binary was built for and from, beyond its versions.
 BUILD_KEYS = ["architecture", "deployment_target", "rustc", "source_baseline", "sqlite", "crypto"]
 # The files that the manifest hashes, where this checkout's build takes them.
@@ -70,26 +85,68 @@ def files(built):
             fail(f"{name} is not the file that the manifest names")
 
 
+def asset_url(tag):
+    return f"{REPOSITORY}/releases/download/{tag}/{ASSET}"
+
+
+def release_problem(release):
+    """Why the pin's release is malformed, or None."""
+    if not isinstance(release, dict) or sorted(release) != ["asset", "sha256", "tag"]:
+        return "the pin's release does not name exactly tag, asset and sha256"
+    if not isinstance(release["tag"], str) or not re.fullmatch(r"v\d+\.\d+\.\d+", release["tag"]):
+        return "the pin's release tag is not of the form vX.Y.Z"
+    if release["asset"] != asset_url(release["tag"]):
+        return f"the pin's release asset is not {asset_url(release['tag'])}"
+    if not isinstance(release["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", release["sha256"]):
+        return "the pin's release sha256 is not 64 lowercase hex digits"
+    return None
+
+
+def write_pin(pin):
+    PIN.write_text(json.dumps(pin, indent=2, sort_keys=True) + "\n")
+
+
 def main():
     arguments = sys.argv[1:]
+    if arguments[:1] == ["--release"]:
+        if len(arguments) != 3:
+            fail("usage: check_phi_data_core.py --release TAG SHA256")
+        if not PIN.is_file():
+            fail(f"{PIN} is missing")
+        pin = json.loads(PIN.read_text())
+        pin["release"] = {"tag": arguments[1], "asset": asset_url(arguments[1]), "sha256": arguments[2]}
+        problem = release_problem(pin["release"])
+        if problem:
+            fail(problem)
+        write_pin(pin)
+        print(f"Pinned release {arguments[1]}")
+        return
     built = manifest()
     files(built)
     if arguments == ["--pin"]:
-        PIN.write_text(json.dumps({key: built[key] for key in KEYS + BUILD_KEYS}, indent=2, sort_keys=True) + "\n")
-        print(f"Pinned core {built['core_revision'][:12]}")
+        pin = {key: built[key] for key in KEYS + BUILD_KEYS}
+        kept = json.loads(PIN.read_text()).get("release") if PIN.is_file() else None
+        if kept is not None:
+            pin["release"] = kept
+        write_pin(pin)
+        print(f"Pinned core {built['core_revision'][:12]}"
+              + ("" if kept is not None else "; name its release with --release TAG SHA256"))
         return
     if arguments:
-        fail("usage: check_phi_data_core.py [--pin]")
+        fail("usage: check_phi_data_core.py [--pin | --release TAG SHA256]")
     if not PIN.is_file():
         fail(f"{PIN} is missing")
     pin = json.loads(PIN.read_text())
-    if sorted(pin) != sorted(KEYS + BUILD_KEYS):
+    if sorted(pin) != sorted(KEYS + BUILD_KEYS + ["release"]):
         fail("the pin does not name exactly the expected keys")
+    problem = release_problem(pin["release"])
+    if problem:
+        fail(problem)
     for key in KEYS + BUILD_KEYS:
         if built.get(key) != pin[key]:
             fail(f"{key} is {built.get(key)} in the binary and {pin[key]} in the pin")
     print(
-        f"Phi data core {pin['core_revision'][:12]}: ABI {pin['abi_major']}.{pin['abi_minor']}, "
+        f"Phi data core {pin['core_revision'][:12]} ({pin['release']['tag']}): ABI {pin['abi_major']}.{pin['abi_minor']}, "
         f"host schema {pin['host_schema']}, data schema {pin['data_schema']}"
     )
 

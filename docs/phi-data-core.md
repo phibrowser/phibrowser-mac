@@ -19,25 +19,36 @@ the authority: `README.md`, `docs/architecture.md`, `docs/migration.md` and
 
 | Item | Value |
 | --- | --- |
-| Package | `PhiDataCore`, the Swift binding at `bindings/swift` of the sibling checkout `../phi-data-core` |
+| Package | `PhiDataCore`, the Swift binding at `bindings/swift` of the sibling checkout `../phi-data-core`, a clone of the public repository `https://github.com/phibrowser/phi-data-core` |
 | Declared in | `PackageCollection/Package.swift`, as a local path package and a product of the `Dependencies` target |
-| Binary | `PhiCore.xcframework` inside the binding package. It is a build product of the core checkout, not a file of this repository |
-| Pinned revision | `PackageCollection/PhiDataCore.pin.json` |
+| Binary | `PhiCore.xcframework` inside the binding package. It is the prebuilt asset `PhiCore.xcframework.zip` of the core's public release, not a file of this repository |
+| Pinned revision | `PackageCollection/PhiDataCore.pin.json`: the public revision, and under `release` the tag, the asset's URL and the asset's SHA-256 |
 
-Build the binary before the first client build, and again after the pin moves:
+Install the core before the first client build, and again after the pin moves:
 
 ```bash
-# In the sibling checkout, once:
-bash scripts/setup_host_tools.sh
-# After every change of the core revision:
-bash scripts/test-swift-binding.sh
-# Here, before a client build:
-python3 scripts/check_phi_data_core.py
+# Here: clones the pinned tag beside this checkout, fetches the release's library,
+# verifies it against the pinned SHA-256 and runs the pin check.
+sh scripts/download_phi_data_core.sh
 ```
+
+Since 2026-12-08 the pin names the core's public release (`v0.3.0`, public revision
+`580d488`, the code of the internal `c58b29a` with the version set to 0.3.0), so a build
+needs neither the core's internal repository nor a Rust toolchain. The script is the one
+of the development line's data core import check, file for file, with its test
+(`scripts/test_download_phi_data_core.py`): it leaves an installation of the pinned
+revision alone only when its library came from the pinned asset, and it refuses a sibling
+directory that is not a clean clone of the pinned revision, which it asks to be moved
+away. A core that is built locally instead (`bash scripts/setup_host_tools.sh` once and
+`bash scripts/test-swift-binding.sh` in a checkout of the pinned revision) passes the pin
+check as before; moving the pin to a revision that has no release yet is
+`python3 scripts/check_phi_data_core.py --pin` and, once it is released,
+`--release TAG SHA256`.
 
 `scripts/check_phi_data_core.py` fails when the binary is missing, when it was built
 from a tree with uncommitted changes, or when its revision or one of its versions
-(ABI, host schema, data schema) differs from the pin. Since the core's manifest of
+(ABI, host schema, data schema) differs from the pin, and when the pin does not name its
+release (tag, asset and SHA-256) in the expected form. Since the core's manifest of
 2026-12-01 it also compares, each against the pin, the architecture, the deployment
 target and the compiler of the binary, the digest of the core's source baseline and the
 pins of SQLite and of the cryptographic crates, and it compares the manifest's hashes
@@ -54,7 +65,7 @@ For a colleague who builds the branch to look at it. Every build of it is a pre-
 
 | Item | What to do |
 | --- | --- |
-| The core | The pinned revision is ahead of the core's public release, so the build needs the core's internal development repository, checked out beside this checkout as `../phi-data-core` at exactly the `core_revision` of the pin and without local changes (the pin check refuses another revision and a changed tree), built with the compiler that the pin names (`rustc`). Then run the three commands of "Dependency" |
+| The core | `sh scripts/download_phi_data_core.sh` ("Dependency"): it installs the pinned public release beside this checkout as `../phi-data-core`. Nothing else may be at that path |
 | The account | Sign in with a test account only, not with the account that holds everyday data; the setup says so itself. Canary and Nightly builds, and DEBUG builds with the staging sign-in, talk to the staging service |
 | The data on the Mac | Use a Mac, a macOS user or a virtual machine without everyday Phi data. The branch imports an account's legacy data at the bind ("The import of legacy data"), no long-used legacy store has been imported so far, and browser data cannot be backed up, imported or restored from Phi's Time Machine on this branch ("The data folder guards") |
 | The baseline | Changes of `dev` after `d19373f7` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, Auto Archive once the core holds the account, a palette of three analogous colours) is listed in "The merge of the Mac dev line at `d19373f7`" |

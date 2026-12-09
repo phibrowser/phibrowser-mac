@@ -13,17 +13,17 @@ On the data core's integration branch (`integration/phi-data-core`) the open-sou
 uses the Phi data core like every other build (`docs/phi-data-core.md`, "The open-source
 build"). A builder needs, besides this repository:
 
-- The core's checkout at the sibling path `../phi-data-core`, at the revision that
-  `PackageCollection/PhiDataCore.pin.json` names, with `PhiCore.xcframework` built in it:
-  `bash scripts/setup_host_tools.sh` once and `bash scripts/test-swift-binding.sh` after
-  every change of the core's revision, both in that checkout.
-- The pin check, here, before the build: `python3 scripts/check_phi_data_core.py`. It
-  fails when the binary is missing, was built from a tree with uncommitted changes, or
-  differs from the pin. No build phase runs it yet.
+- The core at the sibling path `../phi-data-core`: `sh scripts/download_phi_data_core.sh`
+  clones the tag of the public repository `https://github.com/phibrowser/phi-data-core`
+  that `PackageCollection/PhiDataCore.pin.json` names, fetches the release's prebuilt
+  `PhiCore.xcframework`, verifies it against the pinned SHA-256 and runs the pin check
+  (`docs/phi-data-core.md`, "Dependency"). No Rust toolchain is needed.
+- The pin check, `python3 scripts/check_phi_data_core.py`, which the app target also runs
+  as its first build phase. It fails when the binary is missing, was built from a tree
+  with uncommitted changes, or differs from the pin.
 
-**The core is not public yet.** The owner decided that it will be made public; when, and
-under which licence, waits for the owner. Until then the open-source build can be made
-only where the core's checkout is available, and nothing of the core is published.
+The core is public since 2026-12-07 under the Apache License 2.0; this branch pins its
+release `v0.3.0`.
 
 ## `PHI_OSS_BUILD`
 

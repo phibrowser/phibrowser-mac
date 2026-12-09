@@ -213,8 +213,14 @@ The release tooling has to:
    public repository, whose commit must be the pinned revision, and the release
    asset `PhiCore.xcframework.zip`, whose SHA-256 must be the pinned one before
    it is unpacked into `bindings/swift/PhiCore.xcframework`. It ends with the
-   pin check, leaves an installation of the pinned revision as it is, and never
-   overwrites a directory that is not a clean clone of the pin.
+   pin check and never overwrites a directory that is not a clean clone of the
+   pin. It records the asset's SHA-256 in the library that it unpacks
+   (`release-asset.sha256`) and leaves an installation as it is only when that
+   record is the pinned SHA-256: a library of the pinned revision from another
+   asset (the release's asset was replaced and the pin names the new checksum)
+   or without a record (a local build) is replaced by the pinned asset, which
+   is downloaded and verified again. The record says where the library came
+   from; it does not hash the installed files again.
    `PHI_DATA_CORE_DIR` names another destination for a trial (the pin check
    follows it; the build uses only the sibling). It needs `curl`, `git` with
    HTTPS access to GitHub (no credentials: the repository is public), `ditto`,
@@ -233,7 +239,8 @@ The pin names a revision of the public repository
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a
-synthetic repository and asset. The release is published; the first real
+synthetic repository and asset, the replacement of an installed library for
+another asset of the same revision included. The release is published; the first real
 download (2026-12-08) took 28 seconds, verified the asset's SHA-256, cloned the
 tag at the pinned commit, passed the pin check, and a second run changed
 nothing.

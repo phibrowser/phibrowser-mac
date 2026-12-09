@@ -12,7 +12,10 @@
 #   3. the pin check (scripts/check_phi_data_core.py).
 #
 # Everything it needs is in PackageCollection/PhiDataCore.pin.json. It is
-# idempotent: an installation of the pinned revision is left as it is. It never
+# idempotent: an installation of the pinned revision whose library it unpacked
+# from the pinned asset is left as it is. A library of the pinned revision from
+# anywhere else (the release's asset before it was replaced, a local build) is
+# replaced by the pinned asset, downloaded and verified again. It never
 # overwrites a directory that is not a clean clone of the pinned revision.
 #
 #   scripts/download_phi_data_core.sh
@@ -37,6 +40,8 @@ case $destination in
 esac
 export PHI_DATA_CORE_DIR="$destination"
 framework_path="bindings/swift/PhiCore.xcframework"
+# In a library that this script unpacked: the SHA-256 of the asset it came from.
+asset_record="release-asset.sha256"
 
 pinned() {
     /usr/bin/python3 -c 'import json, sys
@@ -64,6 +69,16 @@ if manifest.get("core_tree_clean") is True:
     print(manifest.get("core_revision", ""))' "$1/manifest.json"
 }
 
+# The SHA-256 of the release asset that the library at $1 was unpacked from,
+# or nothing for a library that this script did not install. Two builds of one
+# revision need not give the same bytes, so the revision alone does not say
+# that an installed library is the pinned asset.
+installed_asset_sha256() {
+    if [ -f "$1/$asset_record" ]; then
+        /usr/bin/head -n 1 "$1/$asset_record"
+    fi
+}
+
 # Whether $1 is a work tree at the pinned revision without changes of
 # tracked or untracked files (the ignored library does not count).
 clean_clone_of_pin() {
@@ -88,6 +103,7 @@ if [ -e "$destination" ]; then
         exit 1
     fi
     if [ "$(framework_revision "$destination/$framework_path")" = "$revision" ] \
+        && [ "$(installed_asset_sha256 "$destination/$framework_path")" = "$expected_sha256" ] \
         && /usr/bin/python3 "$root/scripts/check_phi_data_core.py" >/dev/null 2>&1; then
         echo "Phi data core $tag (${revision%"${revision#????????????}"}) is installed"
         exit 0
@@ -112,6 +128,7 @@ if [ ! -d "$work/unpacked/PhiCore.xcframework" ] \
     echo "error: the asset does not hold a PhiCore.xcframework built from a clean $revision" >&2
     exit 1
 fi
+printf '%s\n' "$actual_sha256" > "$work/unpacked/PhiCore.xcframework/$asset_record"
 
 # The package sources: the pinned tag, whose commit must be the pin.
 if [ ! -e "$destination" ]; then

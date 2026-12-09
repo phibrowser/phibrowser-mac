@@ -129,6 +129,40 @@ def main():
         again = run(good)
         assert again.returncode == 0 and "is installed" in again.stdout, again.stderr + again.stdout
         assert library.stat().st_mtime_ns == stamp
+        record = library.parent.parent / "release-asset.sha256"
+        assert record.read_text().strip() == good["release"]["sha256"]
+        # An installed library does not stand for another asset of the same
+        # revision: a pin with another checksum downloads and verifies again.
+        refused = run(dict(good, release=dict(good["release"], sha256="0" * 64)))
+        assert refused.returncode != 0 and "SHA-256 verification failed" in refused.stderr, refused.stderr + refused.stdout
+        assert leftovers() == []
+        controls += 1
+        # The release's asset was replaced by another build of the same
+        # revision and the pin names its checksum: the new library is installed.
+        (framework / "macos-arm64" / "libphi_ffi.a").write_text("synthetic library, built again")
+        rebuilt_manifest = dict(manifest, files=dict(
+            manifest["files"], **{"libphi_ffi.a": digest(framework / "macos-arm64" / "libphi_ffi.a")}))
+        (framework / "manifest.json").write_text(json.dumps(rebuilt_manifest))
+        rebuilt = tree / "PhiCore-rebuilt.xcframework.zip"
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(framework), str(rebuilt)], check=True)
+        (framework / "macos-arm64" / "libphi_ffi.a").write_text("synthetic library")
+        (framework / "manifest.json").write_text(json.dumps(manifest))
+        repinned = dict(good, release=dict(good["release"], sha256=digest(rebuilt)))
+        environment["PHI_DATA_CORE_ASSET_URL"] = rebuilt.as_uri()
+        replaced = run(repinned)
+        assert replaced.returncode == 0 and "is installed" not in replaced.stdout, replaced.stderr + replaced.stdout
+        assert library.read_text() == "synthetic library, built again"
+        assert record.read_text().strip() == repinned["release"]["sha256"] and leftovers() == []
+        again = run(repinned)
+        assert again.returncode == 0 and "is installed" in again.stdout, again.stderr + again.stdout
+        environment["PHI_DATA_CORE_ASSET_URL"] = archive.as_uri()
+        # A library of the pinned revision that this script did not install
+        # (it has no record of its asset) is replaced by the pinned asset.
+        record.unlink()
+        replaced = run(good)
+        assert replaced.returncode == 0 and "is installed" not in replaced.stdout, replaced.stderr + replaced.stdout
+        assert library.read_text() == "synthetic library"
+        assert record.read_text().strip() == good["release"]["sha256"]
         # A removed library is put back; the clone stays.
         shutil.rmtree(destination / "bindings" / "swift" / "PhiCore.xcframework")
         restored = run(good)
@@ -157,7 +191,8 @@ def main():
         assert (elsewhere / "bindings" / "swift" / "PhiCore.xcframework" / "manifest.json").is_file()
         again = run(good)
         assert again.returncode == 0 and "is installed" in again.stdout, again.stderr + again.stdout
-        print(f"download_phi_data_core: installed, idempotent and restored; {controls} refusals left nothing behind")
+        print(f"download_phi_data_core: installed, idempotent, replaced for another asset and restored; "
+              f"{controls} refusals left nothing behind")
 
 
 if __name__ == "__main__":

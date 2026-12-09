@@ -117174,6 +117174,18 @@
         }
       }
     },
+    "sidebar.bookmarkContextMenu.duplicateAction" : {
+      "comment" : "Bookmark context menu - Adds a copy of the bookmark or folder right below it",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duplicate"
+          }
+        }
+      }
+    },
     "sidebar.bookmarkContextMenu.editAction" : {
       "comment" : "Edit bookmark url menu item title",
       "extractionState" : "extracted_with_value",

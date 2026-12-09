@@ -142,10 +142,15 @@ extension Bookmark: ContextMenuRepresentable {
             }
         }
         
+        let duplicate = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.duplicateAction", value: "Duplicate", comment: "Bookmark context menu - Adds a copy of the bookmark or folder right below it"),
+                                   action: #selector(duplicateBookmark),
+                                   keyEquivalent: "")
+        duplicate.target = self
         if isFolder {
             let newFolder = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.newNestedFolderAction", value: "New Nested Folder...", comment: "Bookmark New Folder menu item"), action: #selector(newFolder), keyEquivalent: "")
             newFolder.target = self
             menu.addItem(newFolder)
+            menu.addItem(duplicate)
         } else {
             let editURL =  NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.editAction", value: "Edit...", comment: "Edit bookmark url menu item title"), action: #selector(edit), keyEquivalent: "")
             editURL.target = self
@@ -173,7 +178,9 @@ extension Bookmark: ContextMenuRepresentable {
             } else {
                 menu.addItem(editURL)
             }
-            
+
+            menu.addItem(duplicate)
+
             // Route split-view bookmarks through a dedicated action that
             // opens a fresh duplicate split without touching the existing
             // bookmark→split binding. The menu title stays "Open in New Tab"
@@ -339,6 +346,11 @@ extension Bookmark: ContextMenuRepresentable {
     @MainActor
     @objc private func closeOpenTab() {
         contextMenuState?.closeBookmark(self)
+    }
+
+    @MainActor
+    @objc private func duplicateBookmark() {
+        contextMenuState?.duplicateBookmark(guid: guid)
     }
 
     @objc private func openInNewTab() {

@@ -72881,8 +72881,8 @@
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Website-Vorschauen"
+            "state" : "translated",
+            "value" : "Inhaltsbasierte Tab-Vorschau"
           }
         },
         "en" : {
@@ -72893,44 +72893,44 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vistas previas de sitios"
+            "state" : "translated",
+            "value" : "Vista previa de pestañas según el contenido"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aperçus des sites"
+            "state" : "translated",
+            "value" : "Aperçu des onglets basé sur le contenu"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "サイトプレビュー"
+            "state" : "translated",
+            "value" : "コンテンツに応じたタブプレビュー"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "사이트 미리보기"
+            "state" : "translated",
+            "value" : "내용 인식 탭 미리보기"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sitevoorbeelden"
+            "state" : "translated",
+            "value" : "Tabbladvoorbeeld op basis van inhoud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "网站预览"
+            "state" : "translated",
+            "value" : "内容感知标签页预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "網站預覽"
+            "state" : "translated",
+            "value" : "內容感知分頁預覽"
           }
         }
       }

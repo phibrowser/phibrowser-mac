@@ -248,7 +248,7 @@ enum DataCoreLegacyExport {
 
     /// Opens the sealed copy with the kept models of format 15 and the
     /// store's own migration plan (an older copy is migrated on the copy; the
-    /// original is never opened; a newer one is unreadable), reads every row
+    /// original is never opened; a newer one is unreadable), reads the in-scope rows
     /// of the five models into records and counts the rows of the entities
     /// that the export does not carry.
     static func storeRecords(sealedStore: URL) throws -> StoreRead {
@@ -277,10 +277,38 @@ enum DataCoreLegacyExport {
         }
     }
 
+    /// Earlier clients can leave the hidden root of a Space under its former
+    /// Profile. Its bookmark list is scoped to both IDs. Omit only the empty,
+    /// unlinked placeholder when that Space already has its real root.
+    private static func tabsForExport(_ tabs: [TabDataModel], profiles: [ProfileModel],
+                                      spaces: [SpaceModel]) -> [TabDataModel] {
+        let roots = Set((profiles.compactMap(\.bookmarkRoot) + spaces.compactMap(\.bookmarkRoot))
+            .map(\.persistentModelID))
+        let spacesByID = Dictionary(grouping: spaces, by: \.spaceId)
+        let guidCounts = tabs.reduce(into: [String: Int]()) { $0[$1.guid, default: 0] += 1 }
+
+        return tabs.filter { tab in
+            guard tab.dataType == .bookmarkFolder, tab.parent == nil,
+                  !roots.contains(tab.persistentModelID),
+                  let id = tab.spaceId, id != LocalStore.defaultSpaceId,
+                  let matches = spacesByID[id], matches.count == 1, let space = matches.first,
+                  let profileID = tab.profileId, tab.profile?.profileId == profileID,
+                  space.profileId != profileID,
+                  let root = space.bookmarkRoot, root.dataType == .bookmarkFolder,
+                  root.parent == nil, root.spaceId == id, root.profileId == space.profileId,
+                  tab.children.isEmpty, guidCounts[tab.guid] == 1,
+                  tab.syncId == nil, tab.locationUpdatedDate == nil, tab.contentUpdatedDate == nil,
+                  tab.source == TabSource.phi.rawValue, tab.index == 0, tab.overrideTitle == nil,
+                  tab.title == root.title, tab.url.absoluteString == "https://bookmark.phi/folder"
+            else { return true }
+            return false
+        }
+    }
+
     static func records(in context: ModelContext) throws -> [Phi_Host_V1_LegacyExportRecord] {
         let profiles = try context.fetch(FetchDescriptor<ProfileModel>())
         let spaces = try context.fetch(FetchDescriptor<SpaceModel>())
-        let tabs = try context.fetch(FetchDescriptor<TabDataModel>())
+        let tabs = try tabsForExport(context.fetch(FetchDescriptor<TabDataModel>()), profiles: profiles, spaces: spaces)
         let rules = try context.fetch(FetchDescriptor<SpaceURLRule>())
         let settings = try context.fetch(FetchDescriptor<BrowserDataSettingsModel>())
 

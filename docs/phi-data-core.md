@@ -1275,6 +1275,14 @@ them for a proven account and keeps them as evidence otherwise); the parked devi
 read. Handles are the entity's
 letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
 
+The Mac exporter omits a stale hidden bookmark root when a non-default Space already
+has a valid root and the empty placeholder belongs to a different Profile. The old
+bookmark list selects both the Space and its owning Profile, so that placeholder was
+unreachable. The filter applies before assigning export handles, including the
+Profile's tab list. Linked roots, child folders, folders with children, and folders
+with sync identities or edit stamps remain subject to the normal import checks.
+The original store stays intact. A changed app build retries an earlier refusal.
+
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
 which the build of `f86f58a6` could not open (`unreadableSource`, a safe failure: the legacy

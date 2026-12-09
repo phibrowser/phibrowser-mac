@@ -259,6 +259,70 @@ final class LegacyImportTests: XCTestCase {
 
     // MARK: Witnesses
 
+    /// An empty root left under an old Profile after its Space changed owners.
+    private func addStaleRoot(to account: Account,
+                              configure: (TabDataModel, ModelContext) -> Void = { _, _ in }) throws {
+        try writeStore(account) { context in
+            let spaces = try context.fetch(FetchDescriptor<SpaceModel>())
+            let work = try XCTUnwrap(spaces.first { $0.spaceId == "work" })
+            let root = try XCTUnwrap(work.bookmarkRoot)
+            let folderURL = URL(string: "https://bookmark.phi/folder")!
+            root.url = folderURL
+            let other = ProfileModel(guid: "other-guid", profileId: "Other")
+            context.insert(other)
+            func folder(_ id: String, owner: ProfileModel?) -> TabDataModel {
+                let tab = TabDataModel(title: root.title, guid: id, index: 0, url: folderURL,
+                                       favicon: nil, createdDate: Self.date(1), updatedDate: Self.date(1))
+                tab.type = 3
+                tab.spaceId = work.spaceId
+                tab.profileId = owner?.profileId
+                tab.profile = owner
+                context.insert(tab)
+                return tab
+            }
+            folder("visible-empty", owner: root.profile).parent = root
+            configure(folder("stale-root", owner: other), context)
+        }
+    }
+
+    func testStaleEmptyRootDoesNotBlockTheSpaceOrRemoveVisibleEmptyFolders() async throws {
+        let account = try account()
+        try neverSynced(account)
+        try addStaleRoot(to: account)
+        let before = legacyDigests(account)
+        guard driver(account).run() == .activated else { return XCTFail("The stale root blocked import") }
+        let snapshots = try await mountedSnapshots(account)
+        let ids = Set(snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+        XCTAssertTrue(ids.isSuperset(of: ["visible-empty", "folder", "bookmark"]))
+        XCTAssertFalse(ids.contains("stale-root"))
+        XCTAssertEqual(legacyDigests(account), before)
+    }
+
+    func testStaleRootWithAChildOrSyncIdentityStillRefusesImport() throws {
+        for hasChild in [true, false] {
+            let account = try account()
+            try neverSynced(account)
+            try addStaleRoot(to: account) { stale, context in
+                if hasChild {
+                    let child = TabDataModel(title: "Keep", guid: "child", index: 0,
+                                             url: URL(string: "https://example.com/keep")!, favicon: nil,
+                                             createdDate: Self.date(2), updatedDate: Self.date(2))
+                    child.type = 2
+                    child.profileId = stale.profileId
+                    child.profile = stale.profile
+                    child.spaceId = stale.spaceId
+                    child.parent = stale
+                    context.insert(child)
+                } else {
+                    stale.syncId = UUID().uuidString.lowercased()
+                }
+            }
+            let before = legacyDigests(account)
+            guard case .needsRepair = driver(account).run() else { return XCTFail("Expected a refusal") }
+            XCTAssertEqual(legacyDigests(account), before)
+        }
+    }
+
     func testANeverSyncedLegacyAccountMigratesAndMountsWithEveryRow() async throws {
         let account = try account()
         try neverSynced(account)

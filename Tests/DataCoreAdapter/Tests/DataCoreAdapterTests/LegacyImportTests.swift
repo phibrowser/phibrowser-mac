@@ -285,6 +285,34 @@ final class LegacyImportTests: XCTestCase {
         }
     }
 
+    func testImportedSpaceUsesItsOriginalPaletteEncodingAfterRemount() async throws {
+        for version in [3, 7] {
+            let account = try account()
+            try neverSynced(account)
+            var entry: [String: Any] = ["version": version, "colorCount": 1, "harmony": "single",
+                                        "hue": 0.5625, "saturation": 1.0, "brightness": 1.0]
+            if version == 7 {
+                entry["opacity"] = 0.73
+                entry["noise"] = 0.24
+                entry["colorSaturation"] = 0.64
+            }
+            let data = try JSONSerialization.data(withJSONObject: ["work": entry])
+            let file = liveDefaults(account)
+            var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file),
+                                                                             format: nil) as? [String: Any])
+            plist["spaceThemePalettes"] = data
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: file)
+            XCTAssertEqual(driver(account).run(), .activated)
+            for _ in 0..<2 {
+                let snapshots = try await mountedSnapshots(account)
+                let row = try XCTUnwrap(snapshots[.spaces]?.spaces.spaces.first { $0.id == "work" })
+                let json = try XCTUnwrap(DataCoreSpaceTheme(row.appearance).palette?.macJSON)
+                let decoded = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary
+                XCTAssertEqual(decoded, entry as NSDictionary)
+            }
+        }
+    }
+
     func testStaleEmptyRootDoesNotBlockTheSpaceOrRemoveVisibleEmptyFolders() async throws {
         let account = try account()
         try neverSynced(account)

@@ -117,6 +117,10 @@ def main():
         environment["PHI_DATA_CORE_ASSET_URL"] = archive.as_uri()
         controls += 1
 
+        source = {k: v for k, v in good.items() if k != "release"}
+        source["source_only"] = True
+        assert run(source).returncode != 0 and not destination.exists()
+        controls += 1
         # A fresh installation.
         installed = run(good)
         assert installed.returncode == 0, installed.stderr + installed.stdout
@@ -124,6 +128,9 @@ def main():
         library = destination / "bindings" / "swift" / "PhiCore.xcframework" / "macos-arm64" / "libphi_ffi.a"
         assert library.read_text() == "synthetic library"
         assert leftovers() == []
+        assert run(source).returncode == 0
+        assert run(dict(source, core_revision=other)).returncode != 0
+        controls += 1
         # Idempotent: the installation is left as it is.
         stamp = library.stat().st_mtime_ns
         again = run(good)

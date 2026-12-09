@@ -35,12 +35,18 @@ final class SpaceThemeTests: XCTestCase {
         XCTAssertEqual(expected, .none)
         enum Step { case pin(String?), present(DataCoreSpacePresentation) }
         let palette = DataCoreSpaceTheme.Palette(hue: 0.25, saturation: 0.5, brightness: 0.75, harmony: .analogous)
+        var native = palette
+        native.macJSON = #"{"version":7,"hue":0.25,"saturation":0.5,"brightness":0.75,"harmony":"analogous","colorCount":2,"opacity":0.81}"#
+        var translucent = native
+        translucent.macJSON = native.macJSON?.replacingOccurrences(of: "0.81", with: "0.23")
         let steps: [Step] = [
             .pin("ocean"),
             .present(.overlayLightSaturation(0.35)),
             .present(.overlayDarkSaturation(0.95)),
             .present(.pureThemeSlider(140)),
             .present(.palette(palette)),
+            .present(.palette(native)),
+            .present(.palette(translucent)),
             .present(.pureThemeSlider(30)),
             .present(.overlayDarkSaturation(0.5)),
             .pin("forest"),

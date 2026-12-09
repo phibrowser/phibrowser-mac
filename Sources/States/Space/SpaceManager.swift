@@ -7258,9 +7258,8 @@ final class SpaceManager: ObservableObject {
         }
     }
 
-    /// The core's harmony of a palette. The core's palette model has no
-    /// harmony of three analogous colours (the Mac's palette coding version
-    /// 7, core open item A2), so such a palette is sent as `analogous`
+    /// The compact harmony for hosts that do not read the full Mac palette.
+    /// Three analogous colours project to `analogous`
     /// (docs/phi-data-core.md, "The merge of the Mac dev line at `d19373f7`").
     static func coreHarmony(_ harmony: ThemePalette.Harmony) -> Phi_Host_V1_PaletteHarmony {
         switch harmony {
@@ -7273,6 +7272,9 @@ final class SpaceManager: ObservableObject {
 
     func themePalette(forSpaceId spaceId: String) -> ThemePalette? {
         guard let palette = coreSpaceThemes[spaceId]?.palette else { return nil }
+        if let json = palette.macJSON, let decoded = try? JSONDecoder().decode(ThemePalette.self, from: Data(json.utf8)) {
+            return decoded
+        }
         return ThemePalette(hue: palette.hue, saturation: palette.saturation, brightness: palette.brightness,
                             harmony: Self.themeHarmony(palette.harmony))
     }
@@ -7296,9 +7298,14 @@ final class SpaceManager: ObservableObject {
     /// per-Space theme path, including every window presenting that Space.
     func setThemePalette(_ palette: ThemePalette, forSpaceId spaceId: String, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
+        guard themePalette(forSpaceId: spaceId) != palette else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(palette) else { return }
         let value = DataCoreSpacePresentation.palette(.init(hue: palette.hue, saturation: palette.saturation,
                                                             brightness: palette.brightness,
-                                                            harmony: Self.coreHarmony(palette.harmony)))
+                                                            harmony: Self.coreHarmony(palette.harmony),
+                                                            macJSON: String(decoding: data, as: UTF8.self)))
         let current = coreSpaceThemes[spaceId] ?? .none
         guard current.presenting(value) != current else { return }
         sendCoreThemeWrite(spaceId, optimistic: current.presenting(value)) { writer, creations in

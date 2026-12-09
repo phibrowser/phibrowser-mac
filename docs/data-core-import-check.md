@@ -135,8 +135,8 @@ who turned usage statistics off are reported anonymously, as for every native
 event. Local log lines carry the same tags only.
 
 The export also carries the device defaults `PhiAgentOnlyProfileIds` and
-`PhiAgentFallbackProfileId` when the device holds them (exporter of the
-integration branch at `678e53e7`), so that the core's import keeps the agents'
+`PhiAgentFallbackProfileId` when the device holds them (as the exporter of the
+integration branch does), so that the core's import keeps the agents'
 Profiles on the device. Their values are Profile identifiers: they go only into
 the export inside the check's work directory and count as rows in
 `rows_default`. They never reach the event, the log or the local trigger's file
@@ -187,7 +187,7 @@ the prefix `[ImportCheck]`: in the app's log files,
 the unified log (`log show --last 30m --predicate 'eventMessage CONTAINS "[ImportCheck]"'`).
 A check that is not run logs `[ImportCheck] not run: <reason>`.
 
-Found in the first run in the virtual machine (2026-12-07), in the app's live
+Found in the first run on a device (2026-12-07), in the app's live
 inputs that the hostless suites inject: "no journal" read as a pending guest
 migration (a `try?` flattened the optional of the journal read), so the check
 never ran; and the free space was the capacity for opportunistic usage, which

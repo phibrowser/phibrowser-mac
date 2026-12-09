@@ -4,9 +4,9 @@ import Foundation
 import PhiDataCore
 import SwiftData
 
-/// The account directory's legacy data as the migration reads it (M6-6,
-/// docs/phi-data-core.md, "The import of legacy data"): the legacy store's
-/// files and the files of the legacy sync engine. Discovery only looks; it
+/// The account directory's legacy data as the migration reads it
+/// (docs/data-core-import-check.md): the legacy store's files and the files
+/// of the legacy sync engine. Discovery only looks; it
 /// never opens, moves or writes a file.
 struct DataCoreLegacySource: Equatable {
     /// The store file: `localDB/LocalStore.sqlite`, or the older place
@@ -20,9 +20,8 @@ struct DataCoreLegacySource: Equatable {
     let syncFiles: [URL]
     /// The other entries of `sync/`: never exported, only counted.
     let otherSyncEntries: Int
-    /// The seal of the device's listed defaults (M6-4, the coordinator's
-    /// ruling R8(a)): a binary property list in the host's migration
-    /// directory, or its copy in a sealed source. Discovery leaves it nil; the
+    /// The seal of the device's listed defaults: a binary property list in
+    /// the host's migration directory, or its copy in a sealed source. Discovery leaves it nil; the
     /// driver adds it after the seal, and from then on it is part of the
     /// digest.
     var deviceDefaults: URL? = nil
@@ -160,10 +159,10 @@ enum DataCoreLegacyExport {
     /// The device's defaults keys that format 1 carries beside the settings
     /// (`MAC_DEVICE_DEFAULTS`). The core applies the settings when
     /// `phi.sync.cursorAccount` proves the account and keeps them as evidence
-    /// otherwise (M6-4, the coordinator's ruling R9). The core lists no key of
+    /// otherwise. The core lists no key of
     /// the parked device registration (`phi.sync.pendingDeviceRegistration.*`,
     /// secret material, `SECRET_KEY_PREFIXES`) and no presence flag for it, so
-    /// nothing of it is read or exported (ruling R8(c)).
+    /// nothing of it is read or exported.
     ///
     /// The last two mark the Profiles that the device keeps for its agents
     /// (core ABI 1.63, `phi_core::legacy_agent_profiles`): the import keeps
@@ -435,8 +434,8 @@ enum DataCoreLegacyExport {
         return (records, files)
     }
 
-    /// The device's listed defaults that its persistent domain holds (the
-    /// coordinator's ruling R8(b)): never a registered default, an argument
+    /// The device's listed defaults that its persistent domain holds: never
+    /// a registered default, an argument
     /// or the global domain, which `UserDefaults.object(forKey:)` would also
     /// answer, so a setting that the user never set is absent. Keys off the
     /// closed list are left out.
@@ -549,25 +548,23 @@ enum DataCoreLegacyExport {
     }
 }
 
-/// The device-level seal of the device's listed defaults (M6-4, the
-/// coordinator's ruling of 2026-12-03; docs/phi-data-core.md, "The sync
-/// state of a synced account"). The settings mirror of this branch writes the
-/// mounted store's values (the guest's, another account's) into the same
-/// `UserDefaults` keys that the legacy client kept for the account named by
-/// `phi.sync.cursorAccount`, and this branch never touches that key or the
-/// sidecars. A device's settings therefore count as proven for an account
-/// only from a seal taken before any store of this branch could write them:
-/// once per data root, at the first `AccountDataCore.shared(for:)` of the
-/// process, before any mount. The file is written only when absent and never
-/// rewritten. It is trusted only when no store of this branch was ever
-/// mounted on the device (no `users/*/core/claim.json`; a claim is written
-/// before every mount); an untrusted, unreadable or absent file makes the
-/// export leave `phi.sync.cursorAccount` out, so the core attributes none of
-/// the values to the account: it takes them as the store's first values
-/// without a stamp, which never beat an account's value and are never
-/// published, and keeps every entry as evidence (the owner's decision of
-/// 2026-12-03 on question 2). Without a readable file the values come from
-/// the live persistent domain (`sourceSeal`).
+/// The device-level seal of the device's listed defaults. The settings mirror
+/// of the core integration branch writes the mounted store's values (the
+/// guest's, another account's) into the same `UserDefaults` keys that the
+/// legacy client kept for the account named by `phi.sync.cursorAccount`, and
+/// that branch never touches that key or the sidecars. A device's settings
+/// therefore count as proven for an account only from a seal taken before any
+/// store of that branch could write them: once per data root, at the first
+/// `AccountDataCore.shared(for:)` of the process, before any mount. The file
+/// is written only when absent and never rewritten. It is trusted only when
+/// no store of that branch was ever mounted on the device (no
+/// `users/*/core/claim.json`; a claim is written before every mount); an
+/// untrusted, unreadable or absent file makes the export leave
+/// `phi.sync.cursorAccount` out, so the core attributes none of the values to
+/// the account: it takes them as the store's first values without a stamp,
+/// which never beat an account's value and are never published, and keeps
+/// every entry as evidence. Without a readable file the values come from the
+/// live persistent domain (`sourceSeal`).
 enum DataCoreDeviceDefaultsSeal {
     static let fileName = "core-device-defaults.plist"
     static let cursorAccountKey = "phi.sync.cursorAccount"
@@ -647,9 +644,8 @@ enum DataCoreDeviceDefaultsSeal {
     /// Without a readable file (its write failed, or it was damaged) the
     /// device's values are still exported, from the live persistent domain
     /// `persistentDomain` and never with `phi.sync.cursorAccount`, so that
-    /// the core takes them as the store's first values without a stamp (the
-    /// owner's decision of 2026-12-03 on question 2: the old values are not
-    /// lost; the coordinator's ruling of the same day). The live domain may
+    /// the core takes them as the store's first values without a stamp and
+    /// the old values are not lost. The live domain may
     /// hold what the settings mirror wrote for another store; such values are
     /// never attributed to an account and never published.
     static func sourceSeal(dataRoot: URL, persistentDomain: () -> [String: Any]?) -> [String: Any] {

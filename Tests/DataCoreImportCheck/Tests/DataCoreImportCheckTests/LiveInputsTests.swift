@@ -5,7 +5,7 @@ import XCTest
 @testable import DataCoreImportCheck
 
 /// The decisions of the app's live environment (`DataCoreImportCheckLiveInputs`),
-/// which the other suites inject. The first run in the test virtual machine
+/// which the other suites inject. The first run on a device
 /// found two of them wrong: "no journal" read as a pending guest migration,
 /// and the free space was the opportunistic capacity (50 MB on a volume with
 /// 12.3 GB free).

@@ -151,6 +151,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             now: { clock },
             defaults: try makeDefaults()
@@ -194,6 +195,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             isAppVisible: { true },
             defaults: try makeDefaults())
@@ -232,6 +234,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             now: { clock },
             isAppVisible: { visible },
@@ -268,6 +271,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             isAppVisible: { true },
             defaults: try makeDefaults())
@@ -308,6 +312,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             isAppVisible: { true },
             defaults: defaults)
@@ -373,6 +378,7 @@ final class SitePreviewTests: XCTestCase {
             broadcast: { type, payload in
                 let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
                 sent.append((type, object ?? [:]))
+                return true
             },
             defaults: defaults)
         let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
@@ -390,7 +396,7 @@ final class SitePreviewTests: XCTestCase {
 
     func testTurningOffTheDotKeepsQueryingEverySite() throws {
         let defaults = try makeDefaults()
-        let store = SitePreviewStore(broadcast: { _, _ in }, defaults: defaults)
+        let store = SitePreviewStore(broadcast: { _, _ in true }, defaults: defaults)
         XCTAssertTrue(store.showsDot)
 
         defaults.set(false, forKey: SitePreviewSiteSettings.showsDotKey)
@@ -435,7 +441,10 @@ final class SitePreviewTests: XCTestCase {
         var sent: [String] = []
         var visible = false
         let store = SitePreviewStore(
-            broadcast: { type, _ in sent.append(type) },
+            broadcast: { type, _ in
+                sent.append(type)
+                return true
+            },
             isAppVisible: { visible },
             defaults: try makeDefaults())
         let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/0/")
@@ -446,6 +455,107 @@ final class SitePreviewTests: XCTestCase {
         store.pollWatched()
         XCTAssertEqual(sent, [SitePreviewStore.describeType])
         watch.cancel()
+    }
+
+    func testQueriesGoThroughAWatchingWindowThatHasABrowser() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        let dormantWindow = 7
+        var visible = false
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+                return true
+            },
+            isAppVisible: { visible },
+            windowHasBrowser: { $0 != dormantWindow },
+            defaults: try makeDefaults())
+        let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        let liveWatch = store.watch(key: key, windowID: 3)
+        let dormantWatch = store.watch(key: key, windowID: dormantWindow)
+        XCTAssertTrue(sent.isEmpty)
+
+        // A poll started from the dormant window still describes through window 3.
+        visible = true
+        let secondDormantWatch = store.watch(key: key, windowID: dormantWindow)
+        XCTAssertEqual(sent.map(\.type), [SitePreviewStore.describeType])
+        XCTAssertEqual(sent.first?.payload["windowId"] as? Int, 3)
+        let describeID = try XCTUnwrap(sent[0].payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        spin(until: { sent.count == 2 })
+        XCTAssertEqual(sent.last?.payload["windowId"] as? Int, 3)
+        let queryID = try XCTUnwrap(sent.last?.payload["requestId"] as? String)
+        store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        spin(until: { store.entry(for: key)?.isLoading == false })
+
+        store.refreshWatched(leaving: "https://mail.google.com/mail/u/1/#inbox", profileID: "Default")
+        spin(until: { sent.count == 3 })
+        XCTAssertEqual(sent.dropFirst().map { $0.payload["windowId"] as? Int }, [3, 3])
+        dormantWatch.cancel()
+        secondDormantWatch.cancel()
+        liveWatch.cancel()
+    }
+
+    func testPresentingASpaceRequeriesItsItemsUnlessJustFetched() throws {
+        var sent: [(type: String, payload: [String: Any])] = []
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+                return true
+            },
+            now: { clock },
+            isAppVisible: { true },
+            defaults: try makeDefaults())
+        let gmailKey = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        let notionKey = SitePreviewStore.Key(profileID: "Default", url: "https://app.notion.com/x")
+        let watches = [
+            store.watch(key: gmailKey, windowID: 3),
+            store.watch(key: gmailKey, windowID: 4),
+            store.watch(key: notionKey, windowID: 4),
+        ]
+        let describeID = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+        spin(until: { sent.count == 3 })
+        for query in sent.dropFirst() {
+            let queryID = try XCTUnwrap(query.payload["requestId"] as? String)
+            store.handleQueryResult(payload: Self.gmailResult.replacingOccurrences(of: "REQ", with: queryID))
+        }
+        spin(until: { [gmailKey, notionKey].allSatisfy { store.entry(for: $0)?.isLoading == false } })
+
+        store.refreshWatched(inWindow: 3)
+        XCTAssertEqual(store.entry(for: gmailKey)?.isLoading, false, "a result fetched within maxAge is reused")
+        XCTAssertEqual(sent.count, 3)
+
+        clock += 31
+        store.refreshWatched(inWindow: 3)
+        spin(until: { sent.count == 4 })
+        XCTAssertEqual(sent.dropFirst(3).map { $0.payload["url"] as? String }, [gmailKey.url],
+                       "only the items the presented window watches")
+        watches.forEach { $0.cancel() }
+    }
+
+    func testAnUndeliveredQueryFailsAtOnce() throws {
+        var delivers = true
+        var sent: [(type: String, payload: [String: Any])] = []
+        let store = SitePreviewStore(
+            broadcast: { type, payload in
+                let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+                sent.append((type, object ?? [:]))
+                return delivers
+            },
+            defaults: try makeDefaults())
+        let key = SitePreviewStore.Key(profileID: "Default", url: "https://mail.google.com/mail/u/1/")
+        XCTAssertNil(store.capability(for: key.url, windowID: 3))
+        let describeID = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        store.handleDescribeResult(payload: Self.describeJSON.replacingOccurrences(of: "\"d1\"", with: "\"\(describeID)\""))
+
+        delivers = false
+        store.refreshIfNeeded(key: key, windowID: 3)
+        spin(until: { store.entry(for: key)?.failed == true })
+        XCTAssertEqual(store.entry(for: key)?.failed, true)
+        XCTAssertEqual(store.entry(for: key)?.isLoading, false, "no wait for the reply timeout")
     }
 
     func testDecodesGoogleCalendarPreview() throws {

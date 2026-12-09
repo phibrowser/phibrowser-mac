@@ -15,7 +15,9 @@ import Combine
 /// is current when it opens and the pinned tab's dot stays right.
 @MainActor
 final class SitePreviewStore: ObservableObject {
-    static let shared = SitePreviewStore()
+    static let shared = SitePreviewStore(windowHasBrowser: { windowID in
+        SpaceSessionControllersManager.shared.controller(for: windowID).map { !$0.isDormant } ?? false
+    })
 
     struct Key: Hashable {
         let profileID: String
@@ -57,11 +59,23 @@ final class SitePreviewStore: ObservableObject {
     @Published private(set) var fetchingServices: Set<SitePreviewService>
     @Published private(set) var showsDot: Bool
 
-    private let broadcast: @MainActor (String, String) -> Void
+    private enum QueryFailure: String, Error {
+        /// Chromium found no Browser for the window, so Mirage never got the query.
+        case undelivered
+        case timeout
+        case undecodable
+    }
+
+    /// Returns whether Chromium accepted the message for a Browser.
+    private let broadcast: @MainActor (String, String) -> Bool
     private let now: () -> Date
-    private var pendingQueries: [String: CheckedContinuation<SitePreviewQueryResult?, Never>] = [:]
+    private var pendingQueries: [String: CheckedContinuation<Result<SitePreviewQueryResult, QueryFailure>, Never>] = [:]
     private var describeRequestID: String?
     private let isAppVisible: @MainActor () -> Bool
+    /// Whether Chromium has a Browser under the window id. A dormant Space
+    /// session has reserved its id and built its sidebar without one, and a
+    /// message routed through it is dropped.
+    private let windowHasBrowser: @MainActor (Int) -> Bool
     /// Watch counts per key and window; queries go through a window still watching.
     private var watchers: [Key: [Int: Int]] = [:]
     private var pollTimer: Timer?
@@ -70,18 +84,21 @@ final class SitePreviewStore: ObservableObject {
     private var defaultsObserver: AnyCancellable?
 
     init(
-        broadcast: @escaping @MainActor (String, String) -> Void = { type, payload in
-            ExtensionMessaging.shared.broadcastToExtensions(type: type, payload: payload)
+        broadcast: @escaping @MainActor (String, String) -> Bool = { type, payload in
+            ChromiumLauncher.sharedInstance().bridge?
+                .broadcastMessageToExtensions(withType: type, payload: payload) ?? false
         },
         now: @escaping () -> Date = Date.init,
         isAppVisible: @escaping @MainActor () -> Bool = {
             NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
         },
+        windowHasBrowser: @escaping @MainActor (Int) -> Bool = { _ in true },
         defaults: UserDefaults = .standard
     ) {
         self.broadcast = broadcast
         self.now = now
         self.isAppVisible = isAppVisible
+        self.windowHasBrowser = windowHasBrowser
         self.defaults = defaults
         fetchingServices = SitePreviewSiteSettings.fetchingServices(in: defaults)
         showsDot = SitePreviewSiteSettings.showsDot(in: defaults)
@@ -150,8 +167,18 @@ final class SitePreviewStore: ObservableObject {
         }
     }
 
+    /// Re-queries the items a window's Space watches when it comes on screen,
+    /// except those fetched within `maxAge`: a quick run of Space switches
+    /// shares most items and should not repeat their queries.
+    func refreshWatched(inWindow windowID: Int) {
+        for (key, windows) in watchers where windows[windowID] != nil {
+            refreshIfNeeded(key: key, windowID: windowID)
+        }
+    }
+
     private func refresh(key: Key, windowID: Int, ignoresMaxAge: Bool) {
-        guard let capability = capability(for: key.url, windowID: windowID),
+        guard let windowID = browserWindow(for: key, preferring: windowID),
+              let capability = capability(for: key.url, windowID: windowID),
               let service = capability.service else { return }
         var entry = entries[key] ?? Entry()
         if entry.isLoading { return }
@@ -169,16 +196,29 @@ final class SitePreviewStore: ObservableObject {
             // before the defaults notification reached the store.
             guard SitePreviewSiteSettings.fetchingServices(in: defaults).contains(service),
                   entries[key]?.requestID == requestID else { return }
-            let result = await query(
+            let outcome = await query(
                 requestID: requestID, service: service, url: key.url,
                 sections: capability.sections, windowID: windowID)
-            apply(result, for: key, requestID: requestID)
+            apply(outcome, for: key, requestID: requestID, windowID: windowID)
         }
+    }
+
+    /// `windowID` when Chromium has a Browser for it, else another window
+    /// watching `key` that has one. Nil defers the query to a later poll.
+    private func browserWindow(for key: Key, preferring windowID: Int) -> Int? {
+        if windowHasBrowser(windowID) { return windowID }
+        return watchers[key]?.keys.first { windowHasBrowser($0) }
     }
 
     /// Ignores a reply the entry no longer waits for: its site was turned
     /// off, or a newer query replaced it.
-    private func apply(_ result: SitePreviewQueryResult?, for key: Key, requestID: String) {
+    private func apply(
+        _ outcome: Result<SitePreviewQueryResult, QueryFailure>,
+        for key: Key,
+        requestID: String,
+        windowID: Int
+    ) {
+        let result = try? outcome.get()
         if let result, result.capabilitiesVersion != capabilities?.capabilitiesVersion {
             capabilities = nil
             updatePolling()
@@ -192,16 +232,26 @@ final class SitePreviewStore: ObservableObject {
             entry.failed = false
         } else {
             entry.failed = true
-            AppLogWarn("[SitePreview] query failed url=\(key.url) error=\(result?.error ?? "timeout")")
+            let error = switch outcome {
+            case .success(let result): result.error ?? "noPreview"
+            case .failure(let failure): failure.rawValue
+            }
+            AppLogWarn("[SitePreview] query failed url=\(key.url) windowId=\(windowID) error=\(error)")
         }
         entries[key] = entry
     }
 
     private func requestDescribe(windowID: Int) {
-        guard describeRequestID == nil else { return }
+        guard describeRequestID == nil, windowHasBrowser(windowID) else { return }
         let requestID = UUID().uuidString
         describeRequestID = requestID
-        broadcast(Self.describeType, Self.json(["requestId": requestID, "windowId": windowID]))
+        guard broadcast(Self.describeType, Self.json(["requestId": requestID, "windowId": windowID])) else {
+            if describeRequestID == requestID {
+                describeRequestID = nil
+            }
+            AppLogWarn("[SitePreview] describe undelivered windowId=\(windowID)")
+            return
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.replyTimeout * 1_000_000_000))
             guard let self, self.describeRequestID == requestID else { return }
@@ -216,20 +266,24 @@ final class SitePreviewStore: ObservableObject {
         url: String,
         sections: [String],
         windowID: Int
-    ) async -> SitePreviewQueryResult? {
-        broadcast(Self.queryType, Self.json([
+    ) async -> Result<SitePreviewQueryResult, QueryFailure> {
+        let payload = Self.json([
             "requestId": requestID,
             "windowId": windowID,
             "service": service.rawValue,
             "url": url,
             "sections": sections,
             "limit": Self.itemLimit,
-        ]))
+        ])
         return await withCheckedContinuation { continuation in
             pendingQueries[requestID] = continuation
+            guard broadcast(Self.queryType, payload) else {
+                pendingQueries.removeValue(forKey: requestID)?.resume(returning: .failure(.undelivered))
+                return
+            }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(Self.replyTimeout * 1_000_000_000))
-                self?.pendingQueries.removeValue(forKey: requestID)?.resume(returning: nil)
+                self?.pendingQueries.removeValue(forKey: requestID)?.resume(returning: .failure(.timeout))
             }
         }
     }
@@ -310,7 +364,8 @@ final class SitePreviewStore: ObservableObject {
     }
 
     private func poll(key: Key, windowID: Int) {
-        guard let service = capability(for: key.url, windowID: windowID)?.service else { return }
+        guard let windowID = browserWindow(for: key, preferring: windowID),
+              let service = capability(for: key.url, windowID: windowID)?.service else { return }
         var interval = Self.pollInterval(for: service)
         if ProcessInfo.processInfo.isLowPowerModeEnabled {
             interval *= Self.lowPowerFactor
@@ -339,11 +394,11 @@ final class SitePreviewStore: ObservableObject {
         guard let data = payload.data(using: .utf8) else { return }
         do {
             let result = try JSONDecoder().decode(SitePreviewQueryResult.self, from: data)
-            pendingQueries.removeValue(forKey: result.requestId)?.resume(returning: result)
+            pendingQueries.removeValue(forKey: result.requestId)?.resume(returning: .success(result))
         } catch {
             AppLogWarn("[SitePreview] undecodable query result: \(error)")
             if let requestID = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["requestId"] as? String {
-                pendingQueries.removeValue(forKey: requestID)?.resume(returning: nil)
+                pendingQueries.removeValue(forKey: requestID)?.resume(returning: .failure(.undecodable))
             }
         }
     }

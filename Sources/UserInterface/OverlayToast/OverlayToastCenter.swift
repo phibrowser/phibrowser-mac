@@ -330,11 +330,24 @@ extension OverlayToastCenter {
 
     @discardableResult
     func showClearedTabsConfirmation(in browserState: BrowserState) -> UUID? {
-        let shortcut = "⌘Z"
         let format = NSLocalizedString(
             "tabs.clearAll.confirmation",
             value: "Cleared Tabs. Use %@ to undo.",
             comment: "Tab cleanup toast - Confirmation after tabs close; %@ is the Undo keyboard shortcut")
+        return showUndoConfirmation(format, in: browserState)
+    }
+
+    @discardableResult
+    func showFolderDeletedConfirmation(in browserState: BrowserState) -> UUID? {
+        let format = NSLocalizedString(
+            "common.bookmarkDeletion.folderDeleted",
+            value: "Folder deleted. Use %@ to undo.",
+            comment: "Toast after deleting a bookmark folder; %@ is the Undo keyboard shortcut")
+        return showUndoConfirmation(format, in: browserState)
+    }
+
+    private func showUndoConfirmation(_ format: String, in browserState: BrowserState) -> UUID? {
+        let shortcut = "⌘Z"
         return show(
             title: "", message: String(format: format, shortcut),
             placement: .topTrailing, in: .windowId(browserState.windowId),

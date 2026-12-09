@@ -33463,6 +33463,17 @@
         }
       }
     },
+    "common.bookmarkDeletion.folderDeleted" : {
+      "comment" : "Toast after deleting a bookmark folder; %@ is the Undo keyboard shortcut",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder deleted. Use %@ to undo."
+          }
+        }
+      }
+    },
     "common.bookmarkDeletion.foldersMessage" : {
       "comment" : "Bookmark multi-selection delete confirmation body for folders",
       "extractionState" : "extracted_with_value",

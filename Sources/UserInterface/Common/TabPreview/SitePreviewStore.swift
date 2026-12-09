@@ -1,0 +1,317 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import AppKit
+import Combine
+
+/// Phi's side of the Site Preview protocol (Mirage `docs/site-preview.md`).
+///
+/// Mirage only answers queries, so this store decides when to ask and keeps
+/// the results: a hover shows the cached preview at once and refreshes it
+/// when it is older than `maxAge`. Pinned tabs and bookmarks in the sidebar
+/// are also watched and re-queried every `pollInterval(for:)`, so the card
+/// is current when it opens and the pinned tab's dot stays right.
+@MainActor
+final class SitePreviewStore: ObservableObject {
+    static let shared = SitePreviewStore()
+
+    struct Key: Hashable {
+        let profileID: String
+        let url: String
+    }
+
+    struct Entry: Equatable {
+        var preview: SitePreview?
+        var fetchedAt: Date?
+        var isLoading = false
+        var failed = false
+        /// When the last query started, whether or not it succeeded.
+        var requestedAt: Date?
+    }
+
+    static let describeType = "sitePreview.describe"
+    static let describeResultType = "sitePreview.describeResult"
+    static let queryType = "sitePreview.query"
+    static let queryResultType = "sitePreview.queryResult"
+
+    private static let maxAge: TimeInterval = 30
+    private static let replyTimeout: TimeInterval = 8
+    private static let itemLimit = 10
+    /// How often watched items are checked for a due query. The tolerance
+    /// lets the system coalesce the wake-up with others.
+    private static let pollTick: TimeInterval = 60
+    private static let pollTolerance: TimeInterval = 20
+    /// Intervals stretch by this much in Low Power Mode.
+    private static let lowPowerFactor: Double = 3
+
+    @Published private(set) var capabilities: SitePreviewCapabilities?
+    @Published private(set) var entries: [Key: Entry] = [:]
+
+    private let broadcast: @MainActor (String, String) -> Void
+    private let now: () -> Date
+    private var pendingQueries: [String: CheckedContinuation<SitePreviewQueryResult?, Never>] = [:]
+    private var describeRequestID: String?
+    private let isAppVisible: @MainActor () -> Bool
+    /// Watch counts per key and window; queries go through a window still watching.
+    private var watchers: [Key: [Int: Int]] = [:]
+    private var pollTimer: Timer?
+    private var occlusionObserver: AnyCancellable?
+
+    init(
+        broadcast: @escaping @MainActor (String, String) -> Void = { type, payload in
+            ExtensionMessaging.shared.broadcastToExtensions(type: type, payload: payload)
+        },
+        now: @escaping () -> Date = Date.init,
+        isAppVisible: @escaping @MainActor () -> Bool = {
+            NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
+        }
+    ) {
+        self.broadcast = broadcast
+        self.now = now
+        self.isAppVisible = isAppVisible
+    }
+
+    /// The service that previews `url`. Nil until Mirage has described its
+    /// services; the first call asks it to.
+    func capability(for url: String, windowID: Int) -> SitePreviewCapability? {
+        guard let capabilities else {
+            requestDescribe(windowID: windowID)
+            return nil
+        }
+        return capabilities.capability(for: url)
+    }
+
+    func entry(for key: Key) -> Entry? {
+        entries[key]
+    }
+
+    /// Queries Mirage unless a fresh result or a query is already there.
+    func refreshIfNeeded(key: Key, windowID: Int) {
+        guard let capability = capability(for: key.url, windowID: windowID),
+              let service = capability.service else { return }
+        var entry = entries[key] ?? Entry()
+        if entry.isLoading { return }
+        if let fetchedAt = entry.fetchedAt, now().timeIntervalSince(fetchedAt) < Self.maxAge {
+            return
+        }
+        entry.isLoading = true
+        entry.requestedAt = now()
+        entries[key] = entry
+        Task {
+            let result = await query(
+                service: service, url: key.url, sections: capability.sections, windowID: windowID)
+            apply(result, for: key)
+        }
+    }
+
+    private func apply(_ result: SitePreviewQueryResult?, for key: Key) {
+        var entry = entries[key] ?? Entry()
+        entry.isLoading = false
+        if let preview = result?.preview {
+            entry.preview = preview
+            entry.fetchedAt = now()
+            entry.failed = false
+        } else {
+            entry.failed = true
+            AppLogWarn("[SitePreview] query failed url=\(key.url) error=\(result?.error ?? "timeout")")
+        }
+        entries[key] = entry
+        if let result, result.capabilitiesVersion != capabilities?.capabilitiesVersion {
+            capabilities = nil
+            updatePolling()
+        }
+    }
+
+    private func requestDescribe(windowID: Int) {
+        guard describeRequestID == nil else { return }
+        let requestID = UUID().uuidString
+        describeRequestID = requestID
+        broadcast(Self.describeType, Self.json(["requestId": requestID, "windowId": windowID]))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.replyTimeout * 1_000_000_000))
+            guard let self, self.describeRequestID == requestID else { return }
+            self.describeRequestID = nil
+            AppLogWarn("[SitePreview] describe timed out")
+        }
+    }
+
+    private func query(
+        service: SitePreviewService,
+        url: String,
+        sections: [String],
+        windowID: Int
+    ) async -> SitePreviewQueryResult? {
+        let requestID = UUID().uuidString
+        broadcast(Self.queryType, Self.json([
+            "requestId": requestID,
+            "windowId": windowID,
+            "service": service.rawValue,
+            "url": url,
+            "sections": sections,
+            "limit": Self.itemLimit,
+        ]))
+        return await withCheckedContinuation { continuation in
+            pendingQueries[requestID] = continuation
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Self.replyTimeout * 1_000_000_000))
+                self?.pendingQueries.removeValue(forKey: requestID)?.resume(returning: nil)
+            }
+        }
+    }
+
+    // MARK: Watching
+
+    /// How often a watched item is re-queried. New Gmail mail cannot be
+    /// foreseen, so it is the most frequent; Calendar events are known ahead,
+    /// so its dot can lag by an interval, as can the bookmark subtitles.
+    static func pollInterval(for service: SitePreviewService) -> TimeInterval {
+        switch service {
+        case .gmail: 3 * 60
+        case .googleCalendar, .linear: 10 * 60
+        case .notion: 15 * 60
+        }
+    }
+
+    /// Keeps `key` fresh while the returned token lives: queried now, then
+    /// every `pollInterval(for:)` while a Phi window is on screen. Keys that
+    /// match no service are kept but never queried.
+    func watch(key: Key, windowID: Int) -> AnyCancellable {
+        watchers[key, default: [:]][windowID, default: 0] += 1
+        if isAppVisible() {
+            poll(key: key, windowID: windowID)
+        }
+        updatePolling()
+        return AnyCancellable { [weak self] in
+            Task { @MainActor in self?.unwatch(key: key, windowID: windowID) }
+        }
+    }
+
+    private func unwatch(key: Key, windowID: Int) {
+        guard var windows = watchers[key], let count = windows[windowID] else { return }
+        windows[windowID] = count > 1 ? count - 1 : nil
+        watchers[key] = windows.isEmpty ? nil : windows
+        updatePolling()
+    }
+
+    /// One timer for every watched key, so due queries go out together and
+    /// wake Mirage once. It runs only while a watched URL has a service (or
+    /// capabilities are still unknown). Nothing is queried while every Phi
+    /// window is hidden or covered; the first window back on screen catches up.
+    private func updatePolling() {
+        let needed = watchers.keys.contains { key in
+            capabilities.map { $0.capability(for: key.url) != nil } ?? true
+        }
+        guard needed else {
+            pollTimer?.invalidate()
+            pollTimer = nil
+            occlusionObserver = nil
+            return
+        }
+        guard pollTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.pollTick, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pollWatched() }
+        }
+        timer.tolerance = Self.pollTolerance
+        pollTimer = timer
+        occlusionObserver = NotificationCenter.default
+            .publisher(for: NSWindow.didChangeOcclusionStateNotification)
+            .sink { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let window = notification.object as? NSWindow,
+                          window.occlusionState.contains(.visible) else { return }
+                    self?.pollWatched()
+                }
+            }
+    }
+
+    func pollWatched() {
+        guard isAppVisible() else { return }
+        for (key, windows) in watchers {
+            if let windowID = windows.keys.first {
+                poll(key: key, windowID: windowID)
+            }
+        }
+    }
+
+    private func poll(key: Key, windowID: Int) {
+        guard let service = capability(for: key.url, windowID: windowID)?.service else { return }
+        var interval = Self.pollInterval(for: service)
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            interval *= Self.lowPowerFactor
+        }
+        if let requestedAt = entries[key]?.requestedAt,
+           now().timeIntervalSince(requestedAt) < interval {
+            return
+        }
+        refreshIfNeeded(key: key, windowID: windowID)
+    }
+
+    // MARK: Replies from Mirage
+
+    func handleDescribeResult(payload: String) {
+        guard let data = payload.data(using: .utf8),
+              let result = try? JSONDecoder().decode(SitePreviewDescribeResult.self, from: data),
+              result.requestId == describeRequestID else { return }
+        describeRequestID = nil
+        capabilities = SitePreviewCapabilities(
+            capabilitiesVersion: result.capabilitiesVersion, services: result.services)
+        updatePolling()
+        pollWatched()
+    }
+
+    func handleQueryResult(payload: String) {
+        guard let data = payload.data(using: .utf8) else { return }
+        do {
+            let result = try JSONDecoder().decode(SitePreviewQueryResult.self, from: data)
+            pendingQueries.removeValue(forKey: result.requestId)?.resume(returning: result)
+        } catch {
+            AppLogWarn("[SitePreview] undecodable query result: \(error)")
+            if let requestID = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["requestId"] as? String {
+                pendingQueries.removeValue(forKey: requestID)?.resume(returning: nil)
+            }
+        }
+    }
+
+    private static func json(_ object: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let string = String(data: data, encoding: .utf8) else { return "{}" }
+        return string
+    }
+}
+
+/// A sidebar item's registration with `SitePreviewStore.watch`: keeps the
+/// item's URL polled and reports its entry as it changes.
+@MainActor
+final class SitePreviewSidebarWatch {
+    private var key: SitePreviewStore.Key?
+    private var watch: AnyCancellable?
+    private var entriesSubscription: AnyCancellable?
+
+    /// `onChange` gets the entry now and whenever the store publishes, so a
+    /// time-based reading of it stays current. Unbinds when `url` is nil.
+    func bind(url: String?, browserState: BrowserState?, onChange: @escaping (SitePreviewStore.Entry?) -> Void) {
+        let key = url.flatMap { url in
+            browserState.map { SitePreviewStore.Key(profileID: $0.profileId, url: url) }
+        }
+        guard key != self.key else { return }
+        self.key = key
+        watch = nil
+        entriesSubscription = nil
+        guard let key, let browserState else {
+            onChange(nil)
+            return
+        }
+        let store = SitePreviewStore.shared
+        watch = store.watch(key: key, windowID: browserState.windowId)
+        entriesSubscription = store.$entries
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] entries in
+                MainActor.assumeIsolated {
+                    guard self?.key == key else { return }
+                    onChange(entries[key])
+                }
+            }
+    }
+}

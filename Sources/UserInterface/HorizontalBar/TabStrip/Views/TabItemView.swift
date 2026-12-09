@@ -256,6 +256,11 @@ final class TabItemView: NSView {
         return view
     }()
 
+    /// Gmail / Google Calendar activity dot of a pinned tab, in the cell's
+    /// bottom-trailing corner. A pinned split keeps that corner for its
+    /// capture dot and shows none, as in the sidebar.
+    private let siteActivityDot = SitePreviewUnreadDot()
+
     /// Switches a running tab share to this tab; left of the close button.
     private lazy var shareInsteadButtonHostingView: ZeroSafeAreaHostingView<AnyView> = {
         let view = ZeroSafeAreaHostingView(rootView: AnyView(EmptyView()))
@@ -365,6 +370,7 @@ final class TabItemView: NSView {
         addSubview(statusBadgeHostingView)
         addSubview(closeButtonHostingView)
         addSubview(shareInsteadButtonHostingView)
+        addSubview(siteActivityDot)
     }
 
     /// Creates the view set for one more non-host pane and installs it
@@ -413,6 +419,8 @@ final class TabItemView: NSView {
 
     private let muteButtonSize = CGSize(width: 16, height: 16)
     private let recordingIconSize = CGSize(width: 14, height: 14)
+    private let siteActivityDotSize: CGFloat = 4
+    private let siteActivityDotInset: CGFloat = 3
     private let defaultMergedFaviconGap: CGFloat = 2
     private let separatedMergedFaviconGap: CGFloat = 7
 
@@ -669,6 +677,14 @@ final class TabItemView: NSView {
         }
 
         let titleStartX = layoutFaviconAndMedia(mode: mode)
+        siteActivityDot.frame = CGRect(
+            x: bounds.maxX - siteActivityDotInset - siteActivityDotSize,
+            y: isFlipped
+                ? bounds.maxY - siteActivityDotInset - siteActivityDotSize
+                : bounds.minY + siteActivityDotInset,
+            width: siteActivityDotSize,
+            height: siteActivityDotSize
+        )
 
         switch mode {
         case .pinned, .compact:
@@ -817,6 +833,8 @@ final class TabItemView: NSView {
             view.isHidden = true
             view.frame = .zero
         }
+        // The dot's binding owns its visibility.
+        siteActivityDot.frame = .zero
         // SwiftUI keeps animating a hidden host's recording badge.
         viewModel.hidesRecordingBadge = true
         for pane in mergedPanePool {
@@ -1018,6 +1036,10 @@ final class TabItemView: NSView {
         sourceTab = data.sourceTab
         faviconHostingView.rootView = makeFaviconRootView()
         configureMergedPanes(data.mergedSplitPanes, browserState: browserState)
+        let siteActivityURL = data.isPinned && data.mergedSplitPanes.isEmpty
+            ? data.sourceTab.flatMap { $0.pinnedUrl ?? $0.url }
+            : nil
+        siteActivityDot.bind(url: siteActivityURL, browserState: browserState)
         backgroundLayer.splitPanePosition = data.splitPanePosition
         backgroundLayer.isSplitGroupActive = data.isSplitGroupActive
 

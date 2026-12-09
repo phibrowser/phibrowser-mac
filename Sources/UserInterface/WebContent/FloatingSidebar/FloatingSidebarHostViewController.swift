@@ -874,7 +874,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// How long a pointer crossing the window's edge at the strip, either
     /// way, has to stay at the edge before the panel shows, so one passing
     /// by doesn't show it.
-    static let floatingSidebarRevealDelay: TimeInterval = 0.2
+    static let floatingSidebarRevealDelay: TimeInterval = 0.15
     /// How far past the window's edge beside the strip still counts as at
     /// the edge for that check.
     static let floatingSidebarRevealReach: CGFloat = 40

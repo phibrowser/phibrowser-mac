@@ -241,8 +241,10 @@ extension BrowserState {
     /// Split bookmarks consult `splitBookmarkBindings` to find the split that
     /// was opened from this bookmark — if it still exists its first pane is
     /// re-activated; otherwise a fresh split is opened and registered.
-    func openBookmark(_ bookmark: Bookmark) {
-        guard !bookmark.isFolder, let url = bookmark.url else { return }
+    /// `pageURL` opens that page in the bookmark's tab instead of the bookmark URL.
+    func openBookmark(_ bookmark: Bookmark, pageURL: String? = nil) {
+        guard !bookmark.isFolder, let bookmarkURL = bookmark.url else { return }
+        let url = pageURL ?? bookmarkURL
         // Bookmark activation is dispatched from UI/menu paths on the main thread.
         MainActor.assumeIsolated {
             clearGroupOverview()
@@ -297,6 +299,9 @@ extension BrowserState {
            let boundTab = tabs.first(where: { $0.guidInLocalDB == realBookmark.guid }),
            let wrapper = boundTab.webContentWrapper,
            splitGroup(forTabId: boundTab.guid) == nil {
+            if let pageURL {
+                wrapper.navigateInPlace(toURL: pageURL)
+            }
             wrapper.setAsActiveTab()
             MainActor.assumeIsolated {
                 focuseTab(boundTab)

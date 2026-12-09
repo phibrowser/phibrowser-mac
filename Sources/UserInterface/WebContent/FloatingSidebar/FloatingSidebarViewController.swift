@@ -570,6 +570,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.bottomBarSwiftUI.setMirrored(SidebarPosition.isOnRight)
                 self?.updateChatButtonVisibility()
                 self?.updateMemoryButtonVisibility()
                 self?.updateSpaceStripPlacement()

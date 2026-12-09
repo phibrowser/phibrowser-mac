@@ -8,7 +8,7 @@ import Combine
 
 /// Paints a primary color with up to two accents fading in from the top and bottom.
 /// Group opacity applies to the composed fill, so accents don't increase window opacity.
-final class NavigationPaletteLayer: CALayer {
+final class NavigationPaletteLayer: CALayer, CALayerDelegate, NSViewLayerContentScaleDelegate {
     struct Fill {
         let primary: CGColor
         var upperAccent: CGColor? = nil
@@ -19,6 +19,9 @@ final class NavigationPaletteLayer: CALayer {
     private let upperAccent = CAGradientLayer()
     private let lowerAccent = CAGradientLayer()
     private let noiseLayer = NavigationPaletteNoiseLayer()
+    private let translucentNoiseLayer = NavigationPaletteNoiseLayer()
+    private var requestedGrain: Double = 0
+    private var shadowAmount: Float = 0
 
     override init() {
         super.init()
@@ -42,6 +45,13 @@ final class NavigationPaletteLayer: CALayer {
         let base = primary.cgColor
         backgroundColor = base.copy(alpha: 1)
         opacity = Float(base.alpha)
+        if let rgb = primary.usingColorSpace(.sRGB) {
+            let luma = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+            shadowAmount = Float(max(0, 1 - 2 * luma))
+        } else {
+            shadowAmount = 0
+        }
+        if requestedGrain > 0 { setNoise(requestedGrain) }
         let upper = colors.count > 1 ? colors[1].cgColor : base
         let lower = colors.count > 2 ? colors[2].cgColor : base
         func weight(_ color: CGColor) -> CGFloat {
@@ -52,13 +62,38 @@ final class NavigationPaletteLayer: CALayer {
     }
 
     func setNoise(_ strength: Double) {
+        requestedGrain = strength
         if noiseLayer.superlayer == nil {
             guard strength > 0 else { return }
-            noiseLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-            noiseLayer.frame = bounds
-            addSublayer(noiseLayer)
+            noiseLayer.compositingFilter = "multiplyBlendMode"
+            for layer in [noiseLayer, translucentNoiseLayer] {
+                layer.contentsScale = superlayer?.contentsScale ?? contentsScale
+                layer.delegate = self
+                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                layer.allowsGroupOpacity = true
+                layer.masksToBounds = true
+                layer.frame = bounds
+                addSublayer(layer)
+            }
         }
-        noiseLayer.opacity = Float(strength) * 0.28
+        // Multiply has little contrast in deep shadows. Give the upper end of
+        // the slider extra coverage there while preserving the fine texture.
+        let amount = Float(strength * 0.8)
+        let grain = amount * (66.0 / 255.0) * (1 + 1.8 * shadowAmount * amount)
+        noiseLayer.opacity = grain
+        translucentNoiseLayer.opacity = Self.translucentGrainOpacity(grain: grain, tint: opacity)
+    }
+
+    // Multiply against a translucent tint, keeping the window's final group opacity.
+    // Its uncovered fraction receives the grain color directly.
+    private static func translucentGrainOpacity(grain: Float, tint: Float) -> Float {
+        let uncovered = grain * (1 - tint)
+        return uncovered > 0 ? uncovered / (tint + uncovered) : 0
+    }
+
+    // AppKit asks custom layers to opt into scale changes when a window moves between screens.
+    func layer(_ layer: CALayer, shouldInheritContentsScale newScale: CGFloat, from window: NSWindow) -> Bool {
+        layer === noiseLayer || layer === translucentNoiseLayer
     }
 
     private static func fade(_ color: CGColor, strength: CGFloat) -> [CGColor] {
@@ -90,6 +125,10 @@ final class NavigationPaletteLayer: CALayer {
         if fill.noiseOpacity != noiseLayer.opacity {
             ramp(noiseLayer, "opacity", from: fill.noiseOpacity, to: noiseLayer.opacity, key: key)
         }
+        let previousTranslucent = Self.translucentGrainOpacity(grain: fill.noiseOpacity, tint: Float(fill.primary.alpha))
+        if translucentNoiseLayer.superlayer != nil, previousTranslucent != translucentNoiseLayer.opacity {
+            ramp(translucentNoiseLayer, "opacity", from: previousTranslucent, to: translucentNoiseLayer.opacity, key: key)
+        }
         for (layer, previous) in [(upperAccent, fill.upperAccent), (lowerAccent, fill.lowerAccent)] {
             // A flat fill starts with transparent accents in the destination hues.
             let destination = layer.colors as? [CGColor]
@@ -105,42 +144,120 @@ final class NavigationPaletteLayer: CALayer {
         upperAccent.removeAnimation(forKey: key)
         lowerAccent.removeAnimation(forKey: key)
         noiseLayer.removeAnimation(forKey: key)
+        translucentNoiseLayer.removeAnimation(forKey: key)
     }
 }
 
-/// Tiles one stationary grain image as a pattern fill. Core Animation repeats
-/// the tile when compositing, so resizes never redraw a full-size backing store.
+/// Each cached patch samples the same stationary field at different pixel coordinates.
 private final class NavigationPaletteNoiseLayer: CALayer {
-    private static let grain: CGColor? = {
-        let side = 128
-        var pixels = [UInt8]()
-        pixels.reserveCapacity(side * side * 2)
-        var seed: UInt32 = 1
-        for _ in 0..<(side * side) {
-            seed = seed &* 1_664_525 &+ 1_013_904_223
-            let alpha = UInt8(seed >> 24)
-            pixels.append(seed & 0x0080_0000 == 0 ? 0 : alpha)
-            pixels.append(alpha)
-        }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(
-            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: side * 2,
-            space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        ).map {
-            // Two tile pixels per point keep the grain at device-pixel size on Retina displays.
-            NSColor(patternImage: NSImage(cgImage: $0, size: NSSize(width: side / 2, height: side / 2))).cgColor
-        }
+    private static let side = 256
+    private static let patches: NSCache<NSNumber, CGImage> = {
+        let cache = NSCache<NSNumber, CGImage>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
     }()
+    private var tiles: [SIMD2<Int>: CALayer] = [:]
+    private var tileRegion = CGRect.null
+    private var tileSize: CGFloat = 0
 
-    override init() {
-        super.init()
-        backgroundColor = Self.grain
+    override var bounds: CGRect {
+        didSet { if bounds != oldValue { setNeedsLayout() } }
     }
 
-    override init(layer: Any) { super.init(layer: layer) }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override var contentsScale: CGFloat {
+        didSet { if contentsScale != oldValue { setNeedsLayout() } }
+    }
+
+    private static func patch(column: Int, row: Int) -> CGImage? {
+        let rowBits = UInt64(UInt32(truncatingIfNeeded: row)) << 32
+        let key = NSNumber(value: rowBits | UInt64(UInt32(truncatingIfNeeded: column)))
+        if let image = patches.object(forKey: key) { return image }
+
+        // Include one neighboring sample on every edge so filtering crosses patch boundaries.
+        let stride = side + 2
+        var samples = [SIMD3<Int16>](repeating: .zero, count: stride * stride)
+        for y in 0..<stride {
+            // CGImage scanlines run from the top of the destination rectangle down.
+            let worldY = UInt32(truncatingIfNeeded: (row + 1) * side - y)
+            var coordinate = worldY &* 0x9e37_79b9 &+ UInt32(truncatingIfNeeded: column * side - 1)
+            for x in 0..<stride {
+                // MurmurHash3's finalizer decorrelates adjacent coordinates.
+                var hash = (coordinate ^ (coordinate >> 16)) &* 0x85eb_ca6b
+                hash = (hash ^ (hash >> 13)) &* 0xc2b2_ae35
+                hash ^= hash >> 16
+                samples[y * stride + x] = SIMD3(Int16(hash & 255), Int16((hash >> 8) & 255), Int16((hash >> 16) & 255))
+                coordinate &+= 1
+            }
+        }
+
+        // A one-pixel neighborhood gives the independent color channels a little
+        // local continuity. The bright distribution modulates the tint in multiply.
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        for y in 0..<side {
+            for x in 0..<side {
+                let i = (y + 1) * stride + x + 1
+                let neighbors = samples[i - 1] &+ samples[i + 1] &+ samples[i - stride] &+ samples[i + stride]
+                let weighted = samples[i] &* 6 &+ neighbors
+                let rgb = SIMD3<UInt8>(clamping: 201 &+ (weighted &- 1275) / 6)
+                let pixel = (y * side + x) * 4
+                pixels[pixel] = rgb.x
+                pixels[pixel + 1] = rgb.y
+                pixels[pixel + 2] = rgb.z
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                  provider: provider, decode: nil,
+                                  shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        patches.setObject(image, forKey: key, cost: pixels.count)
+        return image
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        let size = CGFloat(Self.side) / contentsScale
+        let region = bounds.isEmpty ? .zero : CGRect(
+            x: bounds.minX / size, y: bounds.minY / size, width: bounds.width / size, height: bounds.height / size
+        ).integral
+        guard region != tileRegion || size != tileSize else { return }
+        tileRegion = region
+        tileSize = size
+
+        // Let Core Animation composite the images. Resizing within the same tile
+        // region clips the existing layers without drawing a backdrop-sized image.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let columns = Int(region.minX)..<Int(region.maxX)
+        let rows = Int(region.minY)..<Int(region.maxY)
+        for (key, tile) in tiles where !columns.contains(key.x) || !rows.contains(key.y) {
+            tile.removeFromSuperlayer()
+            tiles.removeValue(forKey: key)
+        }
+        for row in rows {
+            for column in columns {
+                let key = SIMD2(column, row)
+                let tile: CALayer
+                if let existing = tiles[key] {
+                    guard existing.contentsScale != contentsScale else { continue }
+                    tile = existing
+                } else {
+                    guard let image = Self.patch(column: column, row: row) else { continue }
+                    tile = CALayer()
+                    tile.contents = image
+                    tile.magnificationFilter = .nearest
+                    tile.minificationFilter = .nearest
+                    addSublayer(tile)
+                    tiles[key] = tile
+                }
+                tile.contentsScale = contentsScale
+                tile.frame = CGRect(x: CGFloat(column) * size, y: CGFloat(row) * size, width: size, height: size)
+            }
+        }
+    }
 }
 
 class ColoredVisualEffectView: NSVisualEffectView {

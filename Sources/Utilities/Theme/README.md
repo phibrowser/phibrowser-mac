@@ -33,8 +33,12 @@ saturation and retain their radial position, hue, harmony and intensity position
 Version 7 stores the preset lightness separately from the handle position.
 Existing palettes without a seed keep their appearance-based ranges.
 Noise is an optional normalized palette value and defaults to zero for existing
-palettes. Navigation backdrops composite a stationary grain texture over the
-solid or gradient fill before applying its opacity.
+palettes. Navigation backdrops sample stationary RGB grain in backing-pixel
+coordinates so split surfaces stay aligned. Each channel varies independently
+with a one-pixel neighborhood. Core Animation composites cached image tiles and
+reuses them across resizes. The texture multiplies the tint, with its uncovered
+fraction receiving the grain color directly. Group opacity still controls the
+window fill, and the noise slider controls the grain coverage.
 The editor retains Phi's handle geometry over a transparent six-point dot grid;
 handles show the selected HSL colors before backdrop compositing. Analogous mode
 links two neighboring colors 40 degrees apart. Complementary mode links two

@@ -494,8 +494,110 @@ final class ThemePaletteTests: XCTestCase {
         let layer = try XCTUnwrap(backdrop.subviews.first?.layer?.sublayers?.first as? NavigationPaletteLayer)
         let fill = try XCTUnwrap(layer.presentedFill)
         XCTAssertFalse(layer.isHidden)
-        XCTAssertEqual(fill.noiseOpacity, 0.21, accuracy: 0.000001)
+        XCTAssertGreaterThan(fill.noiseOpacity, 0)
+        layer.setNoise(1)
+        XCTAssertGreaterThan(try XCTUnwrap(layer.presentedFill).noiseOpacity, fill.noiseOpacity)
         XCTAssertEqual(fill.primary.alpha, adjusted.resolvedOpacity(for: .light), accuracy: 0.000001)
+    }
+
+    func testGrainUsesTheBackingLayerResolution() throws {
+        for scale: CGFloat in [1, 2] {
+            let backing = CALayer()
+            backing.contentsScale = scale
+            let palette = NavigationPaletteLayer()
+            backing.addSublayer(palette)
+            palette.setNoise(1)
+            let grain = try XCTUnwrap(palette.sublayers?.last)
+            XCTAssertEqual(grain.contentsScale, scale)
+            palette.frame.size = CGSize(width: 384, height: 384)
+            palette.layoutIfNeeded()
+            let tile = try XCTUnwrap(grain.sublayers?.first)
+            XCTAssertEqual(tile.frame.width * scale, 256)
+            XCTAssertEqual(tile.magnificationFilter, .nearest)
+        }
+    }
+
+    func testGrainStaysStationaryAndDoesNotRepeatAcrossTheBackdrop() throws {
+        let palette = NavigationPaletteLayer()
+        palette.frame = CGRect(x: 0, y: 0, width: 384, height: 384)
+        palette.setNoise(1)
+        let grain = try XCTUnwrap(palette.sublayers?.last)
+
+        func sample(x: Int, y: Int) throws -> [UInt8] {
+            palette.layoutIfNeeded()
+            let side = 32
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!,
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            context.setFillColor(gray: 0.5, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            context.translateBy(x: -CGFloat(x), y: -CGFloat(y))
+            let opacity = grain.opacity
+            grain.opacity = 1
+            defer { grain.opacity = opacity }
+            grain.render(in: context)
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: side * side))
+        }
+
+        let origin = try sample(x: 0, y: 0)
+        for offset in [64, 128, 256] {
+            for block in [try sample(x: offset, y: 0), try sample(x: 0, y: offset)] {
+                let mean = Double(block.reduce(0) { $0 + Int($1) }) / Double(block.count)
+                let referenceMean = Double(origin.reduce(0) { $0 + Int($1) }) / Double(origin.count)
+                XCTAssertEqual(mean, referenceMean, accuracy: 6)
+                let difference = zip(origin, block).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                XCTAssertGreaterThan(difference / block.count, 20)
+            }
+        }
+        palette.setNoise(0.5)
+        let firstTile = try XCTUnwrap(grain.sublayers?.first)
+        palette.frame.size = CGSize(width: 640, height: 640)
+        XCTAssertEqual(try sample(x: 0, y: 0), origin)
+        XCTAssertTrue(grain.sublayers?.first === firstTile)
+        let expanded = try sample(x: 512, y: 512)
+        XCTAssertGreaterThan(Set(expanded).count, 1)
+    }
+
+    func testCompositedGrainRemainsVisibleOnDarkAndLightBackdrops() throws {
+        let side = 128
+        for white in [0.19, 0.85] {
+            let palette = NavigationPaletteLayer()
+            palette.frame = CGRect(x: 0, y: 0, width: side, height: side)
+            palette.setColors([NSColor(srgbRed: white, green: white, blue: white, alpha: 0.79)])
+
+            func contrast(at strength: Double) throws -> Double {
+                palette.setNoise(strength)
+                palette.layoutIfNeeded()
+                palette.sublayers?.forEach { $0.displayIfNeeded() }
+                let context = try XCTUnwrap(CGContext(
+                    data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                ))
+                context.setFillColor(gray: white, alpha: 1)
+                context.fill(palette.bounds)
+                palette.render(in: context)
+                let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                let values = (0..<(side * side)).map { Double(bytes[$0 * 4]) }
+                let mean = values.reduce(0, +) / Double(values.count)
+                return sqrt(values.reduce(0) { $0 + pow($1 - mean, 2) } / Double(values.count))
+            }
+
+            let off = try contrast(at: 0)
+            let half = try contrast(at: 0.5)
+            let full = try contrast(at: 1)
+            XCTAssertLessThan(off, 1)
+            XCTAssertGreaterThan(half, 3)
+            let shadow = Float(max(0, 1 - 2 * white))
+            let previousEightyPercent: Float = 0.8 * (66.0 / 255.0) * (1 + 1.8 * shadow * 0.8)
+            XCTAssertEqual(try XCTUnwrap(palette.presentedFill).noiseOpacity, previousEightyPercent, accuracy: 0.00001)
+            XCTAssertGreaterThan(full, 7)
+            XCTAssertGreaterThan(full, half * 1.5)
+            XCTAssertLessThan(full, 30)
+        }
     }
 
     func testFieldSamplesMatchEveryLinkedHandleColor() throws {

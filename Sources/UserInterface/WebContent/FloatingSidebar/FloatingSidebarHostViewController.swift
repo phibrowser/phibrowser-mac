@@ -75,6 +75,10 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// menu or the menu bar. A child window of the browser window that pins
     /// the panel the same way.
     private weak var panelThemeEditor: NSWindow?
+    /// The interactive site preview card shown from a row in the panel. A
+    /// child panel of the window that pins the panel the same way.
+    private var panelSitePreviewOwnerID: UUID?
+    private var sitePreviewObservation: AnyCancellable?
     private var popoverObservers: [NSObjectProtocol] = []
     /// The presented Space's content was made the panel's while the panel
     /// was hidden, without activation or layout; `installContent` runs
@@ -186,8 +190,30 @@ final class FloatingSidebarHostViewController: NSViewController {
         })
     }
 
+    /// Tracks the window's interactive site preview card (see
+    /// `panelSitePreviewOwnerID`). The owner is published once the card is
+    /// on screen, with its anchor already set.
+    private func ensureSitePreviewObservation() {
+        guard sitePreviewObservation == nil, let window = view.window else { return }
+        let tooltips = window.customTooltipController
+        sitePreviewObservation = tooltips.$interactiveOwnerID
+            .removeDuplicates()
+            .sink { [weak self, weak tooltips] ownerID in
+                guard let self else { return }
+                if let ownerID, let anchor = tooltips?.interactiveAnchorView,
+                   self.isInsideVisiblePanel(anchor) {
+                    self.panelSitePreviewOwnerID = ownerID
+                    self.cancelFloatingSidebarHide()
+                } else if self.panelSitePreviewOwnerID != nil {
+                    self.panelSitePreviewOwnerID = nil
+                    self.panelOverlayDidClose()
+                }
+            }
+    }
+
     private var hasPanelOverlay: Bool {
-        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty || panelThemeEditor != nil
+        !panelPopovers.allObjects.isEmpty || !panelFolderPreviews.allObjects.isEmpty
+            || panelThemeEditor != nil || panelSitePreviewOwnerID != nil
     }
 
     private func panelOverlayDidClose() {
@@ -458,6 +484,7 @@ final class FloatingSidebarHostViewController: NSViewController {
             ensureFloatingSidebarIfNeeded()
             guard let panel = floatingSidebarContainerView else { return false }
             ensureFloatingSidebarOcclusionObserver()
+            ensureSitePreviewObservation()
             cancelFloatingSidebarHide()
             floatingSidebarViewController?.setContentActive(true)
             realizeHiddenContent()
@@ -1338,6 +1365,7 @@ final class FloatingSidebarHostViewController: NSViewController {
         ensureFloatingSidebarIfNeeded()
         ensureFloatingSidebarOcclusionObserver()
         ensureFloatingSidebarGeometryObservers()
+        ensureSitePreviewObservation()
         cancelFloatingSidebarHide()
 
         guard let panel = floatingSidebarContainerView else { return }
@@ -1409,6 +1437,10 @@ final class FloatingSidebarHostViewController: NSViewController {
         let previews = panelFolderPreviews.allObjects
         panelFolderPreviews.removeAllObjects()
         previews.forEach { $0.invalidate() }
+        if let ownerID = panelSitePreviewOwnerID {
+            panelSitePreviewOwnerID = nil
+            view.window?.customTooltipController.dismiss(ownerID: ownerID)
+        }
         // The theme editor isn't anchored to the panel and stays up; it just
         // stops pinning a panel that is gone.
         panelThemeEditor = nil
@@ -1473,8 +1505,8 @@ final class FloatingSidebarHostViewController: NSViewController {
             // The inline create-Space form pins the panel open: a pointer
             // excursion outside the panel must not tear the form down
             // mid-input. The pin lifts when the form closes (its dismiss
-            // re-runs this scheduling). A popover or folder preview from the
-            // panel pins it the same way (`panelPopovers`).
+            // re-runs this scheduling). A popover, folder preview or site preview
+            // card from the panel pins it the same way (`hasPanelOverlay`).
             guard !isSwitchingSpace,
                   floatingSidebarViewController?.hasCreateSpaceOverlay != true,
                   !hasPanelOverlay else { return }

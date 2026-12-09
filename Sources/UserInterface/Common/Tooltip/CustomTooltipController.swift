@@ -484,6 +484,10 @@ final class CustomTooltipController {
     /// Owner of the interactive tooltip on screen; its host stays highlighted
     /// while the pointer is over the tooltip.
     @Published private(set) var interactiveOwnerID: UUID?
+    var interactiveAnchorView: NSView? {
+        guard let activeRequest, activeRequest.configuration.isInteractive else { return nil }
+        return activeRequest.anchorView
+    }
     var pendingOwnerID: UUID? { pendingRequest?.ownerID }
     var activeOwnerID: UUID? { activeRequest?.ownerID }
     var isVisible: Bool { presenter.isVisible }

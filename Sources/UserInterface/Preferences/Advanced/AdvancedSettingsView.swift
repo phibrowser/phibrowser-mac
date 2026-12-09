@@ -413,7 +413,7 @@ struct AdvancedSettingsView: View {
     }
 }
 
-/// Site previews: a master switch, which sites Phi checks for preview cards
+/// Content aware tab preview: a master switch, which sites Phi checks for preview cards
 /// and sidebar activity, and whether pinned tabs show a dot for it.
 private struct SitePreviewSectionView: View {
     private static let services: [SitePreviewService] = [.gmail, .googleCalendar, .linear, .notion]
@@ -424,8 +424,8 @@ private struct SitePreviewSectionView: View {
     var body: some View {
         SettingsDetailCard {
             toggleRow(
-                title: NSLocalizedString("settings.advanced.sitePreviews.title", value: "Site previews", comment: "Advanced settings - Master toggle for site previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it"),
-                description: NSLocalizedString("settings.advanced.sitePreviews.description", value: "Show recent items from these sites in the sidebar, and in preview cards when “Show a preview card when hovering over a tab” is on. Phi uses the accounts you are signed in to and never checks a site that is turned off.", comment: "Advanced settings - Explanation under the Site previews toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it"),
+                title: NSLocalizedString("settings.advanced.sitePreviews.title", value: "Content aware tab preview", comment: "Advanced settings - Master toggle for content aware tab previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it"),
+                description: NSLocalizedString("settings.advanced.sitePreviews.description", value: "Show recent items from these sites in the sidebar, and in preview cards when “Show a preview card when hovering over a tab” is on. Phi uses the accounts you are signed in to and never checks a site that is turned off.", comment: "Advanced settings - Explanation under the Content aware tab preview toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it"),
                 isOn: $isEnabled
             )
             .onChange(of: isEnabled) {
@@ -496,13 +496,13 @@ private struct SitePreviewSiteToggle: View {
     private var name: String {
         switch service {
         case .gmail:
-            NSLocalizedString("settings.advanced.sitePreviews.site.gmail", value: "Gmail", comment: "Advanced settings - Site previews toggle title")
+            NSLocalizedString("settings.advanced.sitePreviews.site.gmail", value: "Gmail", comment: "Advanced settings - Content aware tab preview site toggle title")
         case .googleCalendar:
-            NSLocalizedString("settings.advanced.sitePreviews.site.googleCalendar", value: "Google Calendar", comment: "Advanced settings - Site previews toggle title")
+            NSLocalizedString("settings.advanced.sitePreviews.site.googleCalendar", value: "Google Calendar", comment: "Advanced settings - Content aware tab preview site toggle title")
         case .linear:
-            NSLocalizedString("settings.advanced.sitePreviews.site.linear", value: "Linear", comment: "Advanced settings - Site previews toggle title")
+            NSLocalizedString("settings.advanced.sitePreviews.site.linear", value: "Linear", comment: "Advanced settings - Content aware tab preview site toggle title")
         case .notion:
-            NSLocalizedString("settings.advanced.sitePreviews.site.notion", value: "Notion", comment: "Advanced settings - Site previews toggle title")
+            NSLocalizedString("settings.advanced.sitePreviews.site.notion", value: "Notion", comment: "Advanced settings - Content aware tab preview site toggle title")
         }
     }
 }

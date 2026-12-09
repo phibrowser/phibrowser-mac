@@ -72456,7 +72456,7 @@
       }
     },
     "settings.advanced.sitePreviews.description" : {
-      "comment" : "Advanced settings - Explanation under the Site previews toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it",
+      "comment" : "Advanced settings - Explanation under the Content aware tab preview toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -72636,7 +72636,7 @@
       }
     },
     "settings.advanced.sitePreviews.site.gmail" : {
-      "comment" : "Advanced settings - Site previews toggle title",
+      "comment" : "Advanced settings - Content aware tab preview site toggle title",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -72696,7 +72696,7 @@
       }
     },
     "settings.advanced.sitePreviews.site.googleCalendar" : {
-      "comment" : "Advanced settings - Site previews toggle title",
+      "comment" : "Advanced settings - Content aware tab preview site toggle title",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -72756,7 +72756,7 @@
       }
     },
     "settings.advanced.sitePreviews.site.linear" : {
-      "comment" : "Advanced settings - Site previews toggle title",
+      "comment" : "Advanced settings - Content aware tab preview site toggle title",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -72816,7 +72816,7 @@
       }
     },
     "settings.advanced.sitePreviews.site.notion" : {
-      "comment" : "Advanced settings - Site previews toggle title",
+      "comment" : "Advanced settings - Content aware tab preview site toggle title",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -72876,60 +72876,60 @@
       }
     },
     "settings.advanced.sitePreviews.title" : {
-      "comment" : "Advanced settings - Master toggle for site previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it",
+      "comment" : "Advanced settings - Master toggle for content aware tab previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Website-Vorschauen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Site previews"
+            "value" : "Content aware tab preview"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Vistas previas de sitios"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Aperçus des sites"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "サイトプレビュー"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "사이트 미리보기"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Sitevoorbeelden"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "网站预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "網站預覽"
           }
         }

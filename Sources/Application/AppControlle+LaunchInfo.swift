@@ -446,6 +446,7 @@ extension AppController {
                 ? "ntp"
                 : "omnibox",
             "layout_mode": PhiPreferences.GeneralSettings.loadLayoutMode().rawValue,
+            "sidebar_space_switcher_position": PhiPreferences.GeneralSettings.loadSidebarSpaceStripPosition().rawValue,
             "edge_to_edge_content_enabled": PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue(),
             "app_language": PhiPreferences.GeneralSettings
                 .activeProcessAppLanguage().rawValue,

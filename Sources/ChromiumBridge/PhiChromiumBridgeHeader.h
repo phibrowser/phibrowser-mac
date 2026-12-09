@@ -89,6 +89,68 @@ typedef NS_ENUM(NSInteger, PhiContentBlockingCategory) {
 /// Privacy pane's diagnostics; empty while none is published.
 @property (nonatomic, copy, readonly) NSString *lastBuildLog;
 @end
+
+// ==========================================================================
+// Native History (visits of one regular Profile)
+// ==========================================================================
+
+typedef NS_ENUM(NSInteger, PhiHistoryStatus) {
+  PhiHistoryStatusOK = 0,
+  /// Empty, unknown or unloaded profileId, or not a regular Profile.
+  PhiHistoryStatusInvalidProfile = 1,
+  /// Bad host, time range, day starts, group id or duplicate requestId.
+  PhiHistoryStatusInvalidQuery = 2,
+  /// The cursor belongs to another query, history was deleted since it was
+  /// issued, or it comes from an earlier browser session. Refresh.
+  PhiHistoryStatusInvalidCursor = 3,
+  /// The context anchor visit no longer exists.
+  PhiHistoryStatusMissingAnchor = 4,
+  /// More than 500 visit IDs.
+  PhiHistoryStatusTooMany = 5,
+  /// The history service is not available or is shutting down.
+  PhiHistoryStatusUnavailable = 6,
+  PhiHistoryStatusCancelled = 7,
+  /// The AllowDeletingBrowserHistory policy forbids deleting history.
+  PhiHistoryStatusDisallowed = 8,
+};
+
+/// Values match browsing_data::TimePeriod.
+typedef NS_ENUM(NSInteger, PhiClearTimePeriod) {
+  PhiClearTimePeriodLastHour = 0,
+  PhiClearTimePeriodLastDay = 1,
+  PhiClearTimePeriodLastWeek = 2,
+  PhiClearTimePeriodFourWeeks = 3,
+  PhiClearTimePeriodAllTime = 4,
+};
+
+typedef NS_ENUM(NSInteger, PhiHistoryChange) {
+  PhiHistoryChangeVisitAdded = 0,
+  /// Also invalidates every outstanding cursor of the Profile.
+  PhiHistoryChangeVisitsDeleted = 1,
+};
+
+/// One visible top-level visit. A URL visited three times is three visits.
+@protocol PhiHistoryVisit <NSObject>
+/// Opaque and only valid for the Profile that returned it.
+@property (nonatomic, copy, readonly) NSString *visitId;
+@property (nonatomic, copy, readonly) NSString *url;
+/// The URL's current title, not necessarily the title at visit time; may be
+/// empty.
+@property (nonatomic, copy, readonly) NSString *title;
+/// Seconds since 1970.
+@property (nonatomic, assign, readonly) NSTimeInterval visitTime;
+@end
+
+/// The matching visits of one full URL on one day.
+@protocol PhiHistoryGroup <NSObject>
+@property (nonatomic, copy, readonly) NSString *groupId;
+/// The most recent matching visit.
+@property (nonatomic, strong, readonly) id<PhiHistoryVisit> latestVisit;
+/// The entry of the request's dayStarts the group belongs to.
+@property (nonatomic, assign, readonly) NSTimeInterval dayStart;
+/// All matching visits of the group, counted in Chromium.
+@property (nonatomic, assign, readonly) NSInteger visitCount;
+@end
 // Window types reported by Chromium bridge.
 // Note: ChromiumBrowserTypeIncognito means TYPE_NORMAL + incognito profile.
 // Non-normal incognito windows (e.g. DevTools, Popup opened from incognito)
@@ -140,6 +202,12 @@ typedef NS_ENUM(NSUInteger, BrowserType) {
     BrowserTypeDia
 };
 
+typedef NS_ENUM(NSInteger, PhiAuthenticationKioskDecision) {
+    PhiAuthenticationKioskDecisionProceed,
+    PhiAuthenticationKioskDecisionCanceled,
+    PhiAuthenticationKioskDecisionUnavailable,
+};
+
 /// Loading state mapped from Chromium TabNetworkState.
 typedef NS_ENUM(NSInteger, PhiTabLoadingState) {
     PhiTabLoadingStateNone = 0,
@@ -181,6 +249,9 @@ typedef NS_ENUM(NSInteger, PhiWindowCloseState) {
     PhiWindowCloseStateAttemptingClose = 1,
     /// Alive with the attempting flag cleared — the user kept this window.
     PhiWindowCloseStateNotAttempting = 2,
+    /// Past the beforeunload phase: every tab agreed to close and the unload
+    /// handlers are running. Nothing is waiting on the user from here.
+    PhiWindowCloseStateUnloading = 3,
 };
 
 /// What a `materializeGhostWindow:` attempt did. The two refusals are told
@@ -577,6 +648,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// On the UI thread, resolve the starting URL once. A nil profile uses
+/// Chromium's normal profile selection. Incognito Space supplies its synthetic
+/// profile ID with incognito set. A declined request must not navigate.
+/// Clients implementing this callback also host the read-only authentication Kiosk.
+- (void)resolveAuthenticationKioskWithCommittedOriginForURL:(NSURL *)url
+                               requestID:(NSUUID *)requestID
+                              completion:(void (^)(PhiAuthenticationKioskDecision decision, NSString * _Nullable profileId, BOOL incognito))completion
+    NS_SWIFT_NAME(resolveAuthenticationKiosk(for:requestID:completion:));
+- (void)cancelAuthenticationKioskSelection:(NSUUID *)requestID
+    NS_SWIFT_NAME(cancelAuthenticationKioskSelection(_:));
+
 /// A companion app's page action was chosen in the web-content right-click
 /// menu (the list `setPageActionContextMenu:` pushed). The Mac client sends
 /// `pageActions.invoked` to the channel `channelId` that registered
@@ -643,6 +725,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)omniboxHistoryDeletedForProfile:(NSString*)profileId
     begin:(double)begin end:(double)end
     NS_SWIFT_NAME(omniboxHistoryDeleted(profileId:begin:end:));
+/// The visible history of `profileId` gained a visit or lost visits. Sent
+/// once that Profile has served a native History request. No visit details.
+- (void)historyChangedForProfile:(NSString *)profileId
+                          change:(PhiHistoryChange)change
+    NS_SWIFT_NAME(historyChanged(profileId:change:));
 
 /// Hosted-window mode: Chromium asked to show or activate a hosted browser
 /// window — a routed navigation landing in another Space's window, a page
@@ -803,9 +890,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
             restoredFromWindowId:(int64_t)restoredFromWindowId
                  restoredSpaceId:(NSString * _Nullable)restoredSpaceId
           restoredClosedWindowId:(int64_t)restoredClosedWindowId;
-/// Presentation-aware variant of the above. `presentationContext` is present
-/// only for user-triggered Kiosk opens that native UI should animate. Current
-/// keys are kind (`cursorZoom`) and the screen-coordinate anchorX / anchorY.
+/// Kiosk presentation context. The cursorZoom kind carries screen-coordinate
+/// anchorX / anchorY. The webAuthenticationSession kind requests a read-only
+/// location indicator for the lifetime of the window.
 - (void)mainBrowserWindowCreated:(NSWindow *)window
                             type:(ChromiumBrowserType)browserType
                        profileId:(NSString *)profileId
@@ -814,6 +901,27 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                  restoredSpaceId:(NSString * _Nullable)restoredSpaceId
           restoredClosedWindowId:(int64_t)restoredClosedWindowId
              presentationContext:(NSDictionary<NSString *, id> * _Nullable)presentationContext;
+/// Window-close variant of the above — preferred by the bridge when
+/// implemented. `windowCloseId` is non-nil only when Undo Close re-created this
+/// window as a member of a Window that closed as a whole (mac ADR 0013): the id
+/// the client sent with `setWindowCloseId:forWindowIds:frontWindowId:` when
+/// that Window closed. Every member Undo Close brings back reports the same id,
+/// the one the Window was presenting first and with `isWindowCloseFront` YES;
+/// the client puts them all into one Window until `windowCloseSetDidSettle:`
+/// reports that id. It travels with `restoredSpaceId`.
+- (void)mainBrowserWindowCreated:(NSWindow *)window
+                            type:(ChromiumBrowserType)browserType
+                       profileId:(NSString *)profileId
+                        windowId:(int64_t)windowId
+            restoredFromWindowId:(int64_t)restoredFromWindowId
+                 restoredSpaceId:(NSString * _Nullable)restoredSpaceId
+          restoredClosedWindowId:(int64_t)restoredClosedWindowId
+             presentationContext:(NSDictionary<NSString *, id> * _Nullable)presentationContext
+                   windowCloseId:(NSString * _Nullable)windowCloseId
+              isWindowCloseFront:(BOOL)isWindowCloseFront;
+/// Undo Close has brought back every member of the window close
+/// `windowCloseId` it could find; no further window will report that id.
+- (void)windowCloseSetDidSettle:(NSString *)windowCloseId;
 // Relationship snapshot version increases monotonically per window.
 - (void)tabRelationshipSnapshotChanged:(NSDictionary *)snapshot
                              windowId:(int64_t)windowId
@@ -1125,6 +1233,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// (skew).
 - (BOOL)openPhiChatLinks:(NSArray<NSString *> *)urlStrings;
 
+/// The tab sharing state visible from `windowId` changed. `snapshot` uses the
+/// keys documented at -getTabSharingSnapshotWithWindowId:. Sent only when the
+/// window's view of the selected session changes. Main thread. Callers must
+/// guard with respondsToSelector: (skew).
+- (void)tabSharingSnapshotDidChange:(NSDictionary<NSString *, id> *)snapshot
+                           windowId:(int64_t)windowId;
+
 @end
 
 @protocol PhiChromiumBridgeProtocol <NSObject>
@@ -1276,6 +1391,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                       order:(NSArray<NSDictionary *> *)order
                      groups:(NSArray<NSDictionary *> *)groups
                      splits:(NSArray<NSDictionary *> *)splits;
+/// Same as above. With |loadInBackground|, the restored tabs then load in
+/// `order` after the snapshot, a few at a time (a split's panes together);
+/// loading stops when free memory runs low, and tabs left unloaded load when
+/// activated. Restored tabs are never selected either way.
+- (NSDictionary<NSString *, NSNumber *> *)
+    restoreTabsWithWindowId:(int64_t)windowId
+                      order:(NSArray<NSDictionary *> *)order
+                     groups:(NSArray<NSDictionary *> *)groups
+                     splits:(NSArray<NSDictionary *> *)splits
+           loadInBackground:(BOOL)loadInBackground;
 
 /// Keeps the AI Chat panel record of the page tab `tabId` for undo close
 /// (chromium ADR 0017). Chromium never reads it: it writes it into the tab's
@@ -1507,6 +1632,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// profile with a logged warning.
 - (void)openURLInNewWindow:(NSString *)url
                  profileId:(NSString * _Nullable)profileId;
+/// Opens |urls| in one new browser window: the first valid URL becomes the
+/// active tab, the rest follow in order as background tabs. Invalid URLs are
+/// skipped; nothing opens when none is valid. |profileId| follows
+/// `openURLInNewWindow:profileId:`, including the last-used fallback.
+- (void)openURLsInNewWindow:(NSArray<NSString *> *)urls
+                  profileId:(NSString * _Nullable)profileId;
 /// Creates a new Browser window of |browserType| bound to |profileId|
 /// (same wire format as above; nil = last-used profile). Unlike
 /// `openURLInNewWindow:profileId:` there is NO fallback for an
@@ -1691,6 +1822,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// @param windowId The window ID to execute the command on
 - (void)executeCommand:(int)commandId windowId:(int64_t)windowId;
 
+/// Whether a Chromium command is currently enabled on the specified window,
+/// as read by the menu bar (chrome::IsCommandEnabled). NO when no browser
+/// matches the window ID.
+/// @param commandId The Chromium command ID (e.g. IDC_RESTORE_TAB = 34028)
+/// @param windowId The window ID to query
+- (BOOL)isCommandEnabled:(int)commandId windowId:(int64_t)windowId;
+
 // ==========================================================================
 // Session restore concealment (Mac → Chromium)
 // ==========================================================================
@@ -1811,6 +1949,45 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// group gets committed a window at a time and only its last Space survives a
 /// restore.
 - (void)windowGroupCloseDidSettle;
+
+/// Announces a window-driven close of a whole Window (mac ADR 0013), before
+/// the client issues the first close of its cascade: `windowIds` are the
+/// Chromium windows of every Space instance that closes under it, and
+/// `frontWindowId` the one the Window is presenting. Chromium stamps
+/// `windowCloseId` into each member's recently-closed entry, so Undo Close of
+/// any of them brings back all of them. A window's record is dropped with its
+/// Browser; an empty `windowCloseId` drops it earlier (the windows a vetoed
+/// cascade left open). Callers must guard with respondsToSelector: (version
+/// skew).
+- (void)setWindowCloseId:(NSString *)windowCloseId
+            forWindowIds:(NSArray<NSNumber *> *)windowIds
+           frontWindowId:(int64_t)frontWindowId;
+
+/// Same record, also naming the Space instances the closing Window still had
+/// parked as lazy-restore ghosts — preferred by the client when implemented.
+/// Each `parkedGhosts` item is `@{ @"windowId": NSNumber (the parked window
+/// id), @"spaceId": NSString, @"profileId": NSString }`. Chromium keeps
+/// `windowCloseId` and the Space with each named ghost's parked record (it
+/// lasts across relaunch with the record), and Undo Close of the Window
+/// materializes them into it, reporting each with its Space, the close id and
+/// `restoredClosedWindowId` set to the parked window id. The client must then
+/// keep Chromium's parked record when it retires its own. An empty
+/// `windowCloseId` takes the stamp back off the named ghosts too.
+- (void)setWindowCloseId:(NSString *)windowCloseId
+            forWindowIds:(NSArray<NSNumber *> *)windowIds
+           frontWindowId:(int64_t)frontWindowId
+            parkedGhosts:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)parkedGhosts;
+
+/// Marks a window whose close the user cannot undo (mac ADR 0013). Today
+/// only a member Undo Close brought back for a Space that is gone (deleted,
+/// moved to another Profile, or an Agent Space) is marked. Windows retired
+/// only to be replaced close by NSWindow -close, which records nothing; a
+/// path moved to IDC_CLOSE_WINDOW must send this mark first. When a marked
+/// window closes, nothing goes on the recently-closed list — neither the
+/// window nor its tabs or groups. Send it before the close; the mark lasts
+/// until the window is gone.
+/// Callers must guard with respondsToSelector: (version skew).
+- (void)markWindowRecordsNothingOnClose:(int64_t)windowId;
 
 /// Read-only probe for the window-group close cascade: reports where a
 /// window is in Browser's two-phase close (browser.h). The Mac client polls
@@ -1996,6 +2173,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
 
+/// MV2 support: the app-level setting that lets Manifest V2 extensions
+/// install and run in every profile, held in Chromium local state (an absent
+/// key means off). It applies only after Phi restarts: setMV2SupportEnabled:
+/// changes the setting but never what this run allows. isMV2SupportInEffect
+/// is the value this run read from the setting at startup, so the two differ
+/// while a change waits for a restart. Main thread only.
+- (BOOL)isMV2SupportEnabled;
+- (void)setMV2SupportEnabled:(BOOL)enabled;
+- (BOOL)isMV2SupportInEffect;
+
 /// Marks Sign out's session-restore discard (Mac ADR 0012). Call this on both
 /// Sign out paths once the Sign out is committed, before closing the windows.
 /// The mark is recorded in Chromium local state and written to disk at once;
@@ -2159,7 +2346,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Get security state and certificate chain for a tab.
 /// @param tabId The tab ID. Pass <= 0 to use active tab in the window.
 /// @param windowId The window ID. Pass <= 0 to use the active window.
-/// @return Dictionary containing security_state/SSLStatus fields and cert chain
+/// @return Dictionary containing the serialized committedOrigin (opaque: "null"),
+///         security_state/SSLStatus fields and cert chain
 ///         DER encoded as Base64 strings.
 - (NSDictionary<NSString *, id> * _Nullable)getTabSecurityInfo:(int64_t)tabId
                                                        windowId:(int64_t)windowId;
@@ -2203,11 +2391,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 // ==========================================================================
 
 /// Create a split from two to four existing tabs, in the given pane order.
-/// Chromium arranges the tabs next to each other in that order first (they
-/// take the group of whichever is active, else the first). Returns the
-/// split ID string, or nil when a tab is missing, already split, or
-/// repeated.
+/// The split stands where `anchorTabId`, one of `tabIds`, stands: Chromium
+/// lines the other tabs up around it in that order, in its group. Returns
+/// the split ID string, or nil when a tab is missing, already split, or
+/// repeated, the anchor is not one of them, or the anchor is grouped and a
+/// tab cannot join a tab group.
 - (NSString * _Nullable)createSplitWithTabIds:(NSArray<NSNumber *> *)tabIds
+                                   anchorTabId:(int64_t)anchorTabId
                                         layout:(NSString *)layout
                                       windowId:(int64_t)windowId;
 
@@ -2286,6 +2476,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 /// Returns all active split ID strings in the given window.
 - (NSArray<NSString *> *)listSplitsInWindow:(int64_t)windowId;
+
+/// The background color the tab's page reported, or nil before it reports
+/// one.
+- (NSColor * _Nullable)pageBackgroundColorForTabId:(int64_t)tabId
+                                          windowId:(int64_t)windowId;
 
 // ==========================================================================
 // Profile management (Mac → Chromium)
@@ -2431,6 +2626,128 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// needs no profile; the toolbar toggle uses it so it matches the service.
 - (NSString *)contentBlockingSiteExceptionDomainForURL:(NSString *)url;
 
+// Native History. Every call names a loaded regular Profile; there is no
+// fallback to another Profile and off-the-record history is never served.
+// Filtering, counting, grouping and paging run in Chromium. Times are seconds
+// since 1970; `begin` 0 means unbounded. `end` is the query's snapshot cutoff
+// (not in the future): visits at or after it never appear in any page of
+// that query. `keyword` matches the stored title and URL with Chromium's
+// history word matching. `host` is empty or one exact host (see
+// -normalizedHistoryHost:); subdomains never match. `cursor` is @"" for the
+// first page and otherwise the `nextCursor` of the same query; `nextCursor`
+// is @"" on the last page. A cursor is bound to the Profile, the normalized
+// filter, `end` and the history state, and fails with
+// PhiHistoryStatusInvalidCursor instead of skipping. A non-empty `requestId`
+// can be passed to -cancelHistoryRequest:profileId:. `completion` runs
+// exactly once on the UI thread; on failure the arrays are empty.
+
+/// Single visits, newest first, ordered by (visit time, visit ID). `limit`
+/// is clamped to 1...150.
+- (void)queryHistoryVisitsForProfile:(NSString *)profileId
+                           requestId:(NSString *)requestId
+                             keyword:(NSString *)keyword
+                                host:(NSString *)host
+                               begin:(NSTimeInterval)begin
+                                 end:(NSTimeInterval)end
+                              cursor:(NSString *)cursor
+                               limit:(NSInteger)limit
+                          completion:(void (^)(PhiHistoryStatus status,
+                                               NSArray<id<PhiHistoryVisit>> *visits,
+                                               NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryVisits(profileId:requestId:keyword:host:begin:end:cursor:limit:completion:));
+
+/// Visits grouped by full URL and local day, ordered by each group's latest
+/// matching visit. `dayStarts` are the starts of the local days, strictly
+/// ascending, at most 4000, the first at or before `begin` (so `begin` must
+/// not be 0); a visit belongs to the last day start at or before it.
+- (void)queryHistoryGroupsForProfile:(NSString *)profileId
+                           requestId:(NSString *)requestId
+                             keyword:(NSString *)keyword
+                                host:(NSString *)host
+                               begin:(NSTimeInterval)begin
+                                 end:(NSTimeInterval)end
+                           dayStarts:(NSArray<NSNumber *> *)dayStarts
+                              cursor:(NSString *)cursor
+                               limit:(NSInteger)limit
+                          completion:(void (^)(PhiHistoryStatus status,
+                                               NSArray<id<PhiHistoryGroup>> *groups,
+                                               NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryGroups(profileId:requestId:keyword:host:begin:end:dayStarts:cursor:limit:completion:));
+
+/// The matching visits of `groupId`, newest first. Pass the filter and
+/// dayStarts of the groups query that returned it.
+- (void)queryHistoryGroupVisitsForProfile:(NSString *)profileId
+                                requestId:(NSString *)requestId
+                                  groupId:(NSString *)groupId
+                                  keyword:(NSString *)keyword
+                                     host:(NSString *)host
+                                    begin:(NSTimeInterval)begin
+                                      end:(NSTimeInterval)end
+                                dayStarts:(NSArray<NSNumber *> *)dayStarts
+                                   cursor:(NSString *)cursor
+                                    limit:(NSInteger)limit
+                               completion:(void (^)(PhiHistoryStatus status,
+                                                    NSArray<id<PhiHistoryVisit>> *visits,
+                                                    NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryGroupVisits(profileId:requestId:groupId:keyword:host:begin:end:dayStarts:cursor:limit:completion:));
+
+/// Visits next to `anchorVisitId` before `end`, without keyword, host or date
+/// filter. `older` pages run newest first, the others oldest first; both
+/// start at the anchor and exclude it. `limit` is clamped to 1...50.
+- (void)queryHistoryContextForProfile:(NSString *)profileId
+                            requestId:(NSString *)requestId
+                        anchorVisitId:(NSString *)anchorVisitId
+                                  end:(NSTimeInterval)end
+                                older:(BOOL)older
+                               cursor:(NSString *)cursor
+                                limit:(NSInteger)limit
+                           completion:(void (^)(PhiHistoryStatus status,
+                                                NSArray<id<PhiHistoryVisit>> *visits,
+                                                NSString *nextCursor))completion
+    NS_SWIFT_NAME(queryHistoryContext(profileId:requestId:anchorVisitId:end:older:cursor:limit:completion:));
+
+/// Deletes exactly these visits (at most 500), never other visits of the same
+/// URL or day, and fires Chromium's history deletion observers. Every distinct
+/// ID lands in one of the three arrays; `alreadyGone` were not in the history
+/// any more. Local only: no History sync delete directive is sent, so a
+/// copy already synced elsewhere is not removed. Cannot be cancelled.
+/// PhiHistoryStatusDisallowed when policy forbids deleting history.
+- (void)deleteHistoryVisits:(NSArray<NSString *> *)visitIds
+                  profileId:(NSString *)profileId
+                 completion:(void (^)(PhiHistoryStatus status,
+                                      NSArray<NSString *> *deleted,
+                                      NSArray<NSString *> *alreadyGone,
+                                      NSArray<NSString *> *failed))completion
+    NS_SWIFT_NAME(deleteHistoryVisits(_:profileId:completion:));
+
+/// Clears the Profile's history in `period` like Chrome's Clear browsing data
+/// dialog, synced history included, and fires the history deletion observers.
+/// With `includeSiteDataAndCache` it also clears cookies, other site data and
+/// cached files. PhiHistoryStatusDisallowed when policy forbids deleting
+/// history; PhiHistoryStatusUnavailable when a data type fails to clear.
+- (void)clearBrowsingDataForProfile:(NSString *)profileId
+                         timePeriod:(PhiClearTimePeriod)period
+            includeSiteDataAndCache:(BOOL)includeSiteDataAndCache
+                         completion:(void (^)(PhiHistoryStatus status))completion
+    NS_SWIFT_NAME(clearBrowsingData(profileId:timePeriod:includeSiteDataAndCache:completion:));
+
+/// The subset of `visitIds` (at most 500) that still exist.
+- (void)existingHistoryVisits:(NSArray<NSString *> *)visitIds
+                    profileId:(NSString *)profileId
+                   completion:(void (^)(PhiHistoryStatus status,
+                                        NSArray<NSString *> *existing))completion
+    NS_SWIFT_NAME(existingHistoryVisits(_:profileId:completion:));
+
+/// Completes the request with PhiHistoryStatusCancelled if it is still
+/// running.
+- (void)cancelHistoryRequest:(NSString *)requestId profileId:(NSString *)profileId
+    NS_SWIFT_NAME(cancelHistoryRequest(_:profileId:));
+
+/// The exact host a History host filter uses for `input` (a hostname or an
+/// http(s) URL): lowercase, IDN as punycode, no trailing dot. @"" when it is
+/// not usable. Synchronous, UI thread.
+- (NSString *)normalizedHistoryHost:(NSString *)input;
+
 /// Opens one of `profileId`'s data/settings pages in a browser window for that
 /// profile (creating one if needed). `page` is one of @"privacy",
 /// @"passwords", @"payments", @"notifications", @"clearBrowserData".
@@ -2479,6 +2796,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setUserReclaimedTabs:(NSArray<NSNumber *> *)tabIds;
 
 @optional
+
+/// Restarts the existing OS request at its original URL in the selected Profile.
+/// A failed switch leaves the current authorization page active.
+- (void)switchAuthenticationWindow:(int64_t)windowId
+                         toProfile:(NSString *)profileId
+                        completion:(void (^)(BOOL switched))completion
+    NS_SWIFT_NAME(switchAuthenticationProfile(windowId:profileId:completion:));
 
 /// Phi auth session state changed on the Mac side (login, logout, token
 /// renewal completion, reauthentication required). No payload by design:
@@ -2607,6 +2931,46 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)openBackgroundTabBypassingSpaceRoutingWithUrl:(NSString *)url
                                              windowId:(int64_t)windowId;
 
+/// Tab sharing snapshot keys (window-scoped; another profile's session is
+/// never included):
+///   @"revision"        (NSNumber *, uint64) — increases on every change.
+///   @"selectedSession" (NSDictionary *, absent when there is none) — the
+///                      latest started getDisplayMedia() session:
+///     @"sessionId"        (NSString *)  — opaque; pass back unchanged.
+///     @"capturerTabId"    (NSNumber *, int64) — the sharing (meeting) tab.
+///     @"capturerWindowId" (NSNumber *, int64) — absent when not in a window.
+///     @"surfaceType"      (NSString *)  — @"tab", @"window" or @"screen".
+///     @"sharedTabId"      (NSNumber *, int64) — tab surfaces only.
+///     @"sharedWindowId"   (NSNumber *, int64) — tab surfaces only.
+///     @"state"            (NSString *)  — @"active" or @"switching".
+///     @"canSwitch"        (NSNumber *, BOOL) — the session can switch tabs.
+/// Switch result keys:
+///   @"status" (NSString *) — @"success", @"stale", @"notAllowed", @"failed".
+///   @"reason" (NSString *, absent on success) — sessionEnded,
+///             selectionChanged, busy, switchingUnsupported, targetUnavailable,
+///             profileMismatch, policyBlocked, sourceChangeFailed,
+///             handleUnavailable or shutdown.
+/// Returns the tab sharing snapshot visible from `windowId`. Main thread.
+- (NSDictionary<NSString *, id> *)getTabSharingSnapshotWithWindowId:(int64_t)windowId;
+
+/// Whether `sessionId` can switch its shared tab to `targetTabId` right now.
+/// Returns a switch result; @"success" means allowed. Re-checked by
+/// -switchSharedTab..., so a stale answer can never bypass a policy.
+/// Main thread.
+- (NSDictionary<NSString *, id> *)
+    getTabSharingSwitchAvailabilityForSessionId:(NSString *)sessionId
+                                 targetWindowId:(int64_t)targetWindowId
+                                    targetTabId:(int64_t)targetTabId;
+
+/// Replaces the shared tab of `expectedSessionId`, which must still be the
+/// latest started session, with `targetTabId` without restarting the share.
+/// `completion` runs exactly once on the main thread with a switch result;
+/// @"success" means the capture engine finalized the new source.
+- (void)switchSharedTabWithExpectedSessionId:(NSString *)expectedSessionId
+                              targetWindowId:(int64_t)targetWindowId
+                                 targetTabId:(int64_t)targetTabId
+                                  completion:(void (^)(NSDictionary<NSString *, id> *result))completion;
+
 @end
 
 typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
@@ -2645,6 +3009,15 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// Mutes the session's single player without changing tab mute or element volume.
 /// Unsupported and stale requests return NO.
 - (BOOL)setMuted:(BOOL)muted expectedToken:(NSString*)expectedToken;
+@end
+
+/// One entry of a tab's Back or Forward list.
+@protocol PhiNavigationHistoryEntry <NSObject>
+/// Identifies the entry within its tab; stays valid while the entry exists.
+@property (nonatomic, assign, readonly) NSInteger uniqueId;
+@property (nonatomic, copy, readonly) NSString *url;
+/// The page title, or the URL when the page has none.
+@property (nonatomic, copy, readonly) NSString *title;
 @end
 
 @protocol WebContentWrapper <NSObject>
@@ -2746,8 +3119,31 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (void)close;
 - (void)reload;
 - (void)reloadBypassingCache;
+/// As Chrome's "Empty Cache and Hard Reload": empties the profile's whole HTTP
+/// cache, not only this site's, then reloads bypassing the cache.
+- (void)reloadClearingCache;
+/// Whether a DevTools window, docked or undocked, inspects this tab.
+@property(nonatomic, readonly) BOOL isDevToolsOpen;
 - (void)goBack;
 - (void)goForward;
+/// Opens a copy of this tab, history included, in a new tab and goes back (or
+/// forward) there. `foreground` activates the new tab.
+- (void)goBackInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goBackInNewTab(foreground:));
+- (void)goForwardInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goForwardInNewTab(foreground:));
+/// The entries before (or after) the current one, nearest first, at most as
+/// many as Chrome lists for a right-click on Back/Forward.
+- (NSArray<id<PhiNavigationHistoryEntry>> *)navigationHistoryEntriesForward:(BOOL)forward
+    NS_SWIFT_NAME(navigationHistoryEntries(forward:));
+/// Goes to an entry from navigationHistoryEntriesForward:; does nothing once
+/// the entry is gone.
+- (void)goToNavigationHistoryEntry:(NSInteger)uniqueId
+    NS_SWIFT_NAME(goToNavigationHistoryEntry(uniqueId:));
+/// As goToNavigationHistoryEntry:, in a copy of this tab opened in a new tab.
+- (void)goToNavigationHistoryEntryInNewTab:(NSInteger)uniqueId
+                                foreground:(BOOL)foreground
+    NS_SWIFT_NAME(goToNavigationHistoryEntryInNewTab(uniqueId:foreground:));
 - (void)stopLoading;
 - (void)navigateToURL:(NSString *)urlString;
 /// navigateToURL for a bound tab (Pinned tab, Bookmark Tab): the load stays in

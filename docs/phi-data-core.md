@@ -6,7 +6,7 @@ coordinated delivery of both clients (milestone M7 of `phi-data-core`). No produ
 account uses the new store before that. Since 2026-12-08 the branch is pushed to
 `origin`, on the owner's instruction, so that colleagues can build and try it
 ("Trying this branch"); before that it was local only. Its last merge of `dev` is at
-`461fd42d` (2026-11-17).
+`d19373f7` (2026-12-08; see "The merge of the Mac dev line at `d19373f7`").
 
 ## What the core is
 
@@ -57,7 +57,7 @@ For a colleague who builds the branch to look at it. Every build of it is a pre-
 | The core | The pinned revision is ahead of the core's public release, so the build needs the core's internal development repository, checked out beside this checkout as `../phi-data-core` at exactly the `core_revision` of the pin and without local changes (the pin check refuses another revision and a changed tree), built with the compiler that the pin names (`rustc`). Then run the three commands of "Dependency" |
 | The account | Sign in with a test account only, not with the account that holds everyday data; the setup says so itself. Canary and Nightly builds, and DEBUG builds with the staging sign-in, talk to the staging service |
 | The data on the Mac | Use a Mac, a macOS user or a virtual machine without everyday Phi data. The branch imports an account's legacy data at the bind ("The import of legacy data"), no long-used legacy store has been imported so far, and browser data cannot be backed up, imported or restored from Phi's Time Machine on this branch ("The data folder guards") |
-| The baseline | Changes of `dev` after `461fd42d` are not on this branch |
+| The baseline | Changes of `dev` after `d19373f7` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, Auto Archive once the core holds the account, a palette of three analogous colours) is listed in "The merge of the Mac dev line at `d19373f7`" |
 
 ## Rules for code on this branch
 
@@ -2218,11 +2218,11 @@ agent's Profile this way, as the legacy client keeps its agents' Profiles out of
 
 | Concern | Rule |
 | --- | --- |
-| The rule | `DataCoreChromiumProfiles.deviceOnly(id:name:)`, the one function that decides the mark. On this branch: the agent's fallback Profile, by the rule that hides it from every user-facing list (`PhiPreferences.AgentSpaces.isAgentFallbackProfile`, the filter of `ProfileManager.userAssignableProfiles`: the reserved name or `PhiAgentFallbackProfileId`), so that what the user does not see is what stays on the device. `Default` is never marked (`DataCoreNativeProfile.isDeviceOnly(id:name:agent:)`, which the core would refuse anyway). When the branch takes the Mac development line's agent-only Profiles (PHI-2264), only that function changes, to `PhiPreferences.AgentSpaces.isAgentProfile` (the reserved name or an ID of `PhiAgentOnlyProfileIds`) |
+| The rule | `DataCoreChromiumProfiles.deviceOnly(id:name:)`, the one function that decides the mark. Since the merge of `d19373f7`: every agent Profile, by the rule that hides it from every user-facing list (`PhiPreferences.AgentSpaces.isAgentProfile`, the filter of `ProfileManager.userAssignableProfiles`: the reserved name or an ID of `PhiAgentOnlyProfileIds`, which holds `PhiAgentFallbackProfileId`), so that what the user does not see is what stays on the device. Before that merge the rule was the fallback Profile alone (`isAgentFallbackProfile`, which dev removed). `Default` is never marked (`DataCoreNativeProfile.isDeviceOnly(id:name:agent:)`, which the core would refuse anyway) |
 | Where the mark is set | On every list the app gives the core: the answers of `observeProfiles`, `checkProfileNames` and `compareProfileNames` (`DataCoreProfiles`, from the bridge's list, `DataCoreChromiumProfiles.native`), and the first rows' `InitializeAccount` (`SpaceManager.ensureDataCoreFirstRowsIfReady`, the same function). Each entry is built by `DataCoreNativeProfile.message`. A Profile that the record proves deleted is still left out; the name checks still count a device-only Profile's name as taken |
 | What the app shows | Unchanged: the app hides the agent's Profile by its own rule on Chromium's surfaces and pickers. The read model's Profile values carry `deviceOnly` (`ProfileRow.device_only`); the only reader is the default-Space fallback, which never creates a Space in such a Profile. No new UI |
 | A Profile that is already in the account | The core refuses the mark and the Profile stays an account Profile (for example the agent's fallback Profile that an earlier build of this branch registered on a test account). Nothing on this branch cleans such a Profile up |
-| The legacy export | The device domain carries `PhiAgentOnlyProfileIds` (an array of strings) and `PhiAgentFallbackProfileId` (a string) as the device holds them, each only when the device's persistent domain has it (`DataCoreLegacyExport.deviceDefaultsKeys`). This branch writes only `PhiAgentFallbackProfileId`; `PhiAgentOnlyProfileIds` exists on a device that ran a build of the development line with PHI-2264. The core's import keeps a legacy Profile device-only when its ID is in the set or is the fallback ID, or its name is the reserved name. The keys come from the device-level seal of the defaults (the M6-4 section above), as every listed device key |
+| The legacy export | The device domain carries `PhiAgentOnlyProfileIds` (an array of strings) and `PhiAgentFallbackProfileId` (a string) as the device holds them, each only when the device's persistent domain has it (`DataCoreLegacyExport.deviceDefaultsKeys`). Since the merge of `d19373f7` this branch writes both, as dev does (an agent-only Profile is created on the device with `ProfileManager.createProfile(agentOnly:)` and marked before it is published). The core's import keeps a legacy Profile device-only when its ID is in the set or is the fallback ID, or its name is the reserved name. The keys come from the device-level seal of the defaults (the M6-4 section above), as every listed device key |
 
 Hostless witnesses: `ProfileTests.testEveryListCarriesTheDeviceOnlyMarkAndDefaultIsNeverMarked`
 (the rule's `Default` guard and the marks in the three answers),
@@ -3061,6 +3061,67 @@ this branch: a facade write, taken or thrown, posts the change notice at submiss
 advances the epoch (two mutations, each caught). Limits: built, never run. The other routed
 sites are app code and are witnessed by nothing. The legacy engine's new code was traced to
 have no live caller, not run.
+
+## The merge of the Mac dev line at `d19373f7`
+
+On 2026-12-08 this branch merged the Mac dev line at `d19373f7` (310 commits after the
+previous merge at `461fd42d`, 275 of them not merges). The rules of this page hold after
+it: the families in the core read and write only the core; bookmark code goes through the
+bookmark facade and Pin code through the Pin facade; the legacy sync engine and key layer
+stay removed; nothing is written to both stores. Dev's work outside sync was taken as dev
+has it. Where dev's new code wrote a moved family through the legacy store, it was moved
+to the facades, the read model or the core's commands (the sites: "The merge of the dev
+line at `d19373f7`" in [the call-site page](phi-data-core-call-sites.md)). What dev
+brought and what this branch does with it (choices of the implementer, not the owner's):
+
+| Dev change | On this branch |
+| --- | --- |
+| Undo and Redo per window of tab, Pin, bookmark and Space gestures (`6d0f48c1`, `cc6bc6f5`, `4beb6472`, `280b18cf`; [Space Undo](space-undo.md)) | Kept, with every store write of the commands moved to the facades: a deleted bookmark or folder is made again with the facade's `createBookmark` or `createFolder`, a Pin with the Pin facade's `create`, a move with `move` or `moveToSpace`. The facade answers the new row's ID when the write is submitted, and the history maps the old ID to it, as dev's history does for a recreated tab. Dev's recording beside each gesture follows the branch's facade write, with the IDs that the write answered |
+| Undo of a deleted Space (`SpaceDeletionUndoCommand`) | Kept. The snapshot reads the Space's Pins (`pinStore.pins(at:)`, only at the Space scope) and bookmarks (`bookmarkStore.tree(of:)`) from the facades, and its theme from the core's theme state (`coreSpaceThemes`). Undo makes the Space through `createSpaceReadyForContent(afterSpaceId:)`, which waits until the core holds it, sets the theme through the core's theme commands, and then makes the Pins and bookmarks through the facades. The core makes the Space's bookmark root |
+| Replace the saved address of a bookmark or Pin with the open page's, optionally with its title (`68ff87a9`) | Kept. Dev checked the expected values and wrote them in one legacy transaction; here the check reads the facade's record on the main actor and the write is the facade's `edit`, awaited. A refused write makes the Undo entry invalid, as a failed check does on dev |
+| The native History page with Auto Archive and Archived Tabs (`52a6f6e2`; [Tab archive](architecture/tab-archive.md)) | The History page is kept as dev has it. The tab archive's three models are new rows of the legacy store (schema V15), device-local and not synced; the core has no place for them. The archive reads its Spaces from the core's read model. **Gap:** once the core has claimed the account the legacy-format shell refuses every write, so turning Auto Archive on for a Profile is not saved and it stays off; an archive write is refused before its tab closes, so the tab stays open; a deleted Profile's archive rows stay. Nothing is lost; the feature does not work for an account that the core holds. Where device-local data of the account lives once the core holds it is an owner decision |
+| Agent-only Profiles hidden from the user's lists (`80c25622`, `0ce782af`) | Kept. An agent-only Profile is made on the device (`createProfile(agentOnly:)`); a user's Profile still goes through `addProfile`. The device-only mark that the app gives the core ("Device-only Profiles") now follows `isAgentProfile`, which covers every agent Profile, instead of the fallback Profile alone (`isAgentFallbackProfile`, which dev removed) |
+| A palette of three analogous colours (`ThemePalette.Harmony.analogousThree`, `d8af0a95`) | **Gap:** the core's palette has no such harmony, so it is sent as `analogous` (`SpaceManager.coreHarmony`). A Space with that palette shows it on this device and is restored with two analogous colours. Needs a core change |
+| The key layer's start-over requests, their journal and approval, the verification code before a Mac joins, the device naming from the phi key, the device epoch (about 40 commits) | Not carried: the legacy key layer and sync engine are removed on this branch, the core carries the account's keys and joins, and the views that showed them are deleted |
+| The shared Keychain item that Athena reads (`478009f8`, `01ea5d03`, `9b1ca95a`) and its removal at account deletion | **Not carried.** It is published by the legacy sync layer. On this branch Athena finds no item. Carrying it needs a source of the device identity and setup state from the core, which is a core or owner decision |
+| Sync telemetry: launch calls on the main thread (`812441bc`, `e8968d4e`, `a9c5b42c`, `fc1ab7d3`), Spaces hidden by sync left out of the counts (`6f8a8f18`, `cb072a23`, `f84812c6`) | The thread fixes went with the removed legacy files; the branch's `DataCoreLaunchAnalytics` takes no lock. The Profile and Space snapshot reports are kept; the hidden set is not, as the read model lists only the Spaces the account shows (`userSpaceCountForAnalytics`, `PhiChromiumCoordinator.initApplication`) |
+| A legacy store whose schema matches no shipped version is moved aside and reopened empty (`fd93aae4`) | Kept. Its alert names Spaces, pinned tabs and bookmarks, which on this branch are in the core once it holds the account; the text is left as dev has it |
+| No crash at launch when a bookmark's parent is gone (`d2f8b356`, `BookmarkParentResolver`) | Not taken: the code it fixed, the sidebar's mapping of legacy bookmark rows, is replaced on this branch by the mapping of the core's bookmark tree, which reads no SwiftData row |
+| The Chromium bridge header (about 400 lines: native History, MV2, window close records, commands) | Taken as dev has it. The local `Phi Framework` (built on 2026-11-19) has none of the 30 new methods. The app builds, but a path that calls one fails at run time until the framework is rebuilt from a Chromium with dev's bridge |
+| `Localizable.xcstrings`, `project.pbxproj` | Merged by key and by object: every file dev added is in its targets, the files of the removed legacy layers stay out, the pin check build phase and the `PhiDataCore` product stay. The strings of the deleted sync views that dev added (19 keys) are left out |
+
+Tests. Tests of the removed layers stay removed, and dev's tests of them are not taken:
+`Tests/PhiBrowserTests/Sync/Keys` and `Sync/Phi` (24 files), the harnesses `SyncDevices`,
+`SyncInvalidation`, `SyncJoin`, `SyncKeyState`, `SyncPairing` (two fixtures),
+`SyncSharedDevice`, `SyncUnlockRetry` with `build-scripts/test-sync-join.sh`,
+`test-sync-key-state.sh` and `test-sync-shared-device.sh`, and
+`LocalStoreURLRuleThrowingTests` (URL rules are in the core). Dev's change to
+`SpaceStoreLifetimeTests` is not taken: the test it changed reads legacy Spaces and URL
+rules and was removed on this branch. Dev's tests of kept behaviour that seed moved families
+now seed the core (`CoreBackedStore`): `SpaceUndoBookmarkTests`, `TabArchiveTests`,
+`SidebarOutlineLayoutFuzzTests`, `BrowserStateBookmarkLayoutTests`,
+`BrowserStatePinnedTabEditCrossSpaceTests`, `SpaceSwipeTransitionTests`. Dev's other new
+tests (Undo of Pins, splits, tab groups, reorders and history, window close routing, the
+sidebar) are taken unchanged; they build but were not run, and those that write a moved
+family through a legacy `LocalStore` may fail at run time.
+
+| Count | Before | After |
+| --- | --- | --- |
+| Hostless suite (`build-scripts/test-data-core-adapter.sh`) | 332 tests, 0 failures | 332 tests, 0 failures (dev changed nothing it covers) |
+| Test functions of the app's test target (`Tests/PhiBrowserTests`) | 4075 | 4598 (dev has 6383; the difference is mostly the legacy sync and key layer tests) |
+| `build-for-testing`, both configurations | Succeeded | Succeeded |
+| Call-site gate | 646 files, 69 allowlisted hits, 0 violations | 701 files, 94 allowlisted hits, 0 violations |
+
+The harnesses in `build-scripts` after the merge: twelve pass (`test-agent-avatar`,
+`test-im-channels`, `test-native-tab-order`, the six `test-omnibox-*`, `test-sidebar-media`,
+`test-sidebar-native-menu`, `test-sync-profile-pause`). Five fail, each the same way on dev's
+own tree at `d19373f7`: `test-native-history` (the harness does not compile: seven errors in
+`Tests/NativeHistory/main.swift`), `test-shortcuts` (dev's `ShortcutInventoryTests` names types
+the harness does not compile; it passed with 34 tests before the merge),
+`test-time-machine-directory-enumeration` (a bus error under `libgmalloc`),
+`test-page-screenshots` (148 tests, one failure, also before the merge) and `test-sidebar-footer`
+(does not compile, also before the merge). `test-sidebar-media-ui` was not run: it needs a
+server on `127.0.0.1:8766`.
 
 ## The open-source build
 

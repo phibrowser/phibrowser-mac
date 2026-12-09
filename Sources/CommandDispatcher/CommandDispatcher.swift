@@ -21,6 +21,7 @@ struct CommandDispatcher {
 
     /// PHI-only commands intercepted in `handleKeyEquivalent` before Chromium sees them.
     private static let phiInterceptedCommands: [CommandWrapper] = [
+        .IDC_SHOW_HISTORY,
         .PHI_TAB_SWITCHER_FORWARD,
         .PHI_TAB_SWITCHER_BACKWARD,
         .PHI_SELECT_NEXT_SPACE,
@@ -76,6 +77,11 @@ struct CommandDispatcher {
         return map
     }
     
+    private static func isDownloadsURL(_ urlString: String?) -> Bool {
+        guard let urlString, let components = URLComponents(string: urlString) else { return false }
+        return components.scheme?.lowercased() == "chrome" && components.host?.lowercased() == "downloads"
+    }
+
     @MainActor
     static func dispatchCommand(_ sender: Any, window: NSWindow) -> Bool {
         guard let command = CommandWrapper(rawValue: (sender as AnyObject).tag) else {
@@ -165,6 +171,31 @@ struct CommandDispatcher {
                 state.closeTabs(state.directionalTabCloseCandidates(anchoredAt: [tab.guid], direction: .after))
             }
             return true
+        case .IDC_SHOW_HISTORY:
+            let state = windowController.browserState
+            let historyURL = URLProcessor.processUserInput("phi://history")
+            // Incognito cannot show History: Chromium opens it in a regular window.
+            if state.isIncognito {
+                state.openTab(historyURL)
+            } else if let historyTab = state.tabs.first(where: { HistoryRoute.tab(for: $0.url) == .visits }) {
+                historyTab.makeSelfActive()
+            } else {
+                state.createTabAtNewTabPosition(historyURL)
+            }
+            return true
+        case .IDC_SHOW_DOWNLOADS:
+            let state = windowController.browserState
+            if let downloadsTab = state.tabs.first(where: { isDownloadsURL($0.url) }) {
+                downloadsTab.makeSelfActive()
+                return true
+            }
+            // Chromium shows Downloads in place over a new tab or blank page.
+            if let tab = state.focusingTab,
+               SpaceManager.isStrandedNewTab(tab) || tab.url == "about:blank" {
+                return false
+            }
+            state.createTabAtNewTabPosition(URLProcessor.processUserInput("phi://downloads"))
+            return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.
             if PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
@@ -230,6 +261,9 @@ struct CommandDispatcher {
                 }
                 return true
             }
+            if let focused = state.focusingTab {
+                MainActor.assumeIsolated { state.expectUndoableClose(of: [focused]) }
+            }
             return false
         case .IDC_FOCUS_LOCATION:
             windowController.openLocationBar(nil)
@@ -290,7 +324,7 @@ struct CommandDispatcher {
             return true
         case .PHI_SAVE_FOR_LATER:
             let state = windowController.browserState
-            guard let tab = state.pageCommandTarget, SaveForLaterService.canSave(tab) else {
+            guard let tab = state.pageCommandTarget, SaveForLaterService.canSave(tab, in: state) else {
                 return false
             }
             SaveForLaterService.save(tab: tab, in: state)
@@ -332,7 +366,7 @@ struct CommandDispatcher {
             return true
         case .IDC_SHOW_BOOKMARK_MANAGER:
             guard !windowController.browserState.isIncognito else { return true }
-            windowController.browserState.openTab(
+            windowController.browserState.createTabAtNewTabPosition(
                 URLProcessor.processUserInput("phi://bookmarks")
             )
             return true
@@ -400,20 +434,6 @@ struct CommandDispatcher {
             return kiosk.handleCommand(command)
         }
 
-        if let key = ShortcutsKey.eventKeys(for: event)?.canonical {
-            for (command, redo) in [(CommandWrapper.IDC_CONTENT_CONTEXT_UNDO, false), (.IDC_CONTENT_CONTEXT_REDO, true)] {
-                if key == Shortcuts.key(for: command),
-                   let state = AppController.tabCleanupHistoryState(redo: redo),
-                   SpaceSessionControllersManager.shared.findControllerWith(window: window)?.browserState === state {
-                    if !state.isRestoringClearedTabs {
-                        if redo { state.clearTabsUndoManager.redo() }
-                        else { state.clearTabsUndoManager.undo() }
-                    }
-                    return true
-                }
-            }
-        }
-
         // An applicable binding owns the key even when its action currently
         // has no result (for example, Copy URL without a copyable selection).
         // Returning the action's success here would let a hidden Chromium
@@ -463,7 +483,9 @@ struct CommandDispatcher {
             return spacesShortcutsEnabled
                 && controller.slot?.presentedSpaces.indices.contains(index) == true
         }
-        if command == .PHI_SAVE_FOR_LATER { return SaveForLaterService.featureEnabled }
+        if command == .PHI_SAVE_FOR_LATER {
+            return SaveForLaterService.isAvailable(in: controller.browserState)
+        }
         return true
     }
 

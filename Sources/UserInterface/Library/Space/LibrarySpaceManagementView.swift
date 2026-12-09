@@ -318,7 +318,7 @@ final class LibrarySpaceManagementController: NSViewController,
         cell.editDelegate = self
         cell.onSelectFolderIcon = { [weak self] bookmark, icon in
             guard let self, validStore() != nil, validBookmark(bookmark.guid) else { return }
-            actionManager.updateFolderIcon(guid: bookmark.guid, iconName: icon.rawValue)
+            unrecorded { self.actionManager.updateFolderIcon(guid: bookmark.guid, iconName: icon.rawValue) }
             log("folder.icon", ids: [bookmark.guid])
         }
         cell.configure(with: bookmark)
@@ -343,7 +343,7 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     func bookmarkCellDidEndEditing(_ bookmark: Bookmark, newTitle: String) {
         guard validStore() != nil, validBookmark(bookmark.guid) else { return }
-        actionManager.updateBookmark(guid: bookmark.guid, title: newTitle)
+        unrecorded { actionManager.updateBookmark(guid: bookmark.guid, title: newTitle) }
         log("bookmark.rename", ids: [bookmark.guid])
     }
 
@@ -543,7 +543,7 @@ final class LibrarySpaceManagementController: NSViewController,
             source.prepareLiveBookmarksForRemoval(bookmarks, moving: true, excluding: state)
             var afterGuid = displayedPins.flatMap(\.memberIDs).prefix(index).last
             for bookmark in bookmarks {
-                guard let guid = state.moveBookmarkOut(bookmark, afterPinnedGuid: afterGuid) else { return false }
+                guard let guid = unrecorded({ state.moveBookmarkOut(bookmark, afterPinnedGuid: afterGuid) }) else { return false }
                 afterGuid = guid
             }
         } else {
@@ -566,7 +566,7 @@ final class LibrarySpaceManagementController: NSViewController,
         if samePinnedOwner(profileID: drag.profileID, spaceID: drag.spaceID), let state = conversionState,
            let pin = state.pinnedTabs.first(where: { $0.guidInLocalDB == id }) {
             let ids = Set(state.pinnedSplitDBGuids(forPinnedTab: pin) ?? [id])
-            state.movePinnedTabOut(pinnedGuid: id, toBookmark: parent?.guid, index: index)
+            unrecorded { state.movePinnedTabOut(pinnedGuid: id, toBookmark: parent?.guid, index: index) }
             detachRemovedPins(ids)
         } else {
             let destination = BookmarkDestination(
@@ -610,6 +610,10 @@ final class LibrarySpaceManagementController: NSViewController,
         return state
     }
     private var actionManager: BookmarkManager { liveState?.bookmarkManager ?? contents.bookmarkManager }
+    /// Library edits stay out of the browser windows' Undo history.
+    private func unrecorded<T>(_ body: () -> T) -> T {
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.withoutRecording(body) }
+    }
 
     /// Library can manage a Space that exists only in another window slot.
     /// Clean every matching runtime without repeating persistence per window.
@@ -839,9 +843,10 @@ final class LibrarySpaceManagementController: NSViewController,
             from: view.window,
             onCreateFolder: { [weak self] name in
                 // The store answers the folder's ID before the folder exists; the
-                // writes below that name it wait for its answer.
+                // writes below that name it wait for its answer. Library is not a
+                // browser window, so nothing here is recorded for Undo.
                 guard let self, validStore() != nil,
-                      let guid = actionManager.addFolder(title: name)?.ids.first else { return nil }
+                      let guid = unrecorded({ self.actionManager.addFolder(title: name)?.ids.first }) else { return nil }
                 createdFolderGuid = guid
                 return guid
             },
@@ -861,19 +866,21 @@ final class LibrarySpaceManagementController: NSViewController,
             guard let self, validStore() != nil, bookmark == nil || validBookmark(bookmark!.guid) else { return }
             let parentGuid = folder ? originalParentGuid : result.parentFolderGuid
             guard (parentGuid != nil && parentGuid == createdFolderGuid) || validBookmarkFolder(parentGuid) else { return }
-            if let bookmark {
-                actionManager.updateBookmark(guid: bookmark.guid, title: result.title,
-                    url: folder ? nil : result.url,
-                    secondaryUrl: secondaryURL == nil ? nil : .some(result.secondaryUrl ?? ""),
-                    secondaryTitle: secondaryURL == nil ? nil : .some(result.secondaryTitle ?? ""),
-                    splitExtraPanes: result.extraPanes)
-                if !folder && parentGuid != originalParentGuid {
-                    actionManager.moveBookmark(guid: bookmark.guid, toFolderGuid: parentGuid)
+            unrecorded {
+                if let bookmark {
+                    self.actionManager.updateBookmark(guid: bookmark.guid, title: result.title,
+                        url: folder ? nil : result.url,
+                        secondaryUrl: secondaryURL == nil ? nil : .some(result.secondaryUrl ?? ""),
+                        secondaryTitle: secondaryURL == nil ? nil : .some(result.secondaryTitle ?? ""),
+                        splitExtraPanes: result.extraPanes)
+                    if !folder && parentGuid != originalParentGuid {
+                        self.actionManager.moveBookmark(guid: bookmark.guid, toFolderGuid: parentGuid)
+                    }
+                } else if folder {
+                    self.actionManager.addFolder(title: result.title ?? "", to: parent)
+                } else if let url = result.url {
+                    self.actionManager.addBookmark(title: result.title ?? "", url: url, toParentGuid: parentGuid)
                 }
-            } else if folder {
-                actionManager.addFolder(title: result.title ?? "", to: parent)
-            } else if let url = result.url {
-                actionManager.addBookmark(title: result.title ?? "", url: url, toParentGuid: parentGuid)
             }
             if let parentGuid { expandedIDs.insert(parentGuid) }
             log("bookmark.edit.save", ids: bookmark.map { [$0.guid] } ?? [])

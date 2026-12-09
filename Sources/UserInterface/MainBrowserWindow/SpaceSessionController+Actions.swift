@@ -9,6 +9,7 @@ import SwiftData
 
 extension SpaceSessionController {
     @IBAction func newBrowserTab(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // While the agent controls this Space, the watching user can't add tabs
         // to its workspace. This is the choke point for every New Tab affordance
         // — the sidebar "+" cell and floating button, the horizontal strip, and
@@ -107,6 +108,7 @@ extension SpaceSessionController {
     }
 
     @IBAction func openLocationBar(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         var addressView = sender as? NSView
         if addressView == nil,
            PhiPreferences.GeneralSettings.loadLayoutMode() != .performance {
@@ -133,6 +135,7 @@ extension SpaceSessionController {
     }
     
     @objc func toggleOmniBox(fromAddressBar: Bool, addressView: NSView? = nil) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         if searchTabsContainerViewController?.hasShown ?? false {
             searchTabsContainerViewController?.hideSearchTabs()
         }
@@ -290,32 +293,43 @@ extension SpaceSessionController {
         // When the focused tab is a pane of a split, bookmark the whole split
         // (matching the right-click "Add Split to Bookmark"), keyed off the
         // split's first pane so the toggle round-trips with `openBookmark`.
+        //
+        // Saving never blocks the page: the result is a non-modal toast whose
+        // Edit button opens the editor on demand. A repeat press finds the
+        // existing bookmark, so it never creates a duplicate.
         if let group = state.splitGroup(forTabId: tab.guid),
            let primaryTab = state.tabs.first(where: { $0.guid == group.firstTabId }),
            let primaryURL = primaryTab.url, !primaryURL.isEmpty {
-            if let existing = state.bookmarkManager.findSplitBookmark(byPrimaryURL: primaryURL) {
-                presentBookmarkEditor(for: existing)
-            } else if state.addSplitBookmarkFromTab(tab, bindLiveSplit: false) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    if let newBookmark = self?.browserState.bookmarkManager.findSplitBookmark(byPrimaryURL: primaryURL) {
-                        self?.presentBookmarkEditor(for: newBookmark)
-                    }
-                }
+            let alreadyBookmarked = state.bookmarkManager.findSplitBookmark(byPrimaryURL: primaryURL) != nil
+            guard alreadyBookmarked || state.addSplitBookmarkFromTab(tab, bindLiveSplit: false) else { return }
+            showBookmarkSavedToast(alreadyBookmarked: alreadyBookmarked) { manager in
+                manager.findSplitBookmark(byPrimaryURL: primaryURL)
             }
             return
         }
 
-        if let existing = state.bookmarkManager.findBookmark(byURL: url) {
-            presentBookmarkEditor(for: existing)
-        } else {
+        let alreadyBookmarked = state.bookmarkManager.findBookmark(byURL: url) != nil
+        if !alreadyBookmarked {
             state.bookmarkManager.addBookmark(title: tab.title,
                                               url: url,
                                               faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                if let newBookmark = state.bookmarkManager.findBookmark(byURL: url) {
-                    self?.presentBookmarkEditor(for: newBookmark)
-                }
-            }
+        }
+        showBookmarkSavedToast(alreadyBookmarked: alreadyBookmarked) { manager in
+            manager.findBookmark(byURL: url)
+        }
+    }
+
+    /// Resolves the bookmark when Edit is clicked rather than up front: a new
+    /// bookmark reaches the tree asynchronously, and it may be gone by then.
+    private func showBookmarkSavedToast(alreadyBookmarked: Bool,
+                                        resolveBookmark: @escaping (BookmarkManager) -> Bookmark?) {
+        OverlayToastCenter.shared.showBookmarkSavedConfirmation(
+            alreadyBookmarked: alreadyBookmarked,
+            in: browserState
+        ) { [weak self] in
+            guard let self,
+                  let bookmark = resolveBookmark(self.browserState.bookmarkManager) else { return }
+            self.presentBookmarkEditor(for: bookmark)
         }
     }
     
@@ -378,20 +392,22 @@ extension SpaceSessionController {
                 // including `.some("")` to clear.
                 let secondaryUrlUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryUrl ?? "")
                 let secondaryTitleUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryTitle ?? "")
-                state.bookmarkManager.updateBookmark(
-                    guid: bookmarkGuid,
-                    title: result.title,
-                    url: result.url,
-                    secondaryUrl: secondaryUrlUpdate,
-                    secondaryTitle: secondaryTitleUpdate,
-                    splitExtraPanes: result.extraPanes
-                )
-                if let newParentGuid = result.parentFolderGuid,
-                   newParentGuid != originalParentGuid {
-                    if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
-                        state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
-                    } else {
-                        state.bookmarkManager.moveBookmark(guid: bookmarkGuid, toFolderGuid: newParentGuid)
+                state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                    state.bookmarkManager.updateBookmark(
+                        guid: bookmarkGuid,
+                        title: result.title,
+                        url: result.url,
+                        secondaryUrl: secondaryUrlUpdate,
+                        secondaryTitle: secondaryTitleUpdate,
+                        splitExtraPanes: result.extraPanes
+                    )
+                    if let newParentGuid = result.parentFolderGuid,
+                       newParentGuid != originalParentGuid {
+                        if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
+                            state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+                        } else {
+                            state.bookmarkManager.moveBookmark(guid: bookmarkGuid, toFolderGuid: newParentGuid)
+                        }
                     }
                 }
             }
@@ -405,25 +421,70 @@ extension BrowserState {
             return
         }
 
-        let pinnedCount = pinnedTabs.count
-        let bookmarkCount = visibleBookmarkTabs.count
-        let normalCount = normalTabs.count
+        // A split takes one position in every section, as it takes one row in the sidebar.
+        let pinnedUnits = pinnedTabUnits()
+        let normalUnits = normalTabUnits()
 
-        if index < pinnedCount {
-            openOrFocusPinnedTab(pinnedTabs[index])
+        if index < pinnedUnits.count {
+            openOrFocusPinnedTab(pinnedUnits[index])
             return
         }
 
-        let afterPinned = index - pinnedCount
-        if afterPinned < bookmarkCount {
+        let afterPinned = index - pinnedUnits.count
+        if afterPinned < visibleBookmarkTabs.count {
             openBookmark(visibleBookmarkTabs[afterPinned])
             return
         }
 
-        let afterBookmarks = afterPinned - bookmarkCount
-        if afterBookmarks < normalCount, let wrapper = normalTabs[afterBookmarks].webContentWrapper {
+        let afterBookmarks = afterPinned - visibleBookmarkTabs.count
+        if afterBookmarks < normalUnits.count, let wrapper = normalUnits[afterBookmarks].webContentWrapper {
             wrapper.setAsActiveTab()
         }
+    }
+
+    private func pinnedTabUnits() -> [Tab] {
+        var units: [Tab] = []
+        var consumedDBGuids = Set<String>()
+        for tab in pinnedTabs {
+            guard let dbGuid = tab.guidInLocalDB, !consumedDBGuids.contains(dbGuid) else { continue }
+            units.append(tab)
+            consumedDBGuids.formUnion(pinnedSplitDBGuids(forPinnedTab: tab) ?? [dbGuid])
+        }
+        return units
+    }
+
+    /// A split drawn as one cell is represented by its first pane in slot order.
+    private func normalTabUnits() -> [Tab] {
+        var units: [Tab] = []
+        var consumedTabIds = Set<Int>()
+        for tab in normalTabs where !consumedTabIds.contains(tab.guid) {
+            guard let panes = mergedSplitPanes(containing: tab) else {
+                units.append(tab)
+                continue
+            }
+            consumedTabIds.formUnion(panes.map(\.guid))
+            units.append(panes[0])
+        }
+        return units
+    }
+
+    /// The panes, in slot order, when the split of `tab` is drawn as one cell. Mirrors
+    /// `TabStrip.normalSplitCollapseInfo` in Comfortable layout, and otherwise
+    /// `TabSectionController.ungroupedPanes` / `TabGroupCellView.memberRows`.
+    private func mergedSplitPanes(containing tab: Tab) -> [Tab]? {
+        guard let group = splitGroup(forTabId: tab.guid), !group.isPinned else { return nil }
+        let indices = group.tabIds.compactMap { id in normalTabs.firstIndex(where: { $0.guid == id }) }
+        guard indices.count == group.paneCount, indices.count >= 2 else { return nil }
+        let panes = indices.map { normalTabs[$0] }
+        guard Set(panes.map(\.groupToken)).count == 1 else { return nil }
+        if layoutMode.isTraditional {
+            let isConsecutiveInSlotOrder = indices.enumerated().allSatisfy { $1 == indices[0] + $0 }
+            return isConsecutiveInSlotOrder ? panes : nil
+        }
+        guard tab.groupToken != nil else { return panes }
+        let sorted = indices.sorted()
+        let isContiguous = zip(sorted, sorted.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        return isContiguous ? panes : nil
     }
     
     enum SwitchTabDirection {
@@ -457,10 +518,29 @@ extension BrowserState {
 
         // 2) visible bookmarks (opened or not) ordered by sidebar visibility
         for bookmark in visibleBookmarkTabs {
+            // An opened split bookmark steps through its panes, like pinned and normal splits.
+            if let splitId = splitBookmarkBindings[bookmark.guid],
+               let group = splits.first(where: { $0.id == splitId }) {
+                let panes = group.tabIds.compactMap { id in tabs.first(where: { $0.guid == id }) }
+                if !panes.isEmpty {
+                    for pane in panes {
+                        candidates.append(.init(
+                            focus: { [weak self] in
+                                guard let self else { return }
+                                MainActor.assumeIsolated { self.clearGroupOverview() }
+                                self.localStore.bookmarkStore.submit(.markSeen(id: bookmark.guid, at: Date()))
+                                pane.webContentWrapper?.setAsActiveTab()
+                            },
+                            matchesCurrent: { $0.guid == pane.guid }
+                        ))
+                    }
+                    continue
+                }
+            }
             candidates.append(.init(
                 focus: { [weak self] in self?.openBookmark(bookmark) },
                 matchesCurrent: { current in
-                    if let b = current.guidInLocalDB, !b.isEmpty, b == bookmark.guid { return true }
+                    if self.bookmarkGuidBacking(current) == bookmark.guid { return true }
                     if bookmark.chromiumTabGuid != -1, bookmark.chromiumTabGuid == current.guid { return true }
                     return false
                 }
@@ -489,7 +569,8 @@ extension BrowserState {
 
         switch dir {
         case .last:
-            candidates.last?.focus()
+            // Like Cmd+1…8, the last position is a whole split.
+            selectTabWithIndex(pinnedTabUnits().count + visibleBookmarkTabs.count + normalTabUnits().count - 1)
         case .forward:
             let next = (currentIndex + 1) % candidates.count
             candidates[next].focus()
@@ -559,13 +640,14 @@ extension SpaceSessionController: NSMenuItemValidation {
         }
 
         if !liveTabs.isEmpty {
+            browserState.expectUndoableClose(of: liveTabs)
             // Close inactive panes first so the IDC_CLOSE_TAB path in
             // `Tab.close()` lands on whichever pane is still focused.
             for pane in liveTabs where !pane.isActive {
-                pane.close()
+                pane.close(recordingUndo: false)
             }
             for pane in liveTabs where pane.isActive {
-                pane.close()
+                pane.close(recordingUndo: false)
             }
             return
         }
@@ -612,7 +694,7 @@ extension SpaceSessionController: NSMenuItemValidation {
         guard let dbGuids = item.representedObject as? [String], dbGuids.count >= 2 else {
             return
         }
-        browserState.unpinClosedPinnedSplit(dbGuids: dbGuids)
+        browserState.unpinClosedPinnedSplit(dbGuids: dbGuids, insertionIndex: browserState.newTabPositionIndex)
     }
     
     

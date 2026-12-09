@@ -104,7 +104,7 @@ KEPT = [
     ("pinnedTabScope(in:)", r"\bpinnedTabScope\(\s*in:"),
     ("getMainContext", r"\bgetMainContext\("),
     ("mainContext", r"\bmainContext\b"),
-    ("the writer queue", r"\b(?:performBackgroundWrite|performBackgroundWriteAndWait|performBackgroundWriteAndWaitThrowing|enqueueBackgroundWrite|performFinalBackgroundOperationAndClose)\("),
+    ("the writer queue", r"\b(?:performBackgroundWrite|performBackgroundWriteAndWait|performBackgroundWriteAndWaitThrowing|enqueueBackgroundWrite|performFinalBackgroundOperationAndClose)\s*[({]"),
     ("the omnibox's legacy reads", r"\b(?:readForOmnibox|performOmniboxSelection)\("),
     ("the legacy omnibox row reader", r"\bOmniboxNativeSnapshotReader\.(?:read|validate)\([^)]*context:"),
 ]
@@ -146,6 +146,10 @@ ALLOW = [
     ("Sources/States/BrowserState+Omnibox.swift", {"DIRECT:a legacy store's container"},
      "whether the store is open, which gates the omnibox's admitted jobs on the store's writer "
      "queue; it reads no row"),
+    ("Sources/States/TabArchive/TabArchiveCoordinator.swift", {"KEPT:getMainContext"},
+     "whether the account's legacy-format shell is open, which holds the device-local tab "
+     "archives that the core does not carry (\"The merge of the Mac dev line at `d19373f7`\"); "
+     "it reads no row of a moved family"),
     ("Sources/DataCore/LegacyExport/DataCoreLegacyExport.swift", {"DIRECT"},
      "the import's exporter (M6-6): it opens the sealed copy of a legacy store, never the original, "
      "with the kept models and their migration plan, and only reads its rows into the export"),

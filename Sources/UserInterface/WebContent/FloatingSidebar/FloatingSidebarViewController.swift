@@ -65,8 +65,14 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         return hosting
     }()
     private lazy var headerView = SidebarHeaderView(state: state, isFloating: true)
-    private lazy var pinnedTabViewController = PinnedTabViewController(state: state)
-    private lazy var tabList = SidebarTabListViewController(state: state)
+    private lazy var pinnedTabViewController = PinnedTabViewController(state: state, hostVC: self)
+    private var initializedTabList: SidebarTabListViewController?
+    private var tabList: SidebarTabListViewController {
+        if let initializedTabList { return initializedTabList }
+        let tabList = SidebarTabListViewController(state: state, hostVC: self)
+        initializedTabList = tabList
+        return tabList
+    }
 
     private lazy var pinnedTabsContainerView: NSView = {
         let view = NSView()
@@ -88,49 +94,40 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     /// Prewarmed content has no owner yet. Bind once the real session is
     /// attached; borrowing the key slot would route clicks to another shell.
     private var spacesStripSlot: SpaceWindowSlot? { state.windowController?.slot }
-    private var spacesStripHostingView: SpacesStripHostingView?
+    private let spacesStripFooter = SidebarSpacesStripFooter()
 
-    func bindSpaceStripToSession() {
-        guard state.participatesInSpaces, spacesStripHostingView == nil,
-              let slot = spacesStripSlot else { return }
-        let wheelTracker = SpacesStripWheelTracker()
-        let stripGeometry = SpacesStripGeometry()
-        let presence = SpacesStripPresence()
-        let hostingView = SpacesStripHostingView(
-            rootView: SpacesStripView(
-                manager: SpaceManager.shared,
-                slot: slot,
-                rowHeight: SpacesStripView.sidebarHeight,
-                resolveOwnerController: { [weak state] in state?.windowController },
-                wheelTracker: wheelTracker,
-                stripGeometry: stripGeometry,
-                presence: presence
-            ),
-            themeSource: state.themeContext
-        )
-        presence.view = hostingView
-        hostingView.wheelTracker = wheelTracker
-        hostingView.stripGeometry = stripGeometry
-        if #available(macOS 13.0, *) {
-            hostingView.sizingOptions = []
+    private func updateSpaceStripPlacement() {
+        if let strip = spacesStripRowView, createSpaceOverlay == nil {
+            let position: SidebarSpaceStripPosition = state.layoutMode.isTraditional
+                ? .top : PhiPreferences.GeneralSettings.loadSidebarSpaceStripPosition()
+            strip.place(in: headerView, footer: spacesStripFooter, position: position)
         }
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        spacesStripHostingView = hostingView
-        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak stripGeometry] sitsInControlRow in
-            stripGeometry?.sitsInControlRow = sitsInControlRow
-            self?.updateHeaderHeight()
-        }
-        headerView.mountSpaceSwitch(hostingView)
-        spacesStripRowView = hostingView
+        headerView.updateSpaceSwitchVisibility()
+        spacesStripFooter.updateVisibility()
         updateHeaderHeight()
     }
 
-    /// The floating strip row's AppKit view, consulted by the slot's
-    /// pointer-vs-row test while the floating panel is the strip actually
-    /// presenting (see `SpaceWindowSlot.stripRowContainsPointer`). Set at
-    /// mount; stays nil for windows that don't participate in Spaces and for
-    /// windows that resolve no slot, neither of which mounts the strip.
-    private(set) weak var spacesStripRowView: NSView?
+    func bindSpaceStripToSession() {
+        guard state.participatesInSpaces, spacesStripRowView == nil,
+              let slot = spacesStripSlot else { return }
+        let row = SpacesStripRowView(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
+        row.subtreeThemeSource = state.themeContext
+        row.translatesAutoresizingMaskIntoConstraints = false
+        spacesStripRowView = row
+        headerView.onSpaceSwitchPlacementChanged = { [weak self, weak row] sitsInControlRow in
+            row?.sitsInControlRow = sitsInControlRow
+            self?.updateHeaderHeight()
+        }
+        spacesStripFooter.bind(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
+        updateSpaceStripPlacement()
+    }
+
+    /// The floating strip row, consulted by the slot's pointer-vs-row test
+    /// while the floating panel is the strip actually presenting (see
+    /// `SpaceWindowSlot.stripRowContainsPointer`). Set at mount; stays nil
+    /// for windows that don't participate in Spaces and for windows that
+    /// resolve no slot, neither of which mounts the strip.
+    private(set) var spacesStripRowView: SpacesStripRowView?
 
     private let messageCardPresentation = NotificationCardPresentation(isPresented: false)
 
@@ -223,14 +220,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     /// macOS 26 fills a plain layer inside the panel's glass instead of a
     /// `BackdropContainerView`, so the navigation palette is painted here.
-    private let paletteBackdropLayer: CAGradientLayer = {
-        let layer = CAGradientLayer()
-        layer.startPoint = CGPoint(x: 0.5, y: 1)
-        layer.endPoint = CGPoint(x: 0.5, y: 0)
-        layer.contentsFormat = .RGBA16Float
-        layer.isHidden = true
-        return layer
-    }()
+    private let paletteBackdropLayer = NavigationPaletteLayer()
     private lazy var paletteBackdropView: NSView = {
         let view = NSView()
         view.wantsLayer = true
@@ -342,7 +332,8 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     }
 
     deinit {
-        tabList.tearDown()
+        // Creating the list here would register a weak reference to a deinitializing controller.
+        initializedTabList?.tearDown()
     }
 
     private func setupPaletteBackdropIfNeeded() {
@@ -360,13 +351,14 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     private func updatePaletteBackdrop() {
         guard !isSpaceSwitchBackdropOverridden else { return }
         let context = state.themeContext
+        let noise = context.currentTheme.navigationNoise
         let colors = context.currentTheme.navigationColors(for: context.currentAppearance)
+            ?? (noise > 0 ? [ThemedColor.windowOverlayBackground.resolve(in: view)] : nil)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard let colors else {
             paletteBackdropLayer.isHidden = true
-            paletteBackdropLayer.colors = nil
             paletteBackdropColors = nil
             view.phiLayer?.setBackgroundColor(.windowOverlayBackground)
             return
@@ -374,9 +366,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         view.phiLayer?.backgroundColor = nil
         view.layer?.backgroundColor = nil
         if colors != paletteBackdropColors {
-            paletteBackdropLayer.colors = ColoredVisualEffectView.gradientColors(colors)
+            paletteBackdropLayer.setColors(colors)
             paletteBackdropColors = colors
         }
+        paletteBackdropLayer.setNoise(noise)
         paletteBackdropLayer.isHidden = false
     }
 
@@ -466,7 +459,12 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
         bindMediaPresentation()
 
-        // 7. Bottom bar
+        // 7. Bottom Space switcher and toolbar
+        mainStackView.addArrangedSubview(spacesStripFooter)
+        spacesStripFooter.snp.makeConstraints { make in
+            make.leading.trailing.equalToSuperview()
+        }
+
         mainStackView.addArrangedSubview(bottomBarSwiftUI)
         bottomBarSwiftUI.contextMenu = tabList.blankAreaContextMenu
         bottomBarSwiftUI.snp.makeConstraints { make in
@@ -512,7 +510,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         state.$layoutMode
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.updateHeaderHeight()
+                self?.updateSpaceStripPlacement()
             }
             .store(in: &cancellables)
 
@@ -572,10 +570,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.bottomBarSwiftUI.setMirrored(SidebarPosition.isOnRight)
                 self?.updateChatButtonVisibility()
                 self?.updateMemoryButtonVisibility()
-                self?.headerView.updateSpaceSwitchVisibility()
-                self?.updateHeaderHeight()
+                self?.updateSpaceStripPlacement()
             }
             .store(in: &cancellables)
 
@@ -589,8 +587,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.headerView.updateSpaceSwitchVisibility()
-                self?.updateHeaderHeight()
+                self?.updateSpaceStripPlacement()
             }
             .store(in: &cancellables)
     }
@@ -639,7 +636,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         let partnerAIChat = focusingTabSplitPartners().contains { $0.aiChatEnabled }
         let aiChatEnabled = focusedAIChat || partnerAIChat
         let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
-        let shouldHideChat = overviewActive || state.isIncognito || navigationAtTop || !aiChatEnabled || !phiAIEnabled
+        let chatSlotReserved = !navigationAtTop && !state.isIncognito && phiAIEnabled
+            && PhiPreferences.GeneralSettings.sidebarBottomBarShowsChat.loadValue()
+        let shouldHideChat = !chatSlotReserved || overviewActive || !aiChatEnabled
+        bottomBarSwiftUI.setChatSlotReserved(chatSlotReserved)
         bottomBarSwiftUI.setChatHidden(shouldHideChat)
     }
 
@@ -742,10 +742,11 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         let window = view.window
         let active = isMediaPresented && isContentActive && state.sidebarCollapsed
             && !isCreateSpaceCoveredContentSuppressed
-            && window?.isVisible == true && window?.isMiniaturized == false
-            && window?.occlusionState.contains(.visible) == true
+            && window != nil
             && !view.isHiddenOrHasHiddenAncestor
-        mediaController.setActive(active, on: mediaSurface)
+        let onScreen = window?.isVisible == true && window?.isMiniaturized == false
+            && window?.occlusionState.contains(.visible) == true
+        mediaController.setActive(active, on: mediaSurface, onScreen: onScreen)
     }
 
     private func observeMediaWindowVisibilityIfNeeded() {
@@ -893,14 +894,32 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
             && state.participatesInSpaces
             && (SpaceManager.shared.spaces.count > 1 || headerView.forcesSpaceSwitchVisible)
         // The floating header keeps its nav row 8pt from the top in every
-        // layout (see SidebarHeaderView.sidebarButtonTopOffset), so both
-        // bases leave 3pt under the last header row, as the docked one does.
-        let base: CGFloat = showInSidebar ? 79 : 35
+        // layout, or the column's offset in docked metrics (see
+        // SidebarHeaderView.controlRowTopOffset); both bases leave 3pt under
+        // the last header row, as the docked one does.
+        let base = headerView.controlRowTopOffset + (showInSidebar ? 71 : 27)
         let spacesBandHeight = SidebarHeaderView.spaceSwitchBandHeight(addressInSidebar: showInSidebar)
         // A row moved up into the control row adds no height of its own.
-        let reservesSpacesBand = spacesEnabled && !headerView.spaceSwitchSitsInControlRow
+        let reservesSpacesBand = spacesEnabled
+            && !spacesStripFooter.isActive
+            && !headerView.spaceSwitchSitsInControlRow
         let headerHeight = base + (reservesSpacesBand ? spacesBandHeight : 0)
         headerHeightConstraint?.update(offset: headerHeight)
+    }
+
+    /// While the panel covers the docked column during a dock or undock, its
+    /// header lays out like the column's (see
+    /// `SidebarHeaderView.usesDockedMetrics`). The caller lays out.
+    /// Keeps the header's lights through a hand-off; see
+    /// `SidebarHeaderView.keepsTrafficLightsForHandOff`.
+    func setKeepsTrafficLightsForHandOff(_ keeps: Bool) {
+        headerView.keepsTrafficLightsForHandOff = keeps
+    }
+
+    func setUsesDockedHeaderMetrics(_ docked: Bool) {
+        guard headerView.usesDockedMetrics != docked else { return }
+        headerView.usesDockedMetrics = docked
+        updateHeaderHeight()
     }
 
     // MARK: - Create Space Overlay
@@ -955,7 +974,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         updateHeaderHeight()
         view.layoutSubtreeIfNeeded()
         let stripRow = spacesStripRowView
-        let anchorsBelowStrip = stripRow?.isHidden == false
+        let anchorsBelowStrip = stripRow?.superview === headerView && stripRow?.isHidden == false
 
         // No backdrop, unlike the docked flow: the docked sidebar keeps its
         // content in place and stands a matching visual-effect sheet over it,
@@ -1014,7 +1033,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         spacesStripSlot?.creatingSpaceIconValue = nil
         // Release forced visibility. Normal Space-count rules take over again.
         headerView.forcesSpaceSwitchVisible = false
-        updateHeaderHeight()
+        updateSpaceStripPlacement()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.15
             context.allowsImplicitAnimation = true
@@ -1132,27 +1151,20 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             let context = target.state.themeContext
             let toColors = context.currentTheme.navigationColors(for: context.currentAppearance)
                 ?? [ThemedColor.windowOverlayBackground.resolve(in: target.view)]
-            let to = ColoredVisualEffectView.gradientColors(toColors)
-            let fromSamples = paletteBackdropLayer.isHidden ? nil
-                : (paletteBackdropLayer.presentation()?.colors ?? paletteBackdropLayer.colors) as? [CGColor]
             let fromFlat = layer.presentation()?.backgroundColor ?? layer.backgroundColor
-            // A flat fill starts the ramp as that color at every stop.
-            let from = fromSamples?.count == to.count ? fromSamples
-                : fromFlat.map { Array(repeating: $0, count: to.count) }
+            let from = paletteBackdropLayer.isHidden ? fromFlat.map { NavigationPaletteLayer.Fill(primary: $0) }
+                : paletteBackdropLayer.presentedFill
             isSpaceSwitchBackdropOverridden = true
             view.phiLayer?.backgroundColor = nil
             layer.backgroundColor = nil
-            paletteBackdropLayer.colors = to
+            paletteBackdropLayer.setColors(toColors)
+            paletteBackdropLayer.setNoise(context.currentTheme.navigationNoise)
             paletteBackdropColors = nil
             paletteBackdropLayer.isHidden = false
-            guard let from else { return }
-            let ramp = CABasicAnimation(keyPath: "colors")
-            ramp.fromValue = from
-            ramp.toValue = to
-            ramp.duration = duration
-            ramp.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            ramp.beginTime = paletteBackdropLayer.convertTime(startTime, from: nil)
-            paletteBackdropLayer.add(ramp, forKey: "phi.fillRamp")
+            if let from {
+                paletteBackdropLayer.animate(from: from, duration: duration, startTime: startTime,
+                                             timing: CAMediaTimingFunction(name: .easeInEaseOut), key: "phi.fillRamp")
+            }
         }
     }
 
@@ -1172,8 +1184,16 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             view.layer?.backgroundColor = nil
         } else {
             isSpaceSwitchBackdropOverridden = false
-            paletteBackdropLayer.removeAnimation(forKey: "phi.fillRamp")
+            paletteBackdropLayer.removeFillAnimation(forKey: "phi.fillRamp")
             updatePaletteBackdrop()
         }
+    }
+}
+
+extension FloatingSidebarViewController {
+    /// See `SidebarTabListViewController.scrollOffset`.
+    var tabListScrollOffset: NSPoint {
+        get { tabList.scrollOffset }
+        set { tabList.scrollOffset = newValue }
     }
 }

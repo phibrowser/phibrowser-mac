@@ -40,33 +40,12 @@ struct SiteMemoryRemovalRequest: Encodable, Sendable {
     let dryRun = false
 }
 
+/// The per-table `deleted` / `updated` counts are not decoded: phi-memory
+/// renames them as its storage evolves, and no caller reads them.
 struct SiteMemoryRemovalResult: Decodable, Sendable {
-    struct Deleted: Decodable, Sendable {
-        let observations: Int
-        let browserMemoryEntries: Int
-        let agentMemoryEntries: Int
-        let ingestEvents: Int
-        let galaxyNodes: Int
-        let galaxyEdges: Int
-        let journeyEvents: Int
-        let journeySessions: Int
-        let journeyIntents: Int
-        let turnLinks: Int
-        let profiles: Int
-    }
-    struct Updated: Decodable, Sendable {
-        let galaxyNodes: Int
-        let galaxyEdges: Int
-        let journeySessions: Int
-        let journeyIntents: Int
-        let turnLinks: Int
-        let agentMemoryEntries: Int
-    }
     let ok: Bool
     let dryRun: Bool
     let scope: SiteMemoryRemovalScope
-    let deleted: Deleted
-    let updated: Updated
 }
 
 struct SiteMemoryService: Sendable {

@@ -199,6 +199,14 @@ enum BookmarkFolderPreviewLayout {
     }
 }
 
+extension Notification.Name {
+    /// Posted with the `BookmarkFolderPreview` as object when its panel shows
+    /// or closes. The floating sidebar stays open while a preview anchored in
+    /// it is up, as it does for its popovers.
+    static let bookmarkFolderPreviewWillShow = Notification.Name("BookmarkFolderPreviewWillShow")
+    static let bookmarkFolderPreviewDidClose = Notification.Name("BookmarkFolderPreviewDidClose")
+}
+
 /// Owned by the reusable sidebar cell, which feeds it the row's hover and
 /// keeps the row highlighted while `isPresented`.
 ///
@@ -223,9 +231,36 @@ final class BookmarkFolderPreview: NSObject, NSWindowDelegate {
     private var outsideSince: Date?
     private var eventMonitor: Any?
     private var observers: [NSObjectProtocol] = []
-    private weak var anchor: NSView?
+    private(set) weak var anchor: NSView?
     private var anchorInsets = NSEdgeInsetsZero
     private var source: BookmarkFolderPreviewSource?
+
+    /// Popovers on screen, gathered from `NSPopover` notifications; see
+    /// `hasPopover(over:)`. The observers start with the first preview, which
+    /// a sidebar cell creates before any of its popovers can show.
+    private static let shownPopovers = NSHashTable<NSPopover>.weakObjects()
+    private static let popoverObservers: [NSObjectProtocol] = {
+        let center = NotificationCenter.default
+        return [
+            center.addObserver(forName: NSPopover.willShowNotification, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    guard let popover = note.object as? NSPopover else { return }
+                    shownPopovers.add(popover)
+                }
+            },
+            center.addObserver(forName: NSPopover.didCloseNotification, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    guard let popover = note.object as? NSPopover else { return }
+                    shownPopovers.remove(popover)
+                }
+            }
+        ]
+    }()
+
+    override init() {
+        super.init()
+        _ = Self.popoverObservers
+    }
 
     /// `anchorInsets` trims the anchor view to the row's visible background,
     /// which the panel is placed against.
@@ -248,6 +283,7 @@ final class BookmarkFolderPreview: NSObject, NSWindowDelegate {
         guard panel == nil,
               let window = anchor.window, window.isKeyWindow, NSApp.isActive,
               !Self.isEditingText(in: window),
+              !Self.hasPopover(over: window),
               !anchor.isHiddenOrHasHiddenAncestor,
               source.isCollapsed,
               NSEvent.pressedMouseButtons == 0,
@@ -286,6 +322,7 @@ final class BookmarkFolderPreview: NSObject, NSWindowDelegate {
         self.content = content
         self.anchor = anchor
         self.source = source
+        NotificationCenter.default.post(name: .bookmarkFolderPreviewWillShow, object: self)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(content.searchField)
@@ -395,6 +432,7 @@ final class BookmarkFolderPreview: NSObject, NSWindowDelegate {
         if wasKey, NSApp.isActive, let window = anchor?.window, window.isVisible {
             window.makeKey()
         }
+        NotificationCenter.default.post(name: .bookmarkFolderPreviewDidClose, object: self)
         onPresentationChange?(false)
     }
 
@@ -416,6 +454,17 @@ final class BookmarkFolderPreview: NSObject, NSWindowDelegate {
     /// native text input in progress, such as the omnibox or tab search.
     static func isEditingText(in window: NSWindow) -> Bool {
         (window.firstResponder as? NSTextView)?.isEditable == true
+    }
+
+    /// The preview takes key, which closes a transient popover, so it must not
+    /// open while a popover is up over `window`, such as the folder icon
+    /// picker. A popover's window is a child of the window it opens from. A
+    /// popover that takes key itself, like the pinned tab icon picker with its
+    /// search field, already blocks the preview through `isKeyWindow`.
+    static func hasPopover(over window: NSWindow) -> Bool {
+        shownPopovers.allObjects.contains { popover in
+            popover.isShown && popover.contentViewController?.view.window?.parent === window
+        }
     }
 
     private static func inset(_ rect: CGRect, by insets: NSEdgeInsets) -> CGRect {
@@ -480,7 +529,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
     /// scrolls under a still pointer does not take the highlight over.
     private var isScrollingToHighlight = false
 
-    private let background = BookmarkFolderPreviewContentView.makeBackground()
+    private let background = HoverPanelBackground.make(cornerRadius: BookmarkFolderPreviewLayout.cornerRadius)
     private let searchIcon = NSImageView()
     let searchField = NSTextField()
     private let separator = BookmarkFolderPreviewSeparatorView()
@@ -760,14 +809,19 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
             completion(result.image)
         }
     }
+}
 
-    /// Liquid Glass on macOS 26+, a behind-window blur before it.
-    private static func makeBackground() -> NSView {
+/// Surface of the sidebar hover panels: Liquid Glass on macOS 26+, a
+/// behind-window blur before it. Both round their own corners, so the panel's
+/// window shadow follows the outline.
+@MainActor
+enum HoverPanelBackground {
+    static func make(cornerRadius: CGFloat) -> NSView {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = Layout.cornerRadius
-            // The rows are siblings above the glass; it still requires a content view.
+            glass.cornerRadius = cornerRadius
+            // Content is drawn by siblings above the glass; it still requires a content view.
             glass.contentView = NSView()
             return glass
         }
@@ -775,8 +829,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
         blur.material = .popover
         blur.blendingMode = .behindWindow
         blur.state = .active
-        // The mask gives the window shadow the panel's rounded outline.
-        blur.maskImage = roundedMask(radius: Layout.cornerRadius)
+        blur.maskImage = roundedMask(radius: cornerRadius)
         return blur
     }
 

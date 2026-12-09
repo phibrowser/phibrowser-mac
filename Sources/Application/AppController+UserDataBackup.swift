@@ -132,6 +132,10 @@ extension AppController {
                         try Self.applyImportedProfileIdRemaps(repairResult.profileIdRemaps, in: staging.extractedPhiURL)
                         AppLogInfo("[Debug] Phi user data import replacing Phi data directory")
                         try Self.replacePhiUserDataDirectory(withExtractedPhiAt: staging.extractedPhiURL)
+                        // Chromium's session files are outside `Phi` and keep
+                        // this process's windows; the next cold start retires
+                        // the ones the imported Spaces cannot claim.
+                        SpaceManager.markChromiumSessionPredatesImport()
                         staging.cleanup()
                         AppLogInfo("[Debug] Phi user data imported from \(zipURL.path), relaunching")
                         Self.relaunchPhiApplication()
@@ -1024,17 +1028,8 @@ extension AppController {
             )
         }
 
-        let configuration = ModelConfiguration(
-            url: storeDirectoryURL.appendingPathComponent(LocalStore.compatibilityConfiguration.storeFilename)
-        )
-        let container = try ModelContainer(
-            for: TabDataModel.self,
-            ProfileModel.self,
-            SpaceModel.self,
-            SpaceURLRule.self,
-            BrowserDataSettingsModel.self,
-            migrationPlan: TabDataModelMigrationPlan.self,
-            configurations: configuration
+        let container = try LocalStore.makeModelContainer(
+            storeURL: storeDirectoryURL.appendingPathComponent(LocalStore.compatibilityConfiguration.storeFilename)
         )
         try compatibilityController.markStoreOpenedSuccessfully(openPlan, at: storeDirectoryURL)
         return container

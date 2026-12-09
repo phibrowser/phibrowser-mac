@@ -519,6 +519,9 @@ class SpaceSessionController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
+        // See `ShellWindowController.init`: keeps sidebar rows from each
+        // forcing an extra layout to rebuild the key view loop.
+        window.autorecalculatesKeyViewLoop = true
         window.animationBehavior = .none
         // Do NOT let AppKit secure-state restoration bring these windows back in
         // fullscreen. On a slot that owned several Space windows in one
@@ -695,21 +698,23 @@ class SpaceSessionController: NSWindowController {
             self.contentViewController = mainSplitViewController
         }
         
+        let sidebarExpansionFinished = mainSplitViewController.sidebarExpansionDidFinish
         $browserState.compactMap { $0 }
             .flatMap { state in
                 state.sidebarCollapsedPublisher.combineLatest(
                     state.$isInFullScreenMode,
                     NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                         .map { _ in }
-                        .merge(with: state.$isTranscriptDocked.map { _ in })
+                        .merge(with: state.$isTranscriptDocked.map { _ in }, sidebarExpansionFinished,
+                               state.$focusingTab
+                                   .map { $0?.$isInContentFullscreen.map { _ in }.eraseToAnyPublisher()
+                                       ?? Just(()).eraseToAnyPublisher() }
+                                   .switchToLatest())
                         .prepend(())
                 )
             }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] collapsed, fullScreen, _ in
-                guard let self, self.isPresentedOrLegacy else { return }
-                self.applyTrafficLightVisibility(collapsed: collapsed, fullScreen: fullScreen)
-            }
+            .sink { [weak self] _ in self?.refreshTrafficLightVisibility() }
             .store(in: &cancellables)
 
         // Again, synchronously, because the sink above delivers on the main
@@ -726,10 +731,14 @@ class SpaceSessionController: NSWindowController {
             self.contentViewController = mainSplitViewController
         }
 
-        mainSplitViewController.addChild(toastContainerViewController)
-        mainSplitViewController.view.addSubview(toastContainerViewController.view)
-        toastContainerViewController.view.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+        // A hosted Space shows its toasts in the shell's shared overlay
+        // (`ShellSplitViewController.presentToastOverlay(for:)`).
+        if !isHosted {
+            mainSplitViewController.addChild(toastContainerViewController)
+            mainSplitViewController.view.addSubview(toastContainerViewController.view)
+            toastContainerViewController.view.snp.makeConstraints { make in
+                make.edges.equalToSuperview()
+            }
         }
 
         mainSplitViewController.addChild(imagePreviewOverlayViewController)
@@ -1174,6 +1183,7 @@ class SpaceSessionController: NSWindowController {
     func completePresentationInShell() {
         guard isPresented else { return }
         applyWindowChrome()
+        shellSplit?.presentToastOverlay(for: browserState)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isPresented, self.window?.isKeyWindow == true else { return }
             self.mainSplitViewController.webContentContainerViewController.restoreFocusAfterPresentation()
@@ -1416,27 +1426,34 @@ class SpaceSessionController: NSWindowController {
     /// re-places them on the chrome row. Driven by the sidebar/fullscreen sink
     /// and, in hosted mode, re-applied when a session is presented (the sink
     /// is silent for background sessions).
-    /// In the right-sidebar layout the lights live in the top band and show
-    /// only while it is revealed (`FloatingTrafficLightsView.Placement.topBand`).
     private func applyTrafficLightVisibility(collapsed: Bool, fullScreen: Bool) {
         guard let window else { return }
         let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
-        let bandVisible = mainSplitViewController.webContentContainerViewController.floatingSidebarHost.isTrafficLightBandVisible
+        let waitingForSidebar = mainSplitViewController.isSidebarExpanding
         let hideTrafficLights = !fullScreen && !traditionalLayout
-            && (SidebarPosition.isOnRight ? !bandVisible : collapsed)
+            && (collapsed || waitingForSidebar)
 
-        window.standardWindowButton(.closeButton)?.isHidden = hideTrafficLights
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = hideTrafficLights
-        window.standardWindowButton(.zoomButton)?.isHidden = hideTrafficLights
+        // This runs on every defaults change, and a set of `isHidden` or
+        // `titlebarAppearsTransparent` retiles the titlebar, so only actual
+        // changes are applied.
+        window.setTitlebarButtonsHidden(hideTrafficLights)
+        // Right-sidebar full screen keeps the lights in the sidebar header
+        // (`SidebarHeaderView.updateTrafficLights`), so the bar that slides
+        // down with the menu bar would only repeat them on the wrong side.
+        // A page in full screen covers the header, so the bar keeps them.
+        window.setTitlebarContainerHidden(fullScreen && SidebarPosition.isOnRight
+            && window.styleMask.contains(.fullScreen)
+            && browserState.focusingTab?.isInContentFullscreen != true)
 
-        window.titlebarAppearsTransparent = !fullScreen
+        if window.titlebarAppearsTransparent == fullScreen {
+            window.titlebarAppearsTransparent = !fullScreen
+        }
         updateTrafficLightPlacement(fullScreen: fullScreen)
     }
 
-    /// Re-applies the lights' visibility when the right-sidebar top band is
-    /// revealed or hidden.
+    /// Reconciles the native buttons with the current sidebar.
     func refreshTrafficLightVisibility() {
-        guard isPresentedOrLegacy else { return }
+        guard isPresentedOrLegacy, !browserState.isKioskWindow else { return }
         applyTrafficLightVisibility(collapsed: browserState.sidebarCollapsed,
                                     fullScreen: browserState.isInFullScreenMode)
     }
@@ -1492,16 +1509,11 @@ class SpaceSessionController: NSWindowController {
             return
         }
         let layout = WebContentLayout(browserState: browserState)
-        let layoutMode = layout.layoutMode
         guard trafficLightLayout != layout
                 || trafficLightPositioner == nil else { return }
 
         trafficLightPositioner?.stop(restoringPlacement: true)
-        let positioner = TrafficLightPositioner(
-            window: window,
-            centerFromWindowTop: layout.sidebarOnRight ? FloatingTrafficLightMetrics.bandHeight / 2 : Self.chromeRowCenter(for: layoutMode, edgeToEdgeEnabled: layout.edgeToEdgeEnabled),
-            centerFromWindowLeading: layout.sidebarOnRight ? 20 : (layoutMode == .balanced ? 22 : nil)
-        )
+        let positioner = TrafficLightPositioner(window: window, layout: layout)
         trafficLightPositioner = positioner
         trafficLightLayout = layout
         positioner.start()
@@ -1528,12 +1540,15 @@ class SpaceSessionController: NSWindowController {
     @objc private func myWindowDidEnterFullScreen(_ noti: Notification) {
         if noti.object as? NSWindow === self.window {
             slot?.reconcileFullScreenWithWindowState()
+            // The titlebar has moved into the full-screen bar, or back.
+            refreshTrafficLightVisibility()
         }
     }
 
     @objc private func myWindowDidExitFullScreen(_ noti: Notification) {
         if noti.object as? NSWindow === self.window {
             slot?.reconcileFullScreenWithWindowState()
+            refreshTrafficLightVisibility()
         }
     }
 
@@ -1584,7 +1599,13 @@ class SpaceSessionController: NSWindowController {
         }
         
         window.level = .normal
-        window.setContentSize(Self.defaultWindowSize)
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            let chrome = window.frameRect(forContentRect: .zero).size
+            window.setContentSize(
+                ShellWindowController.fittedDefaultSize(in: visible, chrome: chrome))
+        } else {
+            window.setContentSize(Self.defaultWindowSize)
+        }
         window.alphaValue = 1.0
         window.setIsVisible(true)
         window.center()

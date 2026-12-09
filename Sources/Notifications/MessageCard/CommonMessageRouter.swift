@@ -36,42 +36,54 @@ final class CommonMessageRouter {
             return
         }
 
-        func _handleResponse(_ user: User?) {
-            guard let user else {
-                messanger.sendError("Retrive user info failed", requestId: context.requestId)
-                return
+        Task {
+            // Core is the authority for the account profile. This reads the
+            // per-account cache and fetches from Core when it is empty.
+            let profile = await AccountController.shared.currentProfile()
+
+            // Core unreachable: the ID token still identifies the user.
+            var tokenIdentity: User?
+            if profile == nil {
+                await AuthManager.shared.refreshAuthStatus()
+                tokenIdentity = AuthManager.shared.currentCredentials
+                    .map(AuthManager.retriveUserInfo(from:))
             }
-            
-            let info = [
-                "name": user.name ?? "",
-                "email": user.email ?? "",
-                "picture": user.picture ?? ""
-            ]
-            guard let data = try? JSONEncoder().encode(info),
+
+            guard let info = Self.auth0ProfilePayload(
+                      coreProfile: profile,
+                      tokenIdentity: tokenIdentity
+                  ),
+                  let data = try? JSONEncoder().encode(info),
                   let json = String(data: data, encoding: .utf8) else {
                 messanger.sendError("Retrive user info failed", requestId: context.requestId)
                 return
             }
             messanger.sendResponse(json, requestId: context.requestId)
         }
-        Task {
-            
-            // Priority 1: Cached profile (includes user-modified name from Settings)
-            if let userDefaults = AccountController.shared.account?.userDefaults,
-               let profile: Profile = userDefaults.codableValue(forKey: AccountUserDefaults.DefaultsKey.cachedProfile.rawValue) {
-                _handleResponse(.init(name: profile.name, email: profile.email, picture: profile.picture, sub: nil))
-                return
-            }
+    }
 
-            // Priority 2: ID token claims (always available when logged in)
-            await AuthManager.shared.refreshAuthStatus()
-            guard let credentials = AuthManager.shared.currentCredentials else {
-                _handleResponse(nil)
-                return
-            }
-            let user = AuthManager.retriveUserInfo(from: credentials)
-            _handleResponse(user)
+    /// Builds the `getAuth0Profile` response. `picture` only ever comes from
+    /// Core: the ID token carries the avatar URL Auth0 stored at the account's
+    /// last upload, and Core answers 404 for that URL when it is the old
+    /// user-ID form. Without a Core profile the picture is left empty
+    /// rather than pointing callers at an image that may not exist.
+    static func auth0ProfilePayload(
+        coreProfile: Profile?,
+        tokenIdentity: User?
+    ) -> [String: String]? {
+        if let coreProfile {
+            return [
+                "name": coreProfile.name,
+                "email": coreProfile.email,
+                "picture": coreProfile.picture
+            ]
         }
+        guard let tokenIdentity else { return nil }
+        return [
+            "name": tokenIdentity.name ?? "",
+            "email": tokenIdentity.email ?? "",
+            "picture": ""
+        ]
     }
     
 }

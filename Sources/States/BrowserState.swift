@@ -162,6 +162,9 @@ class BrowserState {
     }
     /// Pending insertion state for tabs created by drag/drop into the normal-tab section.
     private var pendingNormalTabInsertion: PendingNormalTabInsertion?
+    /// Unpinning a closed pin opens a new tab; the Undo entry names that tab
+    /// once it arrives.
+    var pendingClosedPinUnpin: PendingClosedPinUnpin?
 
     private struct PendingGroupedTabInsertion {
         let id: UUID
@@ -172,6 +175,13 @@ class BrowserState {
     }
     private var pendingGroupedTabInsertions: [PendingGroupedTabInsertion] = []
     private static let pendingGroupedTabInsertionTimeoutSeconds: TimeInterval = 5
+
+    private struct NewTabPositionClaim {
+        let claimedAt: Date
+        let offset: Int
+    }
+    private var newTabPositionClaims: [NewTabPositionClaim] = []
+    private static let newTabPositionClaimTimeoutSeconds: TimeInterval = 5
 
     private struct PendingBookmarkGroupCreation {
         let bookmarkGuids: [String]
@@ -310,6 +320,10 @@ class BrowserState {
             // temporary multi-selection. Building a selection via Cmd+click
             // never reassigns this, so it won't interfere.
             if oldValue?.guid != focusingTab?.guid {
+                MainActor.assumeIsolated {
+                    AppController.shared?.tabArchiveCoordinator.noteUse(oldValue, in: self)
+                    AppController.shared?.tabArchiveCoordinator.noteUse(focusingTab, in: self)
+                }
                 clearMultiSelection()
             }
         }
@@ -382,16 +396,14 @@ class BrowserState {
     @Published var travelBackHandoffs: [Int: TravelBackHandoff] = [:]
     @Published var profileMoveRequests: [Int: SidecarProfileMoveRequest] = [:]
     var profileMovesInFlight: Set<Int> = []
-    let clearTabsUndoManager: UndoManager = {
-        let manager = UndoManager()
-        manager.groupsByEvent = false
-        manager.levelsOfUndo = 20
-        return manager
-    }()
-    var pendingClearTabClosures: [Int: ClearedTabsBatch] = [:]
-    @Published var isRestoringClearedTabs = false
+    /// User closes waiting for Chromium to confirm the removal; see `expectUndoableClose(of:kind:)`.
+    var pendingUndoableClosures: [Int: CloseTabsUndoCommand] = [:]
+    @Published var isRestoringClosedTabs = false
 
     let travelBackTabCreated = PassthroughSubject<(marker: String, tab: Tab), Never>()
+    /// Sends each tab a link opened in the background, once it has its place
+    /// in `normalTabs`, so the sidebar list can scroll it into view.
+    let backgroundTabOpened = PassthroughSubject<Tab, Never>()
     
     /// Read-only views of the owning window's split, never per-Space state.
     var sidebarCollapsed: Bool {
@@ -416,6 +428,34 @@ class BrowserState {
                         return Just(self.sidebarCollapsed).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarCollapsedPublisher
+                }
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    /// Whether the window's sidebar takes its width from the page area:
+    /// false while it is collapsed and for the whole of a toggle in flight.
+    /// The page's sidebar-side inset follows this rather than
+    /// `sidebarCollapsed`, so it changes in the same turn as the page area's
+    /// frame.
+    var sidebarTakesPageSpace: Bool {
+        MainActor.assumeIsolated {
+            !isKioskWindow && (windowController?.mainSplitViewController.sidebarTakesPageSpace
+                ?? !layoutMode.isTraditional)
+        }
+    }
+
+    var sidebarTakesPageSpacePublisher: AnyPublisher<Bool, Never> {
+        windowControllerChanges.prepend(())
+            .map { [weak self] _ -> AnyPublisher<Bool, Never> in
+                MainActor.assumeIsolated {
+                    guard let self else { return Just(true).eraseToAnyPublisher() }
+                    guard !self.isKioskWindow, let controller = self.windowController else {
+                        return Just(self.sidebarTakesPageSpace).eraseToAnyPublisher()
+                    }
+                    return controller.mainSplitViewController.sidebarTakesPageSpacePublisher
                 }
             }
             .switchToLatest()
@@ -548,6 +588,8 @@ class BrowserState {
     /// Reader View overlay state (full-pane reading surface over the origin
     /// tab); see the "Reader View overlay" section below.
     let readerOverlayState = BrowserReaderOverlayState()
+    /// Screen-share quick switch offered on hovered tab rows.
+    private(set) lazy var tabSharingState = BrowserTabSharingState(windowId: windowId)
     let themeContext: BrowserThemeContext
 
     /// Tracks in-flight tab dragging within this BrowserState (not a singleton).
@@ -811,6 +853,9 @@ class BrowserState {
     private(set) lazy var  bookmarkManager: BookmarkManager = { .init(with: self) }()
     private(set) lazy var  extensionManager: ExtensionManager = { .init(browserState: self) }()
     private(set) lazy var  downloadsManager: DownloadsManager = { .init(browserState: self) }()
+    /// This Space's download toasts, kept while another Space is presented
+    /// in the shell's shared overlay.
+    private(set) lazy var livingDownloadsManager = LivingDownloadsManager(downloadsManager: downloadsManager)
     
     // Rebind read-only window publishers when a controller is attached. The
     // subject carries no sidebar value and does not retain the controller.
@@ -879,6 +924,7 @@ class BrowserState {
                 }
                 .store(in: &cancellables)
             _ = extensionManager
+            tabSharingState.start()
 
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                 .receive(on: DispatchQueue.main)
@@ -929,7 +975,10 @@ class BrowserState {
         existing.pinnedLineageId = localTab.pinnedLineageId
         existing.pinnedCreatedDate = localTab.pinnedCreatedDate
         let persistedURL = localTab.pinnedUrl ?? localTab.url
-        if existing.pinnedUrl != persistedURL {
+        if let persistedURL, let index = existing.pendingSavedURLReplacements.firstIndex(of: persistedURL) {
+            existing.pendingSavedURLReplacements.removeFirst(index + 1)
+            existing.pinnedUrl = persistedURL
+        } else if existing.pinnedUrl != persistedURL {
             existing.pinnedUrl = persistedURL
             navigateOpenPinnedTab(existing, to: persistedURL)
         }
@@ -1405,7 +1454,8 @@ class BrowserState {
     }
     
     
-    func openOrFocusPinnedTab(_ tab: Tab) {
+    /// `url` opens that page in the pinned tab instead of its current one.
+    func openOrFocusPinnedTab(_ tab: Tab, url: String? = nil) {
         // FIXME: FavoriteTabViewController can hand back a different object instance for the same
         // logical tab because it uses DifferenceDatasource. Resolve against `pinnedTabs` first.
         guard let guid = tab.guidInLocalDB, let realTab = pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else {
@@ -1432,10 +1482,19 @@ class BrowserState {
 
         pinStore.submit(.markSeen(id: guid, at: Date()))
         if realTab.isOpenned, let wrapper = realTab.webContentWrapper {
+            if let url {
+                wrapper.navigateInPlace(toURL: url)
+            }
             wrapper.setAsActiveTab()
         } else {
-            createTab(realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true)
+            createTab(url ?? realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true)
         }
+    }
+
+    func closeOpenPinnedTab(_ tab: Tab) {
+        guard let guid = tab.guidInLocalDB,
+              let liveTab = tabs.first(where: { $0.guidInLocalDB == guid }) else { return }
+        liveTab.close()
     }
 
     func navigatePinnedTabToOriginalURL(_ tab: Tab) {
@@ -2008,7 +2067,9 @@ class BrowserState {
         bookmarkGuidBacking(tab) != nil
     }
 
-    private func bookmarkGuidBacking(_ tab: Tab) -> String? {
+    /// The bookmark `tab` is opened from: its own bookmark, or the split-view
+    /// bookmark bound to its split.
+    func bookmarkGuidBacking(_ tab: Tab) -> String? {
         guard !tab.isPinned else { return nil }
         if let guid = tab.guidInLocalDB, !guid.isEmpty,
            bookmarkManager.bookmark(withGuid: guid) != nil {
@@ -2218,17 +2279,24 @@ class BrowserState {
               let plan = multiSelectionSpaceTransferPlan() else {
             return false
         }
+        let tabsUndo = tabSpaceMoveUndo(plan.tabs, to: targetSpace.spaceId)
+        let bookmarksUndo = plan.tabs.isEmpty || tabsUndo != nil
+            ? bookmarkSpaceMoveUndo(roots: plan.bookmarkRoots, to: targetSpace.spaceId,
+                                    switchesWindow: plan.tabs.isEmpty)
+            : nil
 
         if !plan.tabs.isEmpty {
             return SpaceManager.shared.moveTabs(plan.tabs,
                                                 from: self,
                                                 toSpaceId: targetSpace.spaceId) { [weak self] didMove in
                 guard didMove, let self else { return }
+                self.recordSpaceMove([tabsUndo, bookmarksUndo], spaceId: targetSpace.spaceId)
                 self.commitBookmarkSpaceMove(plan, to: targetSpace)
                 self.clearMultiSelection()
             }
         }
 
+        recordSpaceMove([bookmarksUndo], spaceId: targetSpace.spaceId)
         commitBookmarkSpaceMove(plan, to: targetSpace)
         clearMultiSelection()
         SpaceManager.shared.activateInFocusedWindow(spaceId: targetSpace.spaceId)
@@ -2238,11 +2306,13 @@ class BrowserState {
     @discardableResult
     @MainActor
     func moveBookmark(_ bookmark: Bookmark, toSpaceId targetSpaceId: String) -> Bool {
-        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }),
-              moveBookmark(bookmark, to: targetSpace) else {
+        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }) else {
             return false
         }
+        let undo = bookmarkSpaceMoveUndo(roots: [bookmark], to: targetSpaceId, switchesWindow: true)
+        guard moveBookmark(bookmark, to: targetSpace) else { return false }
 
+        recordSpaceMove([undo], spaceId: targetSpaceId)
         SpaceManager.shared.activateInFocusedWindow(spaceId: targetSpace.spaceId)
         return true
     }
@@ -2264,10 +2334,14 @@ class BrowserState {
     @discardableResult
     @MainActor
     func moveBookmarks(bookmarkGuids: [String], toSpaceId targetSpaceId: String) -> Bool {
-        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }) else {
+        guard let targetSpace = SpaceManager.shared.spaces.first(where: { $0.spaceId == targetSpaceId }),
+              let plan = spaceTransferPlan(tabs: [], bookmarkGuids: Set(bookmarkGuids)) else {
             return false
         }
-        return moveBookmarks(bookmarkGuids: bookmarkGuids, to: targetSpace)
+        let undo = bookmarkSpaceMoveUndo(roots: plan.bookmarkRoots, to: targetSpaceId, switchesWindow: false)
+        guard moveBookmarks(bookmarkGuids: bookmarkGuids, to: targetSpace) else { return false }
+        recordSpaceMove([undo], spaceId: spaceId)
+        return true
     }
 
     /// Moves an explicit bookmark selection while preserving live bookmark
@@ -2810,25 +2884,27 @@ class BrowserState {
         }
         var didChange = false
         clearMultiSelection()
-        for unit in units {
-            switch unit {
-            case .tab(let tab):
-                guard let tabURL = tab.url, !tabURL.isEmpty else { continue }
-                bookmarkManager.addBookmark(title: tab.title,
-                                            url: URLProcessor.processUserInput(tabURL),
-                                            to: targetFolder,
-                                            faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
-                didChange = true
-            case .split(let panes):
-                if let first = panes.first,
-                   addSplitBookmarkFromTab(first, toFolder: targetFolder, bindLiveSplit: false) {
+        undoGesture(TabMoveActionName.addBookmarks) {
+            for unit in units {
+                switch unit {
+                case .tab(let tab):
+                    guard let tabURL = tab.url, !tabURL.isEmpty else { continue }
+                    bookmarkManager.addBookmark(title: tab.title,
+                                                url: URLProcessor.processUserInput(tabURL),
+                                                to: targetFolder,
+                                                faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
                     didChange = true
+                case .split(let panes):
+                    if let first = panes.first,
+                       addSplitBookmarkFromTab(first, toFolder: targetFolder, bindLiveSplit: false) {
+                        didChange = true
+                    }
                 }
             }
-        }
-        if !bookmarkGuids.isEmpty,
-           moveSelectedBookmarks(bookmarkGuids: bookmarkGuids, to: targetFolder) {
-            didChange = true
+            if !bookmarkGuids.isEmpty,
+               moveSelectedBookmarks(bookmarkGuids: bookmarkGuids, to: targetFolder) {
+                didChange = true
+            }
         }
         return didChange
     }
@@ -2858,16 +2934,23 @@ class BrowserState {
     @MainActor
     func moveSelectedBookmarks(bookmarkGuids: [String],
                                to folder: Bookmark?,
-                               index: Int? = nil) -> Bool {
+                               index: Int? = nil,
+                               recordingUndo: Bool = true) -> Bool {
         guard canMoveSelectedBookmarks(bookmarkGuids: bookmarkGuids, to: folder) else {
             return false
         }
-        let guids = uniqueBookmarks(for: bookmarkGuids).map(\.guid)
+        let bookmarks = uniqueBookmarks(for: bookmarkGuids)
+        let guids = bookmarks.map(\.guid)
         guard !guids.isEmpty else { return false }
+        if recordingUndo { bookmarkManager.recordMove(of: bookmarks) }
         localStore.bookmarkStore.submit(.moveSelection(ids: guids, owner: bookmarkOwner,
                                                        to: bookmarkManager.parent(forGuid: folder?.guid),
                                                        index: index))
         return true
+    }
+
+    func recordMoveOfSelectedBookmarks(bookmarkGuids: [String]) {
+        bookmarkManager.recordMove(of: uniqueBookmarks(for: bookmarkGuids))
     }
 
     private func uniqueBookmarks(for guids: [String]) -> [Bookmark] {
@@ -2886,6 +2969,7 @@ class BrowserState {
 
         clearMultiSelection()
         var deletedGuids: [String] = []
+        bookmarkManager.recordRemoval(of: bookmarks.compactMap { bookmarkManager.bookmark(withGuid: $0.guid) })
         for bookmark in bookmarks {
             guard let liveBookmark = bookmarkManager.bookmark(withGuid: bookmark.guid) else {
                 continue
@@ -2986,6 +3070,11 @@ class BrowserState {
 
     @MainActor
     func groupMultiSelectedTabs() {
+        undoGesture(TabGroupActionName.groupTabs) { makeGroupFromMultiSelection() }
+    }
+
+    @MainActor
+    private func makeGroupFromMultiSelection() {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               let preparation = prepareMultiSelectionForGrouping() else {
             return
@@ -2993,6 +3082,7 @@ class BrowserState {
         let tabs = preparation.tabs
         guard !tabs.isEmpty else { return }
         let tabIds = tabs.map { NSNumber(value: Int64($0.guid)) }
+        let regroup = tabReorderSnapshot(tabs.map(\.guid))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -3001,6 +3091,7 @@ class BrowserState {
         for tab in tabs {
             applyOptimisticGroupMembership(tabId: tab.guid, newToken: token)
         }
+        recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
 
         var groupIndex = tabs.count
         var normalTabsIndex = groupInsertionIndex(after: tabs)
@@ -3200,6 +3291,11 @@ class BrowserState {
 
     @MainActor
     func addMultiSelectedTabs(toGroup token: String) {
+        undoGesture(TabGroupActionName.addToGroup) { addMultiSelection(toGroup: token) }
+    }
+
+    @MainActor
+    private func addMultiSelection(toGroup token: String) {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               let preparation = prepareMultiSelectionForGrouping() else {
             return
@@ -3208,12 +3304,14 @@ class BrowserState {
         var didMove = false
         if !targets.isEmpty {
             let tabIds = targets.map { NSNumber(value: Int64($0.guid)) }
+            let regroup = tabReorderSnapshot(targets.map(\.guid))
             bridge.addTabsToGroup(withWindowId: Int64(windowId),
                                   tabIds: tabIds,
                                   tokenHex: token)
             for tab in targets {
                 applyOptimisticGroupMembership(tabId: tab.guid, newToken: token)
             }
+            recordTabReorder(since: regroup, actionName: TabGroupActionName.addToGroup)
             didMove = true
         }
 
@@ -3552,7 +3650,7 @@ class BrowserState {
     /// - Parameter identifier: The tab identifier of the normal tab to close
     private func closeAssociatedTab(for identifier: String) {
         guard let tab = tab(forChatIdentifier: identifier) else { return }
-        tab.close()
+        tab.close(recordingUndo: false)
     }
     
     func handleNewTabFromChromium(_ tab: Tab, context: NativeTabCreationContext? = nil) {
@@ -3580,6 +3678,17 @@ class BrowserState {
             return  // Don't add to regular tabs
         }
 
+        let archiveMarker = MainActor.assumeIsolated { () -> String? in
+            guard let marker = tab.guidInLocalDB, marker.hasPrefix(TabArchiveCoordinator.creationPrefix) else { return nil }
+            tab.guidInLocalDB = nil
+            DispatchQueue.main.async { tab.webContentWrapper?.updateTabCustomValue("") }
+            return marker
+        }
+        defer {
+            if let archiveMarker {
+                MainActor.assumeIsolated { AppController.shared?.tabArchiveCoordinator.didCreate(tab, marker: archiveMarker) }
+            }
+        }
         let travelBackMarker = MainActor.assumeIsolated { consumeTravelBackTabMarker(tab) }
         defer {
             if let travelBackMarker {
@@ -3639,8 +3748,8 @@ class BrowserState {
             return
         }
 
-        if BookmarkManagerRoute.matches(tab.url) {
-            tab.title = BookmarkManagerRoute.tabTitle
+        if let page = NativeTabPage(url: tab.url) {
+            tab.title = page.tabTitle
         }
 
         defer {
@@ -3734,6 +3843,8 @@ class BrowserState {
         if let context, context.creationKind == .linkBackground, !context.isActiveAtCreation {
             MainActor.assumeIsolated {
                 tabSwitchManager.recordBackgroundTab(tab)
+                OverlayToastCenter.shared.showBackgroundTabCreation(tab, in: self)
+                backgroundTabOpened.send(tab)
             }
         }
         restoreAIChatPanel(of: tab, isActiveAtCreation: context?.isActiveAtCreation == true)
@@ -3789,6 +3900,7 @@ class BrowserState {
         guard let token = tabGroupBridge.createGroup(tabIds: openerTabIds + [tab.guid],
                                                      title: Self.groupName(forOpener: opener,
                                                                            searchTerms: context.openerSearchTerms),
+                                                     color: nil,
                                                      windowId: windowId) else {
             return
         }
@@ -3826,6 +3938,7 @@ class BrowserState {
             guard let newToken = tabGroupBridge.createGroup(tabIds: [tab.guid],
                                                             title: Self.groupName(forOpener: opener,
                                                                                   searchTerms: context.openerSearchTerms),
+                                                            color: nil,
                                                             windowId: windowId) else {
                 return
             }
@@ -4400,7 +4513,12 @@ class BrowserState {
     /// Adopts an off-strip peek/candidate tab into the regular tab list —
     /// the same sequence `handleNewTabFromChromium` runs for a normal
     /// arrival (the tab is already a live Chromium strip tab).
-    private func adoptPeekTabIntoStrip(_ tab: Tab, context: NativeTabCreationContext?, activate: Bool) {
+    /// `atNewTabPosition` places it where new tabs open instead of by its
+    /// link placement.
+    private func adoptPeekTabIntoStrip(_ tab: Tab,
+                                       context: NativeTabCreationContext?,
+                                       activate: Bool,
+                                       atNewTabPosition: Bool = false) {
         guard !tabs.contains(where: { $0.guid == tab.guid }) else { return }
         // Backstop for titles emitted before the peek routing above existed
         // in updateTabTitle: seed from the wrapper so the adopted tab never
@@ -4423,9 +4541,11 @@ class BrowserState {
             tab.webContentWrapper?.updateTabCustomValue("")
         }
         let hiddenOpenerTabIds = hiddenPinnedOrBookmarkTabIds()
-        preseedHiddenOpenerInsertionIfNeeded(tab: tab,
-                                             context: context,
-                                             hiddenOpenerTabIds: hiddenOpenerTabIds)
+        if !atNewTabPosition {
+            preseedHiddenOpenerInsertionIfNeeded(tab: tab,
+                                                 context: context,
+                                                 hiddenOpenerTabIds: hiddenOpenerTabIds)
+        }
         // Any adoption falsifies the tab-driven-close prediction: a tab is
         // joining the strip, so the window provably survives the close that
         // armed it. Deliberately unconditional, unlike the emptied-strip
@@ -4444,10 +4564,14 @@ class BrowserState {
         }
         drainPendingGroupClaim(for: tab)
         nativeRelationGraph.applyOptimisticCreation(tabId: tab.guid, context: context)
-        placeArrivedTabInNormalOrder(tab,
-                                     context: context,
-                                     hiddenOpenerTabIds: hiddenOpenerTabIds,
-                                     visibleNormalTabIds: normalTabs.map(\.guid))
+        if atNewTabPosition {
+            placeAtNewTabPosition(tab)
+        } else {
+            placeArrivedTabInNormalOrder(tab,
+                                         context: context,
+                                         hiddenOpenerTabIds: hiddenOpenerTabIds,
+                                         visibleNormalTabIds: normalTabs.map(\.guid))
+        }
         if activate {
             MainActor.assumeIsolated { focuseTab(tab) }
             DispatchQueue.main.async { tab.webContentWrapper?.setAsActiveTab() }
@@ -4546,7 +4670,7 @@ class BrowserState {
         ChromiumLauncher.sharedInstance().bridge?
             .clearPendingSplitPartner(withTabId: Int64(tab.guid),
                                       windowId: Int64(windowId))
-        adoptPeekTabIntoStrip(tab, context: context, activate: true)
+        adoptPeekTabIntoStrip(tab, context: context, activate: true, atNewTabPosition: true)
     }
 
     /// Forms a vertical split between a presented peek and its bound
@@ -5210,7 +5334,7 @@ class BrowserState {
     /// publishes it once it arrives. Nothing happens while one is up or on
     /// its way.
     func requestLibraryPaneTab() {
-        guard SaveForLaterService.featureEnabled, libraryPaneTab == nil,
+        guard SaveForLaterService.isAvailable(in: self), libraryPaneTab == nil,
               !hasPendingLibraryPaneRequest else { return }
         let token = UUID().uuidString
         pendingLibraryPaneRequest = (token, Date())
@@ -5375,6 +5499,7 @@ class BrowserState {
         hiddenOpenerTabIds: Set<Int>,
         visibleNormalTabIds: [Int]
     ) {
+        MainActor.assumeIsolated { recordClosedPinUnpin(ifOpenedAs: tab) }
         // Honor cross-window group arrival first (priority over single-
         // tab pending). Each of the N members lands at
         // `atIndex + arrivedCount`; arrival order should match
@@ -5421,20 +5546,18 @@ class BrowserState {
             return
         }
 
-        let isOrdinaryCreation = (context?.creationKind == .typedNewTab
-            || context?.creationKind == .typedNavigation)
-            && restoreTransactionPendingGuids == nil
+        let isPlainArrival = restoreTransactionPendingGuids == nil
             && (tab.guidInLocalDB?.isEmpty ?? true)
             && tab.groupToken == nil
             && splitGroup(forTabId: tab.guid) == nil
-        if isOrdinaryCreation {
-            if opensNewTabsAtTop {
-                placeOrdinaryNewTabAtStart(tab)
-            } else {
-                // Eligible ordinary creations already append in Chromium.
-                // Do not issue a manual move: it can rewrite opener children.
-                insertIntoNormalTabOrder(tabGuid: tab.guid, at: normalTabOrder.count)
-            }
+        let isOrdinaryCreation = context?.creationKind == .typedNewTab
+            || context?.creationKind == .typedNavigation
+        if isPlainArrival, isOrdinaryCreation {
+            placeNewTabAtNewTabPosition(tab)
+            return
+        }
+        if isPlainArrival, let claim = consumeNewTabPositionClaim(context: context) {
+            placeNewTabAtNewTabPosition(tab, offset: claim.offset)
             return
         }
         // Typed tabs with structural ownership (for example a split seed)
@@ -5472,7 +5595,82 @@ class BrowserState {
         updateNormalTabs()
     }
 
-    private func placeOrdinaryNewTabAtStart(_ tab: Tab) {
+    // =========================================================================
+    // New-tab position
+    // =========================================================================
+    //
+    // Tabs the user opens in, or brings into, this Space land where new tabs
+    // open (`opensNewTabsAtTop`). Link children keep opener placement and
+    // explicit drop targets keep their index; every other entry goes through
+    // the helpers below.
+
+    /// Normal-list index where new tabs open.
+    var newTabPositionIndex: Int {
+        opensNewTabsAtTop ? 0 : normalTabOrder.count
+    }
+
+    /// The new-tab position for live tabs moved in from another window: the
+    /// normal-list index and the matching Chromium strip index. Pinned and
+    /// bookmark tabs can precede the first normal tab in the strip.
+    var newTabPositionSlot: (normalIndex: Int, stripIndex: Int) {
+        if opensNewTabsAtTop, let first = normalTabs.first {
+            return (0, first.index)
+        }
+        return (normalTabs.count, tabs.count)
+    }
+
+    /// Moves a live tab of this window into the normal list at the new-tab
+    /// position, syncing Chromium's strip order.
+    func placeAtNewTabPosition(_ tab: Tab) {
+        insertIntoNormalTabOrder(tabGuid: tab.guid, at: newTabPositionIndex, syncChromiumOrder: true)
+    }
+
+    /// Opens `url` as a plain tab at the new-tab position. `offset` keeps a
+    /// batch in order: the n-th tab of a batch passes n.
+    func createTabAtNewTabPosition(_ url: String, focusAfterCreate: Bool = true, offset: Int = 0) {
+        let windowId = self.windowId.int64Value
+        performWithBrowser { [weak self] in
+            self?.claimNextCreatedTabForNewTabPosition(offset: offset)
+            ChromiumLauncher.sharedInstance().bridge?.createNewTab(withUrl: url,
+                                                                   windowId: windowId,
+                                                                   customGuid: nil,
+                                                                   focusAfterCreate: focusAfterCreate)
+        }
+    }
+
+    /// Places the next client-created (`bridgeCreate`) tab arriving in this
+    /// window at the new-tab position. Call right before the bridge call that
+    /// creates it; an unconsumed claim expires.
+    func claimNextCreatedTabForNewTabPosition(offset: Int = 0) {
+        dropExpiredNewTabPositionClaims()
+        newTabPositionClaims.append(NewTabPositionClaim(claimedAt: Date(), offset: offset))
+    }
+
+    private func consumeNewTabPositionClaim(context: NativeTabCreationContext?) -> NewTabPositionClaim? {
+        dropExpiredNewTabPositionClaims()
+        guard context?.creationKind == .bridgeCreate, !newTabPositionClaims.isEmpty else { return nil }
+        return newTabPositionClaims.removeFirst()
+    }
+
+    private func dropExpiredNewTabPositionClaims() {
+        let now = Date()
+        newTabPositionClaims.removeAll {
+            now.timeIntervalSince($0.claimedAt) > Self.newTabPositionClaimTimeoutSeconds
+        }
+    }
+
+    /// Places a tab Chromium just created and appended to the strip.
+    private func placeNewTabAtNewTabPosition(_ tab: Tab, offset: Int = 0) {
+        if opensNewTabsAtTop {
+            placeOrdinaryNewTab(tab, at: offset)
+        } else {
+            // Already appended in Chromium. Do not issue a manual move: it can
+            // rewrite opener children.
+            insertIntoNormalTabOrder(tabGuid: tab.guid, at: normalTabOrder.count)
+        }
+    }
+
+    private func placeOrdinaryNewTab(_ tab: Tab, at index: Int) {
         let bridge = ChromiumLauncher.sharedInstance().bridge
         if let bridge,
            !bridge.responds(to: #selector(PhiChromiumBridgeProtocol.placeNewTab(withWindowId:tabId:beforeTabId:))) {
@@ -5480,7 +5678,7 @@ class BrowserState {
             updateNormalTabs()
             return
         }
-        insertIntoNormalTabOrder(tabGuid: tab.guid, at: 0)
+        insertIntoNormalTabOrder(tabGuid: tab.guid, at: index)
         guard let bridge,
               normalTabOrder.contains(tab.guid),
               let move = normalTabRelativeOrderSyncMove(tabId: tab.guid),
@@ -5973,9 +6171,10 @@ class BrowserState {
     /// Native view detachment and recently-closed metadata were handled synchronously.
     @MainActor
     func applyTabsRemoved(_ tabIds: [Int], indices: [Int: Int]? = nil,
-                          activeTabId: Int? = nil) {
+                          activeTabId: Int? = nil, restoreEntryIds: [Int: Int] = [:],
+                          movedIds: Set<Int> = []) {
         let removalIDs = Set(tabIds)
-        recordClearedTabs(removalIDs)
+        recordClosedTabs(removalIDs, restoreEntryIds: restoreEntryIds, movedIds: movedIds)
         guard !removalIDs.isEmpty else { return }
 
         precondition(applyingRemovalIDs == nil)
@@ -6463,11 +6662,14 @@ class BrowserState {
         return candidates.filter { closing.contains($0.guid) }
     }
 
+    var normalTabOrderCount: Int { normalTabOrder.count }
+
     func closeTabs(keeping: Set<Int>) {
         closeTabs(otherTabCloseCandidates(keeping: keeping))
     }
 
-    func closeTabs(_ tabsToClose: [Tab]) {
+    /// `recordsUndo` makes the close one entry in the Space's Undo history.
+    func closeTabs(_ tabsToClose: [Tab], recordsUndo: Bool = true) {
         guard !tabsToClose.isEmpty,
               let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.closeTabs(withWindowId:tabIds:))) else {
@@ -6486,6 +6688,7 @@ class BrowserState {
                 controller.slot?.markTabDrivenClose(for: controller.spaceId)
             }
 
+            if recordsUndo { expectUndoableClose(of: tabsToClose) }
             bridge.closeTabs(withWindowId: Int64(windowId),
                              tabIds: tabsToClose.map { NSNumber(value: $0.guid) })
         }
@@ -6494,16 +6697,49 @@ class BrowserState {
     /// Restores pages as unloaded background tabs in one Chromium batch.
     /// See `restoreTabs(withWindowId:order:groups:splits:)` for the entry keys.
     /// Returns the new tab id for each restored key.
+    /// With `loadInBackground`, Chromium then loads the restored tabs in order, a few at a time.
     func restoreTabs(order: [[AnyHashable: Any]],
                      groups: [[AnyHashable: Any]],
-                     splits: [[AnyHashable: Any]]) -> [String: Int] {
+                     splits: [[AnyHashable: Any]],
+                     loadInBackground: Bool = false) -> [String: Int] {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return [:] }
+        if loadInBackground {
+            guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:loadInBackground:))) else {
+                AppLogWarn("[TabBatch] Background loading requires a framework with batch tab loading")
+                return [:]
+            }
+            return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups,
+                                      splits: splits, loadInBackground: true)
+                .mapValues(\.intValue)
+        }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.restoreTabs(withWindowId:order:groups:splits:))) else {
             AppLogWarn("[TabBatch] Restore requires a framework with batch tab restore")
             return [:]
         }
         return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups, splits: splits)
             .mapValues(\.intValue)
+    }
+
+    /// Opens `pages` as one Chromium batch where the new-tab preference places
+    /// new tabs, and loads them a few at a time. Returns the indices of the
+    /// pages that opened.
+    @discardableResult
+    func openTabs(_ pages: [(url: String, title: String)], activateFirst: Bool) -> Set<Int> {
+        var order: [[AnyHashable: Any]] = pages.enumerated().map { index, page in
+            ["key": String(index), "url": page.url, "title": page.title]
+        }
+        if opensNewTabsAtTop, let firstTab = normalTabs.first {
+            order.append(["tabId": firstTab.guid])
+        }
+        let restored = restoreTabs(order: order, groups: [], splits: [], loadInBackground: true)
+        let opened = Set(restored.keys.compactMap { Int($0) })
+        if activateFirst, let first = opened.min(), let tabId = restored[String(first)] {
+            // The inserted-tabs snapshot is already queued; the tab exists once it lands.
+            EventBus.shared.enqueue { [weak self] in
+                self?.tabs.first { $0.guid == tabId }?.makeSelfActive()
+            }
+        }
+        return opened
     }
 
     // =========================================================================
@@ -6513,6 +6749,7 @@ class BrowserState {
     /// Called when a tab has completed its first visually non-empty paint.
     func handleTabReadyToDisplay(tabId: Int) {
         windowController?.handleTabReadyToDisplay(tabId: tabId)
+        NotificationCenter.default.post(name: .browserTabReadyToDisplay, object: self, userInfo: ["tabId": tabId])
     }
 
     /// Called when a tab enters/exits HTML5 content fullscreen. Writes the
@@ -6543,11 +6780,16 @@ class BrowserState {
                    let pinnedTab = pinnedTabs.first(where: { $0.guidInLocalDB == pinnedGuid }),
                    pinnedSplitDBGuids(forPinnedTab: pinnedTab) != nil {
                     movePinnedTabOut(pinnedGuid: pinnedGuid,
-                                     to: normalTabOrder.count,
+                                     to: newTabPositionIndex,
                                      selectAfterMove: opennedTab.isActive)
                     return
                 }
 
+                MainActor.assumeIsolated {
+                    recordUnpin(of: opennedTab,
+                                record: pinnedTabs.first { $0.guidInLocalDB == opennedTab.guidInLocalDB },
+                                normalIndex: normalTabOrder.count)
+                }
                 // One row: the pane alone, the rest of a split stays split
                 // (this path has no split; the split path returned above).
                 if let pinnedGuid = opennedTab.guidInLocalDB {
@@ -6556,9 +6798,7 @@ class BrowserState {
                 }
                 setBinding(nil, for: opennedTab)
                 opennedTab.isPinned = false
-                insertIntoNormalTabOrder(tabGuid: opennedTab.guid,
-                                         at: normalTabOrder.count,
-                                         syncChromiumOrder: true)
+                placeAtNewTabPosition(opennedTab)
             } else {
                 // create Local tab
                 // Note: moveNormalTab already handles AI Chat tab migration
@@ -6573,15 +6813,16 @@ class BrowserState {
             // instead of orphaning the others and creating a single tab.
             if let dbGuids = pinnedSplitDBGuids(forPinnedTab: pinnedTab) {
                 MainActor.assumeIsolated {
-                    unpinClosedPinnedSplit(dbGuids: dbGuids)
+                    unpinClosedPinnedSplit(dbGuids: dbGuids, insertionIndex: newTabPositionIndex)
                 }
                 return
             }
+            MainActor.assumeIsolated { expectClosedPinUnpin(pinnedTab, normalIndex: normalTabOrder.count) }
             if let pinnedGuid = pinnedTab.guidInLocalDB {
                 clearPinnedSplitPartnerReference(forPinnedGuid: pinnedGuid)
                 pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
             }
-            createTab(pinnedTab.url ?? "", customGuid: nil, focusAfterCreate: false)
+            createTabAtNewTabPosition(pinnedTab.url ?? "", focusAfterCreate: false)
         }
     }
 
@@ -6731,9 +6972,7 @@ class BrowserState {
             }
             return
         }
-        let displayTitle = BookmarkManagerRoute.matches(tab.url)
-            ? BookmarkManagerRoute.tabTitle
-            : newTitle
+        let displayTitle = NativeTabPage(url: tab.url)?.tabTitle ?? newTitle
         if tab.title != displayTitle {
             // `tab.title` is @Published on the Tab itself and every title
             // renderer (sidebar cells, pinned items, TabViewModel, group
@@ -7011,6 +7250,7 @@ class BrowserState {
     ///     right edge) are no-ops — callers should already filter
     ///     these via `TabGroupDragContext.hasPositionChanged`, but the
     ///     method double-checks.
+    @MainActor
     func moveNormalTabSlice(memberIds: [Int], to: Int) {
         guard !memberIds.isEmpty,
               let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
@@ -7048,6 +7288,7 @@ class BrowserState {
         }
 
         let adjustedTo = clampedTo > sourceRange.upperBound ? clampedTo - n : clampedTo
+        let undoBefore = normalTabIdsForUndo
         AppLogDebug(
             "[TabGroupDrag] moveNormalTabSlice members=\(memberIds) " +
             "source=\(sourceRange) to=\(clampedTo) adjustedTo=\(adjustedTo)"
@@ -7078,6 +7319,7 @@ class BrowserState {
 
         // 4. Re-derive normalTabs from the new normalTabOrder.
         updateNormalTabs()
+        recordTabGroupMove(memberIds, before: undoBefore)
 
         // 5. Mirror the slice's new position to Chromium via an
         //    anchor-based batch call (`moveGroupWithWindowId:tokenHex:
@@ -7938,6 +8180,14 @@ class BrowserState {
         return indices.enumerated().allSatisfy { $0.element == indices[0] + $0.offset }
     }
     
+    /// Reserve the new-tab position for a live Space transfer and return the
+    /// matching Chromium strip index.
+    func scheduleSpaceTabMove(tabGuid: Int) -> Int {
+        let slot = newTabPositionSlot
+        scheduleNormalTabInsertion(tabGuid: tabGuid, at: slot.normalIndex)
+        return slot.stripIndex
+    }
+
     func scheduleNormalTabInsertion(tabGuid: Int, at index: Int) {
         pendingNormalTabInsertion = PendingNormalTabInsertion(url: nil,
                                                               guid: tabGuid,
@@ -8156,6 +8406,37 @@ class BrowserState {
     /// - Parameters:
     ///   - tabGuid: Chromium tab guid.
     ///   - index: Destination index relative to `normalTabs`.
+    /// Where a tab sits among the tabs the tab list shows, not counting tabs
+    /// the same gesture already moved out of it.
+    func tabListIndexForUndo(of tabId: Int) -> Int {
+        let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+        return normalTabOrder.prefix { $0 != tabId }.filter { id in
+            guard let tab = tabs.first(where: { $0.guid == id }), !tab.isPinned else { return false }
+            let isUnbound = tab.guidInLocalDB?.isEmpty != false || Self.isPeekOpenerGuid(tab.guidInLocalDB)
+            return isUnbound || (traditionalLayout && bookmarkGuidBacking(tab) != nil)
+        }.count
+    }
+
+    /// Moves a live tab for Space Undo into the tab list, or onto a pinned
+    /// record or a bookmark whose write may still be queued.
+    func rebindTabForUndo(_ tab: Tab, to place: TabBindingUndoCommand.Place) {
+        switch place {
+        case .tabList(let index):
+            setBinding(nil, for: tab)
+            tab.isPinned = false
+            insertIntoNormalTabOrder(tabGuid: tab.guid, at: index, syncChromiumOrder: true)
+        case .pinned(let guid):
+            detachNormalTabFromGroupForPinning(tab)
+            setBinding(guid, for: tab)
+            tab.isPinned = true
+            updateNormalTabs()
+        case .bookmark(let guid):
+            prepareNormalTabForBookmark(tab, bookmarkGuid: guid)
+            tab.isPinned = false
+            updateNormalTabs()
+        }
+    }
+
     func insertIntoNormalTabOrder(tabGuid: Int, at index: Int, syncChromiumOrder: Bool = false) {
         normalTabOrder.removeAll { $0 == tabGuid }
 
@@ -8312,6 +8593,11 @@ class BrowserState {
         }
 
         let insertIndex = Self.pinnedInsertIndexOutsideSplit(newIndex, pinnedTabs: pinnedTabs)
+        if let guid = tab.guidInLocalDB,
+           let from = pinnedTabs.firstIndex(where: { $0.guidInLocalDB == guid }),
+           (insertIndex > from ? insertIndex - 1 : insertIndex) != from {
+            MainActor.assumeIsolated { recordPinnedMove(pinnedGuid: guid, from: from) }
+        }
         var after: String?
         if insertIndex > 0, !pinnedTabs.isEmpty {
             let tab = pinnedTabs[insertIndex - 1]
@@ -8342,6 +8628,10 @@ class BrowserState {
         }.count
         let restIndex = max(0, min(newIndex - panesBeforeIndex, rest.count))
 
+        if let first = panes.first?.guidInLocalDB,
+           let from = pinnedTabs.firstIndex(where: { $0.guidInLocalDB == first }), from != restIndex {
+            MainActor.assumeIsolated { recordPinnedMove(pinnedGuid: first, from: from) }
+        }
         let anchor: String? = restIndex > 0
             ? rest[restIndex - 1].guidInLocalDB
             : nil
@@ -8367,7 +8657,7 @@ class BrowserState {
         return units
     }
 
-    private func detachNormalTabFromGroupForPinning(_ tab: Tab) {
+    func detachNormalTabFromGroupForPinning(_ tab: Tab) {
         // Phi-side pinning bypasses Chromium's TabStripModel (it stores
         // the tab as a bookmark-backed local entry instead), so the
         // automatic "pinning detaches from group" behavior in
@@ -8385,6 +8675,11 @@ class BrowserState {
     @discardableResult
     @MainActor
     func moveNormalTabs(tabIds: [Int], toPinnedTabs pinnedIndex: Int) -> Bool {
+        undoGesture(TabMoveActionName.pinTabs) { moveNormalTabsToPinned(tabIds: tabIds, pinnedIndex: pinnedIndex) }
+    }
+
+    @MainActor
+    private func moveNormalTabsToPinned(tabIds: [Int], pinnedIndex: Int) -> Bool {
         let units = normalTabTransferUnits(tabIds: tabIds)
         guard !units.isEmpty else { return false }
 
@@ -8428,6 +8723,13 @@ class BrowserState {
     func moveItemsToPinnedTabs(tabIds: [Int],
                                bookmarks: [Bookmark],
                                toPinnedTabs pinnedIndex: Int) -> Bool {
+        undoGesture(bookmarks.isEmpty ? TabMoveActionName.pinTabs : TabMoveActionName.moveToPinnedTabs) {
+            moveItemsToPinned(tabIds: tabIds, bookmarks: bookmarks, pinnedIndex: pinnedIndex)
+        }
+    }
+
+    @MainActor
+    private func moveItemsToPinned(tabIds: [Int], bookmarks: [Bookmark], pinnedIndex: Int) -> Bool {
         let tabUnits = normalTabTransferUnits(tabIds: tabIds)
         let bookmarkUnits = bookmarks.filter { bookmark in
             !bookmark.isFolder && bookmark.url?.isEmpty == false
@@ -8477,7 +8779,10 @@ class BrowserState {
     }
 
     @discardableResult
-    func moveNormalTab(tabId: Int, toPinnd pinnedIndex: Int, selectAfterMove: Bool = false) -> String? {
+    /// `record` restores a pin's saved address and title (undoing an unpin)
+    /// instead of taking the page's current ones.
+    func moveNormalTab(tabId: Int, toPinnd pinnedIndex: Int, selectAfterMove: Bool = false,
+                       record: PinnedRecordFields? = nil) -> String? {
         guard let tab = tabs.first(where: { $0.guid == tabId }) else {
             return nil
         }
@@ -8492,7 +8797,8 @@ class BrowserState {
         }
         return moveNormalTabToPinned(tab,
                                      after: afterGuid,
-                                     selectAfterMove: selectAfterMove)
+                                     selectAfterMove: selectAfterMove,
+                                     record: record)
     }
 
     /// Pin a normal tab using an explicit "after" anchor guid instead of an
@@ -8503,12 +8809,15 @@ class BrowserState {
     @discardableResult
     func moveNormalTabToPinned(_ tab: Tab,
                                after afterGuid: String?,
-                               selectAfterMove: Bool = false) -> String? {
+                               selectAfterMove: Bool = false,
+                               record: PinnedRecordFields? = nil) -> String? {
         // The store answers the new Pin's ID at once; the tab binds it in the
-        // same turn.
-        let ticket = pinStore.submit(.create(PinUnitContent([PinContent(url: tab.url ?? "", title: tab.title)]),
-                                             at: pinPlace, position: .after(afterGuid)))
+        // same turn. A re-pin of an Undo keeps the Pin's saved address and
+        // title (`record`).
+        let content = PinContent(url: record?.url ?? tab.url ?? "", title: record?.title ?? tab.title)
+        let ticket = pinStore.submit(.create(PinUnitContent([content]), at: pinPlace, position: .after(afterGuid)))
         guard let newGuid = ticket.ids.first else { return nil }
+        MainActor.assumeIsolated { recordPin(of: tab, as: newGuid, after: afterGuid) }
         bindNewPinIdentifier(newGuid, to: tab)
         return newGuid
     }
@@ -8600,6 +8909,9 @@ class BrowserState {
             if live.count == dbGuids.count {
                 // Every pane live: carry the existing SplitGroup over so the
                 // split lands in the tab list as one merged split cell.
+                if let split = splitGroup(forTabId: live[0].guid), split.isPinned {
+                    MainActor.assumeIsolated { recordSplitUnpin(split, normalIndex: normalIndex) }
+                }
                 unpinSplitPanesIntoNormalList(dbGuids: dbGuids, insertIndex: normalIndex)
                 return
             }
@@ -8614,6 +8926,7 @@ class BrowserState {
             return
         }
         if let normalTab = tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) {
+            MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
             if let storedTitle = pinnedTab.storedTitle {
@@ -8624,6 +8937,7 @@ class BrowserState {
                                      at: normalIndex,
                                      syncChromiumOrder: true)
         } else {
+            MainActor.assumeIsolated { expectClosedPinUnpin(pinnedTab, normalIndex: normalIndex) }
             // New tabs are appended first, so record the intended insertion index up front.
             pendingNormalTabInsertion = PendingNormalTabInsertion(url: pinnedTab.url ?? "",
                                                                   guid: nil,
@@ -8741,6 +9055,12 @@ class BrowserState {
     func moveNormalTabsToBookmarks(tabIds: [Int],
                                    parentGuid: String?,
                                    index: Int?) -> Int {
+        undoGesture(TabMoveActionName.moveToBookmarks) {
+            moveNormalTabUnitsToBookmarks(tabIds: tabIds, parentGuid: parentGuid, index: index)
+        }
+    }
+
+    private func moveNormalTabUnitsToBookmarks(tabIds: [Int], parentGuid: String?, index: Int?) -> Int {
         let units = normalTabTransferUnits(tabIds: tabIds)
         guard !units.isEmpty else { return 0 }
 
@@ -8786,6 +9106,13 @@ class BrowserState {
             BookmarkContent(url: url, title: tab.title, favicon: tab.liveFaviconData ?? tab.cachedFaviconData),
             at: bookmarkDestination(forParentGuid: parentGuid), index: index))
         guard let newBookmarkGuid = ticket.ids.first else { return false }
+        undoGesture(TabMoveActionName.moveToBookmarks) {
+            bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid, index: index, isFolder: false)
+            MainActor.assumeIsolated {
+                recordTabBinding(tab, from: .tabList(index: tabListIndexForUndo(of: tab.guid)),
+                                 to: .bookmark(guid: newBookmarkGuid))
+            }
+        }
         prepareNormalTabForBookmark(tab, bookmarkGuid: newBookmarkGuid)
 
         updateNormalTabs()
@@ -8812,7 +9139,7 @@ class BrowserState {
         }
     }
 
-    private func prepareNormalTabForBookmark(_ tab: Tab, bookmarkGuid: String) {
+    func prepareNormalTabForBookmark(_ tab: Tab, bookmarkGuid: String) {
         // Symmetric to the detach in `moveNormalTab(toPinnd:)`. Phi's
         // bookmark-backed tab is a Mac-only concept layered on top of
         // Chromium's normal tab, so Chromium's GroupModel doesn't learn
@@ -8925,11 +9252,24 @@ class BrowserState {
         let bookmarkGuids = Array(ticket.ids.dropFirst())
         AppLogDebug("[TAB_GROUPS] convertGroupToBookmarks token=\(token) folderGuid=\(folderGuid)")
 
-        for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
-            if let split = draft.split {
-                detachSplitFromGroupForBookmark(split.panes)
-            } else {
-                prepareNormalTabForBookmark(draft.tab, bookmarkGuid: bookmarkGuid)
+        // A split binds to its bookmark through the live split, which Undo
+        // does not take back, so a group holding one is not recorded.
+        let recordsUndo = bookmarkDrafts.allSatisfy { $0.split == nil }
+        undoGesture(TabMoveActionName.moveToBookmarks) {
+            if recordsUndo {
+                bookmarkManager.recordAddition(guid: folderGuid, parentGuid: parentFolder?.guid, index: startIndex,
+                                               isFolder: true, childCount: bookmarkDrafts.count)
+            }
+            for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
+                if let split = draft.split {
+                    detachSplitFromGroupForBookmark(split.panes)
+                } else {
+                    if recordsUndo {
+                        recordTabBinding(draft.tab, from: .tabList(index: tabListIndexForUndo(of: draft.tab.guid)),
+                                         to: .bookmark(guid: bookmarkGuid))
+                    }
+                    prepareNormalTabForBookmark(draft.tab, bookmarkGuid: bookmarkGuid)
+                }
             }
         }
         // The live split becomes the bookmark's opened state, so its panes
@@ -8981,6 +9321,7 @@ class BrowserState {
             }
         }
 
+        let liveTab = pinnedTab.isOpenned ? tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) : nil
         // Prefer the persisted title over the KVO-driven display title.
         let titleForBookmark = pinnedTab.storedTitle ?? pinnedTab.title
 
@@ -8992,8 +9333,17 @@ class BrowserState {
                             favicon: pinnedTab.liveFaviconData ?? pinnedTab.cachedFaviconData),
             to: bookmarkDestination(forParentGuid: parentGuid), index: index))
         guard let newBookmarkGuid = ticket.ids.first else { return }
+        undoGesture(TabMoveActionName.moveToBookmarks) {
+            bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid, index: index, isFolder: false)
+            MainActor.assumeIsolated {
+                if let liveTab {
+                    recordTabBinding(liveTab, from: .pinned(guid: pinnedGuid), to: .bookmark(guid: newBookmarkGuid))
+                }
+                recordPinnedRemoval(of: pinnedTab)
+            }
+        }
 
-        if pinnedTab.isOpenned, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) {
+        if let chromiumTab = liveTab {
             setBinding(newBookmarkGuid, for: chromiumTab)
             chromiumTab.isPinned = false
         }
@@ -9135,9 +9485,20 @@ class BrowserState {
             PinUnitContent([PinContent(url: url, title: bookmark.title)]),
             at: pinPlace, position: .after(afterGuid)))
         guard let newPinnedGuid = ticket.ids.first else { return nil }
+        let liveTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
+        undoGesture(TabMoveActionName.moveToPinnedTabs) {
+            MainActor.assumeIsolated {
+                recordPinnedAddition(guid: newPinnedGuid, after: afterGuid)
+                if let liveTab {
+                    recordTabBinding(liveTab, from: .bookmark(guid: bookmark.guid), to: .pinned(guid: newPinnedGuid))
+                }
+            }
+            // The conversion removes the bookmark's row; Undo brings it back.
+            bookmarkManager.recordRemoval(of: [realBookmark])
+        }
         
         // If the bookmark is already open, retarget the live Chromium tab as well.
-        if realBookmark.isOpened, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) {
+        if let chromiumTab = liveTab {
             // Point the live tab at the new pinned-tab identifier.
             setBinding(newPinnedGuid, for: chromiumTab)
             chromiumTab.isPinned = true
@@ -9177,6 +9538,12 @@ class BrowserState {
         }
 
         if realBookmark.isOpened, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) {
+            undoGesture(TabMoveActionName.moveToTabs) {
+                MainActor.assumeIsolated {
+                    recordTabBinding(chromiumTab, from: .bookmark(guid: bookmark.guid), to: .tabList(index: index))
+                }
+                bookmarkManager.recordRemoval(of: [realBookmark])
+            }
             // Reuse the open Chromium tab and detach it from bookmark storage.
             setBinding(nil, for: chromiumTab)
             chromiumTab.applyStoredTitle(bookmark.title)
@@ -9202,7 +9569,7 @@ class BrowserState {
         }
         
         // Remove the old bookmark entry after migration.
-        bookmarkManager.removeBookmark(realBookmark)
+        bookmarkManager.removeBookmark(realBookmark, recordingUndo: false)
     }
 
     @discardableResult
@@ -9221,7 +9588,7 @@ class BrowserState {
                                           normalTabsIndex: normalTabsIndex,
                                           focusAfterCreate: focusAfterCreate)
         if moved {
-            bookmarkManager.removeBookmark(realBookmark)
+            bookmarkManager.removeBookmark(realBookmark, recordingUndo: false)
         }
         return moved
     }
@@ -9400,6 +9767,7 @@ class BrowserState {
         }
 
         if let normalTab = tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) {
+            MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalTabsIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
             if let storedTitle = pinnedTab.storedTitle {
@@ -9416,6 +9784,7 @@ class BrowserState {
                                   tabIds: tabIds,
                                   tokenHex: tokenHex)
         } else {
+            MainActor.assumeIsolated { expectClosedPinUnpin(pinnedTab, normalIndex: normalTabsIndex) }
             scheduleGroupedTabInsertion(
                 at: normalTabsIndex,
                 groupToken: tokenHex,
@@ -9489,7 +9858,7 @@ class BrowserState {
         }
 
         for tab in tabsToClose {
-            tab.close()
+            tab.close(recordingUndo: false)
         }
     }
 
@@ -9559,6 +9928,12 @@ class BrowserState {
             // Clearing the binding first lets `updateNormalTabs` stop
             // filtering these tab guids out of the visible list (the
             // filter keyed off `splitBookmarkBoundTabIds`).
+            undoGesture(TabMoveActionName.moveToTabs) {
+                MainActor.assumeIsolated {
+                    recordSplitBinding(group, from: .bookmark(guid: bookmarkGuid), to: .tabList(index: index))
+                }
+                bookmarkManager.recordRemoval(of: [bookmark])
+            }
             splitBookmarkBindings.removeValue(forKey: bookmarkGuid)
 
             // Per-tab `syncChromiumOrder` calls would relocate one pane
@@ -9574,7 +9949,7 @@ class BrowserState {
             }
             moveSplit(splitId, toIndex: index)
 
-            bookmarkManager.removeBookmark(bookmark)
+            bookmarkManager.removeBookmark(bookmark, recordingUndo: false)
             return
         }
 
@@ -9585,7 +9960,7 @@ class BrowserState {
         openURLsAsSplit(bookmark.splitPaneURLs,
                         insertionIndex: index,
                         layout: bookmark.layout ?? .vertical)
-        bookmarkManager.removeBookmark(bookmark)
+        bookmarkManager.removeBookmark(bookmark, recordingUndo: false)
     }
 
     func updateFavoriteTabs(_ newFavoriteTabs: [Tab]) {
@@ -9625,6 +10000,8 @@ extension BrowserState {
 
 extension Notification.Name {
     static let browserTabDidClose = Notification.Name("BrowserStateTabDidClose")
+    /// A tab's current page made its first visually non-empty paint. userInfo: `tabId` (Int).
+    static let browserTabReadyToDisplay = Notification.Name("BrowserStateTabReadyToDisplay")
 }
 
 enum BrowserTabCloseInfoKey {

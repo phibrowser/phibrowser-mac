@@ -17,6 +17,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 
 - [Space and store lifetime](architecture/space-store-lifetime.md)
 - [Hosted shell and window verification](hosted-shell-window-fixes-and-testing.md)
+- [Custom shell split](architecture/custom-shell-split.md): the shell window's sidebar | page split
 - [Sidebar selection and refresh](architecture/sidebar-selection-and-refresh.md)
 - [Group overview](architecture/group-overview.md)
 - [Split chat ownership](architecture/split-chat-ownership.md)
@@ -25,6 +26,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 - [Guest mode and migration](architecture/guest-mode.md)
 - [Download profile scope](architecture/download-profile-scope.md)
 - [Tab search](tab-search.md)
+- [Tab archive](architecture/tab-archive.md): Auto Archive and Archived Tabs in History
 - [Tab order and selection design](../Sources/States/TabOrder/README.md)
 - [Tab order and selection specification](../Sources/States/TabOrder/tab-order-spec.md)
 
@@ -43,6 +45,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 - [Companion apps](companion-apps.md): first-party companion admission, page actions and the Folio fallback
 - [Notification cards](notification-cards.md): action and working cards, and revoking them
 - [Sidecar scene restoration](sidecar-travel-back.md)
+- [Space Undo](space-undo.md): per-Space undo and redo for tab closes, pins and bookmarks
 - [Sentinel lifecycle](sentinel-lifecycle.md) and [Phi Chat hotkey](sentinel-phi-chat-hotkey.md)
 - [Bitwarden integration](bitwarden-password-manager.md)
 - [Native sync contracts](sync.md) and [Sync E2E cases](sync-e2e-test-cases.md)

@@ -120,6 +120,9 @@ struct CustomTooltipConfiguration: Equatable {
     var handoffDelay: TimeInterval
     var handoffGroup: CustomTooltipHandoffGroup
     var handoffFrameAnimationDuration: TimeInterval
+    /// Interactive tooltips take clicks and stay up while the pointer is over
+    /// them, so it can move from the host onto the tooltip.
+    var isInteractive = false
 
     /// - Parameters:
     ///   - showDelay: Time the pointer must remain over a cold host before the
@@ -147,6 +150,12 @@ struct CustomTooltipConfiguration: Equatable {
         guard handoffGroup == .tabPreview,
               placement == .rightTopAttached || placement == .leftTopAttached else { return placement }
         return SidebarPosition.isOnRight ? .leftTopAttached : .rightTopAttached
+    }
+
+    /// Tab previews keep the panel's window shadow; other tooltips draw the
+    /// Space hover card's shadow.
+    fileprivate var drawsCardShadow: Bool {
+        handoffGroup == .standard
     }
 
     fileprivate var normalizedShowDelay: TimeInterval {
@@ -184,13 +193,26 @@ struct DefaultCustomTooltipContent: View {
             .padding(.vertical, 6)
             .background(
                 .regularMaterial,
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.1))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.15), lineWidth: 1)
             }
             .fixedSize()
+    }
+}
+
+/// Soft drop shadow that tooltip cards draw themselves inside a shadowless
+/// panel. The panel reserves `inset` on every side so the blur is not clipped.
+enum TooltipCardShadow {
+    static let inset: CGFloat = 8
+}
+
+extension View {
+    func tooltipCardShadow() -> some View {
+        shadow(color: .black.opacity(0.06), radius: 4, x: 0, y: 1)
+            .padding(TooltipCardShadow.inset)
     }
 }
 
@@ -205,9 +227,18 @@ protocol CustomTooltipPresenting: AnyObject {
         screen: NSScreen?,
         themeProvider: ThemeStateProvider,
         placement: CustomTooltipPlacement,
+        drawsCardShadow: Bool,
         frameAnimationDuration: TimeInterval
     )
     func dismiss()
+    /// Screen frame of the visible surface.
+    var visibleFrame: CGRect? { get }
+    func setInteractive(_ isInteractive: Bool)
+}
+
+extension CustomTooltipPresenting {
+    var visibleFrame: CGRect? { nil }
+    func setInteractive(_ isInteractive: Bool) {}
 }
 
 typealias CustomTooltipPresentationPreparation = @MainActor () -> Bool
@@ -227,6 +258,12 @@ private struct CustomTooltipThemedContent: View {
     }
 }
 
+/// The panel never becomes key, so an interactive tooltip must act on the
+/// first click instead of spending it on activation.
+private final class FirstMouseHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Owns the one reusable panel and hosting view used by a source window.
 @MainActor
 private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
@@ -244,6 +281,15 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         return (ObjectIdentifier(panel), ObjectIdentifier(hostingView))
     }
 
+    var visibleFrame: CGRect? {
+        guard isVisible, let panel else { return nil }
+        return panel.frame
+    }
+
+    func setInteractive(_ isInteractive: Bool) {
+        ensureSurface().0.ignoresMouseEvents = !isInteractive
+    }
+
     init(sourceWindow: NSWindow) {
         self.sourceWindow = sourceWindow
     }
@@ -254,6 +300,7 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         screen: NSScreen?,
         themeProvider: ThemeStateProvider,
         placement: CustomTooltipPlacement,
+        drawsCardShadow: Bool,
         frameAnimationDuration: TimeInterval
     ) {
         guard let sourceWindow else { return }
@@ -261,13 +308,18 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         bindTheme(to: themeProvider, panel: panel)
 
         guard let themeObserver else { return }
-        hostingView.rootView = AnyView(
-            CustomTooltipThemedContent(observer: themeObserver, content: content)
-        )
+        let themedContent = CustomTooltipThemedContent(observer: themeObserver, content: content)
+        let shadowInset = drawsCardShadow ? TooltipCardShadow.inset : 0
+        panel.hasShadow = !drawsCardShadow
+        hostingView.rootView = drawsCardShadow
+            ? AnyView(themedContent.tooltipCardShadow())
+            : AnyView(themedContent)
         hostingView.layoutSubtreeIfNeeded()
 
         let visibleFrame = (screen ?? sourceWindow.screen ?? NSScreen.main)?.visibleFrame
         var size = hostingView.fittingSize
+        size.width -= 2 * shadowInset
+        size.height -= 2 * shadowInset
         if let visibleFrame {
             size.width = min(max(size.width, 1), max(1, visibleFrame.width - 8))
             size.height = min(max(size.height, 1), max(1, visibleFrame.height - 8))
@@ -284,6 +336,7 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         )
 
         let targetFrame = CGRect(origin: origin, size: size)
+            .insetBy(dx: -shadowInset, dy: -shadowInset)
         if isVisible,
            panel.isVisible,
            frameAnimationDuration > 0,
@@ -302,6 +355,11 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
             sourceWindow.addChildWindow(panel, ordered: .above)
         }
         panel.orderFront(nil)
+        // The window shadow follows the content's alpha, which changes with
+        // the card's size and its self-rounded material.
+        if panel.hasShadow {
+            panel.invalidateShadow()
+        }
         isVisible = true
     }
 
@@ -334,7 +392,7 @@ private final class CustomTooltipPanelPresenter: CustomTooltipPresenting {
         panel.level = .floating
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
 
-        let hostingView = NSHostingView(rootView: AnyView(EmptyView()))
+        let hostingView = FirstMouseHostingView(rootView: AnyView(EmptyView()))
         hostingView.autoresizingMask = [.width, .height]
         panel.contentView = hostingView
 
@@ -411,7 +469,9 @@ final class CustomTooltipController {
     private let themeProvider: ThemeProviderResolver
 
     private var pendingRequest: CustomTooltipRequest?
-    private var activeRequest: CustomTooltipRequest?
+    private var activeRequest: CustomTooltipRequest? {
+        didSet { publishInteractiveOwner() }
+    }
     private var pendingTask: AnyCancellable?
     private var durationTask: AnyCancellable?
     private var handoffDismissTask: AnyCancellable?
@@ -421,6 +481,9 @@ final class CustomTooltipController {
     private var warmHandoffGroup: CustomTooltipHandoffGroup?
     private var lifecycleObservers: [NSObjectProtocol] = []
 
+    /// Owner of the interactive tooltip on screen; its host stays highlighted
+    /// while the pointer is over the tooltip.
+    @Published private(set) var interactiveOwnerID: UUID?
     var pendingOwnerID: UUID? { pendingRequest?.ownerID }
     var activeOwnerID: UUID? { activeRequest?.ownerID }
     var isVisible: Bool { presenter.isVisible }
@@ -482,6 +545,14 @@ final class CustomTooltipController {
             == configuration.handoffGroup
         if activeRequest != nil, !hasActiveRequestInGroup {
             hideActive(preserveWarmth: false)
+        }
+
+        if let activeRequest, hasActiveRequestInGroup,
+           activeRequest.ownerID != ownerID,
+           activeRequest.configuration.isInteractive,
+           activeRequest.configuration.normalizedHandoffDelay > 0 {
+            scheduleInteractiveHandoff(request, delay: activeRequest.configuration.normalizedHandoffDelay)
+            return
         }
 
         if hasActiveRequestInGroup
@@ -560,6 +631,14 @@ final class CustomTooltipController {
         hideActive(preserveWarmth: false)
     }
 
+    /// Re-lays out the visible tooltip of `ownerID` after its content changed.
+    /// Says nothing about where the pointer is: a pending exit grace or
+    /// hand-off still decides whether the tooltip stays.
+    func refreshVisible(ownerID: UUID) {
+        guard let activeRequest, activeRequest.ownerID == ownerID else { return }
+        refreshVisibleRequest(activeRequest, confirmsPointer: false)
+    }
+
     func dismissAll() {
         pendingTask?.cancel()
         pendingTask = nil
@@ -595,6 +674,25 @@ final class CustomTooltipController {
         }
     }
 
+    /// The pointer may only be crossing this host on its way into the
+    /// interactive tooltip, so hand off only if it has not arrived there by
+    /// the time the active tooltip's exit grace ends.
+    private func scheduleInteractiveHandoff(_ request: CustomTooltipRequest, delay: TimeInterval) {
+        pendingRequest = request
+        pendingTask = scheduler(delay) { [weak self, weak request] in
+            guard let self, let request, self.pendingRequest === request else { return }
+            self.pendingTask = nil
+            self.pendingRequest = nil
+            let reachedTooltip = self.activeRequest.map { self.isPointerOverInteractiveSurface($0) } ?? false
+            if !reachedTooltip {
+                self.show(request)
+            }
+            if self.activeRequest != nil {
+                self.startPointerWatchdog()
+            }
+        }
+    }
+
     private func show(_ request: CustomTooltipRequest) {
         guard let context = presentationContext(for: request) else { return }
         guard request.prepareForPresentation?() != false else { return }
@@ -608,12 +706,14 @@ final class CustomTooltipController {
         warmUntil = nil
         warmHandoffGroup = nil
 
+        presenter.setInteractive(request.configuration.isInteractive)
         presenter.present(
             content: request.content,
             anchorScreenRect: context.anchorScreenRect,
             screen: context.screen,
             themeProvider: context.themeProvider,
             placement: request.configuration.presentationPlacement,
+            drawsCardShadow: request.configuration.drawsCardShadow,
             frameAnimationDuration: shouldAnimateFrame
                 ? request.configuration.normalizedHandoffFrameAnimationDuration
                 : 0
@@ -625,8 +725,10 @@ final class CustomTooltipController {
         }
     }
 
-    private func refreshVisibleRequest(_ request: CustomTooltipRequest) {
-        guard let context = presentationContext(for: request) else {
+    /// `confirmsPointer` is true when the host itself asks for the refresh,
+    /// which means the pointer is back on it and ends a pending exit grace.
+    private func refreshVisibleRequest(_ request: CustomTooltipRequest, confirmsPointer: Bool = true) {
+        guard let context = presentationContext(for: request, requiresPointer: confirmsPointer) else {
             hideActive(preserveWarmth: false)
             return
         }
@@ -634,19 +736,29 @@ final class CustomTooltipController {
             hideActive(preserveWarmth: false)
             return
         }
-        cancelHandoffDismissal()
+        if confirmsPointer {
+            cancelHandoffDismissal()
+        }
+        publishInteractiveOwner()
+        presenter.setInteractive(request.configuration.isInteractive)
         presenter.present(
             content: request.content,
             anchorScreenRect: context.anchorScreenRect,
             screen: context.screen,
             themeProvider: context.themeProvider,
             placement: request.configuration.presentationPlacement,
+            drawsCardShadow: request.configuration.drawsCardShadow,
             frameAnimationDuration: 0
         )
+        if confirmsPointer {
+            // Cancelling a hand-off dismissal also cancelled its watch; resume it.
+            startPointerWatchdog()
+        }
     }
 
     private func presentationContext(
-        for request: CustomTooltipRequest
+        for request: CustomTooltipRequest,
+        requiresPointer: Bool = true
     ) -> (anchorScreenRect: CGRect, screen: NSScreen?, themeProvider: ThemeStateProvider)? {
         guard let window,
               let anchorView = request.anchorView,
@@ -660,7 +772,9 @@ final class CustomTooltipController {
         guard !visibleBounds.isEmpty else { return nil }
         let hoverRectInWindow = anchorView.convert(visibleBounds, to: nil)
         let hoverScreenRect = window.convertToScreen(hoverRectInWindow)
-        guard hoverScreenRect.contains(mouseLocation()) else { return nil }
+        guard !requiresPointer
+                || hoverScreenRect.contains(mouseLocation())
+                || isPointerOverInteractiveSurface(request) else { return nil }
 
         let anchorBounds = (request.anchorRectProvider?(anchorView) ?? anchorView.bounds)
             .intersection(visibleBounds)
@@ -713,9 +827,16 @@ final class CustomTooltipController {
         handoffDismissTask = scheduler(delay) { [weak self] in
             guard let self,
                   self.handoffDismissOwnerID == ownerID,
-                  self.activeRequest?.ownerID == ownerID else { return }
+                  let activeRequest = self.activeRequest,
+                  activeRequest.ownerID == ownerID else { return }
             self.handoffDismissTask = nil
             self.handoffDismissOwnerID = nil
+            // A pending hand-off replaces the tooltip, or keeps it if the
+            // pointer reaches it first.
+            if self.isPointerOverInteractiveSurface(activeRequest) || self.pendingRequest != nil {
+                self.startPointerWatchdog()
+                return
+            }
             self.hideActive(preserveWarmth: false)
         }
     }
@@ -758,10 +879,24 @@ final class CustomTooltipController {
         let visibleBounds = anchorView.bounds.intersection(anchorView.visibleRect)
         let rectInWindow = anchorView.convert(visibleBounds, to: nil)
         let anchorScreenRect = window.convertToScreen(rectInWindow)
-        guard anchorScreenRect.contains(mouseLocation()) else {
+        guard anchorScreenRect.contains(mouseLocation())
+                || isPointerOverInteractiveSurface(request) else {
             pointerExited(ownerID: request.ownerID)
             return
         }
+    }
+
+    private func publishInteractiveOwner() {
+        let ownerID = activeRequest.flatMap { $0.configuration.isInteractive ? $0.ownerID : nil }
+        if interactiveOwnerID != ownerID {
+            interactiveOwnerID = ownerID
+        }
+    }
+
+    private func isPointerOverInteractiveSurface(_ request: CustomTooltipRequest) -> Bool {
+        guard request.configuration.isInteractive,
+              let frame = presenter.visibleFrame else { return false }
+        return frame.contains(mouseLocation())
     }
 
     private func observeLifecycle(of window: NSWindow) {

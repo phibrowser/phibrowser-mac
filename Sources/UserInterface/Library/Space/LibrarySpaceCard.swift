@@ -111,8 +111,8 @@ struct LibrarySpaceCard: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(NSLocalizedString("library.spaces.editTheme", value: "Edit Theme", comment: "Library Space card - theme editor button"))
-            .accessibilityLabel(NSLocalizedString("library.spaces.editTheme", value: "Edit Theme", comment: "Library Space card - theme editor button"))
+            .help(NSLocalizedString("library.spaces.editTheme", value: "Edit Theme…", comment: "Library Space card - theme editor button"))
+            .accessibilityLabel(NSLocalizedString("library.spaces.editTheme", value: "Edit Theme…", comment: "Library Space card - theme editor button"))
             .popover(isPresented: $showsThemeEditor, arrowEdge: .bottom) {
                 SpaceThemeEditorView(spaceId: space.spaceId) {
                     showsThemeEditor = false
@@ -156,6 +156,6 @@ struct LibrarySpaceBackdrop: NSViewRepresentable {
     }
     func updateNSView(_ view: ColoredVisualEffectView, context: Context) {
         view.setStaticFill(ThemedColor.windowOverlayBackground.resolve(theme: theme, appearance: appearance),
-                           paletteColors: theme.navigationColors(for: appearance))
+                           paletteColors: theme.navigationColors(for: appearance), noise: theme.navigationNoise)
     }
 }

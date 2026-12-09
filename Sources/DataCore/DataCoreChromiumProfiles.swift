@@ -39,18 +39,17 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
     /// "Device-only Profiles"). It is the one place that decides the mark for
     /// every list that the app gives the core.
     ///
-    /// On this branch it is the agent's fallback Profile, by the rule that
-    /// hides it from every user-facing list
-    /// (`PhiPreferences.AgentSpaces.isAgentFallbackProfile`, used by
-    /// `ProfileManager.userAssignableProfiles`), so that what the user does
-    /// not see is what stays on the device. When the branch takes the Mac
-    /// development line's agent-only Profiles (PHI-2264), this function, and
-    /// only this one, changes: to `PhiPreferences.AgentSpaces.isAgentProfile`
-    /// (the reserved name, or an ID of `PhiAgentOnlyProfileIds`, which holds
-    /// `PhiAgentFallbackProfileId`). `Default` is never marked.
+    /// It is every Profile that belongs to agents, by the rule that hides it
+    /// from every user-facing list (`PhiPreferences.AgentSpaces.isAgentProfile`,
+    /// the filter of `ProfileManager.userAssignableProfiles`: the reserved
+    /// name, or an ID of `PhiAgentOnlyProfileIds`, which holds
+    /// `PhiAgentFallbackProfileId`), so that what the user does not see is what
+    /// stays on the device. Since the merge of the Mac development line at
+    /// `d19373f7` (agent-only Profiles, PHI-2264); before it, the agent's
+    /// fallback Profile only. `Default` is never marked.
     static func deviceOnly(id: String, name: String) -> Bool {
         DataCoreNativeProfile.isDeviceOnly(id: id, name: name) {
-            PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0, displayName: $1)
+            PhiPreferences.AgentSpaces.isAgentProfile(profileId: $0, displayName: $1)
         }
     }
 

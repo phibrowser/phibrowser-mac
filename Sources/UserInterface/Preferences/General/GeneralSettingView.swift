@@ -143,9 +143,6 @@ private struct AppearanceSectionView: View {
     @AppStorage(PhiPreferences.GeneralSettings.layoutModeKey)
     private var layoutModeRawValue: String = PhiPreferences.GeneralSettings.loadLayoutMode().rawValue
 
-    @AppStorage(PhiPreferences.GeneralSettings.sidebarPositionKey)
-    private var sidebarPosition = SidebarPosition.left.rawValue
-
     @AppStorage(PhiPreferences.ThemeSettings.userAppearanceChoice.rawValue)
     private var selectedAppearance: UserAppearanceChoice = .system
 
@@ -173,17 +170,6 @@ private struct AppearanceSectionView: View {
                             )
                         }
                     }
-                }
-
-                Divider()
-
-                GeneralRowView(title: NSLocalizedString("settings.general.sidebarPosition.title", value: "Sidebar position", comment: "General settings - Side of the window containing vertical tabs")) {
-                    Picker("", selection: $sidebarPosition) {
-                        Text(NSLocalizedString("settings.general.sidebarPosition.left", value: "Left", comment: "General settings - Left sidebar position")).tag(SidebarPosition.left.rawValue)
-                        Text(NSLocalizedString("settings.general.sidebarPosition.right", value: "Right", comment: "General settings - Right sidebar position")).tag(SidebarPosition.right.rawValue)
-                    }
-                    .labelsHidden()
-                    .disabled(selectedLayoutMode.wrappedValue.isTraditional)
                 }
 
                 Divider()
@@ -412,6 +398,19 @@ private struct BrowsingSectionView: View {
     @AppStorage(PhiPreferences.GeneralSettings.newTabsAtTop.rawValue)
     private var newTabsAtTop: Bool = PhiPreferences.GeneralSettings.newTabsAtTop.defaultValue
 
+    @AppStorage(PhiPreferences.GeneralSettings.layoutModeKey)
+    private var layoutModeRawValue: String = PhiPreferences.GeneralSettings.loadLayoutMode().rawValue
+
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarPositionKey)
+    private var sidebarPosition = SidebarPosition.left.rawValue
+
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarSpaceStripPositionKey)
+    private var spaceStripPosition = SidebarSpaceStripPosition.top.rawValue
+
+    private var isTraditionalLayout: Bool {
+        (LayoutMode(rawValue: layoutModeRawValue) ?? PhiPreferences.GeneralSettings.loadLayoutMode()).isTraditional
+    }
+
     private var selectedBehavior: Binding<NewTabBehaviour> {
         Binding(
             get: { openNewTabPageOnCmdT ? .newTabPage : .omnibox },
@@ -421,45 +420,115 @@ private struct BrowsingSectionView: View {
 
     var body: some View {
         GeneralSectionView(title: NSLocalizedString("settings.general.browsing.sectionTitle", value: "Browsing", comment: "General settings - Browsing section title")) {
-            VStack(alignment: .leading, spacing: 8) {
-                GeneralContainerView {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(NSLocalizedString("settings.general.newTabShortcut.title", value: "New tab behavior", comment: "General settings - Row title for configuring new tab behavior"))
-                                .font(.system(size: 13))
-                                .themedForeground(.textPrimary)
-                        }
-                        Spacer(minLength: 12)
-                        HStack(spacing: 16) {
-                            ForEach(NewTabBehaviour.allCases) { behavior in
-                                GeneralSttingCardView(
-                                    image: Image(newTabImageName(for: behavior)),
-                                    action: {
-                                        selectedBehavior.wrappedValue = behavior
-                                    },
-                                    selected: selectedBehavior.wrappedValue == behavior,
-                                    title: behavior.displayName
-                                )
-                            }
+            GeneralContainerView {
+                GeneralRowView(
+                    title: NSLocalizedString("settings.general.newTabShortcut.title", value: "New tab behavior", comment: "General settings - Row title for configuring new tab behavior"),
+                    alignment: .top
+                ) {
+                    HStack(spacing: 16) {
+                        ForEach(NewTabBehaviour.allCases) { behavior in
+                            GeneralSttingCardView(
+                                image: Image(newTabImageName(for: behavior)),
+                                action: { selectedBehavior.wrappedValue = behavior },
+                                selected: selectedBehavior.wrappedValue == behavior,
+                                title: behavior.displayName
+                            )
                         }
                     }
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                GeneralContainerView {
-                    GeneralRowView(
-                        title: NSLocalizedString("settings.general.newTabsAtTop.title", value: "Open new tabs at top", comment: "General settings - Ordinary new tab position toggle"),
-                        subtitle: NSLocalizedString("settings.general.newTabsAtTop.description", value: "In sidebar layouts, place new tabs at the top of the tab list. Comfortable always opens new tabs at the end.", comment: "General settings - New tab position applies only to sidebar layouts")
-                    ) {
-                        Toggle("", isOn: $newTabsAtTop)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                            .themedTint(.themeColor)
-                            .accessibilityLabel(NSLocalizedString("settings.general.newTabsAtTop.title", value: "Open new tabs at top", comment: "General settings - Ordinary new tab position toggle"))
+
+                Divider()
+
+                GeneralRowView(
+                    title: NSLocalizedString("settings.general.newTabPosition.title", value: "Open new tabs", comment: "General settings - Row title for choosing where new tabs are placed in the sidebar tab list"),
+                    alignment: .top
+                ) {
+                    HStack(spacing: 16) {
+                        ForEach(NewTabPosition.allCases) { position in
+                            GeneralSttingCardView(
+                                image: Image(position.imageName),
+                                action: { newTabsAtTop = (position == .top) },
+                                selected: (newTabsAtTop ? NewTabPosition.top : .bottom) == position,
+                                title: position.displayName
+                            )
+                        }
                     }
+                }
+
+                Divider()
+
+                GeneralRowView(
+                    title: NSLocalizedString("settings.general.sidebarPosition.title", value: "Sidebar position", comment: "General settings - Side of the window containing vertical tabs"),
+                    alignment: .top
+                ) {
+                    HStack(spacing: 16) {
+                        ForEach(SidebarPosition.allCases, id: \.self) { position in
+                            GeneralSttingCardView(
+                                image: Image(sidebarPositionImageName(for: position)),
+                                action: { sidebarPosition = position.rawValue },
+                                selected: sidebarPosition == position.rawValue,
+                                title: sidebarPositionTitle(for: position)
+                            )
+                        }
+                    }
+                    .disabled(isTraditionalLayout)
+                }
+
+                Divider()
+
+                GeneralRowView(
+                    title: NSLocalizedString("settings.general.spaceSwitcherPosition.title", value: "Sidebar Space switcher position", comment: "Appearance setting for the placement of the Space switcher in the sidebar"),
+                    alignment: .top
+                ) {
+                    HStack(spacing: 16) {
+                        ForEach([SidebarSpaceStripPosition.top, .bottom], id: \.self) { position in
+                            GeneralSttingCardView(
+                                image: Image(spaceSwitcherImageName(for: position)),
+                                action: { spaceStripPosition = position.rawValue },
+                                selected: spaceStripPosition == position.rawValue,
+                                title: spaceSwitcherTitle(for: position)
+                            )
+                        }
+                    }
+                    .disabled(isTraditionalLayout)
                 }
             }
+        }
+    }
+
+    private func sidebarPositionTitle(for position: SidebarPosition) -> String {
+        switch position {
+        case .left:
+            return NSLocalizedString("settings.general.sidebarPosition.left", value: "Left", comment: "General settings - Left sidebar position")
+        case .right:
+            return NSLocalizedString("settings.general.sidebarPosition.right", value: "Right", comment: "General settings - Right sidebar position")
+        }
+    }
+
+    private func sidebarPositionImageName(for position: SidebarPosition) -> String {
+        switch position {
+        case .left:
+            return "sidebar-position-left"
+        case .right:
+            return "sidebar-position-right"
+        }
+    }
+
+    private func spaceSwitcherTitle(for position: SidebarSpaceStripPosition) -> String {
+        switch position {
+        case .top:
+            return NSLocalizedString("settings.general.spaceSwitcherPosition.top", value: "Top", comment: "Appearance option: show the sidebar Space switcher at the top")
+        case .bottom:
+            return NSLocalizedString("settings.general.spaceSwitcherPosition.bottom", value: "Bottom", comment: "Appearance option: place the Space switcher at the bottom of the sidebar")
+        }
+    }
+
+    private func spaceSwitcherImageName(for position: SidebarSpaceStripPosition) -> String {
+        switch position {
+        case .top:
+            return "space-switcher-top"
+        case .bottom:
+            return "space-switcher-bottom"
         }
     }
 
@@ -469,6 +538,31 @@ private struct BrowsingSectionView: View {
             return "newtab-ntp"
         case .omnibox:
             return "newtab-omibar"
+        }
+    }
+}
+
+private enum NewTabPosition: CaseIterable, Identifiable {
+    case top
+    case bottom
+
+    var id: Self { self }
+
+    var displayName: String {
+        switch self {
+        case .top:
+            return NSLocalizedString("settings.general.newTabPosition.topOption", value: "At the top", comment: "General settings - Option to place new tabs at the top of the sidebar tab list")
+        case .bottom:
+            return NSLocalizedString("settings.general.newTabPosition.bottomOption", value: "At the bottom", comment: "General settings - Option to place new tabs at the bottom of the sidebar tab list")
+        }
+    }
+
+    var imageName: String {
+        switch self {
+        case .top:
+            return "newtab-top"
+        case .bottom:
+            return "newtab-bottom"
         }
     }
 }

@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Cocoa
+import Combine
 import AuthenticationServices
 import SwiftData
 import CocoaLumberjackSwift
@@ -21,6 +22,8 @@ import PhiDataCore
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
     
+    @MainActor lazy var tabArchiveCoordinator = TabArchiveCoordinator()
+
     var settingsWindowController: SettingsWindowController?
     private var allDownloadsWindowController: AllDownloadsWindowController?
     /// The application the settings window took the foreground from, so
@@ -60,6 +63,10 @@ import PhiDataCore
     /// each flag as off.
     var featureFlagObservation: NSObjectProtocol?
     var applicationActivationObservation: NSObjectProtocol?
+    /// True once `PostHogSDK.shared.setup` has run; false for the whole
+    /// process when the project token or host is missing.
+    var isPostHogConfigured = false
+    var profileSpaceSnapshotObservation: AnyCancellable?
     let applicationOpenedThrottle = ApplicationOpenedThrottle()
 
     // MARK: - Auth0 login gating
@@ -151,6 +158,7 @@ import PhiDataCore
         if let core = try? CoreClient.info() {
             AppLogInfo("[PhiDataCore] linked: ABI \(core.abiMajor).\(core.abiMinor), host schema \(core.hostSchema), data schema \(core.dataSchema)")
         }
+        MainActor.assumeIsolated { tabArchiveCoordinator.start() }
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {
@@ -160,12 +168,18 @@ import PhiDataCore
         #endif
         
         #if !PHI_OSS_BUILD
+        // Installed here, not with the other PostHog observers: it takes its
+        // first reading on subscription, and by now the Space registry is
+        // warmed and Chromium has finished launching.
+        if isPostHogConfigured {
+            observeProfileSpaceCountsForAnalytics()
+        }
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
-        #if !PHI_OSS_BUILD
+        #if !PHI_OSS_BUILD && !DEBUG
         setupSparkle()
         #endif
         setupKinfisherCache()
@@ -236,6 +250,7 @@ import PhiDataCore
                                                selector: #selector(forwardPendingOpenURLsOnActivation(_:)),
                                                name: NSApplication.didBecomeActiveNotification,
                                                object: nil)
+        PictureInPictureActivationHandOff.shared.install()
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(refreshSpacesMenuVisibility),
                                                name: .activeBrowserWindowDidChange,
@@ -333,6 +348,7 @@ import PhiDataCore
                 return event
             }
             PostHogSDK.shared.setup(postHogConfig)
+            isPostHogConfigured = true
             // Flags arrive after setup, over the network. Menus built
             // before then read every flag as off, so a flag-gated row
             // (Folio's File menu entries) would stay missing for the whole
@@ -374,6 +390,7 @@ import PhiDataCore
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { tabArchiveCoordinator.stop() }
         crashFeedbackCoordinator?.stop()
         coldOpenURLForwardWorkItem?.cancel()
         coldOpenURLForwardWorkItem = nil
@@ -451,6 +468,13 @@ import PhiDataCore
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Phi's own Launch Services activation after a sign-in callback
+        // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
+        // login window, open a browser window or renew credentials.
+        if CallbackForegroundReturn.consumeReopenSuppression() {
+            AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
+            return false
+        }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
         if !canUseBrowser {
@@ -471,6 +495,12 @@ import PhiDataCore
             } else {
                 AppLogDebug("reopen: Guest Mode or fresh access token, skipping renew")
             }
+            // AppKit has just keyed a window on the current desktop, which
+            // may be a picture-in-picture window alone there; the browser
+            // window takes key instead and macOS moves to its desktop.
+            if PictureInPictureActivationHandOff.shared.applicationShouldHandleReopen() {
+                return false
+            }
             // With no surviving browser window, spawn the persisted
             // last-active Space ourselves instead of letting Chromium's
             // reopen create the window: Chromium seeds it from its own
@@ -479,6 +509,9 @@ import PhiDataCore
             // match that profile — reopening on the default Space instead
             // of the one the user closed. See
             // `SpaceManager.reopenOnPersistedSpaceIfWindowless`.
+            if SpaceManager.shared.deferReopenDuringHiddenClose() {
+                return false
+            }
             if SpaceManager.shared.reopenOnPersistedSpaceIfWindowless() {
                 return true
             }
@@ -864,8 +897,7 @@ import PhiDataCore
             }
             : requests
         guard !unclaimedRequests.isEmpty else { return }
-        guard opensInKiosk,
-              hasLoadedURLRules else {
+        guard hasLoadedURLRules else {
             AppLogDebug(
                 "[ExternalKioskRouting] bypassing URL Rule evaluation; "
                     + "forwarding directly to Chromium"
@@ -874,6 +906,18 @@ import PhiDataCore
                 application: application,
                 requests: unclaimedRequests
             )
+            return
+        }
+        guard opensInKiosk else {
+            let requestsForChromium = MainActor.assumeIsolated {
+                routeExternalOpensBySpaceRules(unclaimedRequests)
+            }
+            if !requestsForChromium.isEmpty {
+                forwardOpenURLsDirectlyToChromium(
+                    application: application,
+                    requests: requestsForChromium
+                )
+            }
             return
         }
 
@@ -948,6 +992,50 @@ import PhiDataCore
                 requests: requestsForChromium
             )
         }
+    }
+
+    /// With the Kiosk preference off, opens every request whose URL rule
+    /// silently targets a Space in that Space and returns the rest, in order,
+    /// for Chromium. Left to Chromium, the rule is resolved against the
+    /// last-active window, and `SpaceManager.routeAskedURL` then switches that
+    /// window to the target Space even while another window shows it: a link
+    /// from another application has no source window to keep.
+    /// `SpaceManager.openExternalURLs` opens it in a window already showing
+    /// the Space instead. "Ask every time" and Kiosk targets, and URLs no rule
+    /// matches, keep Chromium's path. Only live targets match, as only they
+    /// reach Chromium's table (`SpaceManager.pushRoutingTableToChromium`).
+    @MainActor
+    private func routeExternalOpensBySpaceRules(
+        _ requests: [ExternalOpenURL]
+    ) -> [ExternalOpenURL] {
+        let manager = SpaceManager.shared
+        let rules = manager.allRules.filter {
+            manager.isLiveURLRuleTarget($0.spaceId)
+        }
+        guard !rules.isEmpty else { return requests }
+
+        var unmatched: [ExternalOpenURL] = []
+        var urlsByTargetSpaceId: [String: [String]] = [:]
+        for request in requests {
+            guard let rule = URLRouter.matchingRule(for: request.url, rules: rules),
+                  case let .openInSpace(targetSpaceId) =
+                    ExternalKioskURLRuleResolver.sourceAppRuleDecision(for: rule) else {
+                unmatched.append(request)
+                continue
+            }
+            AppLogInfo(
+                "[ExternalLinks] URL rule url=\(request.url.scheme ?? "unknown")://"
+                    + "\(request.url.host ?? "no-host") "
+                    + "decision=openInSpace:\(targetSpaceId)"
+            )
+            urlsByTargetSpaceId[targetSpaceId, default: []]
+                .append(request.url.absoluteString)
+        }
+        for (targetSpaceId, urlStrings) in urlsByTargetSpaceId {
+            manager.openExternalURLs(urlStrings,
+                                     inURLRuleTargetSpaceId: targetSpaceId)
+        }
+        return unmatched
     }
 
     /// Opens every request whose sender matches an App rule and returns the
@@ -1241,6 +1329,7 @@ import PhiDataCore
     @MainActor
     @objc func phiWillTryToTerminateApplicationNotification(_ notification: Notification) {
         crashFeedbackCoordinator?.suspendForTermination()
+        tabArchiveCoordinator.stop()
         // Posted (synchronously, main thread) by phi_app_controller_mac.mm's
         // -tryToTerminateApplication once the quit is past the confirm sheet and
         // the in-progress-downloads prompt, BEFORE chrome::CloseAllBrowsers()
@@ -1265,6 +1354,7 @@ import PhiDataCore
         // pending and lands with the next write.
         SpaceManager.shared.clearTerminating()
         crashFeedbackCoordinator?.resumeAfterCancelledTermination()
+        tabArchiveCoordinator.start()
     }
 
     /// Re-applies `SaveForLaterService.featureEnabled` once it may have

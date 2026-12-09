@@ -154,10 +154,20 @@ extension Bookmark: ContextMenuRepresentable {
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
                 submenu.addItem(editURL)
-                let replace = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURL", value: "Replace Saved URL with Current", comment: "Bookmark context menu - Save the open page URL as the bookmark URL"), action: #selector(replaceSavedBookmarkURL), keyEquivalent: "")
+                let page = contextMenuState?.replacementPageForBookmark(guid: guid)
+                let replace = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURL", value: "Replace URL with Current Page", comment: "Bookmark context menu - Save the open page URL as the bookmark URL"), action: #selector(replaceSavedBookmarkURL), keyEquivalent: "")
                 replace.target = self
-                replace.isEnabled = contextMenuState?.replacementURLForBookmark(guid: guid) != nil
+                replace.isEnabled = page != nil
                 submenu.addItem(replace)
+                if page?.replacementTitle != nil {
+                    let replaceBoth = NSMenuItem(
+                        title: NSLocalizedString("sidebar.bookmarkContextMenu.replaceSavedURLAndTitle", value: "Replace URL and Title with Current Page", comment: "Bookmark context menu - Save both the address and title of the open page"),
+                        action: #selector(replaceSavedBookmarkURLAndTitle),
+                        keyEquivalent: ""
+                    )
+                    replaceBoth.target = self
+                    submenu.addItem(replaceBoth)
+                }
                 parent.submenu = submenu
                 menu.addItem(parent)
             } else {
@@ -291,7 +301,7 @@ extension Bookmark: ContextMenuRepresentable {
                 ), bookmark.title),
                 message: NSLocalizedString(
                     "common.bookmarkDeletion.nonEmptyFolderMessage",
-                    value: "The folder and its contents will be deleted. This action cannot be undone.",
+                    value: "The folder and its contents will be deleted.",
                     comment: "Bookmark folder deletion - Confirmation message when deleting a single folder containing items"
                 ),
                 style: .critical,
@@ -435,6 +445,7 @@ extension Bookmark: ContextMenuRepresentable {
     @MainActor
     @objc private func renameBookmarkFolderModal() {
         guard isFolder else { return }
+        contextMenuState?.bookmarkManager.endInlineFolderNaming()
         edit()
     }
     
@@ -461,7 +472,12 @@ extension Bookmark: ContextMenuRepresentable {
     
     @MainActor
     @objc private func replaceSavedBookmarkURL() {
-        contextMenuState?.replaceSavedURLForBookmark(guid: guid)
+        Task { [contextMenuState, guid] in await contextMenuState?.replaceSavedURLForBookmark(guid: guid) }
+    }
+
+    @MainActor
+    @objc private func replaceSavedBookmarkURLAndTitle() {
+        Task { [contextMenuState, guid] in await contextMenuState?.replaceSavedURLForBookmark(guid: guid, includingTitle: true) }
     }
 
     @MainActor
@@ -503,22 +519,24 @@ extension Bookmark: ContextMenuRepresentable {
             // clears the secondary title at the persistence layer.
             let secondaryUrlUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryUrl ?? "")
             let secondaryTitleUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryTitle ?? "")
-            state.bookmarkManager.updateBookmark(
-                guid: bookmarkGuid,
-                title: result.title,
-                url: result.url,
-                secondaryUrl: secondaryUrlUpdate,
-                secondaryTitle: secondaryTitleUpdate,
-                splitExtraPanes: result.extraPanes
-            )
-            if let newParentGuid = result.parentFolderGuid,
-               newParentGuid != originalParentGuid {
-                if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
-                    if let bookmark = state.bookmarkManager.bookmark(withGuid: bookmarkGuid) {
-                        state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+            state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                state.bookmarkManager.updateBookmark(
+                    guid: bookmarkGuid,
+                    title: result.title,
+                    url: result.url,
+                    secondaryUrl: secondaryUrlUpdate,
+                    secondaryTitle: secondaryTitleUpdate,
+                    splitExtraPanes: result.extraPanes
+                )
+                if let newParentGuid = result.parentFolderGuid,
+                   newParentGuid != originalParentGuid {
+                    if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
+                        if let bookmark = state.bookmarkManager.bookmark(withGuid: bookmarkGuid) {
+                            state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+                        }
+                    } else {
+                        state.bookmarkManager.moveBookmark(guid: bookmarkGuid, toFolderGuid: newParentGuid)
                     }
-                } else {
-                    state.bookmarkManager.moveBookmark(guid: bookmarkGuid, toFolderGuid: newParentGuid)
                 }
             }
         }

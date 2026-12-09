@@ -290,6 +290,10 @@ class BookmarkManager: ObservableObject {
     
     /// Pending bookmark guid that should enter edit mode once UI is ready.
     private var pendingEditGuid: String?
+
+    /// A folder created to be named inline. Its first rename is part of the
+    /// Add Folder undo entry.
+    private var inlineNamedFolderGuid: String?
     
     /// Expanded folder guids preserved across refreshes.
     private var expandedFolderGuids: Set<String> = []
@@ -550,6 +554,11 @@ class BookmarkManager: ObservableObject {
     func updateFolderIcon(guid: String, iconName: String) {
         guard let bookmark = bookmarkIndex[guid], bookmark.isFolder else { return }
         guard bookmark.folderIconName != iconName else { return }
+        let oldIconName = bookmark.folderIconName
+        recordUndo {
+            BookmarkEditUndoCommand(field: .folderIcon, guid: guid, oldValue: oldIconName,
+                                    newValue: iconName, spaceId: $0)
+        }
         bookmark.folderIconName = iconName
         bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(icon: iconName)))
     }
@@ -633,6 +642,24 @@ class BookmarkManager: ObservableObject {
                         secondaryTitle: String?? = nil,
                         splitExtraPanes: [SplitBookmarkExtraPane]? = nil) {
         guard let store = bookmarkStore else { return }
+        let isInlineNaming = guid == inlineNamedFolderGuid
+        if isInlineNaming { inlineNamedFolderGuid = nil }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.beginGesture(BookmarkEditUndoCommand.editActionName) }
+        if let title, !title.isEmpty, let oldTitle = bookmarkIndex[guid]?.title, oldTitle != title,
+           !(isInlineNaming && isLatestUndoAddition(ofFolder: guid)) {
+            recordUndo {
+                BookmarkEditUndoCommand(field: .title, guid: guid, oldValue: oldTitle,
+                                        newValue: title, spaceId: $0)
+            }
+        }
+        if let newURL = localStore?.normalizedURL(from: url)?.absoluteString,
+           let oldURL = bookmarkIndex[guid]?.url, oldURL != newURL {
+            recordUndo {
+                BookmarkEditUndoCommand(field: .url, guid: guid, oldValue: oldURL,
+                                        newValue: newURL, spaceId: $0)
+            }
+        }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.endGesture() }
         store.submit(.edit(id: guid, owner: owner,
                            BookmarkEdit(title: title, url: url, secondaryUrl: secondaryUrl,
                                         secondaryTitle: secondaryTitle, extraPanes: splitExtraPanes)))
@@ -731,8 +758,12 @@ class BookmarkManager: ObservableObject {
         let content = BookmarkContent(url: url, title: title,
                                       favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData))
         let destination = self.destination(forParentGuid: parentGuid)
-        whenFolderExists(parentGuid) {
-            store.submit(.createBookmark(content, at: destination, index: targetIndex))
+        whenFolderExists(parentGuid) { [weak self] in
+            // The store answers the new row's ID at once; Undo records it.
+            let ticket = store.submit(.createBookmark(content, at: destination, index: targetIndex))
+            if let guid = ticket.ids.first {
+                self?.recordAddition(guid: guid, parentGuid: parentGuid, index: targetIndex, isFolder: false)
+            }
         }
     }
 
@@ -753,7 +784,10 @@ class BookmarkManager: ObservableObject {
                                       secondaryTitle: secondaryTitle, layout: layout.rawValue,
                                       favicon: faviconDataForNewBookmark(url: primaryURL,
                                                                          explicitData: primaryFaviconData))
-        store.submit(.createBookmark(content, at: destination(forParentGuid: parent?.guid), index: targetIndex))
+        let ticket = store.submit(.createBookmark(content, at: destination(forParentGuid: parent?.guid), index: targetIndex))
+        if let guid = ticket.ids.first {
+            recordAddition(guid: guid, parentGuid: parent?.guid, index: targetIndex, isFolder: false)
+        }
     }
 
     /// Creates a folder. The ticket answers the folder's ID at once; a write
@@ -761,17 +795,22 @@ class BookmarkManager: ObservableObject {
     @discardableResult
     func addFolder(title: String,
                    to parent: Bookmark? = nil,
-                   targetIndex: Int? = nil) -> BookmarkWriteTicket? {
+                   targetIndex: Int? = nil,
+                   namedInline: Bool = false) -> BookmarkWriteTicket? {
         guard let store = bookmarkStore else { return nil }
         let ticket = store.submit(.createFolder(title: title, at: destination(forParentGuid: parent?.guid),
                                                 index: targetIndex))
         notePendingFolder(ticket)
+        if let guid = ticket.ids.first {
+            if namedInline { inlineNamedFolderGuid = guid }
+            recordAddition(guid: guid, parentGuid: parent?.guid, index: targetIndex, isFolder: true)
+        }
         return ticket
     }
 
     /// Creates a new folder and marks it for inline editing.
     func addFolderWithEditing(title: String, to parent: Bookmark? = nil) {
-        guard let ticket = addFolder(title: title, to: parent) else { return }
+        guard let ticket = addFolder(title: title, to: parent, namedInline: true) else { return }
         pendingEditGuid = ticket.ids.first
     }
 
@@ -791,6 +830,9 @@ class BookmarkManager: ObservableObject {
                                                              index: nil, bookmarks: [content]))
         notePendingFolder(ticket)
         let folderGuid = ticket.ids.first ?? ""
+        if !folderGuid.isEmpty {
+            recordAddition(guid: folderGuid, parentGuid: parent?.guid, index: nil, isFolder: true, childCount: 1)
+        }
         Task { @MainActor in
             completion(await ticket.answer().isTaken, folderGuid)
         }
@@ -822,15 +864,73 @@ class BookmarkManager: ObservableObject {
     
     /// Triggers inline rename mode for the given bookmark.
     func triggerRename(for bookmark: Bookmark) {
+        endInlineFolderNaming()
         NotificationCenter.default.post(name: .bookmarkStartEditing, object: bookmark)
     }
+
+    /// A rename the user starts later is its own undo step, even when the
+    /// inline naming kept the default name.
+    func endInlineFolderNaming() {
+        inlineNamedFolderGuid = nil
+    }
     
-    func removeBookmark(_ bookmark: Bookmark) {
+    /// `recordingUndo` is false when the bookmark moves somewhere else
+    /// (a pinned or ordinary tab) rather than being deleted.
+    func removeBookmark(_ bookmark: Bookmark, recordingUndo: Bool = true) {
         guard let store = bookmarkStore else { return }
+        if recordingUndo { recordRemoval(of: [bookmark]) }
         browserState?.closeOpenTabsForRemovedBookmark(bookmark)
         store.submit(.delete(ids: [bookmark.guid], owner: owner))
     }
     
+    /// Records a user gesture in the window's Undo history. Replays of an undo
+    /// or redo, Incognito, Kiosk and agent windows are not recorded, nor is Library,
+    /// whose manager edits a Space the key window may not show.
+    func recordUndo(_ makeCommand: @MainActor (_ spaceId: String) -> SpaceUndoCommand) {
+        guard let browserState else { return }
+        let spaceId = scope.spaceId
+        MainActor.assumeIsolated {
+            guard browserState.recordsSpaceUndo, !SpaceUndoCenter.shared.isApplying else { return }
+            SpaceUndoCenter.shared.record(makeCommand(spaceId), in: browserState, spaceId: spaceId)
+        }
+    }
+
+    /// The Add Folder entry keeps the title the folder has when it is undone.
+    private func isLatestUndoAddition(ofFolder guid: String) -> Bool {
+        guard let browserState else { return false }
+        return MainActor.assumeIsolated {
+            let center = SpaceUndoCenter.shared
+            return (center.windowForState(browserState)?.undoHistory.undoStack.last?.command
+                as? BookmarkPresenceUndoCommand)?.isAddition(ofFolder: guid, ids: center.ids) == true
+        }
+    }
+
+    func recordRemoval(of bookmarks: [Bookmark]) {
+        guard !bookmarks.isEmpty else { return }
+        let profileId = scope.profileId
+        let root = rootFolder
+        recordUndo {
+            BookmarkPresenceUndoCommand(removing: bookmarks, root: root, profileId: profileId, spaceId: $0)
+        }
+    }
+
+    func recordMove(of bookmarks: [Bookmark]) {
+        guard !bookmarks.isEmpty else { return }
+        let profileId = scope.profileId
+        let root = rootFolder
+        recordUndo {
+            BookmarkMoveUndoCommand(moving: bookmarks, root: root, profileId: profileId, spaceId: $0)
+        }
+    }
+
+    func recordAddition(guid: String, parentGuid: String?, index: Int?, isFolder: Bool, childCount: Int = 0) {
+        let profileId = scope.profileId
+        recordUndo {
+            BookmarkPresenceUndoCommand(addedGuid: guid, parentGuid: parentGuid, index: index, isFolder: isFolder,
+                                        childCount: childCount, profileId: profileId, spaceId: $0)
+        }
+    }
+
     func findBookmark(byURL url: String) -> Bookmark? {
         guard let normalized = localStore?.normalizedURL(from: url)?.absoluteString else { return nil }
         return getAllBookmarks().first { !$0.isFolder && $0.url == normalized }
@@ -850,6 +950,11 @@ class BookmarkManager: ObservableObject {
     /// Moves one row; `index` counts the siblings after the row left them.
     /// `rootFolder` as the new parent is the root.
     func moveBookmark(_ bookmark: Bookmark, to newParent: Bookmark, at index: Int? = nil) {
+        let currentParent = bookmark.parent ?? rootFolder
+        let lastIndex = max(newParent.children.count - (currentParent === newParent ? 1 : 0), 0)
+        if currentParent !== newParent || min(index ?? .max, lastIndex) != newParent.children.firstIndex(of: bookmark) {
+            recordMove(of: [bookmark])
+        }
         bookmarkStore?.submit(.move(id: bookmark.guid, owner: owner, to: parent(forGuid: newParent.guid),
                                     index: index))
     }

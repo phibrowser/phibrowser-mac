@@ -205,60 +205,211 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertEqual(second.activeSpaceId, sid("first"))
     }
 
-    func testRenderedSelectionBackgroundFollowsSwipeAndReversal() async throws {
+    func testChipFollowsSwipeAndReversalWhileTheSourceStaysActive() throws {
         let slot = try makeSlot(showing: sid("first"), target: sid("second"))
-        let geometry = SpacesStripGeometry()
-        let host = NSHostingView(rootView: SpacesStripView(manager: manager, slot: slot,
-            rowHeight: 32, stripGeometry: geometry))
-        host.frame = NSRect(x: 0, y: 0, width: 220, height: 32)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
-        window.contentView = host
-        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-        window.orderFront(nil)
-        defer { window.close() }
-
-        func pixels(concealed: Bool) async throws -> NSBitmapImageRep {
-            geometry.isChipConcealed = concealed
-            await drain()
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            return bitmap
-        }
-        func renderedCenter(progress: CGFloat) async throws -> CGFloat {
-            geometry.swipeSelection = .init(source: sid("first"), target: sid("second"), progress: progress)
-            let background = try await pixels(concealed: true)
-            let selected = try await pixels(concealed: false)
-            var weightedX: CGFloat = 0
-            var weight: CGFloat = 0
-            for y in 0..<selected.pixelsHigh {
-                for x in 0..<selected.pixelsWide {
-                    let a = try XCTUnwrap(background.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-                    let b = try XCTUnwrap(selected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-                    let difference = abs(a.redComponent - b.redComponent)
-                        + abs(a.greenComponent - b.greenComponent)
-                        + abs(a.blueComponent - b.blueComponent)
-                        + abs(a.alphaComponent - b.alphaComponent)
-                    weightedX += CGFloat(x) * difference
-                    weight += difference
-                }
-            }
-            XCTAssertGreaterThan(weight, 1, "The selection background must produce visible pixels")
-            return weightedX / max(weight, 1) * host.bounds.width / CGFloat(selected.pixelsWide)
-        }
-        let origin = try await renderedCenter(progress: 0)
-        let first = try XCTUnwrap(geometry.pipFrames[sid("first")])
-        let second = try XCTUnwrap(geometry.pipFrames[sid("second")])
-        let travel = second.midX - first.midX
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let first = try strip.pipFrame(sid("first"))
+        let second = try strip.pipFrame(sid("second"))
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001)
         for progress in [CGFloat(0.25), 0.5, 1, 0.5, 0] {
-            let center = try await renderedCenter(progress: progress)
-            XCTAssertEqual(center - origin, travel * progress, accuracy: 1.5,
-                           "Rendered chip must track progress, including reversal, while the source stays active")
+            strip.row.setSwipeSelection(source: sid("first"), target: sid("second"), progress: progress)
+            XCTAssertEqual(try strip.chipFrame().midX - first.midX, (second.midX - first.midX) * progress,
+                           accuracy: 0.001,
+                           "The chip must track progress, including reversal, while the source stays active")
+            XCTAssertFalse(strip.row.snapshot.isChipSliding, "A swipe moves the chip directly")
             XCTAssertEqual(slot.activeSpaceId, sid("first"))
         }
+        strip.row.clearSwipeSelection()
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001)
+    }
+
+    func testSwitchSlidesTheChipOnTheRowOnScreen() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        slot.activate(spaceId: sid("second"), animated: false)
+
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("second")).midX, accuracy: 0.001,
+                       "The chip's model lands on the target in the turn that switches")
+        XCTAssertTrue(strip.row.snapshot.isChipSliding, "Core Animation carries the travel")
+    }
+
+    func testSwitchInsideATransactionWithActionsOffLandsAtRest() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        slot.activate(spaceId: sid("second"), animated: false)
+        CATransaction.commit()
+
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("second")).midX, accuracy: 0.001)
+        XCTAssertFalse(strip.row.snapshot.isChipSliding,
+                       "A swipe landing where its preview already travelled must not replay the motion")
+    }
+
+    func testHiddenRowCatchesUpAtRestWhenShown() async throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let first = try strip.pipFrame(sid("first"))
+        strip.container.isHidden = true
+        slot.activate(spaceId: sid("second"), animated: false)
+        await drain()
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001,
+                       "A hidden row does no work for a switch")
+
+        strip.container.isHidden = false
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("second")).midX, accuracy: 0.001)
+        XCTAssertFalse(strip.row.snapshot.isChipSliding,
+                       "A row shown again must be at rest on the switch it missed, not replay it")
+    }
+
+    func testOnlyTheShownRowOfThePresentedSpaceAnswersAnIconPickerRequest() async throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let presented = try XCTUnwrap(slot.windowController(for: sid("first")))
+        let strip = try makeStandaloneStrip(slot: slot, owner: presented)
+        defer { strip.window.close() }
+        slot.requestIconPicker()
+        XCTAssertTrue(strip.row.snapshot.hasIconPicker, "The row on screen answers the request")
+        strip.container.isHidden = true
+        XCTAssertFalse(strip.row.snapshot.hasIconPicker, "Hiding the row takes its picker down")
+
+        slot.requestIconPicker()
+        XCTAssertFalse(strip.row.snapshot.hasIconPicker, "A hidden row does not answer")
+        strip.container.isHidden = false
+        await drain()
+        XCTAssertFalse(strip.row.snapshot.hasIconPicker, "A request missed while hidden must not open on reveal")
+
+        let other = try XCTUnwrap(slot.windowController(for: sid("second")))
+        let resident = try makeStandaloneStrip(slot: slot, owner: other)
+        defer { resident.window.close() }
+        slot.requestIconPicker()
+        XCTAssertFalse(resident.row.snapshot.hasIconPicker, "Another Space's row leaves the request alone")
+        strip.container.isHidden = true
+    }
+
+    func testHeldSelectionStaysOnTheSourceUntilItsOwnSwitchReleasesIt() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let first = try strip.pipFrame(sid("first"))
+        strip.row.holdSelection(on: sid("first"), until: sid("second"))
+        slot.activate(spaceId: sid("second"), animated: false)
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001,
+                       "The source stays selected while the new Space is prepared")
+
+        strip.row.releaseHeldSelection(for: "another")
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001,
+                       "Another switch cannot release this hold")
+
+        // The band releases the hold while it sets up its own motion, with actions off.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        strip.row.releaseHeldSelection(for: sid("second"), duration: 0.15)
+        CATransaction.commit()
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("second")).midX, accuracy: 0.001)
+        XCTAssertTrue(strip.row.snapshot.isChipSliding, "The band's clock carries the chip to the target")
+    }
+
+    func testHeldSelectionOfAFailedSwitchSettlesAtRest() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        strip.row.holdSelection(on: sid("first"), until: sid("second"))
+        strip.row.releaseHeldSelection(for: sid("second"))
+
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("first")).midX, accuracy: 0.001)
+        XCTAssertFalse(strip.row.snapshot.isChipSliding)
+        XCTAssertEqual(strip.selectedPipIds(), [sid("first")])
+    }
+
+    func testHeldSelectionForcedToSettleLandsOnTheTargetAtRest() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        strip.row.holdSelection(on: sid("first"), until: sid("second"))
+        slot.activate(spaceId: sid("second"), animated: false)
+        XCTAssertEqual(strip.selectedPipIds(), [sid("first")])
+        strip.row.releaseHeldSelection(for: sid("second"))
+
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame(sid("second")).midX, accuracy: 0.001)
+        XCTAssertFalse(strip.row.snapshot.isChipSliding)
+        XCTAssertEqual(strip.selectedPipIds(), [sid("second")], "Accessibility follows the chip")
+    }
+
+    func testOverflowingRowSlidesItsViewportToTheActivePip() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        // 79pt inside the padding: two pips no longer fit beside the trailing slot.
+        let strip = try makeStandaloneStrip(slot: slot, width: 95)
+        defer { strip.window.close() }
+        XCTAssertTrue(strip.row.snapshot.showsMoreButton)
+        XCTAssertTrue(strip.row.snapshot.viewportFrame.contains(try strip.pipFrame(sid("first"))))
+
+        slot.activate(spaceId: sid("second"), animated: false)
+        let shown = strip.row.snapshot
+        let second = try strip.pipFrame(sid("second"))
+        XCTAssertTrue(shown.viewportFrame.contains(second), "The viewport re-centers on the new active pip")
+        XCTAssertEqual(try strip.chipFrame().midX, second.midX, accuracy: 0.001,
+                       "The chip rides the row, so an overflowing row moves it too")
+        XCTAssertFalse(shown.viewportFrame.contains(try strip.pipFrame(sid("first"))),
+                       "The pip before the window only peeks")
+    }
+
+    func testCreatingASpaceOpensASlotAfterTheSourceAndHidesTheChip() throws {
+        let slot = try makeSlot(showing: sid("first"), target: sid("second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let first = try strip.pipFrame(sid("first"))
+        let second = try strip.pipFrame(sid("second"))
+        slot.isCreatingSpace = true
+        XCTAssertNil(strip.row.snapshot.chipFrame, "The dashed placeholder marks the pending Space instead")
+        XCTAssertEqual(try strip.pipFrame(sid("first")), first)
+        XCTAssertEqual(try strip.pipFrame(sid("second")).minX, second.minX + SpacesStripRowLayout.step, accuracy: 0.001)
+
+        slot.isCreatingSpace = false
+        XCTAssertEqual(try strip.pipFrame(sid("second")), second)
+        XCTAssertEqual(try strip.chipFrame().midX, first.midX, accuracy: 0.001)
+    }
+
+    private struct StandaloneStrip {
+        let window: NSWindow
+        let container: NSView
+        let row: SpacesStripRowView
+
+        func pipFrame(_ spaceId: String) throws -> CGRect {
+            try XCTUnwrap(row.snapshot.pipFrames[spaceId])
+        }
+
+        func chipFrame() throws -> CGRect {
+            try XCTUnwrap(row.snapshot.chipFrame)
+        }
+
+        /// The pips accessibility reports as selected.
+        func selectedPipIds() -> [String] {
+            func pips(in view: NSView) -> [SpacesStripPipView] {
+                view.subviews.flatMap { ($0 as? SpacesStripPipView).map { [$0] } ?? pips(in: $0) }
+            }
+            return pips(in: row).filter { $0.isAccessibilitySelected() }.map(\.spaceId)
+        }
+    }
+
+    private func makeStandaloneStrip(slot: SpaceWindowSlot, owner: SpaceSessionController? = nil,
+                                     width: CGFloat = 220) throws -> StandaloneStrip {
+        let row = SpacesStripRowView(manager: manager, slot: slot, resolveOwnerController: { owner })
+        let frame = NSRect(x: 0, y: 0, width: width, height: SpacesStripRowView.height)
+        row.frame = frame
+        let container = NSView(frame: frame)
+        container.addSubview(row)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = container
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.orderFront(nil)
+        container.layoutSubtreeIfNeeded()
+        return StandaloneStrip(window: window, container: container, row: row)
     }
 
     private func assertSwipeCommitActivatesMedia(kind: SidebarMediaController.Surface.Kind) async throws {

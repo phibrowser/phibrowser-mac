@@ -206,14 +206,30 @@ extension BrowserState {
         // in place before the bookmark publisher republishes the tree.
         let ticket = localStore.bookmarkStore.submit(.createBookmark(
             split.content, at: bookmarkDestination(forParentGuid: parentGuid), index: targetIndex))
-        guard let group = split.liveGroup else { return true }
+        guard let newBookmarkGuid = ticket.ids.first else { return true }
+        let liveGroup = split.liveGroup
+        let movesLiveSplit = bindLiveSplit && liveGroup?.isPinned == false
+        if !bindLiveSplit {
+            bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid,
+                                           index: targetIndex, isFolder: false)
+        } else if movesLiveSplit, let liveGroup {
+            undoGesture(TabMoveActionName.moveToBookmarks) {
+                bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid,
+                                               index: targetIndex, isFolder: false)
+                MainActor.assumeIsolated {
+                    recordSplitBinding(liveGroup, from: .tabList(index: tabListIndexForUndo(of: liveGroup.tabIds[0])),
+                                       to: .bookmark(guid: newBookmarkGuid))
+                }
+            }
+        }
+        guard let group = liveGroup else { return true }
         // Drag binds the live split so it becomes the bookmark's opened
         // representation (a move); menu/Cmd+D leaves the split open as an
         // independent copy. Pinned splits never bind from this path — the
         // live pinned split must stay pinned and unbound (the
         // drag-from-pinned-split path `savePinnedSplitAsBookmark` handles
         // the unpin+bind case).
-        if bindLiveSplit, !group.isPinned, let newBookmarkGuid = ticket.ids.first {
+        if movesLiveSplit {
             splitBookmarkBindings[newBookmarkGuid] = group.id
         }
         updateNormalTabs()
@@ -236,8 +252,10 @@ extension BrowserState {
     /// Split bookmarks consult `splitBookmarkBindings` to find the split that
     /// was opened from this bookmark — if it still exists its first pane is
     /// re-activated; otherwise a fresh split is opened and registered.
-    func openBookmark(_ bookmark: Bookmark) {
-        guard !bookmark.isFolder, let url = bookmark.url else { return }
+    /// `pageURL` opens that page in the bookmark's tab instead of the bookmark URL.
+    func openBookmark(_ bookmark: Bookmark, pageURL: String? = nil) {
+        guard !bookmark.isFolder, let bookmarkURL = bookmark.url else { return }
+        let url = pageURL ?? bookmarkURL
         // Bookmark activation is dispatched from UI/menu paths on the main thread.
         MainActor.assumeIsolated {
             clearGroupOverview()
@@ -292,6 +310,9 @@ extension BrowserState {
            let boundTab = tabs.first(where: { $0.guidInLocalDB == realBookmark.guid }),
            let wrapper = boundTab.webContentWrapper,
            splitGroup(forTabId: boundTab.guid) == nil {
+            if let pageURL {
+                wrapper.navigateInPlace(toURL: pageURL)
+            }
             wrapper.setAsActiveTab()
             MainActor.assumeIsolated {
                 focuseTab(boundTab)
@@ -430,13 +451,13 @@ extension BrowserState {
             let panes = group.tabIds
                 .compactMap { id in tabs.first(where: { $0.guid == id }) }
             noteBookmarkSplitClosing(group)
-            panes.forEach { $0.close() }
+            panes.forEach { $0.close(recordingUndo: false) }
             return
         }
 
         if realBookmark.isOpened, realBookmark.chromiumTabGuid != -1 {
             if let tab = tabs.first(where: { $0.guid == realBookmark.chromiumTabGuid }) {
-                tab.close()
+                tab.close(recordingUndo: false)
             }
         }
     }
@@ -495,24 +516,23 @@ extension BrowserState {
 
 @MainActor
 extension BrowserState {
-    func replacementURLForBookmark(guid: String) -> URL? {
+    func replacementPageForBookmark(guid: String) -> SavedPageReplacement? {
         guard !isIncognito,
               let bookmark = bookmarkManager.bookmark(withGuid: guid),
               !bookmark.isFolder, (bookmark.secondaryUrl ?? "").isEmpty,
               bookmark.isOpened,
               let tab = tabs.first(where: { $0.guid == bookmark.chromiumTabGuid && $0.guidInLocalDB == guid }),
               splitGroup(forTabId: tab.guid) == nil,
-              let current = tab.webContentWrapper?.urlString, !current.isEmpty,
+              let page = tab.webContentWrapper,
+              let current = page.urlString, !current.isEmpty,
               let url = localStore.normalizedURL(from: current),
               url.absoluteString != bookmark.url else { return nil }
-        return url
+        return .init(url: url, title: page.title, savedTitle: bookmark.title)
     }
 
-    func replaceSavedURLForBookmark(guid: String) {
-        guard let url = replacementURLForBookmark(guid: guid) else { return }
-        // The editor also navigates the attached tab; this action only saves.
-        localStore.bookmarkStore.submit(.edit(id: guid, owner: bookmarkOwner,
-                                              BookmarkEdit(url: url.absoluteString)))
+    func replaceSavedURLForBookmark(guid: String, includingTitle: Bool = false) async {
+        guard let page = replacementPageForBookmark(guid: guid) else { return }
+        await ReplaceSavedPageUndoCommand.replace(.bookmark, guid: guid, page: page, includingTitle: includingTitle, in: self)
     }
 }
 

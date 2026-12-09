@@ -21,16 +21,33 @@ final class FakeTabGroupBridge: TabGroupBridging {
     }
 
     var creates: [Create] = []
+    var createdColors: [GroupColor?] = []
     var adds: [Add] = []
+    var removes: [[Int]] = []
+    var titles: [String] = []
+    var colors: [GroupColor] = []
     var tokenToReturn: String? = "NEWGROUPTOKEN"
 
-    func createGroup(tabIds: [Int], title: String?, windowId: Int) -> String? {
+    func createGroup(tabIds: [Int], title: String?, color: GroupColor?, windowId: Int) -> String? {
         creates.append(Create(tabIds: tabIds, title: title, windowId: windowId))
+        createdColors.append(color)
         return tokenToReturn
     }
 
     func addTabs(_ tabIds: [Int], toGroup token: String, windowId: Int) {
         adds.append(Add(tabIds: tabIds, token: token, windowId: windowId))
+    }
+
+    func removeTabsFromGroups(_ tabIds: [Int], windowId: Int) {
+        removes.append(tabIds)
+    }
+
+    func setTitle(_ title: String, ofGroup token: String, windowId: Int) {
+        titles.append(title)
+    }
+
+    func setColor(_ color: GroupColor, ofGroup token: String, windowId: Int) {
+        colors.append(color)
     }
 }
 

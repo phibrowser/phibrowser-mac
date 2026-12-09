@@ -1400,7 +1400,7 @@ class AuthManager {
         // Only an actual logout should discard that browser-access choice.
         ApplicationState.shared.requireLogin()
         recordTrace(storesCleared ? "user-logout-succeeded" : "user-logout-credential-cleanup-failed")
-        PostHogSDK.shared.reset()
+        AccountController.shared.resetPostHogIdentity()
     }
     
     func refreshAuthStatus() async {

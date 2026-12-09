@@ -138,6 +138,22 @@ final class ShellWindow: NSWindow {
         return isAncestor(of: key)
     }
 
+    /// Whether a picture-in-picture window (video or document), or a window
+    /// attached to one, holds key while this shell is the one the user was
+    /// last in. The PiP is no child of this shell: a click in it takes key
+    /// and main, and AppKit gives key back to it when it was the last key
+    /// window as Phi returns from another app (Cmd-Tab, Dock). Other shells
+    /// stay ordinary background windows, whose first click only brings them
+    /// forward.
+    private var pictureInPictureIsKeyOverThisShell: Bool {
+        guard let key = NSApp.keyWindow, key !== self,
+              SpaceSessionControllersManager.shared.activeWindowController?.window === self else {
+            return false
+        }
+        return ChromiumLauncher.sharedInstance().bridge?.isPictureInPictureWindow?(
+            PictureInPictureOnlyDesktop.attachedTo(key)) == true
+    }
+
     /// Whether `window` is one of this shell's descendants (see
     /// `childWindowIsKey` for what those are).
     func isAncestor(of window: NSWindow) -> Bool {
@@ -242,7 +258,14 @@ final class ShellWindow: NSWindow {
         return surface?.handleSideButtonSpaceSwitch(event) == true
     }
 
+    /// Direct touches are hit-tested outside sendEvent. NSApp.currentEvent can
+    /// still refer to an earlier pointer event during that hit test.
+    private(set) var dispatchingEventType: NSEvent.EventType?
+
     override func sendEvent(_ event: NSEvent) {
+        let previousType = dispatchingEventType
+        dispatchingEventType = event.type
+        defer { dispatchingEventType = previousType }
         if let target = redispatchTarget(for: event) {
             // Nothing took the second pass: the Chromium window's
             // `sendEvent` marks the redispatch unhandled and stops.
@@ -265,7 +288,11 @@ final class ShellWindow: NSWindow {
             // on a click. Reclaim it before dispatch so the
             // `makeFirstResponder` guard does not swallow the click and tabs,
             // sidebar and page handle it at once instead of on a second try.
-            if childWindowIsKey {
+            // The same for a picture-in-picture window holding key over this
+            // shell: AppKit would spend the click on making the shell key,
+            // and the page, which does not accept the first mouse, would
+            // never see it. AppKit still orders the shell front on the click.
+            if childWindowIsKey || pictureInPictureIsKeyOverThisShell {
                 makeKey()
             }
         default:
@@ -365,12 +392,21 @@ final class ShellWindow: NSWindow {
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         noteWindowActionDuringTitlebarDoubleClick()
+        logProgrammaticResize(to: frameRect)
         super.setFrame(frameRect, display: flag)
     }
 
     override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
         noteWindowActionDuringTitlebarDoubleClick()
+        logProgrammaticResize(to: frameRect)
         super.setFrame(frameRect, display: displayFlag, animate: animateFlag)
+    }
+
+    /// Expanding the sidebar column makes AppKit widen the window when the
+    /// page area can't give up the column's width.
+    private func logProgrammaticResize(to frameRect: NSRect) {
+        guard !inLiveResize, frameRect.size != frame.size else { return }
+        AppLogDebug("[SidebarToggle] window frame \(frame) -> \(frameRect)")
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -533,14 +569,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             return
         }
         let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionController)?.browserState)
-        let layoutMode = layout.layoutMode
         guard trafficLightLayout != layout || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)
-        let positioner = TrafficLightPositioner(
-            window: window,
-            centerFromWindowTop: layout.sidebarOnRight ? FloatingTrafficLightMetrics.bandHeight / 2 : SpaceSessionController.chromeRowCenter(for: layoutMode, edgeToEdgeEnabled: layout.edgeToEdgeEnabled),
-            centerFromWindowLeading: layout.sidebarOnRight ? 20 : (layoutMode == .balanced ? 22 : nil)
-        )
+        let positioner = TrafficLightPositioner(window: window, layout: layout)
         trafficLightPositioner = positioner
         trafficLightLayout = layout
         positioner.start()
@@ -562,6 +593,10 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.title = "Phi"
         window.isMovableByWindowBackground = true
+        // Otherwise a table view rebuilds the key view loop of every row it
+        // adds, forcing an extra layout of the row's SwiftUI content; when
+        // the window recalculates the loop itself, it does so only on Tab.
+        window.autorecalculatesKeyViewLoop = true
         window.animationBehavior = .none
         // Chromium owns session restore and the slot owns frame continuity,
         // exactly as for the adopted Chromium windows (see
@@ -592,15 +627,45 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             return NSRect(origin: .zero, size: size)
         }
         let visible = screen.visibleFrame
+        let fitted = fittedDefaultSize(in: visible)
         let origin = NSPoint(
-            x: visible.midX - size.width / 2,
-            y: visible.midY - size.height / 2
+            x: visible.midX - fitted.width / 2,
+            y: visible.midY - fitted.height / 2
         )
-        return NSRect(origin: origin, size: size)
+        return NSRect(origin: origin, size: fitted)
+    }
+
+    /// The default window size capped to `visibleFrame`, so a first window on
+    /// a small display (a 13" laptop at default scaling, a large Dock) opens
+    /// whole instead of spilling under the menu bar, Dock and screen edges.
+    /// Unchanged wherever the default already fits.
+    static func fittedDefaultSize(in visibleFrame: NSRect,
+                                  chrome: NSSize = .zero) -> NSSize {
+        NSSize(
+            width: min(defaultContentSize.width, visibleFrame.width - chrome.width),
+            height: min(defaultContentSize.height, visibleFrame.height - chrome.height)
+        )
     }
 
     func show() {
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Takes the closing shell off screen while its sessions are still being
+    /// torn down; `show()` brings it back. Flushed because the hide otherwise
+    /// reaches the screen only once the main thread is idle again, which is
+    /// after the teardown.
+    func hideAheadOfTeardown() {
+        window.orderOut(nil)
+        CATransaction.flush()
+    }
+
+    /// Takes the closing shell off screen for good, ahead of the teardown
+    /// `closeForTeardown()` still has to finish.
+    func hideForTeardown() {
+        allowsClose = true
+        window.delegate = nil
+        hideAheadOfTeardown()
     }
 
     /// Closes the shell for good. Only the slot calls this, after its
@@ -608,6 +673,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func closeForTeardown() {
         allowsClose = true
         window.delegate = nil
+        split.windowWillClose()
         window.close()
     }
 
@@ -623,6 +689,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        split.windowWillClose()
         slot?.shellDidClose()
     }
 

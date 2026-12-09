@@ -23,22 +23,24 @@ final class BrowserStatePinnedTabEditCrossSpaceTests: XCTestCase {
         clearPinnedTabScopeMirrorDefaults()
     }
 
-    func testReplaceSavedPinnedURLPreservesLivePageAndTitle() async throws {
+    func testReplaceSavedPinnedPageUndoRedo() async throws {
         let core = try await CoreBackedStore.make()
         let store = core.store
         pinnedGuid = try await core.addPin(url: "https://old.example", title: "Pinned")
         let state = BrowserState(windowId: 1, localStore: store,
                                  profileId: "Default", spaceId: "space-a")
         let pin = try XCTUnwrap(state.pinnedTabs.first)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        let window = TestUndoWindow([state])
+        TestUndoWindow.install([window])
+        defer { TestUndoWindow.uninstall() }
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         let title = pin.storedTitle
-        let wrapper = PinnedEditWebContentWrapperSpy(urlString: "https://old.example")
-        pin.isOpenned = true
-        pin.setWebContentsWrapper(wrapper: wrapper)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        bindOpenPinnedTab(pin, to: state, chromiumGuid: 101, favicon: Data())
+        let wrapper = try XCTUnwrap(pin.webContentWrapper as? PinnedEditWebContentWrapperSpy)
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         wrapper.urlString = "https://new.example/path"
-        XCTAssertNotNil(state.replacementURLForPinnedTab(pin))
-        state.replaceSavedURLForPinnedTab(pin)
+        XCTAssertNotNil(state.replacementPageForPinnedTab(pin))
+        await state.replaceSavedURLForPinnedTab(pin)
         try await CoreBackedStore.waitUntil("the replaced URL") {
             store.pinStore.record(id: pinnedGuid)?.url == "https://new.example/path"
         }
@@ -48,12 +50,32 @@ final class BrowserStatePinnedTabEditCrossSpaceTests: XCTestCase {
         XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
         XCTAssertTrue(wrapper.customValues.isEmpty)
-        XCTAssertNil(state.replacementURLForPinnedTab(pin))
+        XCTAssertNil(state.replacementPageForPinnedTab(pin))
         wrapper.urlString = "https://another.example"
-        pin.isOpenned = false
-        state.replaceSavedURLForPinnedTab(pin)
+        wrapper.title = "another.example"
+        XCTAssertNil(state.replacementPageForPinnedTab(pin)?.replacementTitle)
+        wrapper.title = "New title"
+        await state.replaceSavedURLForPinnedTab(pin, includingTitle: true)
         await settleAsyncWork()
-        XCTAssertEqual(store.pinStore.record(id: pinnedGuid)?.url, "https://new.example/path")
+        XCTAssertEqual(pin.storedTitle, "New title")
+        XCTAssertEqual(window.undoHistory.undoStack.count, 2)
+        for (redo, url, savedTitle) in [(false, "https://new.example/path", title),
+                                        (false, "https://old.example", title),
+                                        (true, "https://new.example/path", title),
+                                        (true, "https://another.example", "New title")] {
+            let outcome = await SpaceUndoCenter.shared.perform(redo: redo, in: window)
+            XCTAssertEqual(outcome, .applied)
+            await settleAsyncWork()
+            XCTAssertEqual(pin.pinnedUrl, url)
+            XCTAssertEqual(pin.storedTitle, savedTitle)
+        }
+        XCTAssertTrue(wrapper.navigatedURLs.isEmpty)
+        XCTAssertTrue(wrapper.inPlaceNavigatedURLs.isEmpty)
+        wrapper.urlString = "https://closed.example"
+        pin.isOpenned = false
+        await state.replaceSavedURLForPinnedTab(pin)
+        await settleAsyncWork()
+        XCTAssertEqual(store.pinStore.record(id: pinnedGuid)?.url, "https://another.example")
     }
 
     func testPinnedTabURLEditNavigatesOpenCopyInOtherSpace() throws {
@@ -567,6 +589,13 @@ private final class PinnedEditWebContentWrapperSpy: NSObject, WebContentWrapper 
     func reloadBypassingCache() {}
     func goBack() {}
     func goForward() {}
+    func goBackInNewTab(foreground: Bool) {}
+    func goForwardInNewTab(foreground: Bool) {}
+    func reloadClearingCache() {}
+    var isDevToolsOpen: Bool { false }
+    func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
+    func goToNavigationHistoryEntry(uniqueId: Int) {}
+    func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}
     func stopLoading() {}
     func navigate(toURL urlString: String) {
         navigatedURLs.append(urlString)

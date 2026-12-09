@@ -95,6 +95,18 @@ final class SpaceSwitchTiming: @unchecked Sendable {
     }
 }
 
+/// One close of a shell window by the user (its close button, ⇧⌘W): the id
+/// and start time its `[WindowClose]` log lines share.
+struct ShellCloseTrace {
+    let id = String(UUID().uuidString.prefix(8))
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+
+    func log(_ message: @autoclosure () -> String) {
+        let elapsed = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
+        AppLogInfo(String(format: "[WindowClose] %@ +%.0fms ", id, elapsed) + message())
+    }
+}
+
 /// App-scoped owner of the Space list and per-window-group active-space
 /// selection.
 ///
@@ -545,6 +557,23 @@ final class SpaceManager: ObservableObject {
         spaces.filter { !Self.isIncognitoSpaceId($0.spaceId) && !$0.isAgentSpace }
     }
 
+    /// The first-run store is empty until its default Space has been seeded.
+    var hasStoredSpacesForAnalytics: Bool { !lastStoreSpaces.isEmpty }
+
+    /// Count ordinary Spaces across windows. On the data core's integration
+    /// branch the core's read model lists only the Spaces the account shows,
+    /// so no sync-hidden set is left out here (the legacy engine's
+    /// `PhiSpaceSyncState` is not built).
+    var userSpaceCountForAnalytics: Int {
+        Self.userSpaceCountForAnalytics(in: spaces)
+    }
+
+    static func userSpaceCountForAnalytics(in spaces: [Space], hidden: Set<String> = []) -> Int {
+        spaces.filter {
+            !isIncognitoSpaceId($0.spaceId) && !$0.isAnyAgentSpace && !hidden.contains($0.spaceId)
+        }.count
+    }
+
     /// One-shot guard for `migrateLegacyFollowGlobalPinsIfNeeded`.
     private var hasMigratedLegacyThemePins = false
 
@@ -799,7 +828,7 @@ final class SpaceManager: ObservableObject {
     /// `AppController.scheduleForwardOpenURLsToChromium`: forwarding earlier
     /// on a cold launch would resolve the URL against a routing table pushed
     /// without the persisted rules and silently bypass Space URL routing.
-    private(set) var hasLoadedURLRules = false
+    @Published private(set) var hasLoadedURLRules = false
 
     /// Loaded once per bind from `AccountUserDefaults.slotsRestoreSnapshot`.
     /// Each entry describes one user-perceived slot at the moment of the
@@ -932,6 +961,12 @@ final class SpaceManager: ObservableObject {
     /// family this belongs to; the records describe a session this side can
     /// no longer reach).
     private var parkedGhostSpaceIdsByWindowId: [Int: String] = [:]
+    /// This process is the first launch after a user-data import, read and
+    /// cleared from `chromiumSessionPredatesImportKey` in `init`. The cold
+    /// start's park receipts then retire every parked window no Space maps
+    /// to (`dropUnmappedGhosts`) instead of keeping it as an unreachable
+    /// ghost.
+    private var coldStartFollowsUserDataImport = false
     /// Index into `restoreEntries` → the windows a live slot last had recorded
     /// against that entry, ghosts excluded. Refreshed by every snapshot write
     /// that lands while a slot still speaks for the entry, and read once the
@@ -1131,6 +1166,7 @@ final class SpaceManager: ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreWillClose),
                                                name: LocalStore.willCloseNotification, object: nil)
         guard observeAccountChanges else { return }
+        coldStartFollowsUserDataImport = Self.consumeChromiumSessionPredatesImport()
 
         // The first rows of the data core need the native Profile list, which
         // exists only after Chromium has started.
@@ -1311,12 +1347,12 @@ final class SpaceManager: ObservableObject {
     /// its last controller closes (see `SpaceWindowSlot.unregisterWindow`),
     /// `SpaceSessionControllersManager.removeEmptyDanglingSlots`, and
     /// `reclaimMintedSlot` below when a mint's window never arrived.
-    func removeSlot(_ slot: SpaceWindowSlot) {
+    func removeSlot(_ slot: SpaceWindowSlot, shellClose: ShellCloseTrace? = nil) {
         // Resolved before the reattach binding below is dropped — it is the
         // binding that scopes the park set to this slot's entries.
         let parkedGhosts = parkedGhostEntries(for: slot)
         slots.removeAll { $0 === slot }
-        slot.closeShellIfPresent()
+        slot.closeShellIfPresent(hidingFirstFor: shellClose)
         // Paired with the mint line in `createSlot`: the two together are what
         // let a log bundle tell "the registry drained" from "one slot stayed
         // behind", which is the whole of the windowless-reopen predicate.
@@ -1330,6 +1366,7 @@ final class SpaceManager: ObservableObject {
         // mid-session would be retained here (and never deinit) until the next
         // account bind clears the map.
         restoredSlotsByIndex = restoredSlotsByIndex.filter { $0.value !== slot }
+        slotsByWindowCloseId = slotsByWindowCloseId.filter { $0.value !== slot }
         // Rewrite the restore snapshot now that the slot is gone. Nothing else
         // on the close path does — `unregisterWindow` only flushes a debounced
         // frame write, before it drains anything, and the cascade and the
@@ -1371,8 +1408,13 @@ final class SpaceManager: ObservableObject {
         // and is unchanged by it — what this gate closes is the Mac-side half,
         // where a refused write used to leave the record naming windows the store
         // had already dropped.
+        //
+        // A ghost the slot's window close took along (ADR 0013) keeps its
+        // chromium record: Undo Close of that Window materializes it from
+        // there. Only this side's record goes.
         if persistSlotsSnapshot(retiringGhostWindowIds: Set(parkedGhosts.keys)) {
-            dropParkedGhosts(parkedGhosts, reason: "removeSlot")
+            dropParkedGhosts(parkedGhosts, reason: "removeSlot",
+                             keepingChromiumRecordsOf: slot.windowCloseGhostWindowIds)
         }
     }
 
@@ -1560,6 +1602,39 @@ final class SpaceManager: ObservableObject {
         return spawnPersistedSpaceWindow()
     }
 
+    /// A Dock click that found only shells already off screen for their
+    /// close; answered once the last of them is gone.
+    private var hasReopenDeferredDuringHiddenClose = false
+
+    /// Holds a Dock reopen back while every browser window left belongs to a
+    /// shell hidden ahead of its teardown (`isShellHiddenForClose`). Those
+    /// slots still hold windows, so the windowless reopen would refuse and
+    /// Chromium's handler would open a window of its own.
+    func deferReopenDuringHiddenClose() -> Bool {
+        guard slots.contains(where: { $0.isShellHiddenForClose }),
+              !slots.contains(where: {
+                  !$0.isShellHiddenForClose
+                      && (!$0.windowsBySpaceId.isEmpty || $0.hasSpawnInFlight)
+              }),
+              !liveNonShadowWindows.contains(where: {
+                  $0.slot?.isShellHiddenForClose != true
+              }) else { return false }
+        hasReopenDeferredDuringHiddenClose = true
+        AppLogInfo("[SpaceManager] reopen deferred: the windows left are shells hidden for their close")
+        return true
+    }
+
+    func answerReopenDeferredDuringHiddenClose() {
+        guard hasReopenDeferredDuringHiddenClose,
+              !slots.contains(where: { $0.isShellHiddenForClose }) else { return }
+        hasReopenDeferredDuringHiddenClose = false
+        // A turn later: the window whose close ended the wait is still in the
+        // window registry here.
+        DispatchQueue.main.async { [weak self] in
+            _ = self?.reopenOnPersistedSpaceIfWindowless()
+        }
+    }
+
     /// True when the app has no browser window but has hosted a slot window this
     /// session, or is still in its silent launch — the state a Dock reopen or
     /// an external-link open handles.
@@ -1643,13 +1718,15 @@ final class SpaceManager: ObservableObject {
     /// expression, not two: a second spelling of the same rule would drift
     /// from the predicate, and the drifted line would misattribute the refusal
     /// — the one thing that line exists to say.
-    private var liveNonShadowWindowCount: Int {
+    private var liveNonShadowWindowCount: Int { liveNonShadowWindows.count }
+
+    private var liveNonShadowWindows: [SpaceSessionController] {
         SpaceSessionControllersManager.shared.getAllWindows()
             .filter {
                 $0.browserType != .shadow
                     && $0.browserType != .kiosk
                     && $0.browserType != .kioskIncognito
-            }.count
+            }
     }
 
     /// Opens a single plain window on the persisted last-active Space — the
@@ -2168,12 +2245,17 @@ final class SpaceManager: ObservableObject {
     /// to reach it from; it is reported and left where it is, because it
     /// still lives in the session file and the next unfiltered restore hands
     /// it back as an ordinary window, while dropping it would destroy those
-    /// tabs for good.
+    /// tabs for good. The exceptions are windows nothing can ever claim
+    /// (`dropUnmappedGhosts`): those of a profile no Space is bound to, and,
+    /// on the cold start right after a user-data import
+    /// (`retiringImportSupersededGhosts`), every one — the user chose to
+    /// replace that session with the backup's Spaces.
     ///
     /// Must run BEFORE `endSessionRestoreTransaction`: that is the write
     /// which folds the park records into the persisted snapshot, and it has
     /// to fold the receipt rather than the prediction.
-    private func applyParkedGhostReceipt(_ receipt: ChromiumParkedGhostReceipt) {
+    private func applyParkedGhostReceipt(_ receipt: ChromiumParkedGhostReceipt,
+                                         retiringImportSupersededGhosts: Bool = false) {
         let snapshotSpaceIdsByWindowId = restoreEntries
             .reduce(into: [Int: String]()) { merged, entry in
                 // First wins on a (corrupt) duplicate, the same rule
@@ -2197,8 +2279,23 @@ final class SpaceManager: ObservableObject {
             // window is gone": predicted parked, never actually parked.
             AppLogWarn("[SpaceManager] ghost receipt: dropped \(reconciliation.unparked.count) predicted ghost(s) chromium never parked \(reconciliation.unparked)")
         }
-        let retired = dropUnmappedGhostsOfProfilesWithoutSpace(
-            reconciliation.unmapped, windowIdsByProfileId: receipt.windowIdsByProfileId)
+        var retired = dropUnmappedGhosts(
+            reconciliation.unmapped, windowIdsByProfileId: receipt.windowIdsByProfileId,
+            reason: "ghost receipt"
+        ) { profileId in
+            hasNoSpace(boundTo: profileId) ? "profile \(profileId), which no Space uses" : nil
+        }
+        // An empty record maps nothing, so every parked window would read as
+        // unmapped; only a loaded snapshot can say a window has no Space.
+        if retiringImportSupersededGhosts, !restoreEntries.isEmpty {
+            let remaining = reconciliation.unmapped.filter { !retired.contains($0) }
+            retired.formUnion(dropUnmappedGhosts(
+                remaining, windowIdsByProfileId: receipt.windowIdsByProfileId,
+                reason: "ghost receipt after user-data import"
+            ) { profileId in
+                "profile \(profileId), saved before the import"
+            })
+        }
         let unmapped = reconciliation.unmapped.filter { !retired.contains($0) }
         if !unmapped.isEmpty {
             AppLogError("[SpaceManager] ghost receipt: chromium parked \(unmapped.count) window(s) no Space maps to \(unmapped) — unreachable until the next full restore brings them back")
@@ -3569,6 +3666,27 @@ final class SpaceManager: ObservableObject {
     /// account's own snapshot, so there is no second copy that can go stale.
     static let lastBoundAccountUserIDKey = "PhiLastBoundAccountUserID"
 
+    /// App-domain flag set by the user-data import after it replaces the
+    /// `Phi` directory and before it relaunches. It lives here rather than in
+    /// the account's defaults because the import swaps that directory, while
+    /// Chromium's profile directories — and the session files the next cold
+    /// start replays — stay as the importing process leaves them at quit.
+    static let chromiumSessionPredatesImportKey = "PhiChromiumSessionPredatesUserDataImport"
+
+    /// Marks the next launch as the first after a user-data import.
+    static func markChromiumSessionPredatesImport() {
+        UserDefaults.standard.set(true, forKey: chromiumSessionPredatesImportKey)
+    }
+
+    /// Reads and clears the import flag, so exactly one launch acts on it.
+    private static func consumeChromiumSessionPredatesImport() -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: chromiumSessionPredatesImportKey) else { return false }
+        defaults.removeObject(forKey: chromiumSessionPredatesImportKey)
+        AppLogInfo("[SpaceManager] first launch after a user-data import — this cold start retires parked windows no imported Space maps to")
+        return true
+    }
+
     /// The owner map a snapshot entry stores under
     /// `snapshotSpaceProfileIdsKey`. Agent Spaces are left out: the launch
     /// that reads this excludes them from the eager set, so their owner would
@@ -3719,7 +3837,8 @@ final class SpaceManager: ObservableObject {
             windowIdsByProfileId: windowIdsByProfileId,
             // A cold start never arms through ArmForReopen, so the stale-set
             // tally this reports is never about it.
-            eagerFilterMatchedNothing: false))
+            eagerFilterMatchedNothing: false),
+            retiringImportSupersededGhosts: coldStartFollowsUserDataImport)
         if Self.coldStartReceiptWritesSnapshot(
             recordedBefore: recordedBefore,
             recordedAfter: parkedGhostSpaceIdsByWindowId) {
@@ -4093,7 +4212,11 @@ final class SpaceManager: ObservableObject {
     /// profile never loaded this run) is logged and accepted: the Mac
     /// records are gone either way, and the residue self-heals at the next
     /// cold start's unfiltered replay.
-    fileprivate func dropParkedGhosts(_ ghosts: [Int: String], reason: String) {
+    ///
+    /// `keepingChromiumRecordsOf` names ghosts whose chromium record stays:
+    /// only their Mac record is retired.
+    fileprivate func dropParkedGhosts(_ ghosts: [Int: String], reason: String,
+                                      keepingChromiumRecordsOf kept: Set<Int> = []) {
         guard !ghosts.isEmpty else { return }
         // Absence from this map IS the "no profile resolves" case below.
         let profileIdsByWindowId: [Int: String] = ghosts.compactMapValues {
@@ -4109,6 +4232,10 @@ final class SpaceManager: ObservableObject {
             return
         }
         for (windowId, spaceId) in ghosts.sorted(by: { $0.key < $1.key }) {
+            if kept.contains(windowId) {
+                AppLogInfo("[SpaceManager] \(reason): ghost \(windowId) (Space \(spaceId)) kept in chromium for Undo Close of its Window")
+                continue
+            }
             guard let profileId = profileIdsByWindowId[windowId],
                   !profileId.isEmpty else {
                 AppLogWarn("[SpaceManager] \(reason): no profile resolves for ghost \(windowId) (Space \(spaceId)) — dropped Mac-side only")
@@ -4139,15 +4266,27 @@ final class SpaceManager: ObservableObject {
         }
     }
 
-    /// Retires the parked windows of profiles no Space is bound to, among
-    /// the ghosts a receipt reports that no Space maps to. Such a window is
-    /// one the coordinator discarded when it was live
-    /// (`discardWindowOnProfileWithoutSpace`): its close never left the
-    /// session file, so each launch would park it again, and a full restore
-    /// would replay it only to have it discarded again. Returns the window
-    /// ids it retired.
-    private func dropUnmappedGhostsOfProfilesWithoutSpace(
-        _ unmapped: [Int], windowIdsByProfileId: [String: [Int]]
+    /// Retires parked windows among the ghosts a receipt reports that no
+    /// Space maps to, for the profiles `owner` names (nil skips a profile;
+    /// the string only names the ghost in the log lines). Two cases qualify,
+    /// both windows nothing can ever claim:
+    ///
+    ///   * A profile no Space is bound to. Such a window is one the
+    ///     coordinator discarded when it was live
+    ///     (`discardWindowOnProfileWithoutSpace`): its close never left the
+    ///     session file, so each launch would park it again, and a full
+    ///     restore would replay it only to have it discarded again.
+    ///   * Any profile, on the cold start right after a user-data import
+    ///     (`coldStartFollowsUserDataImport`). The import replaces only the
+    ///     `Phi` directory, so the session files still hold the windows of
+    ///     the process that ran it while the snapshot comes from the backup;
+    ///     a window the backup's snapshot cannot place belongs to no imported
+    ///     Space.
+    ///
+    /// Returns the window ids it retired.
+    private func dropUnmappedGhosts(
+        _ unmapped: [Int], windowIdsByProfileId: [String: [Int]], reason: String,
+        owner: (_ profileId: String) -> String?
     ) -> Set<Int> {
         guard !unmapped.isEmpty,
               let bridge = ChromiumLauncher.sharedInstance().bridge,
@@ -4155,12 +4294,11 @@ final class SpaceManager: ObservableObject {
                   .dropGhostWindow(_:profileId:completion:))) else { return [] }
         let unmappedIds = Set(unmapped)
         var dropped: Set<Int> = []
-        for (profileId, windowIds) in windowIdsByProfileId.sorted(by: { $0.key < $1.key })
-        where hasNoSpace(boundTo: profileId) {
+        for (profileId, windowIds) in windowIdsByProfileId.sorted(by: { $0.key < $1.key }) {
+            guard let owner = owner(profileId) else { continue }
             for windowId in windowIds.sorted() where unmappedIds.contains(windowId) {
                 dropChromiumGhostRecord(windowId: windowId, profileId: profileId,
-                                        owner: "profile \(profileId), which no Space uses",
-                                        reason: "ghost receipt", bridge: bridge)
+                                        owner: owner, reason: reason, bridge: bridge)
                 dropped.insert(windowId)
             }
         }
@@ -4545,6 +4683,107 @@ final class SpaceManager: ObservableObject {
         guard let resolvedModel = known.first(where: { $0.spaceId == resolved }),
               isAutomaticSwitchTarget(resolvedModel) else { return nil }
         return resolved
+    }
+
+    /// The Window each window close Undo Close is bringing back puts its
+    /// members into, from the first member's arrival until Chromium reports
+    /// the set settled (`windowCloseSetDidSettle`). Dropped with the slot too.
+    private var slotsByWindowCloseId: [String: SpaceWindowSlot] = [:]
+
+    /// The slot a tab-restored window ("Reopen Closed Window") on `spaceId`
+    /// goes into: always a new one, except that every member of one Window
+    /// that closed as a whole (`windowCloseId`, ADR 0013) goes into the slot
+    /// its first arriving member minted.
+    func slotForTabRestoredWindow(spaceId: String, windowCloseId: String?) -> SpaceWindowSlot {
+        guard let windowCloseId else { return createSlot(initialSpaceId: spaceId) }
+        if let slot = slotsByWindowCloseId[windowCloseId] {
+            return slot
+        }
+        let slot = createSlot(initialSpaceId: spaceId)
+        slotsByWindowCloseId[windowCloseId] = slot
+        return slot
+    }
+
+    func windowCloseSetDidSettle(_ windowCloseId: String) {
+        slotsByWindowCloseId.removeValue(forKey: windowCloseId)
+    }
+
+    /// Whether a member of a window close (ADR 0013) that Undo Close brought
+    /// back has no Space to go back into: the Space stamped on it was deleted
+    /// since, was moved to another Profile since (its tabs belong to the
+    /// member's Profile, and `restoredSpaceTarget` would re-resolve them to
+    /// another Space of it), or is an Agent Space. Such a member is closed on
+    /// arrival, recording nothing, and its Space stays empty in the restored
+    /// Window; its tabs are never moved into another Space.
+    func discardsWindowCloseMember(restoredSpaceId: String?, profileId: String,
+                                   windowCloseId: String?) -> Bool {
+        guard windowCloseId != nil, let restoredSpaceId, !restoredSpaceId.isEmpty else { return false }
+        // An empty profileId keeps the stamped Space, as in `spaceId(boundTo:preferring:)`.
+        if !profileId.isEmpty,
+           let space = spacesKnownForWindowAttribution().first(where: { $0.spaceId == restoredSpaceId }),
+           space.profileId != profileId {
+            return true
+        }
+        return restoredSpaceTarget(restoredSpaceId, profileId: profileId) == nil
+    }
+
+    /// Closes, through Chromium, a window that gets no slot. With
+    /// `recordsNothing` the window is first marked so its close puts nothing
+    /// on the recently-closed list; a framework that predates the mark
+    /// records it as before. Returns false when there is no bridge to close
+    /// it with.
+    @discardableResult
+    static func closeDiscardedWindow(windowId: Int64, recordsNothing: Bool,
+                                     bridge: PhiChromiumBridgeProtocol?) -> Bool {
+        guard let bridge else { return false }
+        if recordsNothing,
+           bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:))) {
+            bridge.markWindowRecordsNothing(onClose: windowId)
+        }
+        bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
+        return true
+    }
+
+    /// Before a window-driven close of a whole Window cascades, tells
+    /// Chromium which of its windows close together, which one it was
+    /// presenting, and which of its Space instances are still parked
+    /// (`parkedGhosts`, from `windowCloseGhosts(for:)`), so Undo Close can
+    /// bring all of them back (ADR 0013). An empty `windowCloseId` takes the
+    /// record back — the windows a vetoed cascade left open, whose later
+    /// closes are closes of their own. Skipped against a framework that
+    /// predates it: its entries then restore one at a time, the old behavior.
+    ///
+    /// Returns the parked ghosts Chromium now keeps for the Undo Close: none
+    /// against a framework that takes no ghosts with the record.
+    @discardableResult
+    static func sendWindowCloseRecord(_ windowCloseId: String, windowIds: [Int],
+                                      frontWindowId: Int?,
+                                      parkedGhosts: [[String: Any]] = [],
+                                      bridge: PhiChromiumBridgeProtocol?) -> [[String: Any]] {
+        guard let bridge, !windowIds.isEmpty else { return [] }
+        let ids = windowIds.map { NSNumber(value: $0) }
+        if bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setWindowCloseId(_:forWindowIds:frontWindowId:parkedGhosts:))) {
+            bridge.setWindowCloseId(windowCloseId, forWindowIds: ids,
+                                    frontWindowId: Int64(frontWindowId ?? 0),
+                                    parkedGhosts: parkedGhosts)
+            return parkedGhosts
+        }
+        if bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setWindowCloseId(_:forWindowIds:frontWindowId:))) {
+            bridge.setWindowCloseId(windowCloseId, forWindowIds: ids,
+                                    frontWindowId: Int64(frontWindowId ?? 0))
+        }
+        return []
+    }
+
+    /// The Space instances `slot` still has parked as lazy-restore ghosts, in
+    /// the shape `sendWindowCloseRecord` hands Chromium. A ghost whose Space
+    /// no longer resolves to a Profile is left out: Chromium could not find
+    /// its record.
+    func windowCloseGhosts(for slot: SpaceWindowSlot) -> [[String: Any]] {
+        parkedGhostEntries(for: slot).sorted { $0.key < $1.key }.compactMap { windowId, spaceId in
+            guard let profileId = boundProfileId(forSpaceId: spaceId), !profileId.isEmpty else { return nil }
+            return ["windowId": windowId, "spaceId": spaceId, "profileId": profileId]
+        }
     }
 
     /// Set once app termination begins (see `markTerminating`) and cleared if
@@ -6098,6 +6337,8 @@ final class SpaceManager: ObservableObject {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
             return
         }
+        // The OS request is bound to this window's WebContents until completion.
+        guard (sourceState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // A Kiosk carries the default Space id only as a BrowserState placeholder;
         // it does not belong to that Space. Keep the ordinary same-Space no-op,
         // but let Kiosk transfer into the real default Space.
@@ -6202,13 +6443,11 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
-                        // Append to the end of the target's normal tabs; the scheduled
-                        // insertion lands the arriving tab there, mirroring the
-                        // cross-window drag path in `TabStrip.moveTabToWindow`.
-                        let normalIndex = targetState.normalTabs.count
-                        targetState.scheduleNormalTabInsertion(tabGuid: tabGuid, at: normalIndex)
+                        sourceState.recordSpaceMove([sourceState.tabSpaceMoveUndo([tab], to: targetSpaceId)],
+                                                    spaceId: targetSpaceId)
+                        let stripIndex = targetState.scheduleSpaceTabMove(tabGuid: tabGuid)
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
-                                                at: targetState.tabs.count)
+                                                at: stripIndex)
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6219,6 +6458,7 @@ final class SpaceManager: ObservableObject {
                             return
                         }
                         let targetWindowId = targetState.windowId.int64Value
+                        targetState.claimNextCreatedTabForNewTabPosition()
                         if Self.kioskURLHandoffNeedsRoutingBypass(url) {
                             bridge.openTabBypassingSpaceRouting(
                                 withUrl: url,
@@ -6260,7 +6500,7 @@ final class SpaceManager: ObservableObject {
                             }
                         }
                     } else {
-                        targetState.createTab(url, focusAfterCreate: true)
+                        targetState.createTabAtNewTabPosition(url ?? "")
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6273,7 +6513,7 @@ final class SpaceManager: ObservableObject {
 
     private func captureKioskOpenedInSpace() {
         PostHogSDK.shared.capture("kiosk_opened_in_space", properties: [
-            "total_spaces": spaces.count,
+            "total_spaces": userSpaceCountForAnalytics,
         ])
     }
 
@@ -6316,7 +6556,7 @@ final class SpaceManager: ObservableObject {
 
         @MainActor
         func closeSourceTabsAfterURLRecreation() {
-            tabs.forEach { $0.close() }
+            tabs.forEach { $0.close(recordingUndo: false) }
         }
     }
 
@@ -6411,7 +6651,9 @@ final class SpaceManager: ObservableObject {
             return false
         }
 
-        slot.activate(spaceId: targetSpaceId, onSwapSettled: { [weak slot] in
+        slot.activate(spaceId: targetSpaceId, onActivationFailed: {
+            MainActor.assumeIsolated { completion(false) }
+        }, onSwapSettled: { [weak slot] in
             MainActor.assumeIsolated {
                 guard let slot,
                       let targetState = slot.windowController(for: targetSpaceId)?.browserState else {
@@ -6421,8 +6663,7 @@ final class SpaceManager: ObservableObject {
                 }
 
                 if sameProfile {
-                    let baseNormalIndex = targetState.normalTabs.count
-                    let baseStripIndex = targetState.tabs.count
+                    let (baseNormalIndex, baseStripIndex) = targetState.newTabPositionSlot
                     var normalOffset = 0
                     var stripOffset = 0
                     for operation in moveOperations {
@@ -6443,6 +6684,7 @@ final class SpaceManager: ObservableObject {
                         }
                     }
                 } else {
+                    var createdTabCount = 0
                     for (offset, unit) in movingUnits.enumerated() {
                         if sourceState.travelBackAllowed,
                            let sidebar = unit.tabs.compactMap({ sourceState.carriedConversationSidebar(for: $0) }).first {
@@ -6457,7 +6699,10 @@ final class SpaceManager: ObservableObject {
                         }
                         switch unit {
                         case .tab(let tab):
-                            targetState.createTab(tab.url, focusAfterCreate: offset == movingUnits.count - 1)
+                            targetState.createTabAtNewTabPosition(tab.url ?? "",
+                                                                  focusAfterCreate: offset == movingUnits.count - 1,
+                                                                  offset: createdTabCount)
+                            createdTabCount += 1
                             unit.closeSourceTabsAfterCrossProfileMove()
                         case .split(let panes):
                             guard Self.reopenSplitPanesFromURLs(panes,
@@ -6547,7 +6792,7 @@ final class SpaceManager: ObservableObject {
         editCoreSpace(spaceId, iconName: iconName)
     }
 
-    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil) {
+    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true) {
         guard acceptsStoreAction(from: expectedStoreIdentifier),
               !pendingDeletionSpaceIds.contains(spaceId) else { return }
         // Incognito Spaces have no store rows to delete — "delete" for them
@@ -6585,6 +6830,7 @@ final class SpaceManager: ObservableObject {
             return
         }
         let deletionStoreIdentifier = storeIdentifier
+        let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
         closeSpaceWindows(spaceId: spaceId) { [weak self] succeeded in
             guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
@@ -6592,15 +6838,17 @@ final class SpaceManager: ObservableObject {
                 self.pendingDeletionSpaceIds.remove(spaceId)
                 return
             }
-            self.finishDeletingSpace(spaceId: spaceId)
+            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot)
         }
     }
 
     /// Called only after every slot has finished presenting its replacement.
     /// `completion` (the pairing reset's awaitable entry only) reports whether the cascade
     /// committed; it is called exactly once on every path.
-    private func finishDeletingSpace(spaceId: String, completion: ((Bool) -> Void)? = nil) {
+    private func finishDeletingSpace(spaceId: String, undoSnapshot: SpaceSnapshot? = nil,
+                                     completion: ((Bool) -> Void)? = nil) {
         discardClaimedSpaceContent(spaceId: spaceId)
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         let remainingUserSpaces = userSpaces.filter {
             $0.spaceId != spaceId && !pendingDeletionSpaceIds.contains($0.spaceId)
         }
@@ -6661,6 +6909,7 @@ final class SpaceManager: ObservableObject {
             self.handleSpacesUpdate(self.storeSpaces(of: account).filter { $0.spaceId != spaceId })
             self.pendingDeletionSpaceIds.remove(spaceId)
             self.reloadURLRulesFromStore()
+            if let undoSnapshot { SpaceUndoCenter.shared.recordSpaceDeletion(undoSnapshot) }
             completion?(true)
         }
     }
@@ -7009,10 +7258,14 @@ final class SpaceManager: ObservableObject {
         }
     }
 
+    /// The core's harmony of a palette. The core's palette model has no
+    /// harmony of three analogous colours (the Mac's palette coding version
+    /// 7, core open item A2), so such a palette is sent as `analogous`
+    /// (docs/phi-data-core.md, "The merge of the Mac dev line at `d19373f7`").
     static func coreHarmony(_ harmony: ThemePalette.Harmony) -> Phi_Host_V1_PaletteHarmony {
         switch harmony {
         case .single: return .single
-        case .analogous: return .analogous
+        case .analogous, .analogousThree: return .analogous
         case .complementary: return .complementary
         case .splitComplementary: return .splitComplementary
         }
@@ -7132,11 +7385,9 @@ final class SpaceManager: ObservableObject {
     func setOverlaySaturation(_ saturation: CGFloat, forSpaceId spaceId: String, appearance: Appearance, expectedStoreIdentifier: UUID? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         if let palette = themePalette(forSpaceId: spaceId) {
-            setThemePalette(ThemePalette(
-                hue: palette.hue,
-                saturation: OverlaySaturationScale.sliderValue(forSaturation: Double(saturation)) / 100,
-                brightness: palette.brightness, colorCount: palette.colorCount
-            ), forSpaceId: spaceId, expectedStoreIdentifier: expectedStoreIdentifier)
+            let radius = OverlaySaturationScale.sliderValue(forSaturation: Double(saturation)) / 100
+            setThemePalette(palette.settingRadialPosition(radius), forSpaceId: spaceId,
+                            expectedStoreIdentifier: expectedStoreIdentifier)
             return
         }
         let value: DataCoreSpacePresentation = appearance.isDark
@@ -7272,6 +7523,39 @@ final class SpaceManager: ObservableObject {
     /// because ThemeSnapshot V2 uses the standard overlay alpha.
     fileprivate func hasThemeCustomization(forSpaceId spaceId: String) -> Bool {
         return coreSpaceThemes[spaceId]?.isCustomized == true
+    }
+
+    /// A Space's theme as the core keeps it, for the Undo of its deletion.
+    func themeRecords(forSpaceId spaceId: String) -> SpaceThemeRecords {
+        let theme = coreSpaceThemes[spaceId] ?? .none
+        return SpaceThemeRecords(themeId: theme.themeId,
+                                 palette: themePalette(forSpaceId: spaceId),
+                                 overlayLightSaturation: theme.overlayLightSaturation,
+                                 overlayDarkSaturation: theme.overlayDarkSaturation,
+                                 pureSliderValue: theme.pureThemeSlider)
+    }
+
+    /// Writes `records` to a recreated Space through the core's theme
+    /// commands: the pin first (it drops a palette), then the palette, and
+    /// without a palette the saturations and the slider, which a palette
+    /// would take as edits of itself.
+    func restoreThemeRecords(_ records: SpaceThemeRecords, forSpaceId spaceId: String) {
+        if let themeId = records.themeId {
+            setTheme(forSpaceId: spaceId, themeId: themeId)
+        }
+        if let palette = records.palette {
+            setThemePalette(palette, forSpaceId: spaceId)
+            return
+        }
+        if let saturation = records.overlayLightSaturation {
+            setOverlaySaturation(CGFloat(saturation), forSpaceId: spaceId, appearance: .light)
+        }
+        if let saturation = records.overlayDarkSaturation {
+            setOverlaySaturation(CGFloat(saturation), forSpaceId: spaceId, appearance: .dark)
+        }
+        if let value = records.pureSliderValue {
+            setPureThemeSliderValue(value, forSpaceId: spaceId)
+        }
     }
 
     /// Removes all per-Space theme maps' entries for a Space id that is
@@ -7566,6 +7850,8 @@ final class SpaceManager: ObservableObject {
                     BrowserState.reportOrdinaryTabOpenFailure()
                 }
             } else {
+                SpaceSessionControllersManager.shared.getBrowserState(for: Int(windowId))?
+                    .claimNextCreatedTabForNewTabPosition()
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString, windowId: windowId, activateWindow: activateWindow)
             }
@@ -7735,7 +8021,17 @@ final class SpaceManager: ObservableObject {
             return
         }
 
-        let existingSlot = slots.first(where: {
+        // A link from another application has no source window, so it goes
+        // where the target Space already is: a window showing it, the key
+        // window first, then a slot holding its window behind another Space.
+        // Taking the first slot that holds a window for the Space would switch
+        // a window the user left on another Space while one shows the target.
+        let slotsKeyFirst = (keySlot.map { [$0] } ?? [])
+            + slots.filter { $0 !== keySlot }
+        let showingSlot = slotsKeyFirst.first(where: {
+            $0.visibleController?.spaceId == concreteTargetSpaceId
+        })
+        let existingSlot = showingSlot ?? slotsKeyFirst.first(where: {
             $0.windowController(for: concreteTargetSpaceId) != nil
         })
         let slot = existingSlot
@@ -7751,7 +8047,9 @@ final class SpaceManager: ObservableObject {
                 return false
             }
             didOpen = true
-            for urlString in urlStrings {
+            for (offset, urlString) in urlStrings.enumerated() {
+                controller.browserState
+                    .claimNextCreatedTabForNewTabPosition(offset: offset)
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString,
                     windowId: Int64(controller.windowId),
@@ -8461,6 +8759,7 @@ final class SpaceManager: ObservableObject {
     private func removeIncognitoSpaceDescriptor(_ spaceId: String) {
         guard incognitoSpaces.contains(where: { $0.spaceId == spaceId }) else { return }
         incognitoSpaces.removeAll { $0.spaceId == spaceId }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         claimedSpaceContent.removeValue(forKey: spaceId)
         clearThemeRecords(forSpaceId: spaceId)
         refreshIncognitoSpacePresence()
@@ -8769,6 +9068,8 @@ final class SpaceManager: ObservableObject {
 /// once.
 final class SpaceWindowSlot: ObservableObject {
 
+    @MainActor private(set) lazy var undoHistory = WindowUndoHistory()
+
     @MainActor private var storedMediaController: SidebarMediaController?
 
     @MainActor var sidebarMediaController: SidebarMediaController {
@@ -8811,30 +9112,15 @@ final class SpaceWindowSlot: ObservableObject {
     @Published private(set) var activeSpaceId: String?
 
     /// The Space pip being drag-reordered in this window's strip, shared by
-    /// every Space's strip (see `SpacesStripView.stripDraggingId`).
+    /// every Space's strip: a pip press switches Spaces at once, so a drag
+    /// that goes on from that press is sourced by the strip of the Space
+    /// just left and dropped on the strip of the Space now shown.
     @Published var stripReorderDraggingId: String?
-
-    /// Index of the first pip inside the strip's sliding viewport, shared by
-    /// every Space's strip in this window (see
-    /// `SpacesStripView.stripStartIndex`). Each hosted session keeps its own
-    /// strip resident in the shell; a switch shows the leaving one sliding and
-    /// then reveals the entering one, and the two can only line up at the
-    /// hand-over when they read the same viewport.
-    @Published var stripViewportStart: Int = 0
-    /// The pip row's width as last measured by a strip on screen, 0 before
-    /// any has been. Every strip computes `stripViewportStart` at this width
-    /// rather than its own, so a hidden strip laid out at some other width
-    /// can't move the viewport. Plain storage: the width changes every frame
-    /// of a divider drag and must not re-render the strips.
-    var stripViewportWidth: CGFloat = 0
 
     /// The reorder surface of the strip on screen — the presented session's
     /// — for a drag that began as a press in another Space's strip.
     func presentedSpacesStripReorderView() -> SpacesStripReorderView? {
-        guard let strip = visibleController?.mainSplitViewController.sidebarViewController.spacesStripRowView else {
-            return nil
-        }
-        return SpacesStripReorderView.first(in: strip)
+        activeStripRowView()?.reorderView
     }
 
     /// The last REGULAR Space (not agent, not Incognito) this slot surfaced.
@@ -8859,7 +9145,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// sidebar. The Spaces strip stays visible above the form for reference and
     /// observes this to disable pip clicks — switching Spaces would swap the
     /// form's window away — while keeping the hover info card live (see
-    /// `SpacesStripView.spacePip` / `isHoverCardPresented`).
+    /// `SpacesStripRowView`).
     @Published var isCreatingSpace: Bool = false
 
     /// Storage value (`IconPickerSelection.storageValue`) of the icon the
@@ -8881,7 +9167,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// menu-bar Spaces menu, and the sidebar's "…" overflow menu, which all
     /// share `activateSpaceFromMenu`. Cleared when the pointer leaves the pip
     /// in the visible window's strip, moves onto another pip, or re-enters the
-    /// clicked pip past the hand-off window (see `SpacesStripView` and
+    /// clicked pip past the hand-off window (see `SpacesStripRowView` and
     /// `isHoverCardSuppressionStale`).
     @Published var hoverCardSuppressedSpaceId: String?
 
@@ -8966,7 +9252,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// row is out of the hierarchy (or zero-width), and verifying hovers
     /// against it would veto genuine floating-strip hovers — so the floating
     /// panel's row is the authority then; the docked sidebar's row otherwise.
-    private func activeStripRowView() -> NSView? {
+    private func activeStripRowView() -> SpacesStripRowView? {
         guard let split = visibleController?.mainSplitViewController else { return nil }
         let webContent = split.webContentContainerViewController
         if let panel = webContent.floatingSidebarContainerView, panel.isHidden == false,
@@ -9128,6 +9414,16 @@ final class SpaceWindowSlot: ObservableObject {
     /// screen (a background Space's `beforeunload` prompt, or a vetoed
     /// cascade's survivor) to take that tree out.
     private var cascadeClosedPresented: SpaceSessionController?
+    /// Set while a close started by `shellRequestedClose` is in flight.
+    private var shellCloseTrace: ShellCloseTrace?
+    /// That close took the shell off screen before its sessions drained.
+    private var hidShellAheadOfTeardown = false
+    private var memberCountAtLastVetoPoll: Int?
+
+    /// The shell is off screen for a close whose sessions are still draining.
+    var isShellHiddenForClose: Bool {
+        hidShellAheadOfTeardown && shell?.window.isVisible == false
+    }
 
     /// True while a window-driven close is cascading this slot's windows
     /// shut. Read by `SpaceManager.handleSpacesUpdate`'s reconciliation so a
@@ -9599,16 +9895,16 @@ final class SpaceWindowSlot: ObservableObject {
         timing.target = SpaceManager.isIncognitoSpaceId(spaceId) ? "incognito" : "regular"
         timing.mark("activate.begin")
         defer { timing.mark("activate.return") }
-        weak var preparedStrip: SpacesStripHostingView?
+        weak var preparedStrip: SpacesStripRowView?
         let onActivationFailed: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("activation.failed_or_dropped")
             timing.presentationFinished = true
             timing.flush()
             failure?()
         }
         let onSwapSettled: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("switch.settled")
             timing.presentationFinished = true
             timing.flush()
@@ -9723,9 +10019,6 @@ final class SpaceWindowSlot: ObservableObject {
                                                              toSpaceId: spaceId)
             }
             activeSpaceId = spaceId
-            if animated, preparedStrip == nil, let previousSpaceId {
-                beginChipFlight(fromSpaceId: previousSpaceId, toSpaceId: spaceId)
-            }
             timing.mark("active_space.publish.end")
             manager.persistActiveSpaceId(spaceId)
             timing.mark("active_space.persist.end")
@@ -9736,7 +10029,7 @@ final class SpaceWindowSlot: ObservableObject {
             timing.mark("slot_snapshot.persist.end")
             if userInitiated {
                 PostHogSDK.shared.capture("space_switched", properties: [
-                    "total_spaces": manager.spaces.count,
+                    "total_spaces": manager.userSpaceCountForAnalytics,
                 ])
             }
         }
@@ -10031,23 +10324,86 @@ final class SpaceWindowSlot: ObservableObject {
         guard let frame else { return nil }
         let minimum = NSSize(width: 640, height: 480)
         guard frame.width < minimum.width || frame.height < minimum.height else { return frame }
-        let size = ShellWindowController.defaultContentSize
+        var size = ShellWindowController.defaultContentSize
         var origin = frame.origin
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
+            size = ShellWindowController.fittedDefaultSize(in: visible)
             origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
             origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
         }
         return NSRect(origin: origin, size: size)
     }
 
+    /// Why a closing shell stays on screen until its teardown is done: AppKit
+    /// owns the way out of a fullscreen Space, and a miniaturized shell is
+    /// not on screen to begin with.
+    private func earlyHideSkipReason(for shell: ShellWindowController) -> String? {
+        if shellFullScreenTransitionTarget != nil { return "fullscreen transition" }
+        if fullscreenTargetDisplayId != nil { return "display move" }
+        if shell.window.styleMask.contains(.fullScreen) { return "fullscreen" }
+        if shell.window.isMiniaturized { return "miniaturized" }
+        return nil
+    }
+
+    /// Takes the shell off screen once no member's close is waiting on the
+    /// user any more — each is past its beforeunload phase (`.unloading`) or
+    /// delete-scheduled (`.gone`) — rather than once the last of them has
+    /// been torn down. A member a prompt is holding is not there yet, so a
+    /// close that can still be vetoed keeps its shell.
+    private func hideShellIfCloseIsCommitted() {
+        guard let shellClose = shellCloseTrace, isCascadingSlotClose,
+              !hidShellAheadOfTeardown, !hasSpawnInFlight,
+              let shell, earlyHideSkipReason(for: shell) == nil,
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              !windowsBySpaceId.isEmpty else { return }
+        var unloading = 0
+        for controller in windowsBySpaceId.values {
+            switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
+            case .gone: break
+            case .unloading: unloading += 1
+            default: return
+            }
+        }
+        hidShellAheadOfTeardown = true
+        shell.hideAheadOfTeardown()
+        shellClose.log("early hide: no member waits on the user, remaining=\(windowsBySpaceId.count) unloading=\(unloading)")
+    }
+
+    /// The members answer their beforeunload round trips on their own time,
+    /// with nothing reported back, so the close asks again at this interval.
+    /// Past the duration only an unanswered prompt is left, and each member
+    /// that unregisters asks once more.
+    private static let earlyHideCheckInterval: TimeInterval = 0.015
+    private static let earlyHideCheckDuration: TimeInterval = 3
+
+    private func scheduleEarlyHideCheck(for closeId: String, until deadline: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.earlyHideCheckInterval) { [weak self] in
+            guard let self, self.shellCloseTrace?.id == closeId,
+                  !self.hidShellAheadOfTeardown,
+                  ProcessInfo.processInfo.systemUptime < deadline else { return }
+            self.hideShellIfCloseIsCommitted()
+            self.scheduleEarlyHideCheck(for: closeId, until: deadline)
+        }
+    }
+
     /// Closes the shell for good. Called when the slot leaves the registry;
     /// without a shell only the observers and dormant sessions are dropped.
-    func closeShellIfPresent() {
+    func closeShellIfPresent(hidingFirstFor shellClose: ShellCloseTrace? = nil) {
         // The sidebar-width subscription retains the shell's sidebar host
         // view, whose resident strips retain this slot: without the explicit
         // teardown neither is ever released.
         invalidate()
+        // A close the user asked for leaves the screen before the dormant
+        // trees are taken apart, not after.
+        if let shellClose, let shell, !isShellHiddenForClose {
+            if let reason = earlyHideSkipReason(for: shell) {
+                shellClose.log("early hide skipped: \(reason)")
+            } else {
+                shell.hideForTeardown()
+                shellClose.log("orderOut/flush returned")
+            }
+        }
         discardDormantSessions()
         guard let shell else { return }
         self.shell = nil
@@ -10987,6 +11343,14 @@ final class SpaceWindowSlot: ObservableObject {
         if shouldActivate { NSApp.activate(ignoringOtherApps: true) }
     }
 
+    /// The parked ghosts the window close in flight took along (ADR 0013), as
+    /// sent to Chromium; empty when none is in flight.
+    private var windowCloseGhosts: [[String: Any]] = []
+
+    var windowCloseGhostWindowIds: Set<Int> {
+        Set(windowCloseGhosts.compactMap { $0["windowId"] as? Int })
+    }
+
     /// The shell's close button. With sessions still open this starts the
     /// same window-driven cascade a session close does and refuses the
     /// AppKit close; the shell is closed by `removeSlot` once the cascade has
@@ -10996,8 +11360,24 @@ final class SpaceWindowSlot: ObservableObject {
         guard !isCascadingSlotClose else { return false }
         manager?.flushPendingSlotsSnapshotPersist()
         AppLogInfo("[SpaceWindowSlot] shell close requested; cascading \(windowsBySpaceId.count) session(s) via Chromium")
+        let trace = ShellCloseTrace()
+        shellCloseTrace = trace
+        let tabCount = windowsBySpaceId.values.reduce(0) { $0 + $1.browserState.tabs.count }
+        trace.log("begin live=\(windowsBySpaceId.count) tabs=\(tabCount) dormant=\(dormantSessionsBySpaceId.count)")
         isCascadingSlotClose = true
+        windowCloseGhosts = SpaceManager.sendWindowCloseRecord(
+            UUID().uuidString,
+            windowIds: windowsBySpaceId.values.map(\.windowId),
+            frontWindowId: visibleController?.windowId,
+            parkedGhosts: manager?.windowCloseGhosts(for: self) ?? [],
+            bridge: ChromiumLauncher.sharedInstance().bridge)
+        hidShellAheadOfTeardown = false
+        memberCountAtLastVetoPoll = nil
         cascadeCloseRemainingWindows()
+        hideShellIfCloseIsCommitted()
+        scheduleEarlyHideCheck(
+            for: trace.id,
+            until: ProcessInfo.processInfo.systemUptime + Self.earlyHideCheckDuration)
         scheduleCascadeVetoRecovery()
         return false
     }
@@ -11507,7 +11887,7 @@ final class SpaceWindowSlot: ObservableObject {
         private var swipeTimer: Timer?
         private var swipeObservers: [NSObjectProtocol] = []
         private var swipeAppearances: [(view: NSView, appearance: NSAppearance?)] = []
-        private weak var swipeStrip: SpacesStripHostingView?
+        private weak var swipeStrip: SpacesStripRowView?
         var isTrackingSwipe: Bool { interactive && !finished && !swipeSettling }
         var swipeStep: Int { enteringStartDx > 0 ? 1 : -1 }
         /// The slide is a Core Animation animation, not a timer: once its
@@ -11609,8 +11989,7 @@ final class SpaceWindowSlot: ObservableObject {
                 }
                 updateInteractiveChrome(p)
                 if let source = leaving?.spaceId {
-                    swipeStrip?.stripGeometry?.swipeSelection = .init(source: source,
-                        target: enteringSpaceId, progress: p)
+                    swipeStrip?.setSwipeSelection(source: source, target: enteringSpaceId, progress: p)
                 }
             }
             CATransaction.commit()
@@ -11718,7 +12097,7 @@ final class SpaceWindowSlot: ObservableObject {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                swipeStrip?.stripGeometry?.swipeSelection = nil
+                swipeStrip?.clearSwipeSelection()
                 if canCommit {
                     // The preview already travelled to its destination. The normal
                     // activation performs the one real hand-over without replaying.
@@ -11747,7 +12126,7 @@ final class SpaceWindowSlot: ObservableObject {
             slot?.shell?.split.floatingSidebarHost.beginSpaceSwitch()
             if interactive {
                 if let leaving, let slot {
-                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView as? SpacesStripHostingView
+                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView
                 }
                 if let window = slot?.shell?.window {
                     for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
@@ -11937,13 +12316,11 @@ final class SpaceWindowSlot: ObservableObject {
             controller.installPageTreeInShell()
             timing?.mark("page.install.end")
             CATransaction.commit()
-            // One turn later: the strip's SwiftUI update (the chip and
-            // viewport sliding to the new pip in the leaving sidebar's
-            // header) has been pending since the active Space flipped, and
-            // commits only when the main thread frees up. Starting the
-            // band's clock in the same turn puts the two motions on the same
-            // frames; started here, the band ran a few frames ahead and the
-            // landing cut the strip's slide short.
+            // One turn later. The hop was added so the SwiftUI strip's
+            // pending update and the band started on the same frames.
+            // `SpacesStripRowView` starts its motion with the active-Space
+            // flip and no longer needs it; it stays until the band's start
+            // is measured without it.
             DispatchQueue.main.async { [weak self, weak controller] in
                 guard let self, let controller, !self.finished else { return }
                 self.startMotion(controller)
@@ -12136,29 +12513,11 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    /// Flies the on-screen strip's glass chip to the new active pip, in the
-    /// same turn as the `activeSpaceId` flip that moves the SwiftUI chip.
-    /// The band slide can start a whole main-thread block later (a dormant
-    /// session's tree bind, a cold spawn); a flight started then restarted
-    /// from the source pip behind a chip that had already moved.
-    private func beginChipFlight(fromSpaceId: String, toSpaceId: String) {
-        guard !isCreatingSpace, let shell, shell.window.isVisible,
-              let leaving = visibleController, leaving.spaceId == fromSpaceId,
-              leaving.mainSplitViewController.isViewLoaded else { return }
-        let surface = spaceSwitchSurface(of: leaving)
-        guard surface.view.window === shell.window,
-              !surface.view.isHiddenOrHasHiddenAncestor else { return }
-        _ = surface.beginSpacesChipFlight(fromSpaceId: fromSpaceId,
-                                          toSpaceId: toSpaceId,
-                                          pipCount: presentedSpaces.count,
-                                          duration: Self.swapAnimationDuration)
-    }
-
     /// New Incognito Spaces have neither a rendered pip nor a ready Browser.
     /// Render their icon first and hold selection until the content slide
     /// starts. Existing Spaces keep the normal immediate-selection path.
     private func prepareNewIncognitoSelection(fromSpaceId: String,
-                                              toSpaceId: String) -> SpacesStripHostingView? {
+                                              toSpaceId: String) -> SpacesStripRowView? {
         guard SpaceManager.isIncognitoSpaceId(toSpaceId),
               windowsBySpaceId[toSpaceId] == nil, dormantSessionsBySpaceId[toSpaceId] == nil,
               !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional,
@@ -12170,9 +12529,8 @@ final class SpaceWindowSlot: ObservableObject {
         guard surface.view.window === shell.window,
               !surface.view.isHiddenOrHasHiddenAncestor,
               !surface.spaceSwitchBandFrame.isEmpty,
-              let strip = surface.spacesStripRowView as? SpacesStripHostingView,
-              strip.stripGeometry != nil else { return nil }
-        strip.prepareSpacesSelection(fromSpaceId: fromSpaceId, toSpaceId: toSpaceId)
+              let strip = surface.spacesStripRowView, !strip.showsPagination else { return nil }
+        strip.holdSelection(on: fromSpaceId, until: toSpaceId)
         return strip
     }
 
@@ -12238,15 +12596,12 @@ final class SpaceWindowSlot: ObservableObject {
                 prevThemeContext.setTheme(Self.interpolatedTheme(from: sourceTheme, to: targetTheme, progress: progress))
             },
             startLeavingChrome: { [weak self, weak prevSurface] in
-                (prevSurface?.spacesStripRowView as? SpacesStripHostingView)?
-                    .beginPreparedSpacesChipFlight(toSpaceId: enteringSpaceId,
-                                                   pipCount: self?.presentedSpaces.count ?? 0,
-                                                   duration: duration)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId, duration: duration)
                 self?.rampWindowTheme(prevThemeContext, from: sourceTheme, to: targetTheme, duration: duration)
                 prevSurface?.rampSpaceTint(fromHex: sourceColorHex, toHex: targetColorHex, duration: duration)
             },
             restoreLeavingTheme: { [weak self, weak prevSurface] in
-                prevSurface?.cancelSpacesChipFlight(toSpaceId: enteringSpaceId)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId)
                 self?.themeRampTimer?.invalidate()
                 self?.themeRampTimer = nil
                 prevThemeContext.setTheme(sourceTheme)
@@ -12345,22 +12700,25 @@ final class SpaceWindowSlot: ObservableObject {
             )
         }
         theme.blendedNavigationColors = blendedNavigationColors(from: from, to: to, progress: progress)
+        theme.blendedNavigationNoise = from.navigationNoise + (to.navigationNoise - from.navigationNoise) * progress
         return theme
     }
 
-    /// The navigation gradient of `from` blended toward `to`'s, stop by
-    /// stop. A side that paints a flat overlay contributes that color at
-    /// every stop, so a gradient fades into a flat fill (or grows out of
-    /// one) instead of vanishing for the switch. Nil when neither side has
-    /// a gradient.
+    /// Blend the primary and accents separately. A missing accent starts or
+    /// ends transparent in the hue of the corresponding accent on the other side.
     private static func blendedNavigationColors(from: Theme, to: Theme, progress: CGFloat) -> [ColorPair]? {
-        let fromStops = navigationStops(of: from)
-        let toStops = navigationStops(of: to)
-        guard fromStops.count > 1 || toStops.count > 1 else { return nil }
-        let count = max(fromStops.count, toStops.count)
-        return zip(navigationStops(fromStops, count: count), navigationStops(toStops, count: count)).map { f, t in
-            ColorPair(light: lerpColor(f.light, t.light, progress),
-                      dark: lerpColor(f.dark, t.dark, progress))
+        let fromColors = navigationStops(of: from)
+        let toColors = navigationStops(of: to)
+        let count = max(fromColors.count, toColors.count)
+        guard count > 1 else { return nil }
+        func transparent(_ colors: ColorPair) -> ColorPair {
+            ColorPair(light: colors.light.withAlphaComponent(0), dark: colors.dark.withAlphaComponent(0))
+        }
+        return (0..<count).map { index in
+            let source = index < fromColors.count ? fromColors[index] : transparent(toColors[index])
+            let destination = index < toColors.count ? toColors[index] : transparent(fromColors[index])
+            return ColorPair(light: lerpColor(source.light, destination.light, progress),
+                             dark: lerpColor(source.dark, destination.dark, progress))
         }
     }
 
@@ -12372,17 +12730,6 @@ final class SpaceWindowSlot: ObservableObject {
             return [theme.colorPair(for: .windowOverlayBackground)]
         }
         return zip(light, dark).map { ColorPair(light: $0, dark: $1) }
-    }
-
-    /// `stops` brought to `count` entries so two sides blend stop by stop:
-    /// a flat color repeated, a two-stop gradient given its middle color.
-    private static func navigationStops(_ stops: [ColorPair], count: Int) -> [ColorPair] {
-        guard stops.count < count, let first = stops.first, let last = stops.last else { return stops }
-        if stops.count == 1 { return Array(repeating: first, count: count) }
-        return [first,
-                ColorPair(light: lerpColor(first.light, last.light, 0.5),
-                          dark: lerpColor(first.dark, last.dark, 0.5)),
-                last]
     }
 
     private static func lerpColor(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> NSColor {
@@ -12898,10 +13245,17 @@ final class SpaceWindowSlot: ObservableObject {
             } else if controller.isHosted {
                 cascadeClosedPresented = controller
             }
+            shellCloseTrace?.log("session unregistered windowId=\(controller.windowId) remaining=\(windowsBySpaceId.count)")
             if windowsBySpaceId.isEmpty {
                 isCascadingSlotClose = false
                 cascadeClosedPresented = nil
-                manager?.removeSlot(self)
+                let shellClose = shellCloseTrace
+                shellCloseTrace = nil
+                manager?.removeSlot(self, shellClose: shellClose)
+                shellClose?.log("slot removed, outcome=drained")
+                manager?.answerReopenDeferredDuringHiddenClose()
+            } else {
+                hideShellIfCloseIsCommitted()
             }
             return
         }
@@ -12981,7 +13335,7 @@ final class SpaceWindowSlot: ObservableObject {
             if let bridge = ChromiumLauncher.sharedInstance().bridge {
                 for controller in self.windowsBySpaceId.values {
                     switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
-                    case .attemptingClose: attempting += 1
+                    case .attemptingClose, .unloading: attempting += 1
                     case .gone: gone += 1
                     case .notAttempting: kept += 1
                     @unknown default: attempting += 1
@@ -12994,7 +13348,17 @@ final class SpaceWindowSlot: ObservableObject {
                 attempting = self.windowsBySpaceId.count
             }
             guard attempting == 0, gone == 0 else {
-                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))")
+                let closeId = self.shellCloseTrace.map { " close=\($0.id)" } ?? ""
+                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))\(closeId)")
+                // No member left since the last poll: the wait goes back on
+                // screen, where it was before the early hide.
+                if self.isShellHiddenForClose,
+                   self.memberCountAtLastVetoPoll == self.windowsBySpaceId.count {
+                    self.shellCloseTrace?.log("early hide undone: no member left in \(Self.cascadeVetoRecoveryDelay)s")
+                    self.shell?.show()
+                    self.manager?.answerReopenDeferredDuringHiddenClose()
+                }
+                self.memberCountAtLastVetoPoll = self.windowsBySpaceId.count
                 self.scheduleCascadeVetoRecovery()
                 return
             }
@@ -13003,7 +13367,17 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     private func recoverFromVetoedCascade() {
+        shellCloseTrace?.log("outcome=vetoed survivors=\(windowsBySpaceId.count)")
+        shellCloseTrace = nil
+        hidShellAheadOfTeardown = false
         isCascadingSlotClose = false
+        // The survivors no longer close with the Window that was announced;
+        // a later close of one of them must come back on its own.
+        SpaceManager.sendWindowCloseRecord(
+            "", windowIds: windowsBySpaceId.values.map(\.windowId), frontWindowId: nil,
+            parkedGhosts: windowCloseGhosts,
+            bridge: ChromiumLauncher.sharedInstance().bridge)
+        windowCloseGhosts = []
         // Prefer the Space the user is looking at — the one whose beforeunload
         // prompt they answered was presented for it — then any surviving Space.
         // Every hosted session's `window` is the shared shell, so key/visible
@@ -13426,13 +13800,14 @@ final class SpaceWindowSlot: ObservableObject {
     /// from the top-left of its frame, for the cross-launch restore record.
     /// Read by `SpaceManager.persistSlotsSnapshot`.
     ///
-    /// Skipped while the slot is fullscreen, the same exclusion
-    /// `lastKnownWindowedFrame` makes: AppKit lays a fullscreen titlebar out
+    /// Skipped while the sidebar is on the right, and while the slot is
+    /// fullscreen, the same exclusion `lastKnownWindowedFrame` makes: AppKit lays a fullscreen titlebar out
     /// differently, and the loading window is only ever placed for a slot that
     /// was NOT fullscreen. Caching it means a slot that has been fullscreen
     /// since launch still answers with the windowed origin it had before.
     fileprivate func snapshotTrafficLightOrigin() -> NSPoint? {
-        if !isFullScreen,
+        // Right-sidebar windows hold their lights in the top-right corner.
+        if !isFullScreen, !SidebarPosition.isOnRight,
            let window = visibleController?.window,
            let origin = ReopenLoadingWindow.measuredTrafficLightOrigin(in: window) {
             lastKnownTrafficLightOrigin = origin
@@ -13908,12 +14283,12 @@ extension Notification.Name {
 ///   far heavier than three 8pt layers — at +7.5ms on this same metric, and
 ///   that is a cross-batch number.
 /// - **Traffic lights need nothing known about the window** beyond where they
-///   go. Phi leaves the browser window's own buttons in the titlebar —
-///   `FloatingTrafficLightsView` draws its own and forwards clicks rather than
-///   reparenting them — and only hides them for a collapsed sidebar in a
-///   non-traditional layout, which a freshly restored window is not. What they
-///   are NOT is free: their position had to be measured, because the style
-///   mask alone does not reproduce it. See `trafficLightOrigin(remembered:)`.
+///   go. Phi leaves the browser window's own buttons in the titlebar — the
+///   floating sidebar holds separate ones (`SidebarTrafficLightsView`) — and
+///   only hides them for a collapsed sidebar in a non-traditional layout, which
+///   a freshly restored window is not. What they are NOT is free: their
+///   position had to be measured, because the style mask alone does not
+///   reproduce it. See `trafficLightOrigin(remembered:)`.
 /// - **The sidebar band needs one number, and it must be the real one.** A
 ///   guessed width would put the boundary somewhere the restored window's
 ///   sidebar does not end, and the band would step sideways at the hand-off —
@@ -14056,7 +14431,8 @@ final class ReopenLoadingWindow: NSWindow {
          trafficLightOrigin: NSPoint? = nil) {
         // Resolved before `super.init` because it decides the style mask: no
         // usable origin, no buttons at all.
-        // Right-sidebar windows reveal controls on hover, so the inert loading window must not show them.
+        // Right-sidebar windows hold their lights in the top-right corner, which a remembered leading
+        // origin cannot describe, so the inert loading window shows none.
         let lightOrigin = SidebarPosition.isOnRight ? nil : Self.trafficLightOrigin(remembered: trafficLightOrigin)
         // Byte for byte the mask the fork gives a normal browser window
         // (`BrowserNativeWidgetMac::PopulateCreateWindowParams`: titled,
@@ -14482,7 +14858,7 @@ final class ReopenLoadingWindow: NSWindow {
         // The close button specifically, not whichever one exists: the origin
         // describes the LEADING light, so reading any other would shift the
         // group by a whole 23pt pitch.
-        guard let leading = window.standardWindowButton(.closeButton),
+        guard let leading = window.titlebarButton(.closeButton),
               let titlebar = leading.superview else { return nil }
         let height = window.frame.height
         guard height > 0 else { return nil }
@@ -14875,10 +15251,12 @@ extension SpaceManager {
     /// that fills the Space right away (the browser migration).
     @MainActor
     func createSpaceReadyForContent(name: String, colorHex: String, iconName: String,
-                                    profileId: String, makeDefaultActive: Bool = true) async -> String? {
+                                    profileId: String, makeDefaultActive: Bool = true,
+                                    afterSpaceId: String? = nil) async -> String? {
         let creations = coreSpaceCreations
         guard let spaceId = createSpace(name: name, colorHex: colorHex, iconName: iconName,
-                                        profileId: profileId, makeDefaultActive: makeDefaultActive) else {
+                                        profileId: profileId, makeDefaultActive: makeDefaultActive,
+                                        afterSpaceId: afterSpaceId) else {
             return nil
         }
         await creations.settled(spaceId)
@@ -14931,7 +15309,7 @@ extension SpaceManager {
     func coreSpaceFallback(of account: Account) -> (decision: DataCoreSpaceFallback, key: String)? {
         guard let model = account.dataCore.readModel else { return nil }
         let agentProfiles = Set(ProfileManager.shared.profiles.filter {
-            PhiPreferences.AgentSpaces.isAgentFallbackProfile(profileId: $0.profileId, displayName: $0.displayName)
+            PhiPreferences.AgentSpaces.isAgentProfile(profileId: $0.profileId, displayName: $0.displayName)
         }.map(\.profileId))
         let decision = DataCoreSpaceFallback.decide(
             strip: model.spaces, profiles: model.profiles,
@@ -15089,5 +15467,65 @@ extension SpaceManager {
                 self?.republishCoreSpaces()
             }
         }
+    }
+}
+
+/// A Space's theme as the core keeps it (`DataCoreSpaceTheme`), for the
+/// Undo of a Space deletion.
+struct SpaceThemeRecords {
+    var themeId: String?
+    var palette: ThemePalette?
+    var overlayLightSaturation: Double?
+    var overlayDarkSaturation: Double?
+    var pureSliderValue: Double?
+}
+
+extension SpaceManager {
+    /// What Undo needs to recreate a user Space that is about to be deleted.
+    @MainActor
+    func snapshot(ofSpace spaceId: String) -> SpaceSnapshot? {
+        let ordered = userSpaces
+        guard let index = ordered.firstIndex(where: { $0.spaceId == spaceId }),
+              let store = boundAccount?.localStorage else { return nil }
+        let space = ordered[index]
+        return SpaceSnapshot(space: space,
+                             afterSpaceId: index > 0 ? ordered[index - 1].spaceId : nil,
+                             theme: themeRecords(forSpaceId: spaceId),
+                             rules: rules(forSpaceId: spaceId),
+                             store: store)
+    }
+
+    /// Creates a new Space from `snapshot` and returns its id, once the core
+    /// took the creation: its Pins, bookmarks and rules name the Space.
+    @MainActor
+    func recreateSpace(from snapshot: SpaceSnapshot) async -> String? {
+        guard let store = boundAccount?.localStorage, store.identifier == snapshot.storeIdentifier,
+              let spaceId = await createSpaceReadyForContent(name: snapshot.name, colorHex: snapshot.colorHex,
+                                                             iconName: snapshot.iconName,
+                                                             profileId: snapshot.profileId,
+                                                             makeDefaultActive: false,
+                                                             afterSpaceId: snapshot.afterSpaceId),
+              boundAccount?.localStorage === store else {
+            return nil
+        }
+        if snapshot.afterSpaceId == nil {
+            reorder(spaceIds: [spaceId] + spaces.map(\.spaceId).filter { $0 != spaceId })
+        }
+        restoreThemeRecords(snapshot.theme, forSpaceId: spaceId)
+        snapshot.restoreContents(into: spaceId, store: store)
+        let rules = snapshot.rules.map {
+            LocalStore.URLRuleDraft(host: $0.host, pathPrefix: $0.pathPrefix, askBeforeRouting: $0.askBeforeRouting,
+                                    spaceId: spaceId, sortOrder: $0.sortOrder)
+        }
+        if !rules.isEmpty {
+            Task { @MainActor in
+                do {
+                    try await applyRuleEdits(upserts: rules, deletedIds: [])
+                } catch {
+                    AppLogError("[SpaceUndo] Failed to restore URL rules: \(error)")
+                }
+            }
+        }
+        return spaceId
     }
 }

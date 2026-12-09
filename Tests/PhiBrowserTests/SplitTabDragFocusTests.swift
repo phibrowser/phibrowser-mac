@@ -88,6 +88,25 @@ final class SplitTabDragFocusTests: XCTestCase {
         XCTAssertEqual(state.focusingTab?.guid, tabB.guid)
     }
 
+    /// PHI-2293: the page that made way can stop being able to mid-drag (focus
+    /// handed back to a native page). The preview must still be withdrawn.
+    func testCreatePreviewIsWithdrawnAfterThePageStopsMakingWay() {
+        var canMakeWay = true
+        var reported: [SplitTabDropContainer.CreatePreview?] = []
+        container.canOpenSpaceForCreate = { canMakeWay }
+        container.onCreatePreviewChanged = { reported.append($0) }
+        beginDraggingB()
+        let leftEdge = window.convertPoint(toScreen: CGPoint(x: 100, y: 300))
+        XCTAssertTrue(hover(CGPoint(x: 100, y: 300)))
+        container.showSplitDropHints(draggedTabId: tabB.guid, at: leftEdge)
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertNotNil(reported.last ?? nil)
+        canMakeWay = false
+        container.hideSplitDropHints()
+        XCTAssertEqual(reported.count, 2)
+        XCTAssertNil(reported.last ?? nil)
+    }
+
     func testCancelledDragDoesNotLeakPartnerIntoNextDrag() {
         beginDraggingB()
         state.tabDraggingSession.cancel()

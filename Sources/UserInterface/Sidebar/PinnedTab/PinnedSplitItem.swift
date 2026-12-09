@@ -56,9 +56,11 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private var slots: [PaneSlot] = []
     private var activeSlots: ArraySlice<PaneSlot> { slots.prefix(panes.count) }
     private var panes: [Tab] = []
-    private var backgroundView: HoverableView!
+    private var backgroundView: PinnedTabCardBackgroundView!
     private var openIndicatorHost: TabDecorativeHostingView!
     private var statusBadgeHost: TabDecorativeHostingView!
+    /// One dot for every pane's capture state, in the cell's bottom-trailing corner.
+    private var captureBadgeHost: TabRecordingIconHostingView!
     private var cancellables = Set<AnyCancellable>()
     private let splitTabPreviewRegistration = SplitTabPreviewRegistration()
     private var showsSplitTabPreview = false
@@ -66,6 +68,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     /// Tab whose action runs when the cell is clicked (the pane the user
     /// most recently interacted with, or the first pane as fallback).
     var itemClicked: ((Tab?) -> Void)?
+    var itemMiddleClicked: ((Tab) -> Void)?
     var itemDoubleClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
 
     /// An embedding surface supplies actions with its own explicit owner.
@@ -84,6 +87,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        itemMiddleClicked = nil
         populateContextMenu = nil
         cancellables.removeAll()
         for slot in slots {
@@ -97,6 +101,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         applyPaneLayout(separatesDashedOutlines: false)
         openIndicatorHost.isHidden = true
         openIndicatorHost.alphaValue = 1
+        captureBadgeHost.isHidden = true
         splitTabPreviewRegistration.invalidate()
     }
 
@@ -104,7 +109,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         view.wantsLayer = true
         view.layer?.masksToBounds = false
 
-        backgroundView = HoverableView()
+        backgroundView = PinnedTabCardBackgroundView()
         backgroundView.wantsLayer = true
         backgroundView.layer?.cornerCurve = .continuous
         backgroundView.layer?.cornerRadius = 8
@@ -116,6 +121,13 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         backgroundView.clickAction = { [weak self] in
             self?.splitTabPreviewRegistration.cancelForInteraction()
             self?.itemClicked?(self?.preferredClickTab())
+        }
+        backgroundView.middleClickAction = { [weak self] event in
+            guard let self else { return }
+            let point = self.backgroundView.convert(event.locationInWindow, from: nil)
+            guard let tab = self.tab(at: point), let action = self.itemMiddleClicked else { return }
+            self.splitTabPreviewRegistration.cancelForInteraction()
+            action(tab)
         }
         backgroundView.doubleClickAction = { [weak self] event in
             guard let self else { return }
@@ -166,6 +178,15 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             ))
         }
 
+        captureBadgeHost = .combiningCaptureState { [weak self] in
+            self?.panes ?? []
+        }
+        backgroundView.addSubview(captureBadgeHost)
+        captureBadgeHost.snp.makeConstraints { make in
+            make.trailing.bottom.equalTo(backgroundView).inset(TabCaptureBadgeMetrics.pinnedSplitCornerInset)
+            make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
+        }
+
         statusBadgeHost = TabDecorativeHostingView(
             rootView: MergedTabCornerBadgeView(
                 models: slots.map(\.statusModel)
@@ -201,6 +222,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             }
         }
         applyPaneLayout(separatesDashedOutlines: everyFaviconShowsDashedOutline)
+        captureBadgeHost.bindCaptureState(of: shownPanes, into: &cancellables)
 
         Publishers.MergeMany(shownPanes.map(\.$hasWebContent))
             .receive(on: DispatchQueue.main)

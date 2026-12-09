@@ -31,14 +31,16 @@ struct SpacesSettingsView: View {
     /// The selected scope is saved but this Mac has not finished rearranging its pinned tabs; the
     /// follower keeps retrying (B-3 stage 1, design 3.1).
     @State private var pinnedTabScopeCompletesInBackground = false
-    /// Drag-reorder state, mirroring SpacesStripView's picker: `orderedIds` is
+    /// Drag-reorder state, mirroring the sidebar strip's: `orderedIds` is
     /// the live snapshot rearranged as a drag hovers across rows; the persisted
     /// renumbering is written once, on drop, via `SpaceManager.reorder`.
     @State private var draggingSpaceId: String?
     @State private var orderedIds: [String] = []
     /// The Space whose name is being edited in place (`InlineRenameField`).
     @State private var renamingSpaceId: String?
-    @FocusState private var isListFocused: Bool
+    /// Gives the list the keyboard each time the pane is shown.
+    @ObservedObject var listFocus: SettingsListFocus
+    @FocusState private var focusedListGeneration: Int?
 
     private static let spaceListPanelWidth: CGFloat = 280
     private static let detailPanelWidth: CGFloat = 312
@@ -104,6 +106,9 @@ struct SpacesSettingsView: View {
         guard let owner = SpaceSessionControllersManager.shared.activeWindowController,
               let window = owner.window,
               let source = window.contentView else { return }
+        // Release the focused Spaces list before Settings tears down its
+        // hosting view, so no focus proxy outlives it (PHI-1968).
+        AppController.shared?.settingsWindowController?.window?.makeFirstResponder(nil)
         AppController.shared?.settingsWindowController?.close()
         window.makeKeyAndOrderFront(nil)
         owner.showLibrary(from: source, section: .spaces)
@@ -147,7 +152,10 @@ struct SpacesSettingsView: View {
                 // itself while it is editing.
                 .focusable()
                 .focusEffectDisabled()
-                .focused($isListFocused)
+                .focused($focusedListGeneration, equals: listFocus.generation)
+                .onChange(of: listFocus.generation) { _, generation in
+                    focusedListGeneration = generation
+                }
                 .onKeyPress(.return) {
                     guard renamingSpaceId == nil, let space = selectedSpace,
                           orderedSpaces.contains(where: { $0.spaceId == space.spaceId }) else { return .ignored }
@@ -196,7 +204,7 @@ struct SpacesSettingsView: View {
 
     /// Rows in drag order: the local `orderedIds` snapshot (rearranged live as a
     /// drag hovers across rows), with any Space the snapshot doesn't know yet
-    /// appended in the manager's order. Mirrors SpacesStripView.orderedSpaces.
+    /// appended in the manager's order. Mirrors the sidebar strip's order.
     private var orderedSpaces: [Space] {
         // Drop agent Spaces — ephemeral background workspaces (CDP / phi-agent)
         // the user can't meaningfully rename, recolor, re-profile, or delete.
@@ -700,7 +708,7 @@ struct SpacesSettingsView: View {
         // Selecting another row cancels an edit in progress.
         if renamingSpaceId != spaceId { renamingSpaceId = nil }
         selectedSpaceId = spaceId
-        isListFocused = true
+        focusedListGeneration = listFocus.generation
     }
 
     private func moveSelection(by offset: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
@@ -767,7 +775,7 @@ struct SpacesSettingsView: View {
     private func endRename(_ spaceId: String) {
         guard renamingSpaceId == spaceId else { return }
         renamingSpaceId = nil
-        isListFocused = true
+        focusedListGeneration = listFocus.generation
     }
 
     /// Enter in the field. An empty or unchanged name ends the edit without
@@ -824,5 +832,4 @@ struct SpacesSettingsView: View {
 }
 
 // The whole-list fallback drop target (`SpaceListResetDropDelegate`) is shared
-// with the sidebar strip and picker; it lives next to `SpaceRowDropDelegate` in
-// SpacesStripView.swift.
+// with `SpaceRowDropDelegate`; both live in SpacesStripView.swift.

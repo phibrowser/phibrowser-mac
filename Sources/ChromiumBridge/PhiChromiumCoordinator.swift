@@ -18,6 +18,13 @@ import SwiftUI
     /// match for the same window queues behind (rather than stacks on or
     /// replaces) the prompt and dismissal can tear the right one down.
     private var activeChoosers: [Int64: NSWindow] = [:]
+    private typealias AuthSelection = (requestID: UUID, host: String?, finish: (String?) -> Void)
+    private var authReadinessWaits: [UUID: AnyCancellable] = [:]
+    private var authRestoreWaits: [UUID: () -> Void] = [:]
+    // Chromium window IDs are positive. Windowless authentication prompts
+    // share one standalone chooser and its FIFO, just like a hosted chooser.
+    private static let windowlessChooserID: Int64 = -1
+    private var activeAuthSelections: [Int64: AuthSelection] = [:]
     /// Ask requests that arrived while a chooser was already up for the same
     /// source window, in arrival order. One chooser is shown at a time; the
     /// next one is presented when the current one is answered or declined, so
@@ -26,7 +33,8 @@ import SwiftUI
     private var pendingChooserRequests: [Int64: [(urlString: String,
                                                   defaultSpaceId: String,
                                                   sourceIsNewTab: Bool,
-                                                  ordinaryNewTab: Bool)]] = [:]
+                                                  ordinaryNewTab: Bool,
+                                                  auth: AuthSelection?)]] = [:]
     /// `willClose` observers for the source windows hosting an active chooser,
     /// keyed the same way. Drained in lockstep with `activeChoosers` so a
     /// source window closing mid-prompt can't leak its overlay NSWindow (the
@@ -314,6 +322,128 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         return true
     }
 
+    func resolveAuthenticationKiosk(for url: URL, requestID: UUID,
+                                    completion: @escaping (PhiAuthenticationKioskDecision, String?, Bool) -> Void) {
+        MainActor.assumeIsolated {
+            let manager = SpaceManager.shared
+            guard manager.hasLoadedURLRules, let storeID = manager.storeIdentifier,
+                  canOpenExternalLinksInKiosk() else {
+                waitForAuthenticationReadiness(requestID: requestID, manager: manager) { [weak self] sameStore in
+                    guard let self, sameStore else {
+                        completion(.unavailable, nil, false)
+                        return
+                    }
+                    resolveAuthenticationKiosk(for: url, requestID: requestID, completion: completion)
+                }
+                LoginController.shared.orderFrontLoginWindowIfNeeded()
+                return
+            }
+            let finish: (String?) -> Void = { [weak self] spaceID in
+                guard let spaceID else {
+                    completion(.canceled, nil, false)
+                    return
+                }
+                guard self?.canOpenExternalLinksInKiosk() == true,
+                      manager.acceptsStoreAction(from: storeID), manager.isLiveURLRuleTarget(spaceID) else {
+                    completion(.unavailable, nil, false)
+                    return
+                }
+                if spaceID == SpaceManager.kioskRuleTargetId {
+                    completion(.proceed, nil, false)
+                } else if SpaceManager.isIncognitoSpaceId(spaceID) {
+                    completion(.proceed, SpaceManager.incognitoProfileId, true)
+                } else {
+                    let profile = manager.profileId(forURLRuleTargetSpaceId: spaceID)
+                    completion(profile?.isEmpty == false ? .proceed : .unavailable, profile, false)
+                }
+            }
+            let rules = manager.allRules.filter { manager.isLiveURLRuleTarget($0.spaceId) }
+            switch ExternalKioskURLRuleResolver.decision(for: url, rules: rules) {
+            case .useKiosk:
+                finish(SpaceManager.kioskRuleTargetId)
+            case let .useKioskWithSpaceIdentity(target), let .openInSpace(target):
+                finish(target)
+            case let .ask(defaultSpaceId):
+                authRestoreWaits[requestID] = { [weak self] in
+                    guard let self, manager.acceptsStoreAction(from: storeID) else {
+                        completion(.unavailable, nil, false)
+                        return
+                    }
+                    let controllers = SpaceSessionControllersManager.shared
+                    let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
+                    presentAuthenticationChooser(candidates: candidates, requestURL: url, defaultSpaceId: defaultSpaceId,
+                                                 requestID: requestID, finish: finish)
+                }
+                manager.runAfterWindowlessRestore(entry: "authentication Ask rule") { [weak self] in
+                    self?.authRestoreWaits.removeValue(forKey: requestID)?()
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func presentAuthenticationChooser(candidates: [SpaceSessionController], requestURL: URL, defaultSpaceId: String,
+                                      requestID: UUID, finish: @escaping (String?) -> Void) {
+        let hosts = candidates.filter(\.isPresentedOrLegacy)
+        let source = hosts.first { $0.window?.isVisible == true }
+            ?? hosts.first { $0.window?.isMiniaturized == true }
+        if let window = source?.window, window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
+                       sourceWindowId: source.map { Int64($0.windowId) } ?? Self.windowlessChooserID,
+                       sourceIsNewTab: false,
+                       auth: (requestID, requestURL.host(), finish))
+    }
+
+    @MainActor
+    func waitForAuthenticationReadiness(requestID: UUID, manager: SpaceManager,
+                                        timeout: DispatchQueue.SchedulerTimeType.Stride = .seconds(300),
+                                        completion: @escaping (Bool) -> Void) {
+        let originalStore = manager.storeIdentifier
+        let center = NotificationCenter.default
+        // Deliver after the binding transaction, including @Published's willSet.
+        let readiness = manager.$hasLoadedURLRules.map { _ in () }
+            .merge(with: center.publisher(for: .browserAccessStateDidChange).map { _ in () },
+                   center.publisher(for: .kioskExternalLinkAccessDidChange).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .map { false }
+        let deadline = Just(true).delay(for: timeout, scheduler: DispatchQueue.main)
+        authReadinessWaits[requestID] = readiness.merge(with: deadline)
+            .sink { [weak self] expired in
+                guard let self, authReadinessWaits[requestID] != nil else { return }
+                if expired {
+                    authReadinessWaits.removeValue(forKey: requestID)
+                    completion(false)
+                    return
+                }
+                guard manager.hasLoadedURLRules, let currentStore = manager.storeIdentifier,
+                      canOpenExternalLinksInKiosk() else { return }
+                authReadinessWaits.removeValue(forKey: requestID)
+                completion(originalStore == nil || originalStore == currentStore)
+            }
+    }
+
+    func cancelAuthenticationKioskSelection(_ requestID: UUID) {
+        MainActor.assumeIsolated {
+            authReadinessWaits.removeValue(forKey: requestID)
+            authRestoreWaits.removeValue(forKey: requestID)
+            for (windowID, queue) in pendingChooserRequests {
+                if let index = queue.firstIndex(where: { $0.auth?.requestID == requestID }) {
+                    var remaining = queue
+                    remaining.remove(at: index)
+                    pendingChooserRequests[windowID] = remaining.isEmpty ? nil : remaining
+                    return
+                }
+            }
+            if let windowID = activeAuthSelections.first(where: { $0.value.requestID == requestID })?.key {
+                dismissChooser(windowId: windowID)
+                presentNextQueuedChooser(windowId: windowID)
+            }
+        }
+    }
+
     /// A navigation matched a Space URL rule whose action is "ask every time"
     /// and Chromium cancelled it. Dims the source window and presents the
     /// destination chooser (current Space first, Kiosk in a separate final
@@ -341,20 +471,24 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false) {
+    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false, auth: AuthSelection? = nil) {
         if activeChoosers[sourceWindowId] != nil {
             pendingChooserRequests[sourceWindowId, default: []].append(
                 (urlString: urlString,
                  defaultSpaceId: defaultSpaceId,
-                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab))
+                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab, auth: auth))
             return
         }
         let manager = SpaceManager.shared
         let spaces = manager.spaces
-        guard !spaces.isEmpty,
-              let controller = SpaceSessionControllersManager.shared
-                  .controller(for: Int(sourceWindowId)),
-              let sourceWindow = controller.window else {
+        let standalone = auth != nil && sourceWindowId == Self.windowlessChooserID
+        let controller = SpaceSessionControllersManager.shared.controller(for: Int(sourceWindowId))
+        let sourceWindow = controller?.window
+        guard standalone || (sourceWindow != nil && (auth != nil || !spaces.isEmpty)) else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             // A Kiosk default with no source Browser: the Kiosk sentinel in
             // `routeAskedURL` inherits the source Browser's profile, which
             // is gone, so open a Kiosk directly and fall back to the default
@@ -384,7 +518,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // while this one is in the background (an agent Space navigating,
         // a redirect after a switch). Nobody can answer for it, so the
         // navigation stays where it started, as a decline would keep it.
-        guard controller.isPresentedOrLegacy else {
+        guard standalone || controller?.isPresentedOrLegacy == true else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             AppLogInfo("[SpaceChooser] source window \(sourceWindowId) is not on screen; keeping the URL in its Space")
             manager.routeAskedURL(urlString,
                                   toSpaceId: nil,
@@ -401,7 +539,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // offered. It leads when the navigation started in an Incognito
         // Space (that Space is then the resolution target) and trails
         // the user Spaces otherwise.
-        let currentSpaceId = controller.spaceId
+        let currentSpaceId = controller?.spaceId ?? manager.currentDefaultSpaceId
         let currentIsIncognito = SpaceManager.isIncognitoSpaceId(currentSpaceId)
         let userSpaces = spaces.filter { !SpaceManager.isIncognitoSpaceId($0.spaceId) }
         var ordered = userSpaces.filter { $0.spaceId == currentSpaceId }
@@ -419,7 +557,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // Resolve each Space's theme (pinned theme + custom overlay
         // opacity) for the source window's appearance, so a row's tint
         // matches what that Space actually looks like.
-        let appearance = sourceWindow.effectiveAppearance.phiAppearance
+        let appearance = (sourceWindow?.effectiveAppearance ?? NSApp.effectiveAppearance).phiAppearance
         let items: [SpaceChooserItem] = ordered.map { space in
             if space.spaceId == SpaceManager.kioskRuleTargetId {
                 return SpaceChooserItem(
@@ -441,8 +579,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // The generic Incognito choice is "current" whenever the
             // navigation started in any Incognito Space — that Space is
             // what the choice resolves to.
-            let isCurrent = space.spaceId == currentSpaceId
-                || (currentIsIncognito && space.spaceId == SpaceManager.incognitoRuleTargetId)
+            let isCurrent = !standalone && (space.spaceId == currentSpaceId
+                || (currentIsIncognito && space.spaceId == SpaceManager.incognitoRuleTargetId))
             return SpaceChooserItem(
                 id: space.spaceId,
                 name: space.name,
@@ -459,50 +597,59 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let boxBackground = Color(
             nsColor: currentTheme.color(for: .windowOverlayBackground, appearance: appearance))
 
-        let chooser = SpaceChooserView(items: items, boxBackground: boxBackground) { [weak self] chosen in
+        let resolve = auth?.finish ?? { chosen in
+            manager.routeAskedURL(urlString, toSpaceId: chosen, sourceWindowId: sourceWindowId,
+                                  sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+        }
+        let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground,
+                                       isStandalone: standalone, authenticationHost: auth?.host) { [weak self] chosen in
+            if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: chosen,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+            resolve(chosen)
             self?.presentNextQueuedChooser(windowId: sourceWindowId)
         }
 
-        // Borderless child window over the source window: a child window
-        // sits above the parent (and its accelerated web-content surface)
-        // and moves with it, so the dim reliably covers the whole window.
+        let hosting = NSHostingView(rootView: chooser)
         let overlay = SpaceChooserOverlayWindow(
-            contentRect: sourceWindow.frame,
-            styleMask: .borderless,
+            contentRect: sourceWindow?.frame ?? NSRect(origin: .zero, size: hosting.fittingSize),
+            styleMask: standalone ? [.titled, .closable] : .borderless,
             backing: .buffered,
             defer: false)
-        overlay.isOpaque = false
-        overlay.backgroundColor = .clear
-        overlay.hasShadow = false
         overlay.isReleasedWhenClosed = false
-        overlay.contentView = NSHostingView(rootView: chooser)
-        overlay.setFrame(sourceWindow.frame, display: false)
-
-        sourceWindow.addChildWindow(overlay, ordered: .above)
+        overlay.contentView = hosting
+        if let sourceWindow {
+            overlay.isOpaque = false
+            overlay.backgroundColor = .clear
+            overlay.hasShadow = false
+            overlay.setFrame(sourceWindow.frame, display: false)
+            sourceWindow.addChildWindow(overlay, ordered: .above)
+        } else {
+            overlay.title = NSLocalizedString("sidebar.spaceChooser.signInTitle", value: "Choose a Space to sign in",
+                                              comment: "Title of the standalone Space chooser for a sign-in request")
+            overlay.level = .floating
+            overlay.center()
+        }
         overlay.makeKeyAndOrderFront(nil)
         self.activeChoosers[sourceWindowId] = overlay
-        self.chooserDeclines[sourceWindowId] = {
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: nil,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
-        }
+        activeAuthSelections[sourceWindowId] = auth
+        self.chooserDeclines[sourceWindowId] = { resolve(nil) }
         // Tear the prompt down if the source window closes underneath it,
         // so a stranded entry can't accumulate for the session. The token
         // is removed in `dismissChooser`. Hosted mode watches the source
         // Space's own Browser window: the shell outlives it.
         self.chooserCloseObservers[sourceWindowId] = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
-            object: controller.lifecycleWindow ?? sourceWindow,
+            object: controller?.lifecycleWindow ?? sourceWindow ?? overlay,
             queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    let selection = self?.activeAuthSelections[sourceWindowId]
                     self?.dismissChooser(windowId: sourceWindowId)
-                    self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    selection?.finish(nil)
+                    if standalone {
+                        self?.presentNextQueuedChooser(windowId: sourceWindowId)
+                    } else {
+                        self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    }
                 }
             }
     }
@@ -520,7 +667,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             presentChooser(forURL: next.urlString,
                            defaultSpaceId: next.defaultSpaceId,
                            sourceWindowId: windowId,
-                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab)
+                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab, auth: next.auth)
         }
     }
 
@@ -530,6 +677,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func dropQueuedChoosers(windowId: Int64) {
         guard let queue = pendingChooserRequests.removeValue(forKey: windowId),
               !queue.isEmpty else { return }
+        for request in queue { request.auth?.finish(nil) }
         AppLogWarn("[SpaceChooser] source window \(windowId) closed; dropping \(queue.count) queued ask prompt(s)")
     }
 
@@ -603,6 +751,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // behind this one either; keep each URL in its Space, in order.
         let queued = pendingChooserRequests.removeValue(forKey: windowId) ?? []
         for request in queued {
+            if let auth = request.auth {
+                auth.finish(nil)
+                continue
+            }
             MainActor.assumeIsolated {
                 SpaceManager.shared.routeAskedURL(request.urlString,
                                                   toSpaceId: nil,
@@ -614,6 +766,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     private func dismissChooser(windowId: Int64) {
+        activeAuthSelections.removeValue(forKey: windowId)
         chooserDeclines.removeValue(forKey: windowId)
         if let token = chooserCloseObservers.removeValue(forKey: windowId) {
             NotificationCenter.default.removeObserver(token)
@@ -796,10 +949,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func metricsReportingEnabledChanged(_ enabled: Bool) {
+        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #if !PHI_OSS_BUILD
         SentinelTelemetryConsentPublisher.shared.metricsReportingEnabledChanged(
             enabled
         )
-        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #endif
     }
 
     func captureAnalyticsEvent(_ eventName: String, module: String, properties: [String: Any]) {
@@ -864,6 +1019,25 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func mainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, restoredClosedWindowId: Int64, presentationContext: [String: Any]?) {
+        // Framework built before the window-close fields were added.
+        mainBrowserWindowCreated(
+            window,
+            type: browserType,
+            profileId: profileId,
+            windowId: windowId,
+            restoredFromWindowId: restoredFromWindowId,
+            restoredSpaceId: restoredSpaceId,
+            restoredClosedWindowId: restoredClosedWindowId,
+            presentationContext: presentationContext,
+            windowCloseId: nil,
+            isWindowCloseFront: false
+        )
+    }
+
+    func mainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, restoredClosedWindowId: Int64, presentationContext: [String: Any]?, windowCloseId: String?, isWindowCloseFront: Bool) {
+        if let windowCloseId {
+            AppLogInfo("🌐 [Chromium] window \(windowId) is a member of window close \(windowCloseId) (front=\(isWindowCloseFront))")
+        }
         // The undo stack rebuilt the whole window saved as
         // `restoredClosedWindowId`, and Chromium dropped its parked record for
         // that id before making this call. Retire this side's half first, so
@@ -887,6 +1061,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             windowId: windowId,
             restoredFromWindowId: restoredFromWindowId,
             restoredSpaceId: restoredSpaceId,
+            windowCloseId: windowCloseId,
             presentationContext: presentationContext
         )
     }
@@ -899,8 +1074,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             windowId: windowId,
             restoredFromWindowId: restoredFromWindowId,
             restoredSpaceId: restoredSpaceId,
+            windowCloseId: nil,
             presentationContext: nil
         )
+    }
+
+    /// Undo Close has brought back every member of the window close
+    /// `windowCloseId` (ADR 0013); no later window joins its Window.
+    @objc func windowCloseSetDidSettle(_ windowCloseId: String) {
+        SpaceManager.shared.windowCloseSetDidSettle(windowCloseId)
     }
 
     /// How long after discarding a window on a profile no Space uses the app
@@ -918,24 +1100,34 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// would re-enter a Browser still under construction. Chromium's
     /// post-construction `Show()` runs in that gap, which is why the window
     /// is made transparent first rather than ordered out.
-    private func discardWindowOnProfileWithoutSpace(_ window: NSWindow, windowId: Int64, profileId: String) {
+    ///
+    /// A member of a window close (`recordsNothing`) is closed without going
+    /// back on the recently-closed list: its Space is gone (ADR 0013).
+    private func discardWindowOnProfileWithoutSpace(_ window: NSWindow, windowId: Int64, profileId: String,
+                                                    recordsNothing: Bool) {
         AppLogWarn("🌐 [Chromium] No Space is bound to profile \(profileId); closing window \(windowId) instead of presenting it as another profile's Space")
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
-        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
-        DispatchQueue.main.async {
-            if let bridge = ChromiumLauncher.sharedInstance().bridge {
-                bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
-            } else {
-                window.close()
-            }
-        }
+        discardWindow(window, windowId: windowId, recordsNothing: recordsNothing)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.discardedWindowReplacementDelay) {
             SpaceManager.shared.openPersistedSpaceIfDiscardLeftNoWindow()
         }
     }
 
-    private func handleMainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, presentationContext: [String: Any]?) {
+    /// Keeps a window that gets no slot off screen, registers it as
+    /// unmanaged and closes it through Chromium a turn later; see
+    /// `discardWindowOnProfileWithoutSpace` for why each step is needed.
+    private func discardWindow(_ window: NSWindow, windowId: Int64, recordsNothing: Bool) {
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+        DispatchQueue.main.async {
+            if !SpaceManager.closeDiscardedWindow(windowId: windowId, recordsNothing: recordsNothing,
+                                                  bridge: ChromiumLauncher.sharedInstance().bridge) {
+                window.close()
+            }
+        }
+    }
+
+    private func handleMainBrowserWindowCreated(_ window: NSWindow, type browserType: ChromiumBrowserType, profileId: String, windowId: Int64, restoredFromWindowId: Int64, restoredSpaceId: String?, windowCloseId: String?, presentationContext: [String: Any]?) {
         AppLogInfo("🌐 [Chromium] mainBrowserWindowCreated called - windowId: \(windowId), restoredFrom: \(restoredFromWindowId), restoredSpace: \(restoredSpaceId ?? "nil"), type: \(browserType.rawValue)")
         // This callback runs synchronously inside Browser::Create; hosted
         // sessions defer their activation push to Chromium while it is set.
@@ -992,9 +1184,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // and the two can disagree.
         let resolvedSlot: SpaceWindowSlot?
         let spaceId: String
-        // Tracks whether this window came back through Chromium session restore
-        // — the only path that surfaces several windows into one slot, and so
-        // the only one that needs the post-restore visibility reconcile below.
+        // Tracks whether this window came back as one of several windows of a
+        // group — through Chromium session restore, or Undo Close of a Window
+        // that closed as a whole — the paths that surface several windows into
+        // one slot, and so the ones that need the sibling concealment below.
         var isRestoredWindow = false
         var waitsForChromiumShow = true
         // Incognito Space windows take the same slot-resolution path as
@@ -1017,7 +1210,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // A window Chromium opened on its own, on a profile no Space
                 // is bound to. Every branch below would pair it with a Space
                 // of another profile, so it is never given a slot.
-                discardWindowOnProfileWithoutSpace(window, windowId: windowId, profileId: profileId)
+                discardWindowOnProfileWithoutSpace(window, windowId: windowId, profileId: profileId,
+                                                   recordsNothing: windowCloseId != nil)
+                return
+            } else if SpaceManager.shared.discardsWindowCloseMember(
+                restoredSpaceId: restoredSpaceId, profileId: profileId, windowCloseId: windowCloseId) {
+                // A member of a Window Undo Close is bringing back whose Space
+                // was deleted or moved to another Profile since, or is an
+                // Agent Space (ADR 0013). Every branch below would put its
+                // tabs into another Space; it goes instead, recording nothing,
+                // and the rest of the Window comes back without it.
+                AppLogInfo("🌐 [Chromium] window \(windowId) of window close \(windowCloseId ?? "") has no Space to return to (\(restoredSpaceId ?? "nil")); closing it without recording")
+                discardWindow(window, windowId: windowId, recordsNothing: true)
                 return
             } else if let restoredSpace = SpaceManager.shared.restoredSpaceTarget(
                 restoredSpaceId, profileId: profileId) {
@@ -1032,8 +1236,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // register this window as a non-active sibling Space and hide
                 // it, so the reopen would look like nothing happened. Its own
                 // slot opens on the restored Space and is visible.
+                //
+                // Members of one Window that closed as a whole (ADR 0013)
+                // share that new slot: the first to arrive — the front one,
+                // which Chromium re-creates first — mints it on its Space, the
+                // rest join it as concealed siblings, the way session restore
+                // puts a saved group back.
                 spaceId = restoredSpace
-                resolvedSlot = SpaceManager.shared.createSlot(initialSpaceId: spaceId)
+                resolvedSlot = SpaceManager.shared.slotForTabRestoredWindow(
+                    spaceId: spaceId, windowCloseId: windowCloseId)
+                isRestoredWindow = windowCloseId != nil
             } else if let restored = SpaceManager.shared.claimRestoredWindow(
                 forRestoredFromWindowId: Int(restoredFromWindowId),
                 profileId: profileId,
@@ -1106,6 +1318,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
 
+        let kioskPresentation = KioskWindowPresentationRequest(bridgeContext: presentationContext)
         if canUseBrowser,
            SpaceSessionControllersManager.shared.findControllerWith(window: window) == nil {
             // Restored sibling-Space windows must be concealed for the whole
@@ -1147,9 +1360,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     profileId: profileId,
                     spaceId: spaceId,
                     slot: resolvedSlot,
-                    presentationRequest: KioskWindowPresentationRequest(
-                        bridgeContext: presentationContext
-                    ),
+                    presentationRequest: kioskPresentation,
                     chromiumWindow: hosted ? window : nil
                 )
             }
@@ -1192,16 +1403,13 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 browserType: browserType,
                 profileId: profileId,
                 spaceId: spaceId,
-                slot: resolvedSlot
+                slot: resolvedSlot,
+                isWebAuthenticationSession: kioskPresentation == .webAuthenticationSession
             )
             
             if !ApplicationState.shared.isGuestMigrationRecoveryInProgress {
                 DispatchQueue.main.async {
-                    LoginController.shared.showLoginWindow()
-                    if let loginWindow = LoginController.shared.loginWindowController?.window {
-                        loginWindow.makeKeyAndOrderFront(nil)
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
+                    LoginController.shared.showLoginWindow(activatingApp: true)
                 }
                 AppLogInfo("🌐 [Chromium] ✅ Window stored as dangling, login window will be shown")
             } else {
@@ -1639,7 +1847,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let activeTabId = NativeTabCreationContext.intValue(snapshot["activeTabId"])
         // Moves also remove source-window state; Chromium owns destination contents.
         let ids = removals.compactMap { NativeTabCreationContext.intValue($0["id"]) }
-        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId)
+        // The recently-closed entry a close left behind, so Undo can restore the page's history.
+        var restoreEntryIds: [Int: Int] = [:]
+        var movedIds: Set<Int> = []
+        for removal in removals {
+            guard let id = NativeTabCreationContext.intValue(removal["id"]) else { continue }
+            if let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
+                restoreEntryIds[id] = entryId
+            }
+            if (removal["isDeleted"] as? Bool) == false { movedIds.insert(id) }
+        }
+        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId,
+                            restoreEntryIds: restoreEntryIds, movedIds: movedIds)
     }
 
     func getWebContentSuperView() -> NSView? {
@@ -2195,6 +2414,14 @@ extension PhiChromiumCoordinator {
         EventBus.shared.send(TabEvent(
             browserId: windowId.intValue,
             action: .collapseAIChat(chatTabId: tabId.intValue)))
+    }
+
+    func tabSharingSnapshotDidChange(_ snapshot: [String: Any], windowId: Int64) {
+        guard let state = SpaceSessionControllersManager.shared
+            .getBrowserState(for: windowId.intValue) else {
+            return
+        }
+        state.tabSharingState.apply(TabSharingSnapshot(dictionary: snapshot))
     }
 
     func openLinkAsSplitPartner(withPartnerTabId partnerTabId: Int64,

@@ -157,7 +157,7 @@ class LoginController {
     }
     
     @MainActor
-    func showLoginWindow() {
+    func showLoginWindow(activatingApp: Bool = false) {
         guard PhiBuildCapabilities.supportsAuthentication else {
             ApplicationState.shared.enterGuestMode()
             GuestModePreferences.disableAI()
@@ -187,8 +187,15 @@ class LoginController {
             AppLogDebug("🔐 [Login] Reusing existing LoginWindowController")
         }
 
-        loginWindowController?.window?.makeKeyAndOrderFront(nil)
-        loginWindowController?.window?.center()
+        loginWindowController?.fitToScreen()
+        if let window = loginWindowController?.window {
+            if activatingApp {
+                activateLoginWindow(window)
+            } else {
+                window.makeKeyAndOrderFront(nil)
+            }
+            window.center()
+        }
         loginWindowController?.recordCurrentStepViewed()
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: loginWindowController?.window, queue: nil) { [weak self] _ in
             AppLogDebug("🔐 [Login] Login window will close notification received")
@@ -385,17 +392,26 @@ class LoginController {
         return .enteredGuestMode
     }
 
-    /// Returns `true` when onboarding still needs to be shown.
     @MainActor
-    func orderFrontLoginWindowIfNeeded() -> Bool {
-        if ApplicationState.shared.canUseBrowser {
-            return false
+    func orderFrontLoginWindowIfNeeded() {
+        guard PhiBuildCapabilities.supportsAuthentication,
+              ApplicationState.shared.browserAccessState == .loginRequired,
+              !ApplicationState.shared.isGuestMigrationRecoveryInProgress else { return }
+        let recoverable = auth0Manager.hasRecoverableLoginSession()
+        guard LoginWindowGate.shouldShowLoginWindow(hasRecoverableSession: recoverable,
+                                                    accountPhase: recoverable ? phase : nil) else { return }
+        if let window = loginWindowController?.window {
+            activateLoginWindow(window)
+        } else {
+            showLoginWindow(activatingApp: true)
         }
-        let hasRecoverableSession = auth0Manager.hasRecoverableLoginSession()
-        return LoginWindowGate.shouldShowLoginWindow(
-            hasRecoverableSession: hasRecoverableSession,
-            accountPhase: hasRecoverableSession ? phase : nil
-        )
+    }
+
+    @MainActor
+    private func activateLoginWindow(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Answers a request to present onboarding with the ordinary "Continue as
@@ -525,7 +541,7 @@ class LoginController {
                     "🔐 [GuestMigration] Account setup failed before publication: " +
                     error.localizedDescription
                 )
-                if showGuestMigrationFailureAlert() {
+                if showGuestMigrationFailureAlert(for: error) {
                     continue
                 }
                 if abandonGuestAccountTransitionAfterFailure() {
@@ -989,18 +1005,26 @@ class LoginController {
     }
 
     @MainActor
-    private func showGuestMigrationFailureAlert() -> Bool {
+    private func showGuestMigrationFailureAlert(for error: Error) -> Bool {
         let alert = NSAlert()
         alert.messageText = NSLocalizedString(
             "oobe.guestMigration.failure.title",
             value: "Couldn’t finish setting up your account",
             comment: "Guest migration - Alert title when Guest data could not be moved before account publication"
         )
-        alert.informativeText = NSLocalizedString(
-            "oobe.guestMigration.failure.message",
-            value: "Phi couldn’t move your Guest data. Your data is safe, and you can try again.",
-            comment: "Guest migration - Alert message explaining that Guest data remains safe and migration can be retried"
-        )
+        if (error as? GuestDataMigrationError) == .sourceStoreUnavailable {
+            alert.informativeText = NSLocalizedString(
+                "oobe.guestMigration.failure.guestDataUnavailableMessage",
+                value: "Phi couldn’t open your Guest data on this Mac, so it can’t be moved to your account. Your Guest data has not been changed. Quit and reopen Phi, then try again.",
+                comment: "Guest migration - Alert message when the Guest data on this Mac could not be opened, so signing in from Guest Mode cannot move it"
+            )
+        } else {
+            alert.informativeText = NSLocalizedString(
+                "oobe.guestMigration.failure.message",
+                value: "Phi couldn’t move your Guest data. Your data is safe, and you can try again.",
+                comment: "Guest migration - Alert message explaining that Guest data remains safe and migration can be retried"
+            )
+        }
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString(
             "oobe.guestMigration.failure.retryButton",

@@ -248,3 +248,46 @@ Shortcuts or the `open` command, may carry no usable sender or name the relay.
 App rules then do not apply and the URL follows the existing path. The
 frontmost application is never used as a fallback because it is often not the
 sender.
+
+## Native authentication windows
+
+For an OS web authentication session, the framework asks the native client
+to resolve the starting URL before it opens the authorization page. A host
+rule for a user Space selects its Profile. An unmatched URL or an explicit
+Kiosk target uses Chromium's usual startup Profile. An Incognito rule requires
+the shared PhiIncognitoSpace off-the-record Profile. An OS ephemeral request
+retains a selected off-the-record identity and otherwise follows Chromium's
+existing policy handling. An Ask rule selects the identity in the existing
+Space chooser. Every Ask prompt starts with its rule target highlighted and
+scrolls it into view. With no visible browser window, authentication waits for
+session restore, then brings back a minimized Space window or shows the same
+chooser in a floating window titled “Choose a Space to sign in”. Both presentations
+show the host of the initial sign-in URL when it has one. Clicking the dimmed
+backdrop dismisses a hosted chooser. In the standalone window, margin clicks
+leave the request pending. Escape or the close button declines the active
+request and reveals the next queued choice. The user still chooses the identity.
+
+Requests can wait up to five minutes for account access and URL rules. When
+interactive Phi sign-in is required, Phi brings onboarding forward. Expiry or
+loss of the selected account reports an invalid presentation context. Dismissing
+the chooser or losing its host cancels the request. The OS can withdraw an
+individual request during readiness, restore, or selection, including while it
+is queued behind another prompt.
+
+When the framework creates a Kiosk with presentation kind
+`webAuthenticationSession`, Chromium owns the OS request, its WebContents,
+and its completion or cancellation. The native location field shows the
+committed document origin, including the origin of a blob document. It stays
+empty during bootstrap. A committed opaque document displays `null`.
+Authorization links that open a new browsing context get their own window.
+Chromium preserves the page's opener policy and closes these windows with the
+parent. Only the original WebContents handles the OS callback. The native
+window displays the active Profile beside the origin. Choosing another Profile
+restarts the original sign-in URL with that Profile's cookies and closes the
+previous page and its popups. The OS request and its ephemeral preference
+survive the switch. Dismissing the Profile menu leaves the page in place.
+The omnibox and transfers to a Space stay disabled, including across account migration.
+
+The framework checks for the native resolver that supports committed origins.
+When that resolver is unavailable, Chromium presents its own read-only popup.
+See [Native authentication Kiosk](architecture/native-authentication-kiosk.md).

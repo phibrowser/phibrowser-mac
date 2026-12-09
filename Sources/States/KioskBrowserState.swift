@@ -62,6 +62,8 @@ enum ExternalKioskURLRuleResolver {
 /// persisted tab-order, bookmark, split, and Space behavior that does not
 /// belong in a single-WebContents window.
 final class KioskBrowserState: BrowserState {
+    let isWebAuthenticationSession: Bool
+
     /// The URL Rule's preferred Open in Space destination, not Space membership.
     /// Keep it window-scoped even when several Spaces share the same profile.
     @Published var preferredSpaceId: String? = nil
@@ -70,7 +72,9 @@ final class KioskBrowserState: BrowserState {
     init(windowId: Int,
          localStore: LocalStore,
          profileId: String,
-         isIncognito: Bool) {
+         isIncognito: Bool,
+         isWebAuthenticationSession: Bool = false) {
+        self.isWebAuthenticationSession = isWebAuthenticationSession
         super.init(
             windowId: windowId,
             localStore: localStore,
@@ -126,7 +130,8 @@ final class KioskBrowserState: BrowserState {
 
     @MainActor
     override func applyTabsRemoved(_ tabIds: [Int], indices: [Int: Int]? = nil,
-                                   activeTabId: Int? = nil) {
+                                   activeTabId: Int? = nil, restoreEntryIds: [Int: Int] = [:],
+                                   movedIds: Set<Int> = []) {
         let removed = Set(tabIds)
         tabs.removeAll { removed.contains($0.guid) }
         normalTabs = tabs

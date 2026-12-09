@@ -29,8 +29,10 @@ import { discoverCursorTranscript } from './mirror-cursor.mjs'
 // bookmark bar and AI Chat panel, reported by the app itself via
 // agentSpace.panelSize (see agentPageArea) — so the agent renders exactly
 // what the user sees when surfacing the Space. The page area is re-measured
-// before each action, so a Sidebar toggle, a bar, a panel or a window resize
-// is picked up at the next action (see maybeTrackPageArea).
+// before each action and, for the whole round, about once a second in the
+// background, so a Sidebar toggle, a bar, a panel, a window resize or the
+// user switching to the Space to watch is picked up even while the agent
+// sits idle (see maybeTrackPageArea and followPageArea).
 // Browser.getWindowForTarget bounds (which include the chrome) are only a
 // fallback, and FALLBACK_VIEWPORT the last resort when nothing can be
 // measured. On normal sites the viewport is never changed; setViewport()
@@ -64,6 +66,10 @@ const state = {
   // override for this heredoc round; `scale` is the last applied compositing
   // scale (input coords must be multiplied by it, see inputScale).
   viewportByTarget: new Map(),
+  // {sessionId, dispose} — the page session blockResources' Fetch
+  // interception is armed on, and its requestPaused listener (see
+  // syncResourceBlock). Null while nothing is armed.
+  resourceBlockSession: null,
   // {x, y, windowId} in widget coordinates — the last mouse position this
   // round dispatched in the bound window. click()/hover() use it to emit the
   // intermediate move events a real cursor produces instead of teleporting;
@@ -84,6 +90,8 @@ const state = {
   pageAreaCheckedAt: 0,      // when it was last re-checked — see maybeTrackPageArea
   lastPingAt: 0,             // epoch ms of the last keep-alive ping (see maybePing)
   pingTimer: null,           // round-long heartbeat interval (see ensureAgentSpace)
+  pageAreaTimer: null,       // round-long page-area follower (see followPageArea)
+  pageAreaFollowing: false,  // a followPageArea check is in flight
   explicitTtl: null,         // {taskId, deadline} bought by ping(ttlSeconds) —
                              // honored over the default round-end grace while
                              // the deadline lies ahead (see releaseTtlSeconds)
@@ -128,6 +136,9 @@ async function cdpClient() {
     if (state.task && state.task.taskId === taskId) {
       state.task.ownership = owner
       state.ownerCheckedAt = Date.now()
+      // A user taking control sees the page whole: lift blockResources'
+      // interception at once (takeOver/waitForAgentControl re-arm it).
+      if (owner === 'user') syncResourceBlock().catch(() => {})
     }
   })
   return state.cdp
@@ -396,10 +407,13 @@ export async function listAgentSpaces() {
 }
 
 /** Browser profiles available for ensureAgentSpace's {profile} option, as
- *  [{profileId, displayName, agentSpacesAllowed}]. `agentSpacesAllowed: false`
+ *  [{profileId, displayName, agentSpacesAllowed, agentOnly}]. `agentSpacesAllowed: false`
  *  means the user has blocked agent Spaces in that profile (Settings ▸
  *  Developer ▸ Agent permissions) — ensureAgentSpace on it is refused; pick a
- *  profile where the flag is true. */
+ *  profile where the flag is true. `agentOnly: true` marks an agent-only
+ *  profile (the dedicated agent profile, or one made with
+ *  createProfile(name, {agentOnly: true})): hidden from the user's profile
+ *  lists, holding none of the user's logins. */
 export async function listProfiles() {
   const { profiles } = await phiSend('agentSpace.listProfiles', {})
   return profiles
@@ -409,13 +423,14 @@ export async function listProfiles() {
  * THE entry point for choosing where the page helpers act. One call, one
  * `kind`:
  *
- *   enterContext({ kind: 'agent', name, profile?, persistent? })
+ *   enterContext({ kind: 'agent', name, profile?, agentProfile?, persistent? })
  *     — a hidden AGENT Space (the default surface). `persistent: true` makes
  *       it a permanent workspace kept in the Space switcher across relaunches;
- *       omit it for the ephemeral default. Full lifecycle (ownership/handoff,
- *       keep-alive, complete()). See references/lifecycle.md.
+ *       omit it for the ephemeral default. `agentProfile: true` binds it to the
+ *       dedicated agent-only profile instead of a user profile. Full lifecycle
+ *       (ownership/handoff, keep-alive, complete()). See references/lifecycle.md.
  *
- *   enterContext({ kind: 'shadow', name, profile?, incognito? })
+ *   enterContext({ kind: 'shadow', name, profile?, agentProfile?, incognito? })
  *     — an INVISIBLE background window: no pip, no transcript, no handoff,
  *       nobody watching. Only when the user explicitly asks for background
  *       work; anything that might need a human belongs in an agent Space.
@@ -443,11 +458,13 @@ export async function enterContext(spec = {}) {
   }
   if (spec.kind === 'agent') {
     return enterAgentContext(spec.name,
-      { profile: spec.profile ?? '', persistent: spec.persistent ?? false })
+      { profile: spec.profile ?? '', agentProfile: spec.agentProfile ?? false,
+        persistent: spec.persistent ?? false })
   }
   if (spec.kind === 'shadow') {
     return enterShadowContext(spec.name,
-      { profile: spec.profile ?? '', incognito: spec.incognito ?? false })
+      { profile: spec.profile ?? '', agentProfile: spec.agentProfile ?? false,
+        incognito: spec.incognito ?? false })
   }
   if (spec.kind === 'user') {
     return enterUserContext(spec.space,
@@ -476,7 +493,10 @@ export function ensureUserSpace(space, opts = {}) {
  * Reuses the agent space whose taskId equals `name`, or creates one. Selects
  * it and re-attaches to the tab the task last drove (its first tab on a
  * fresh space). Options: {profile} — profileId or display name (defaults to
- * the first profile); {persistent: true} — a PERMANENT workspace: named
+ * the first profile the user allows for agents); {agentProfile: true} — the
+ * dedicated agent-only profile instead (created on first use, reused after;
+ * hidden from the user, none of the user's logins; overrides {profile});
+ * {persistent: true} — a PERMANENT workspace: named
  * `name` in the Space switcher, never expired by the keep-alive sweep,
  * kept on complete(), surviving app relaunches, and re-bound to by a later
  * call with the same name (see references/lifecycle.md "Persistent
@@ -484,7 +504,7 @@ export function ensureUserSpace(space, opts = {}) {
  * is decided when the Space is first created; on a re-bind both options are
  * ignored (the Space keeps its own profile).
  */
-async function enterAgentContext(name, { profile = '', persistent = false } = {}) {
+async function enterAgentContext(name, { profile = '', agentProfile = false, persistent = false } = {}) {
   if (!name || typeof name !== 'string') {
     throw new Error("enterContext({kind:'agent', name}): name is required")
   }
@@ -502,8 +522,20 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
     const created = await phiSend('agentSpace.create', {
       taskId: name,
       profileId: profile,
+      ...(agentProfile ? { agentProfile: true } : {}),
       ...(persistent ? { persistent: true } : {}),
     })
+    // An app build that predates the agent profile ignores the flag and binds
+    // a USER profile. Its reply carries no `agentProfile` echo — refuse rather
+    // than silently browse with the user's logins.
+    if (agentProfile && created.agentProfile !== true) {
+      await phiSend('agentSpace.complete', {
+        taskId: name, status: 'failure', message: 'agent profile unsupported',
+      }).catch(() => {})
+      throw new Error(
+        "enterContext({kind:'agent', agentProfile:true}): this Phi build does not " +
+        'support the agent profile — update Phi Browser, or drop `agentProfile`.')
+    }
     task = {
       taskId: name,
       spaceId: created.spaceId,
@@ -540,6 +572,13 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
     state.pingTimer = setInterval(() => { maybePing() }, 15000)
     state.pingTimer.unref?.()
   }
+  // Round-long page-area follower, for the same reason: per-action tracking
+  // leaves the viewport at a stale size through a silent stretch, which a
+  // watching user sees as a blank band along the page's edge.
+  if (!state.pageAreaTimer) {
+    state.pageAreaTimer = setInterval(followPageArea, 1000)
+    state.pageAreaTimer.unref?.()
+  }
   // A round is starting: mark the Space busy (paired with the idle flip in
   // __dispose when the heredoc ends) — unless the USER is driving: a round
   // that starts under user control (a hand-back watcher, an observation) must
@@ -568,7 +607,7 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
       throw new Error(`enterContext(agent): could not heal tab-less space '${name}'`)
     }
     state.task = null
-    return enterAgentContext(name, { profile, persistent })
+    return enterAgentContext(name, { profile, agentProfile, persistent })
   }
   if (tabs.length > 0) {
     // Resume where the task left off: the tab the previous round drove
@@ -640,14 +679,24 @@ async function enterAgentContext(name, { profile = '', persistent = false } = {}
  * from other shadow tasks, destroyed when the window closes. A taskId's
  * incognito-ness is fixed at creation — re-binding with the other value
  * fails `shadow_incognito_mismatch`.
+ *
+ * `agentProfile: true` opens the window on the dedicated agent-only profile
+ * instead of a user profile (overrides `profile`).
  */
-async function enterShadowContext(name, { profile = '', incognito = false } = {}) {
+async function enterShadowContext(name, { profile = '', agentProfile = false, incognito = false } = {}) {
   if (!name || typeof name !== 'string') {
     throw new Error("enterContext({kind:'shadow'}): `name` is required")
   }
   const created = await phiSend('agentSpace.shadow.create', {
     taskId: name, profileId: profile, incognito: !!incognito,
+    ...(agentProfile ? { agentProfile: true } : {}),
   })
+  if (agentProfile && created.agentProfile !== true) {
+    await phiSend('agentSpace.shadow.close', { taskId: name }).catch(() => {})
+    throw new Error(
+      "enterContext({kind:'shadow', agentProfile:true}): this Phi build does not " +
+      'support the agent profile — update Phi Browser, or drop `agentProfile`.')
+  }
   const { windowId } = created
   // An app build that predates incognito shadow windows ignores the flag and
   // opens a REGULAR shadow window on the profile. Its reply carries no
@@ -1013,6 +1062,24 @@ async function maybeTrackPageArea() {
 }
 
 /**
+ * `maybeTrackPageArea` on the round-long timer (see ensureAgentSpace). The
+ * emulated viewport otherwise follows the page area only when a helper runs,
+ * so a page area that grows while the agent is idle — a window resized while
+ * the Space was hidden, chrome that differs from the Space it was first
+ * measured through — stays a stale, shorter viewport under a user who switches
+ * in to watch, with the uncovered strip painted blank. One check at a time;
+ * maybeTrackPageArea's own throttle keeps it to one app message a second
+ * shared with the per-action path.
+ */
+function followPageArea() {
+  if (state.pageAreaFollowing) return
+  state.pageAreaFollowing = true
+  maybeTrackPageArea()
+    .catch(() => {})
+    .finally(() => { state.pageAreaFollowing = false })
+}
+
+/**
  * Throttled keep-alive heartbeat. The app expires a silent driving task after
  * ~120s (agentSpace.ping / any control message refreshes it), so nudge it at
  * most every 20s — from the per-action call sites shared with the resize
@@ -1146,6 +1213,17 @@ function readStoredViewport(key) {
 
 function writeStoredViewport(key, request) {
   writeSessionState(key, { viewport: request ?? null })
+}
+
+// blockResources' spec persists the same way: Fetch interception dies with the
+// round's session, so the next round's attach re-arms it from here. `null`
+// lets everything load again.
+function readStoredResourceBlock(key) {
+  return readSessionState(key).resourceBlock ?? null
+}
+
+function writeStoredResourceBlock(key, spec) {
+  writeSessionState(key, { resourceBlock: spec ?? null })
 }
 
 // Window-level pointer memory lets a later heredoc round resume the cursor
@@ -1290,6 +1368,7 @@ async function spawnSessionMirror(taskId) {
             ? { message: String(prev.completing.message) } : {}),
         }).catch(() => {})
         writeStoredViewport(prev.taskId, null)
+        writeStoredResourceBlock(prev.taskId, null)
       }
       clearDaemonControl(transcript.sessionKey)
       return
@@ -1312,6 +1391,7 @@ async function spawnSessionMirror(taskId) {
           ? { message: String(prev.completing.message) } : {}),
       }).catch(() => {})  // already gone settles it just as well
       writeStoredViewport(prev.taskId, null)
+      writeStoredResourceBlock(prev.taskId, null)
     }
     const livePid = prev && prev.pid && pidAlive(prev.pid) ? prev.pid : null
     const agentCapability = appProvidedAgentCapability()
@@ -1425,6 +1505,24 @@ async function dialogBlockedAttach(targetId) {
   return true
 }
 
+/** Stops the target's in-flight load on `sessionId`. Page.stopLoading is
+ *  answered by the browser, so it gets through while a navigation that never
+ *  commits holds the session's renderer-bound commands. True when sent. */
+async function stopStuckNavigation(sessionId, targetId) {
+  const client = await cdpClient()
+  try {
+    await client.send('Page.stopLoading', {}, sessionId, 5000)
+  } catch { return false }
+  const { targetInfo } = await client
+    .send('Target.getTargetInfo', { targetId }, undefined, 5000)
+    .catch(() => ({ targetInfo: null }))
+  const url = shortUrl(targetInfo?.url || '')
+  logAction('stopped a stuck page load', url)
+  process.stderr.write(`ℹ phi-browser: stopped a page load that was not ` +
+                       `finishing (${url}) — goto() it again if still needed\n`)
+  return true
+}
+
 async function attachTabNow(targetId) {
   const client = await cdpClient()
   // Detach the previous page session so sessions don't accumulate across a
@@ -1470,6 +1568,11 @@ async function attachTabNow(targetId) {
   // flip the user's visible tab AND raise/focus their window mid-use
   // (Chromium only skips window activation for agent-mode windows).
   const userDriving = ctx?.kind === 'user' || state.task?.ownership === 'user'
+  // Re-arm blockResources on the new session (Fetch interception dies with
+  // the session it was enabled on), ahead of anything that loads. Handled
+  // browser-side, so a dialog holding the renderer cannot stall it; skipped
+  // while the user owns what's on screen.
+  await syncResourceBlock().catch(() => {})
   // Make the tab we're about to drive the window's active tab, so a watching
   // user sees the tab the agent operates and Phi can mask it. Activating a tab
   // in an agent-mode window does not surface the hidden window.
@@ -1487,15 +1590,28 @@ async function attachTabNow(targetId) {
     // A dialog can also have opened in the race window after the probe
     // above — re-check before treating the session as deaf.
     if (await dialogBlockedAttach(targetId)) return sessionId
-    // A just-created session can go deaf under a storm of simultaneous target
-    // attaches (its commands dropped, never answered). One fresh session
-    // recovers it; any other failure is real.
-    client.send('Target.detachFromTarget', { sessionId }).catch(() => {})
-    ;({ sessionId } = await client.send('Target.attachToTarget',
-                                        { targetId, flatten: true }))
-    state.sessionId = sessionId
-    armDialogListeners()
-    await client.send('Page.enable', {}, sessionId)
+    // A main-frame navigation that never commits (a server or network that
+    // never answers) makes DevTools hold every renderer-bound command,
+    // Page.enable included, until it finishes — and every later round
+    // re-attaches this same tab and stalls the same way (PHI-2158). Stop it
+    // and ask again on this session; never while the user owns the screen.
+    let enabled = false
+    if (!userDriving && await stopStuckNavigation(sessionId, targetId)) {
+      enabled = await client.send('Page.enable', {}, sessionId, 10000)
+        .then(() => true, () => false)
+    }
+    if (!enabled) {
+      // A just-created session can go deaf under a storm of simultaneous
+      // target attaches (its commands dropped, never answered). One fresh
+      // session recovers it; any other failure is real.
+      client.send('Target.detachFromTarget', { sessionId }).catch(() => {})
+      ;({ sessionId } = await client.send('Target.attachToTarget',
+                                          { targetId, flatten: true }))
+      state.sessionId = sessionId
+      armDialogListeners()
+      await syncResourceBlock().catch(() => {})
+      await client.send('Page.enable', {}, sessionId)
+    }
   }
   // Track the main frame's default execution context and pin evaluations to
   // it. Without an explicit contextId, Runtime.evaluate can keep hitting the
@@ -1611,12 +1727,30 @@ const claimedTabs = new Set()
  * polls the document ready, and runs the consent pass. Runtime.evaluate and
  * Page.navigate need no domain enables, so this session never issues one:
  * Page.enable stays confined to the serialized attachTab.
+ *
+ * Returns the session's release. While blockResources is armed the session
+ * stays attached until the caller's attachTab has re-armed interception on
+ * the persistent session — the page is only "interactive" here, and a
+ * subresource still paused on this session would be let through by the
+ * detach — so the caller awaits the release after its attach. Otherwise the
+ * session is already let go and the release does nothing.
  */
 async function prepareTab(client, targetId, { navigateTo = null, acceptCookies }) {
   const { sessionId } = await client.send('Target.attachToTarget',
                                           { targetId, flatten: true })
+  let disposeBlock = null
+  // Detach first, then drop the listener: a request paused on this session
+  // until the very end must still be failed, not resumed.
+  const release = async () => {
+    await client.send('Target.detachFromTarget', { sessionId }).catch(() => {})
+    disposeBlock?.()
+  }
   try {
     const viewport = await applyAgentViewport(client, sessionId, targetId, null)
+    // blockResources covers the load itself, which runs on this session.
+    if (state.task && state.task.ownership !== 'user') {
+      disposeBlock = await armResourceBlock(client, sessionId).catch(() => null)
+    }
     if (navigateTo) {
       const res = await client.send('Page.navigate', { url: navigateTo }, sessionId)
       if (res.errorText) {
@@ -1635,11 +1769,15 @@ async function prepareTab(client, targetId, { navigateTo = null, acceptCookies }
         typeof acceptCookies === 'object' ? acceptCookies : {},
         sessionId, viewport.scale)
     }
-  } finally {
-    // The emulation override dies with this session; the caller's attachTab
-    // re-imposes it on the persistent session right after.
-    client.send('Target.detachFromTarget', { sessionId }).catch(() => {})
+  } catch (err) {
+    await release()
+    throw err
   }
+  // The emulation override and the interception die with this session; the
+  // caller's attachTab re-imposes both on the persistent session right after.
+  if (disposeBlock) return release
+  client.send('Target.detachFromTarget', { sessionId }).catch(() => {})
+  return async () => {}
 }
 
 /**
@@ -1699,9 +1837,14 @@ export async function openTab(url, { acceptCookies = true, reuseBlank = true } =
       (t) => BLANK_TAB_URLS.has(t.url) && !claimedTabs.has(t.targetId))
     if (blank) {
       claimedTabs.add(blank.targetId)
-      await prepareTab(client, blank.targetId, { navigateTo: url, acceptCookies })
-      await guardAgentControl()  // honor a takeover that landed mid-load
-      await attachTab(blank.targetId)
+      const release = await prepareTab(client, blank.targetId,
+                                       { navigateTo: url, acceptCookies })
+      try {
+        await guardAgentControl()  // honor a takeover that landed mid-load
+        await attachTab(blank.targetId)
+      } finally {
+        await release()
+      }
       return { targetId: blank.targetId, windowId: task.windowId, reused: true }
     }
   }
@@ -1710,9 +1853,18 @@ export async function openTab(url, { acceptCookies = true, reuseBlank = true } =
   // open, so the cost is ~one lookup for the new tab rather than one per tab in
   // the whole browser on every poll.
   const before = new Set(await pageTargetIds())
+  // The app starts loading the URL it is given before this round can attach,
+  // which would let that first load past blockResources. While a block is
+  // armed, open a tagged blank page instead and navigate it on the setup
+  // session once interception is on. The fragment keeps a concurrent
+  // openTab's reuseBlank from adopting the tab (BLANK_TAB_URLS is exact).
+  const blockFirstLoad = task.ownership !== 'user' && !!readStoredResourceBlock(task.taskId)
   await phiSend(contextKind() === 'shadow'
                   ? 'agentSpace.shadow.openTab' : 'agentSpace.openTab',
-                { taskId: task.taskId, url })
+                { taskId: task.taskId,
+                  url: blockFirstLoad
+                    ? `about:blank#phi-open-${Math.random().toString(36).slice(2)}`
+                    : url })
   const deadline = Date.now() + 15000
   while (Date.now() < deadline) {
     for (const targetId of await pageTargetIds()) {
@@ -1724,9 +1876,15 @@ export async function openTab(url, { acceptCookies = true, reuseBlank = true } =
       if (win.windowId !== task.windowId) { before.add(targetId); continue }
       if (claimedTabs.has(targetId)) continue  // claimed during the lookup above
       claimedTabs.add(targetId)
-      await prepareTab(client, targetId, { acceptCookies })
-      await guardAgentControl()  // honor a takeover that landed mid-load
-      await attachTab(targetId)
+      const release = await prepareTab(client, targetId,
+                                       { navigateTo: blockFirstLoad ? url : null,
+                                         acceptCookies })
+      try {
+        await guardAgentControl()  // honor a takeover that landed mid-load
+        await attachTab(targetId)
+      } finally {
+        await release()
+      }
       return { targetId, windowId: win.windowId }
     }
     await wait(0.25)
@@ -1767,8 +1925,20 @@ export async function goto(url, { timeout = 25, acceptCookies = true } = {}) {
   const deadline = Date.now() + timeout * 1000
   // Page.navigate answers at commit — normally fast, but budget it inside
   // {timeout} (capped at the 40s send default) instead of always allowing 40s.
-  const res = await client.send('Page.navigate', { url }, requireSession(),
-                                Math.min(40000, Math.max(2000, timeout * 1000)))
+  const sid = requireSession()
+  let res
+  try {
+    res = await client.send('Page.navigate', { url }, sid,
+                            Math.min(40000, Math.max(2000, timeout * 1000)))
+  } catch (err) {
+    // A navigation that never commits must not outlive this call: it would
+    // hold every renderer-bound command on this tab — the next round's
+    // Page.enable included (PHI-2158).
+    if (!/timed out/i.test(String(err?.message || ''))) throw err
+    await client.send('Page.stopLoading', {}, sid, 5000).catch(() => {})
+    throw new Error(`goto: ${url} did not start loading within ${timeout}s ` +
+                    '(server or network not answering); the load was stopped')
+  }
   // Page.navigate resolves with errorText on hard failures (bad host, blocked
   // scheme, …) instead of rejecting — surface it rather than silently waiting
   // out the timeout and returning the previous page's info.
@@ -4480,6 +4650,131 @@ export async function setViewport({ width, height } = {}) {
   return applyAgentViewport(await cdpClient(), requireSession(), targetId, request)
 }
 
+// blockResources flag -> the CDP Network.ResourceType values it blocks.
+const RESOURCE_BLOCK_TYPES = { images: ['Image'], media: ['Media'], fonts: ['Font'] }
+
+/** Fetch.enable patterns for a stored blockResources spec. */
+function resourceBlockPatterns(spec) {
+  const patterns = []
+  for (const [flag, types] of Object.entries(RESOURCE_BLOCK_TYPES)) {
+    if (!spec[flag]) continue
+    for (const resourceType of types) {
+      patterns.push({ urlPattern: '*', resourceType, requestStage: 'Request' })
+    }
+  }
+  for (const urlPattern of spec.patterns || []) {
+    patterns.push({ urlPattern, requestStage: 'Request' })
+  }
+  return patterns
+}
+
+/**
+ * Arms the bound task's stored blockResources spec on `sessionId`: Fetch
+ * interception with only the blocked types/URLs as patterns, so nothing else
+ * ever pauses, and a listener that fails each paused request as
+ * BlockedByClient. Listener first, so no paused request is missed. Returns
+ * the listener's disposer, or null when nothing is to be blocked.
+ */
+async function armResourceBlock(client, sessionId) {
+  const spec = state.task ? readStoredResourceBlock(state.task.taskId) : null
+  if (!spec) return null
+  const dispose = client.on('Fetch.requestPaused', ({ requestId }) => {
+    client.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' },
+                sessionId).catch(() => {})
+  }, sessionId)
+  try {
+    await client.send('Fetch.enable', { patterns: resourceBlockPatterns(spec) },
+                      sessionId)
+  } catch (err) {
+    dispose()
+    throw err
+  }
+  return dispose
+}
+
+/**
+ * Brings the CURRENT page session's interception in line with the stored
+ * spec and who is driving: drops what is armed, then arms again unless the
+ * user owns what's on screen (a user-Space binding, or a user holding
+ * control). Called on every attach and on each control change.
+ */
+async function syncResourceBlock() {
+  const armed = state.resourceBlockSession
+  state.resourceBlockSession = null
+  const sessionId = state.sessionId
+  if (!armed && !sessionId) return
+  const client = await cdpClient()
+  if (armed) {
+    armed.dispose()
+    // A session detached since took its interception with it.
+    if (armed.sessionId === sessionId) {
+      await client.send('Fetch.disable', {}, sessionId).catch(() => {})
+    }
+  }
+  if (!sessionId) return
+  if (contextKind() === 'user' || state.task?.ownership === 'user') return
+  const dispose = await armResourceBlock(client, sessionId)
+  if (dispose) state.resourceBlockSession = { sessionId, dispose }
+}
+
+/**
+ * OPT-IN: stops the agent's tabs from loading images, audio/video and/or web
+ * fonts, plus any URL matching `patterns` (CDP Fetch wildcards: `*` any run,
+ * `?` one character, matched against the whole URL — e.g.
+ * '*://*.example-cdn.com/*' or '*.mp4*'). Cuts the decode, playback and paint
+ * work of image- and video-heavy pages an agent only scrapes. Default off.
+ *
+ * Trade-off: screenshots and annotatedScreenshot then show no images (broken
+ * or empty boxes), scrapeMedia finds nothing to fetch, image-only controls
+ * render without their icon, and a layout sized by images can shift — turn
+ * it off (unblockResources) before taking evidence screenshots or anything
+ * that needs the page as a user would see it.
+ *
+ * Applies to the tab attached now and every tab the task attaches or opens
+ * later (openTab's load included), and persists across heredoc rounds until
+ * unblockResources() or complete(). Agent/shadow contexts only; lifted while
+ * the user holds control (handOff, or the user taking over) and re-armed when
+ * control comes back. Covers the page and its same-site frames; requests of
+ * cross-site iframes, workers and service workers, and media streamed through
+ * fetch/XHR (MSE players — block those by URL `patterns`), still load.
+ * Do not combine with your own Fetch.* calls through cdp(). Calling again
+ * replaces the previous spec; a spec blocking nothing equals
+ * unblockResources(). Returns the applied {images, media, fonts, patterns}.
+ */
+export async function blockResources({ images = false, media = false, fonts = false,
+                                       patterns = [] } = {}) {
+  if (contextKind() === 'user') {
+    throw new Error('blockResources is agent-space only — a user-Space tab is ' +
+                    "the user's own page; never strip its resources")
+  }
+  const task = requireTask()
+  const list = (Array.isArray(patterns) ? patterns : [patterns])
+    .map((p) => String(p ?? '').trim()).filter(Boolean)
+  const spec = { images: !!images, media: !!media, fonts: !!fonts, patterns: list }
+  if (!spec.images && !spec.media && !spec.fonts && !list.length) {
+    return unblockResources()
+  }
+  await guardAgentControl()
+  writeStoredResourceBlock(task.taskId, spec)
+  logAction('block resources', [
+    ...Object.keys(RESOURCE_BLOCK_TYPES).filter((flag) => spec[flag]),
+    ...(list.length ? [`${list.length} pattern${list.length === 1 ? '' : 's'}`] : []),
+  ].join(', '))
+  await syncResourceBlock()
+  return spec
+}
+
+/** Lets every resource load again: undoes blockResources() for the tab
+ *  attached now and every later attach/round. Allowed while the user holds
+ *  control. Returns the cleared {images, media, fonts, patterns}. */
+export async function unblockResources() {
+  const task = requireTask()
+  writeStoredResourceBlock(task.taskId, null)
+  await syncResourceBlock()
+  logAction('unblock resources')
+  return { images: false, media: false, fonts: false, patterns: [] }
+}
+
 // ---------------------------------------------------------------------------
 // Input (coordinates are CSS pixels, origin top-left of the viewport)
 
@@ -6055,6 +6350,8 @@ export async function handOff(message) {
       .send('Emulation.clearDeviceMetricsOverride', {}, state.sessionId)
       .catch(() => {})
   }
+  // Likewise blockResources: the user sees and drives the page whole.
+  await syncResourceBlock().catch(() => {})
   return { done: true }
 }
 
@@ -6081,6 +6378,7 @@ export async function takeOver() {
     // and screenshots work again — with this tab's override if one was set.
     await applyAgentViewport(await cdpClient(), state.sessionId, state.targetId,
                              state.viewportByTarget.get(state.targetId)?.request ?? null)
+    await syncResourceBlock().catch(() => {})
   }
   return { done: true }
 }
@@ -6133,6 +6431,7 @@ export async function waitForAgentControl({ timeout = 600 } = {}) {
       } else if (state.sessionId) {
         await applyAgentViewport(await cdpClient(), state.sessionId, state.targetId,
                                  state.viewportByTarget.get(state.targetId)?.request ?? null)
+        await syncResourceBlock().catch(() => {})
       }
       return { owner: 'agent' }
     }
@@ -6245,9 +6544,13 @@ export async function complete({ success = true, message = undefined,
     // control file is the tailer's exit signal.
     stopSessionMirror(task.taskId)
   }
-  // Drop any persisted viewport so a later session reusing this name starts
-  // at the page area (the task record itself is ephemeral).
-  if (!deferred) writeStoredViewport(task.taskId, null)
+  // Drop any persisted viewport and resource block so a later session reusing
+  // this name starts at the page area with every resource loading (the task
+  // record itself is ephemeral).
+  if (!deferred) {
+    writeStoredViewport(task.taskId, null)
+    writeStoredResourceBlock(task.taskId, null)
+  }
   state.task = null
   state.sessionId = null
   state.targetId = null
@@ -6528,11 +6831,37 @@ export async function deleteSpace(space) {
   return { spaceId, deleted: settled }
 }
 
-/** Creates a browser profile (its own cookies/logins). Returns {profileId}.
- *  Fails on an empty or duplicate display name. */
-export async function createProfile(displayName) {
-  const { profileId } = await phiSend('agentSpace.profiles.create', { displayName })
-  return { profileId }
+/** Creates a browser profile (its own cookies/logins). Returns {profileId,
+ *  agentOnly}. By default it is a USER profile, listed in the user's Settings
+ *  and pickers — only when the user asked for one. `{agentOnly: true}`
+ *  creates an agent-only profile instead, for an isolated environment the
+ *  task needs (e.g. one profile per account): hidden from every user-facing
+ *  profile list and never synced. Fails on an empty or duplicate display
+ *  name. */
+export async function createProfile(displayName, { agentOnly = false } = {}) {
+  const created = await phiSend('agentSpace.profiles.create',
+    { displayName, ...(agentOnly ? { agentOnly: true } : {}) })
+  // An app build that predates agent-only profiles ignores the flag and
+  // creates a visible user profile; its reply carries no `agentOnly` echo.
+  if (agentOnly && created.agentOnly !== true) {
+    throw new Error(
+      'createProfile(name, {agentOnly:true}): this Phi build created a USER ' +
+      `profile (${created.profileId}) — it does not support agent-only profiles. ` +
+      'Update Phi Browser.')
+  }
+  return { profileId: created.profileId, agentOnly: created.agentOnly === true }
+}
+
+/** Deletes an AGENT-ONLY profile (`agentOnly: true` in listProfiles()) and
+ *  all its data — cleanup for profiles you created with {agentOnly: true}.
+ *  A user profile is refused (`profile_not_agent_only`); a profile an agent
+ *  Space or shadow window still uses is refused (`profile_in_use`) —
+ *  complete()/closeShadowWindow() first. Returns {profileId, deleted}. */
+export async function deleteProfile(profileId) {
+  await phiSend('agentSpace.profiles.delete', { profileId })
+  const deleted = !!(await settle(async () =>
+    !(await listProfiles()).some((p) => p.profileId === profileId)))
+  return { profileId, deleted }
 }
 
 /** Renames a profile's display name (profileId from listProfiles()). */
@@ -7714,6 +8043,10 @@ export async function __dispose() {
   if (state.pingTimer) {
     clearInterval(state.pingTimer)
     state.pingTimer = null
+  }
+  if (state.pageAreaTimer) {
+    clearInterval(state.pageAreaTimer)
+    state.pageAreaTimer = null
   }
   // The heredoc round ended: if the agent still owns a live Space, mark it idle
   // (it stays idle until the next round's ensureAgentSpace/takeOver). Skip when

@@ -222,9 +222,14 @@ final class CustomTooltipTests: XCTestCase {
         private(set) var lastPlacement: CustomTooltipPlacement?
         private(set) var lastAnchorScreenRect: CGRect?
         private(set) var frameAnimationDurations: [TimeInterval] = []
+        var surfaceFrame: CGRect?
 
         var surfaceIdentifiers: (panel: ObjectIdentifier, hostingView: ObjectIdentifier)? {
             (ObjectIdentifier(panelToken), ObjectIdentifier(hostingViewToken))
+        }
+
+        var visibleFrame: CGRect? {
+            isVisible ? surfaceFrame : nil
         }
 
         func present(
@@ -233,6 +238,7 @@ final class CustomTooltipTests: XCTestCase {
             screen: NSScreen?,
             themeProvider: ThemeStateProvider,
             placement: CustomTooltipPlacement,
+            drawsCardShadow: Bool,
             frameAnimationDuration: TimeInterval
         ) {
             isVisible = true
@@ -661,6 +667,244 @@ final class CustomTooltipTests: XCTestCase {
 
         XCTAssertEqual(presenter.frameAnimationDurations, [0, 0])
         XCTAssertEqual(presenter.dismissCount, 1)
+    }
+
+    func testInteractiveTooltipHandsOffOnlyAfterExitGrace() {
+        let fixture = makeWindow()
+        let scheduler = ManualScheduler()
+        let presenter = RecordingPresenter()
+        let controller = makeController(
+            fixture: fixture,
+            scheduler: scheduler,
+            presenter: presenter
+        )
+        var configuration = CustomTooltipConfiguration(
+            showDelay: 0,
+            displayDuration: nil,
+            handoffDelay: 0.3,
+            handoffGroup: .tabPreview,
+            handoffFrameAnimationDuration: 0.18
+        )
+        configuration.isInteractive = true
+        let firstOwnerID = UUID()
+        let secondOwnerID = UUID()
+
+        controller.pointerEntered(
+            ownerID: firstOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("First")),
+            configuration: configuration
+        )
+        XCTAssertEqual(controller.interactiveOwnerID, firstOwnerID)
+        controller.pointerExited(ownerID: firstOwnerID)
+        controller.pointerEntered(
+            ownerID: secondOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("Second")),
+            configuration: configuration
+        )
+
+        XCTAssertEqual(controller.activeOwnerID, firstOwnerID)
+        XCTAssertEqual(controller.pendingOwnerID, secondOwnerID)
+        XCTAssertEqual(scheduler.pendingDelays, [0.3, 0.3])
+
+        scheduler.fireNext()
+        XCTAssertTrue(presenter.isVisible)
+        XCTAssertEqual(controller.activeOwnerID, firstOwnerID)
+
+        scheduler.fireNext()
+        XCTAssertEqual(controller.activeOwnerID, secondOwnerID)
+        XCTAssertEqual(controller.interactiveOwnerID, secondOwnerID)
+        XCTAssertEqual(presenter.frameAnimationDurations, [0, 0.18])
+        XCTAssertEqual(presenter.dismissCount, 0)
+    }
+
+    func testInteractiveTooltipKeepsOwnerWhenPointerReachesIt() {
+        let fixture = makeWindow()
+        let scheduler = ManualScheduler()
+        let presenter = RecordingPresenter()
+        var mouseLocation = fixture.mouseLocation
+        let controller = CustomTooltipController(
+            window: fixture.window,
+            presenter: presenter,
+            scheduler: scheduler.schedule,
+            mouseLocation: { mouseLocation },
+            isEligibleForPresentation: { _ in true }
+        )
+        var configuration = CustomTooltipConfiguration(
+            showDelay: 0,
+            displayDuration: nil,
+            handoffDelay: 0.3,
+            handoffGroup: .tabPreview
+        )
+        configuration.isInteractive = true
+        let firstOwnerID = UUID()
+        let surfaceFrame = CGRect(x: fixture.mouseLocation.x + 200, y: fixture.mouseLocation.y - 100,
+                                  width: 200, height: 200)
+        presenter.surfaceFrame = surfaceFrame
+
+        controller.pointerEntered(
+            ownerID: firstOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("First")),
+            configuration: configuration
+        )
+        controller.pointerExited(ownerID: firstOwnerID)
+        controller.pointerEntered(
+            ownerID: UUID(),
+            anchorView: fixture.host,
+            content: AnyView(Text("Crossed")),
+            configuration: configuration
+        )
+        mouseLocation = CGPoint(x: surfaceFrame.midX, y: surfaceFrame.midY)
+
+        scheduler.fireNext()
+        scheduler.fireNext()
+
+        XCTAssertTrue(presenter.isVisible)
+        XCTAssertEqual(controller.activeOwnerID, firstOwnerID)
+        XCTAssertNil(controller.pendingOwnerID)
+        XCTAssertEqual(presenter.dismissCount, 0)
+
+        controller.dismissAll()
+        XCTAssertNil(controller.interactiveOwnerID)
+    }
+
+    func testContentRefreshKeepsInteractiveTooltipDuringExitGrace() {
+        let fixture = makeWindow()
+        let scheduler = ManualScheduler()
+        let presenter = RecordingPresenter()
+        var mouseLocation = fixture.mouseLocation
+        let controller = CustomTooltipController(
+            window: fixture.window,
+            presenter: presenter,
+            scheduler: scheduler.schedule,
+            mouseLocation: { mouseLocation },
+            isEligibleForPresentation: { _ in true }
+        )
+        var configuration = CustomTooltipConfiguration(
+            showDelay: 0,
+            displayDuration: nil,
+            handoffDelay: 0.3,
+            handoffGroup: .tabPreview
+        )
+        configuration.isInteractive = true
+        let ownerID = UUID()
+        presenter.surfaceFrame = CGRect(x: fixture.mouseLocation.x + 200, y: fixture.mouseLocation.y - 100,
+                                        width: 200, height: 200)
+
+        controller.pointerEntered(
+            ownerID: ownerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("Preview")),
+            configuration: configuration
+        )
+        // Between the host and the tooltip.
+        mouseLocation = CGPoint(x: fixture.mouseLocation.x + 150, y: fixture.mouseLocation.y)
+        controller.pointerExited(ownerID: ownerID)
+        controller.refreshVisible(ownerID: ownerID)
+
+        XCTAssertEqual(controller.activeOwnerID, ownerID)
+        XCTAssertEqual(presenter.presentCount, 2)
+        XCTAssertEqual(presenter.dismissCount, 0)
+        XCTAssertEqual(scheduler.pendingDelays, [0.3], "the refresh must not end the exit grace")
+
+        scheduler.fireNext()
+        XCTAssertFalse(presenter.isVisible)
+        XCTAssertNil(controller.activeOwnerID)
+    }
+
+    func testContentRefreshDoesNotBlockInteractiveHandoff() {
+        let fixture = makeWindow()
+        let secondHost = NSView(frame: CGRect(x: 40, y: 80, width: 120, height: 32))
+        fixture.window.contentView?.addSubview(secondHost)
+        let scheduler = ManualScheduler()
+        let presenter = RecordingPresenter()
+        var mouseLocation = fixture.mouseLocation
+        let controller = CustomTooltipController(
+            window: fixture.window,
+            presenter: presenter,
+            scheduler: scheduler.schedule,
+            mouseLocation: { mouseLocation },
+            isEligibleForPresentation: { _ in true }
+        )
+        var configuration = CustomTooltipConfiguration(
+            showDelay: 0,
+            displayDuration: nil,
+            handoffDelay: 0.3,
+            handoffGroup: .tabPreview
+        )
+        configuration.isInteractive = true
+        let firstOwnerID = UUID()
+        let secondOwnerID = UUID()
+
+        controller.pointerEntered(
+            ownerID: firstOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("First")),
+            configuration: configuration
+        )
+        mouseLocation = screenMidpoint(of: secondHost)
+        controller.pointerExited(ownerID: firstOwnerID)
+        controller.pointerEntered(
+            ownerID: secondOwnerID,
+            anchorView: secondHost,
+            content: AnyView(Text("Second")),
+            configuration: configuration
+        )
+        controller.refreshVisible(ownerID: firstOwnerID)
+
+        XCTAssertEqual(controller.activeOwnerID, firstOwnerID)
+        XCTAssertEqual(controller.pendingOwnerID, secondOwnerID)
+
+        scheduler.fireNext()
+        scheduler.fireNext()
+
+        XCTAssertTrue(presenter.isVisible)
+        XCTAssertEqual(controller.activeOwnerID, secondOwnerID)
+        XCTAssertEqual(controller.interactiveOwnerID, secondOwnerID)
+        XCTAssertEqual(presenter.dismissCount, 0)
+    }
+
+    func testInteractiveHandoffShowsNextOwnerAfterActiveTooltipIsDismissed() {
+        let fixture = makeWindow()
+        let scheduler = ManualScheduler()
+        let presenter = RecordingPresenter()
+        let controller = makeController(
+            fixture: fixture,
+            scheduler: scheduler,
+            presenter: presenter
+        )
+        var configuration = CustomTooltipConfiguration(
+            showDelay: 0,
+            displayDuration: nil,
+            handoffDelay: 0.3,
+            handoffGroup: .tabPreview
+        )
+        configuration.isInteractive = true
+        let firstOwnerID = UUID()
+        let secondOwnerID = UUID()
+
+        controller.pointerEntered(
+            ownerID: firstOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("First")),
+            configuration: configuration
+        )
+        controller.pointerExited(ownerID: firstOwnerID)
+        controller.pointerEntered(
+            ownerID: secondOwnerID,
+            anchorView: fixture.host,
+            content: AnyView(Text("Second")),
+            configuration: configuration
+        )
+        controller.dismiss(ownerID: firstOwnerID)
+        XCTAssertFalse(presenter.isVisible)
+
+        scheduler.fireNext()
+
+        XCTAssertTrue(presenter.isVisible)
+        XCTAssertEqual(controller.activeOwnerID, secondOwnerID)
     }
 
     func testSeamlessHandoffDismissesAfterDelayWithoutNewOwner() {

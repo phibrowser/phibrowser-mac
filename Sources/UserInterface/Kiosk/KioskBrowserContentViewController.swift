@@ -62,8 +62,8 @@ final class KioskBrowserContentViewController: NSViewController {
 
     func configureActions(
         onProfileSelection: @escaping (String) -> Void,
-        onSpaceSelection: @escaping (String) -> Void,
-        onOmniBoxRequest: @escaping () -> Void
+        onSpaceSelection: ((String) -> Void)? = nil,
+        onOmniBoxRequest: (() -> Void)? = nil
     ) {
         toolbarView.configureActions(
             onProfileSelection: onProfileSelection,
@@ -184,17 +184,23 @@ final class KioskBrowserContentViewController: NSViewController {
     private func bind(tab: Tab?) {
         tabCancellables.removeAll()
         mountFocusedTab()
-        updateAddressField(with: tab?.url)
+        toolbarView.updateAddress(with: tab?.url, committedOrigin: tab?.securityInfo.locationOrigin)
         toolbarView.updateCanGoBack(tab?.canGoBack ?? false)
         view.window?.title = tab?.title ?? ""
 
         guard let tab else { return }
-        tab.$url
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] url in
-                self?.updateAddressField(with: url)
-            }
-            .store(in: &tabCancellables)
+        if state.isWebAuthenticationSession {
+            tab.$securityInfo
+                .sink { [weak self] info in
+                    self?.toolbarView.updateAddress(with: nil, committedOrigin: info.locationOrigin)
+                }
+                .store(in: &tabCancellables)
+        } else {
+            tab.$url
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] url in self?.toolbarView.updateAddress(with: url) }
+                .store(in: &tabCancellables)
+        }
         tab.$title
             .receive(on: DispatchQueue.main)
             .sink { [weak self] title in
@@ -338,10 +344,6 @@ final class KioskBrowserContentViewController: NSViewController {
             make.top.equalTo(toolbarView.snp.bottom).offset(Layout.panelInset)
             make.trailing.bottom.equalToSuperview().inset(Layout.panelInset)
         }
-    }
-
-    private func updateAddressField(with url: String?) {
-        toolbarView.updateAddress(with: url)
     }
 
     var addressBarAnchorView: NSView {

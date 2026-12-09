@@ -58,6 +58,18 @@ final class HostedSidebarStateTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testFloatingSidebarCanBeReleasedBeforeLoadingItsView() {
+        let state = makeState(spaceId: "unloaded-floating-sidebar")
+        weak var releasedSidebar: FloatingSidebarViewController?
+        autoreleasepool {
+            let sidebar = FloatingSidebarViewController(
+                browserState: state, mediaController: SidebarMediaController(browserState: state))
+            releasedSidebar = sidebar
+            XCTAssertFalse(sidebar.isViewLoaded)
+        }
+        XCTAssertNil(releasedSidebar)
+    }
+
     func testMediaVisitHistoryKeepsAllLiveTabsWhileSwitcherStaysLimited() {
         let state = makeState(spaceId: "media-history")
         let tabs = (0..<12).map { index in
@@ -708,6 +720,65 @@ final class HostedSidebarStateTests: XCTestCase {
         session.omniBoxContainerViewController?.hideOmniBox()
     }
 
+    func testTrafficLightsFollowTheLatestAnimatedSidebarToggle() async throws {
+        let slot = makeSlot()
+        let session = makeSession(in: slot, spaceId: "sidebar-toggle")
+        session.presentInShell(deferringChromium: true)
+        let split = try XCTUnwrap(slot.shell?.split)
+        split.floatingSidebarHost.prefersReducedMotion = { false }
+        let window = try XCTUnwrap(slot.shell?.window)
+        window.orderFront(nil)
+        await drainPresentationUpdates()
+        let buttons = try [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].map {
+            try XCTUnwrap(window.standardWindowButton($0))
+        }
+        func assertHidden(_ hidden: Bool, line: UInt = #line) {
+            for button in buttons { XCTAssertEqual(button.isHidden, hidden, line: line) }
+        }
+
+        split.view.layoutSubtreeIfNeeded()
+        split.setSidebarCollapsed(true, animated: false)
+        session.refreshTrafficLightVisibility()
+        assertHidden(true)
+
+        split.toggleSidebar()
+        session.refreshTrafficLightVisibility()
+        assertHidden(true)
+        split.toggleSidebar()
+        try await Task.sleep(for: .seconds(SidebarToggleAnimation.duration * 2))
+        assertHidden(true)
+
+        split.setSidebarCollapsed(false, animated: false)
+        session.refreshTrafficLightVisibility()
+        assertHidden(false)
+        split.toggleSidebar()
+        session.refreshTrafficLightVisibility()
+        assertHidden(true)
+
+        // Reverse again while the first opening's reveal is still pending.
+        split.toggleSidebar()
+        XCTAssertFalse(split.isSidebarCollapsed)
+        try await Task.sleep(for: .seconds(SidebarToggleAnimation.duration / 4))
+        XCTAssertFalse(split.isSidebarCollapsed)
+        split.toggleSidebar()
+        XCTAssertTrue(split.isSidebarCollapsed)
+        let column = split.sidebarHost.view
+        var widthAtReveal: CGFloat?
+        let observation = buttons[0].observe(\.isHidden, options: [.new]) { _, change in
+            if change.newValue == false, widthAtReveal == nil { widthAtReveal = column.frame.width }
+        }
+        split.toggleSidebar()
+        XCTAssertFalse(split.isSidebarCollapsed)
+        session.refreshTrafficLightVisibility()
+        assertHidden(true)
+        try await Task.sleep(for: .seconds(SidebarToggleAnimation.duration * 2))
+        observation.invalidate()
+        XCTAssertFalse(split.isSidebarCollapsed)
+        assertHidden(false)
+        // Shown once the column has opened, never on the way.
+        XCTAssertEqual(try XCTUnwrap(widthAtReveal), column.frame.width, accuracy: 0.5)
+    }
+
     func testPresentedShellMatchesTrafficLightInsetsAcrossLayoutChanges() async throws {
         let slot = makeSlot()
         let session = makeSession(in: slot, spaceId: "traffic-light-layouts")
@@ -1000,6 +1071,41 @@ final class HostedSidebarStateTests: XCTestCase {
         bar.view.removeFromSuperview()
     }
 
+    /// While the floating sidebar holds its own traffic lights, the window
+    /// answers `standardWindowButton(_:)` with those; parked off screen, they
+    /// would put the picker under the titlebar's.
+    func testSpacePickerClearsTheTitlebarsLightsWhileTheSidebarHoldsItsOwn() throws {
+        PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
+        let slot = makeSlot()
+        let session = makeSession(in: slot, spaceId: "picker-sidebar-lights")
+        let window = try XCTUnwrap(slot.shell?.window)
+        // As while the floating sidebar shows its lights: the titlebar's hide.
+        let titlebarLights = try [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .map { try XCTUnwrap(window.titlebarButton($0)) }
+        titlebarLights.forEach { $0.isHidden = true }
+        defer { titlebarLights.forEach { $0.isHidden = false } }
+        let lights = SidebarTrafficLightsView(frame: NSRect(x: -300, y: window.frame.height - 40, width: 80, height: 30))
+        window.contentView?.addSubview(lights)
+        defer { lights.removeFromSuperview() }
+        lights.isActive = true
+        let sidebarZoom = try XCTUnwrap(window.standardWindowButton(.zoomButton))
+        XCTAssertTrue(sidebarZoom.superview === lights,
+            "precondition: the window answers with the sidebar's zoom button")
+
+        let bar = TabStripBarController(browserState: session.browserState)
+        bar.view.frame = NSRect(x: 0, y: window.frame.height - 42, width: 1000, height: 36)
+        let picker = try XCTUnwrap(descendants(of: bar.view)
+            .first { $0.accessibilityIdentifier() == "tabStrip.spacePicker" })
+        window.contentView?.addSubview(bar.view)
+        defer { bar.view.removeFromSuperview() }
+        bar.view.layoutSubtreeIfNeeded()
+
+        let green = try XCTUnwrap(window.titlebarButton(.zoomButton))
+        XCTAssertFalse(green.superview is SidebarTrafficLightsView)
+        XCTAssertEqual(picker.convert(picker.bounds, to: nil).minX - green.convert(green.bounds, to: nil).maxX,
+                       10, accuracy: 0.01, "the picker clears the titlebar's lights, not the sidebar's")
+    }
+
     func testSpacePickerAlignmentIgnoresOtherViewsFrameChanges() {
         let window = ZoomButtonLookupCountingWindow()
         defer { window.close() }
@@ -1094,6 +1200,11 @@ final class HostedSidebarStateTests: XCTestCase {
     }
 
     func testHostedTitlebarGapsReachWindowWithoutDiscardingContentHits() throws {
+        // This fixture exercises the titlebar gap provided by the page margin.
+        let key = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.rawValue
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(false, forKey: key)
         for mode: LayoutMode in [.performance, .balanced, .comfortable] {
             PhiPreferences.GeneralSettings.saveLayoutMode(mode)
             let slot = makeSlot()

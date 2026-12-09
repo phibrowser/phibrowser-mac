@@ -23,6 +23,10 @@ struct TabSecurityInfo {
     let certificates: [SecCertificate]
     let raw: [String: Any]
 
+    var locationOrigin: String? {
+        raw["committedOrigin"] as? String
+    }
+
     init(isSecure: Bool, certificates: [SecCertificate], raw: [String: Any]) {
         self.isSecure = isSecure
         self.certificates = certificates
@@ -231,6 +235,8 @@ class Tab: WebContentRepresentable {
     var storedTitle: String?
     /// Original URL persisted in the database for pinned tabs, immune to navigation KVO.
     var pinnedUrl: String?
+    /// Locally replaced saved URLs awaiting store publication, in write order.
+    var pendingSavedURLReplacements: [String] = []
     /// Creation date persisted on the pinned-tab record, exported as
     /// ADD_DATE by the Netscape bookmark HTML export. nil for tabs not
     /// built from a pinned record.
@@ -352,6 +358,15 @@ class Tab: WebContentRepresentable {
         isCurrentlyAudible = false
         isAudioMuted = false
         isMediaSessionMuted = false
+        // A pinned tab or bookmark outlives its WebContents; without a reset
+        // its last capture state stays on screen after the contents close.
+        isCapturingAudio = false
+        isCapturingVideo = false
+        isCapturingWindow = false
+        isCapturingDisplay = false
+        isCapturingTab = false
+        isBeingMirrored = false
+        isSharingScreen = false
         hasWebContent = wrapper != nil
         isDiscarded = wrapper?.isDiscarded ?? false
         if let wrapper, wrapper.responds(to: Self.isUnloadedSelector) {
@@ -367,15 +382,11 @@ class Tab: WebContentRepresentable {
         // A new WebContents starts out not kept loaded.
         pushKeepLoaded()
 
-        // The notification comes on whichever thread wrote a default (the sync
-        // engine writes off the main thread), so hop before comparing values.
-        let keepLoadedSetting = PhiPreferences.GeneralSettings.keepPinnedTabsLoaded
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: DispatchQueue.main)
-            .map { _ in keepLoadedSetting.loadValue() }
-            .prepend(keepLoadedSetting.loadValue())
-            .removeDuplicates()
+        // A change can come on whichever thread wrote it (the sync engine
+        // writes off the main thread).
+        PhiPreferences.GeneralSettings.keepPinnedTabsLoaded.sharedValuePublisher
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, self.isPinned else { return }
                 self.pushKeepLoaded()
@@ -512,6 +523,10 @@ class Tab: WebContentRepresentable {
         wrapper.publisher(for: \.isSharingScreen)
             .assign(to: \.isSharingScreen, on: self)
             .store(in: &cancellables)
+
+#if DEBUG
+        installIssue259CaptureFlagsDebugLoggingIfEnabled()
+#endif
         
         wrapper.publisher(for: \.title)
             .replaceNil(with: "")
@@ -519,8 +534,8 @@ class Tab: WebContentRepresentable {
                 guard let self else { return }
                 if let localTitle = self.storedTitle, !localTitle.isEmpty {
                     self.title = localTitle
-                } else if BookmarkManagerRoute.matches(self.url) {
-                    self.title = BookmarkManagerRoute.tabTitle
+                } else if let page = NativeTabPage(url: self.url) {
+                    self.title = page.tabTitle
                 } else if self.usesNativeNTP, Self.isUntitledNTPTitle(title, url: self.url) {
                     // A blank off-the-record chrome://newtab has no page
                     // title, so Chromium reports the raw URL — e.g. in an
@@ -753,7 +768,12 @@ class Tab: WebContentRepresentable {
         return true
     }
 
+    /// A user close: it becomes an entry in the Space's Undo history.
     @objc func close() {
+        close(recordingUndo: true)
+    }
+
+    func close(recordingUndo: Bool) {
         // While the agent controls its Space, the watching user cannot close
         // its tabs (the ✕ button, split close, ⌘W all funnel here) — the agent
         // drives tab lifecycle over CDP. Taking control re-enables it.
@@ -761,6 +781,11 @@ class Tab: WebContentRepresentable {
            let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
            MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(state.spaceId) }) {
             return
+        }
+        let recordUndo = { [self] in
+            guard recordingUndo, windowId != 0,
+                  let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { return }
+            MainActor.assumeIsolated { state.expectUndoableClose(of: [self]) }
         }
         if isActive, windowId != 0 {
             let manager = SpaceSessionControllersManager.shared
@@ -783,6 +808,7 @@ class Tab: WebContentRepresentable {
                 }
                 controller.slot?.markTabDrivenClose(for: controller.spaceId)
             }
+            recordUndo()
             state?.prepareForActiveTabClose(tabId: guid)
             // Let Chromium handle active-tab teardown to avoid close flicker.
             ChromiumLauncher.sharedInstance().bridge?.executeCommand(
@@ -790,6 +816,7 @@ class Tab: WebContentRepresentable {
                 windowId: Int64(windowId)
             )
         } else {
+            recordUndo()
             webContentWrapper?.close()
         }
     }
@@ -925,6 +952,31 @@ class Tab: WebContentRepresentable {
     func goForward() {
         webContentWrapper?.goForward()
     }
+
+    func goBack(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goBackInNewTab(foreground: foreground)
+        } else {
+            goBack()
+        }
+    }
+
+    func goForward(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goForwardInNewTab(foreground: foreground)
+        } else {
+            goForward()
+        }
+    }
+
+    /// As in Chrome: ⌘-click on Back/Forward opens the page in a new
+    /// background tab, ⌘⇧-click in a new foreground tab. Nil for a plain click.
+    static func newTabForeground(forButtonClick event: NSEvent?) -> Bool? {
+        guard let event, event.type == .leftMouseUp, event.modifierFlags.contains(.command) else {
+            return nil
+        }
+        return event.modifierFlags.contains(.shift)
+    }
     
     func reload() {
         webContentWrapper?.reload()
@@ -1040,9 +1092,11 @@ extension Tab: Equatable {
 }
 
 extension Tab: Hashable {
+    // `guidInLocalDB` changes while a tab is live (pin, bookmark, split), and
+    // AppKit hash tables such as NSOutlineView's item map bridge to this hash.
+    // Hashing a mutable field strands their entries and crashes later lookups.
     func hash(into hasher: inout Hasher) {
         hasher.combine(guid)
-        hasher.combine(guidInLocalDB)
     }
 }
 
@@ -1100,14 +1154,62 @@ extension Tab {
 }
 
 extension Tab {
-    /// Aggregate "capturing media" signal that drives the tab's recording
-    /// badge. Matches the rule the normal-tab favicon badge uses (microphone,
-    /// camera, screen share) so split panes light up under the same
-    /// conditions as standalone tabs.
+    /// Microphone or camera capture — drives the red recording badge only.
     var isCapturingMedia: Bool {
-        isCapturingAudio || isCapturingVideo || isSharingScreen
+        isCapturingAudio || isCapturingVideo
+    }
+
+    /// Tab running screen capture (e.g. a video-call tab presenting).
+    var isPresentingScreenShare: Bool {
+        isSharingScreen && !isBeingMirrored
+    }
+
+    /// Tab whose content is sent to a remote peer (mirrored capture target).
+    var isBeingSharedRemotely: Bool {
+        isBeingMirrored
+    }
+
+    /// Any favicon or sidebar capture glyph for this tab.
+    var showsCaptureIndicator: Bool {
+        isCapturingMedia || isPresentingScreenShare || isBeingSharedRemotely
     }
 }
+
+#if DEBUG
+extension Tab {
+    /// Temporary instrumentation for #259 — remove before merge. Enable with
+    /// `PHI_CAPTURE_FLAGS_DEBUG=1` in the scheme environment or shell.
+    fileprivate func installIssue259CaptureFlagsDebugLoggingIfEnabled() {
+        guard ProcessInfo.processInfo.environment["PHI_CAPTURE_FLAGS_DEBUG"] == "1" else { return }
+
+        let flagPublishers: [AnyPublisher<Void, Never>] = [
+            $isCapturingAudio.map { _ in () }.eraseToAnyPublisher(),
+            $isCapturingVideo.map { _ in () }.eraseToAnyPublisher(),
+            $isCapturingWindow.map { _ in () }.eraseToAnyPublisher(),
+            $isCapturingDisplay.map { _ in () }.eraseToAnyPublisher(),
+            $isCapturingTab.map { _ in () }.eraseToAnyPublisher(),
+            $isBeingMirrored.map { _ in () }.eraseToAnyPublisher(),
+            $isSharingScreen.map { _ in () }.eraseToAnyPublisher(),
+        ]
+
+        Publishers.MergeMany(flagPublishers)
+            .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                let host = self.url.flatMap { URL(string: $0)?.host } ?? "—"
+                AppLogWarn(
+                    "[issue-259 capture] tabId=\(self.guid) windowId=\(self.windowId) "
+                        + "active=\(self.isActive) host=\(host) "
+                        + "audio=\(self.isCapturingAudio) video=\(self.isCapturingVideo) "
+                        + "capturingWindow=\(self.isCapturingWindow) capturingDisplay=\(self.isCapturingDisplay) "
+                        + "capturingTab=\(self.isCapturingTab) mirrored=\(self.isBeingMirrored) "
+                        + "sharingScreen=\(self.isSharingScreen)"
+                )
+            }
+            .store(in: &cancellables)
+    }
+}
+#endif
 
 extension Tab {
     /// Test seam: the capture flags are normally driven by Chromium KVO,
@@ -1115,10 +1217,16 @@ extension Tab {
     /// indicator path without a live WebContents.
     func setCaptureStateForTesting(audio: Bool = false,
                                    video: Bool = false,
-                                   sharingScreen: Bool = false) {
+                                   sharingScreen: Bool = false,
+                                   beingMirrored: Bool = false) {
         isCapturingAudio = audio
         isCapturingVideo = video
         isSharingScreen = sharingScreen
+        isBeingMirrored = beingMirrored
+    }
+
+    func setAudibleForTesting(_ audible: Bool) {
+        isCurrentlyAudible = audible
     }
 }
 

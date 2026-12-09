@@ -673,6 +673,33 @@ store, a Space, a URL rule, a setting, a theme or a Profile.
 | `CommandDispatcher.swift` layout shortcut | `saveLayoutMode` | Unchanged; the settings mirror sends the change, as for every writer of the ten |
 | `PhiSyncEngine.swift`, `PinKind.swift`, `BookmarkKind.swift`, the two local-access files, `LocalStore+PinnedTabScope.swift` (`applyPinSplitPanesBody`, `applyPinSplitLayoutBody`), `LocalStore+Bookmark.swift` (landing with `layout:`) | The wire sync of wider splits | Merged, not reached: only the engine calls them, and the engine is not built |
 
+### The merge of the dev line at `d19373f7` (2026-12-08)
+
+Every place that dev's 310 commits after `461fd42d` added or changed and that reads or writes
+a family that this branch moved or put behind a facade
+([the integration page](phi-data-core.md#the-merge-of-the-mac-dev-line-at-d19373f7)). Found by
+the call-site gate on the merged tree, which fails on every legacy store call outside its
+allowlist, and by the compiler, which fails on every removed legacy type and writer.
+
+| Site (after the merge) | Dev | Now |
+| --- | --- | --- |
+| `SpaceUndo/BookmarkUndoCommands.swift` `BookmarkPresenceUndoCommand` (delete, recreate), `BookmarkMoveUndoCommand` | `deleteBookmark`, `createDirectory` and `createBookmark` with an ID the app mints, `updateBookmark(iconName:)`, `moveBookmark` | Bookmark facade `delete`, `createFolder` and `createBookmark` (the facade answers the new ID at submission; the Undo ID map aliases the old ID to it), `edit` with the icon, `move` |
+| `SpaceUndo/BookmarkUndoCommands.swift` `LocalStore.isWritten` | `getTab(by:)` | `bookmarkStore.record(id:)`, then `pinStore.record(id:)` (a Pin of the Profile or the app belongs to every Space) |
+| `SpaceUndo/ReplaceSavedPageUndoCommand.swift` | `getTab(by:)`, `activePinnedTab(resolving:)` on `mainContext`, and `replaceSavedPage`, one legacy transaction that checks the expected values and writes | Reads the row through the bookmark or Pin facade, checks the expected address and title on the main actor, then awaits the facade's `edit` (`BookmarkEdit(title:url:)`, `PinEdit`) |
+| `SpaceUndo/SpaceDeletionUndoCommand.swift` `SpaceSnapshot` | `pinnedTabScope()`, `pinnedTabs` and a `FetchDescriptor<TabDataModel>` on `mainContext`; `createPinnedTab`, `createDefaultRootDir` | `pinStore.pins(at:)` (only at the Space scope) and `bookmarkStore.tree(of:)` mapped by `BookmarkManager.mappedBookmarks(from:)`; Pin facade `create`, bookmarks through `BookmarkPresenceUndoCommand.create`; the core makes the bookmark root with the Space |
+| `SpaceManager.swift` `recreateSpace(from:)`, `themeRecords`, `restoreThemeRecords` | `createSpace(afterSpaceId:)`, then the account defaults' theme maps | `createSpaceReadyForContent(afterSpaceId:)` (waits until the core took the creation); the theme from `coreSpaceThemes`, restored through `setTheme`, `setThemePalette`, `setOverlaySaturation`, `setPureThemeSliderValue` |
+| `SpaceUndo/SpaceMoveUndoCommands.swift` `BookmarkSpaceMoveUndoCommand` | `getTab(by:)`, `moveBookmarks`, `performBackgroundWriteAndWait` | `bookmarkStore.record(id:)`, facade `moveToSpace`, the ticket's answer |
+| `SpaceUndo/TabMoveUndoSteps.swift` `PinnedPresenceUndoStep` | `removePinnedTab`, `moveOrCreatePinnedTab` with a stand-in | Pin facade `deletePanes`, `create` (the answered ID is aliased) |
+| `BrowserState.swift`, `BrowserState+Bookmark.swift`, `BrowserState+Split.swift`, `BookmarkModel.swift` (dev's Undo recording beside its legacy writes) | The recording, then a legacy write with an ID the app minted | The branch's facade writes kept; the recording follows them with the IDs the ticket answered (`recordAddition`, `recordPin`, `recordTabBinding`, `recordPinnedAddition`, `recordSplitPin`) |
+| `LibrarySpaceManagementView.swift`, `SpaceSessionController+Actions.swift`, `BookmarkModel+Sidebar.swift`, `BookmarkManagerViewController.swift` (edit dialogs) | `localStore.moveBookmark` for a folder the editor created | `BookmarkManager.moveBookmark(guid:toFolderGuid:)`, the facade's `move`, inside dev's Undo gesture |
+| `SpaceSessionController+Actions.swift` (Ctrl-Tab through a split bookmark) | `localStore.updateLastSeen` | Bookmark facade `markSeen` |
+| `TabArchive/TabArchiveCoordinator.swift`, `History/LocalArchiveProvider.swift` | `getAllSpaces()`, `getAllSpaces(profileId:)` | `SpaceManager.storeSpaces(of:)`, the core's read model. The archive's own rows stay in the legacy-format shell (allowlisted below) |
+| `ProfileManager.swift` (the deletion's archive cleanup) | `performBackgroundWriteAndWaitThrowing` with `deleteTabArchiveData(profileId:in:)` | `LocalStore.deleteTabArchiveData(profileId:)` in `LocalStore+TabArchive.swift`: the store's own device-local rows; refused once the core claimed the account |
+| `ProfileManager.swift`, `AgentSpaceManager.swift`, `AgentSpaceRouter+Management.swift`, `DataCoreChromiumProfiles.swift` (agent-only Profiles) | `createProfile(agentOnly:)` on the device, `PhiAgentOnlyProfileIds` | Kept: an agent-only Profile is made on the device and marked device-only for the core (`isAgentProfile`); a user Profile still goes through `addProfile` |
+| `SpaceManager.userSpaceCountForAnalytics`, `PhiChromiumCoordinator.initApplication` | The sync-hidden Spaces of `PhiSpaceSyncState` | No hidden set: the read model lists only the Spaces the account shows, and the legacy sync state is not built |
+| `AccountDeletionLocalDataRemoval.swift` | Deletes the shared device item | Not carried with the shared device item |
+| `SpaceManager.coreHarmony` | (No change; dev added `ThemePalette.Harmony.analogousThree`) | Sent as `analogous`: the core's palette has no such harmony |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
@@ -718,6 +745,9 @@ site of either configuration is listed.
 Per family, every reader (R) and writer (W) of the app's built code by file and enclosing function
 (the number of sites when more than one), and the facade or read-model path it goes through. No
 reader or writer of a family goes around these paths, except the legacy paths in the next table.
+The tables are from the audit of 2026-11-22. The readers and writers that the merge of
+`d19373f7` added (Space Undo, the tab archive, agent-only Profiles) are listed in "The merge of
+the dev line at `d19373f7`" above; they go through the same paths.
 
 #### Profiles
 
@@ -852,8 +882,9 @@ why it is allowed. This is the gate's allowlist; the gate fails on any other.
 | `Application/AppController+UserDataBackup.swift` | The backup export's reads of the legacy files and the backup import's writes (10 sites) | The import is refused by guard I1; the export reads the legacy files as data ("The data folder guards (G)") |
 | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `OmniboxNativeSnapshotReader`'s legacy row reader | Reached only for a store without the core's bookmark and Pin sources; `Account.localStorage` gives every store both |
 | `States/BrowserState+Omnibox.swift` | `localStore.container != nil` | Whether the store is open, which gates the omnibox's admitted jobs on the store's writer queue; it reads no row |
+| `States/TabArchive/TabArchiveCoordinator.swift` | `store.getMainContext() != nil` | Whether the account's legacy-format shell is open, which holds the device-local tab archives that the core does not carry (since the merge of `d19373f7`); it reads no row of a moved family |
 
-`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (69 on this
+`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (94 on this
 tree) with its reason.
 
 ### The call-site gate
@@ -863,10 +894,11 @@ left out) and fails, naming file, line and rule, when built code outside the all
 a name of the legacy store functions removed on this branch (129 names as calls; 34 names that another
 declaration of the app shares, or that the getters and split writers share, by the legacy call shape; only the store's private generic helpers such as `insert`, `children` and `clamp` are not matched), one of the legacy store's kept readers and
 writers (the guest migration's bookmark root and Profile row, the backup import's Profile writer,
-the Pin scope row, `getMainContext`, `mainContext`, the writer queue, the omnibox's legacy reads),
+the Pin scope row, `getMainContext`, `mainContext`, the writer queue, called with parentheses or a
+trailing closure since the merge of `d19373f7`, the omnibox's legacy reads),
 or a direct access to the legacy models (`FetchDescriptor` of a legacy model, a legacy row made,
 `ModelContext(`/`ModelContainer(`, a store's `container`). It runs nothing of the app and needs no
-build. On this tree: 646 files, 176 rules, 69 allowlisted hits, 0 violations, exit 0.
+build. On this tree: 701 files, 176 rules, 94 allowlisted hits, 0 violations, exit 0.
 
 Negative control (scratchpad `a7/negative_control.sh`, output `a7/negative_control.out`): with one
 direct legacy writer call appended to `Sources/States/ProfileManager.swift` in a scratch edit
@@ -874,3 +906,10 @@ direct legacy writer call appended to `Sources/States/ProfileManager.swift` in a
 1 and named it (`Sources/States/ProfileManager.swift:718: error: KEPT legacy store call site
 'upsertProfileDisplayNames' outside the allowlist`); with the file restored (SHA-256 and `cmp` equal to
 the copy taken before) it passed again (exit 0, 0 violations).
+
+The writer-queue rule missed a call with a trailing closure
+(`performBackgroundWriteAndWaitThrowing { … }`), which is how dev's archive cleanup in
+`ProfileManager` called it. Since the merge of `d19373f7` the rule matches either form. Negative
+control: on a copy of `Sources` with `await store.performBackgroundWriteAndWait { _ in }`
+appended to `ProfileManager.swift` in a new method, the gate failed with exit 1 and named it
+(`KEPT legacy store call site 'the writer queue' outside the allowlist`); the tree itself passes.

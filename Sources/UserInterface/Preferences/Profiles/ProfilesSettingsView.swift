@@ -12,16 +12,23 @@ import AppKit
 /// Profile lifecycle routes through `ProfileManager`; `SpaceManager` is observed
 /// for each profile's Space count and the delete guard. Renaming happens in the
 /// row itself (`InlineRenameField`): the pencil, a double-click, or Enter on the
-/// selected row starts it.
+/// selected row starts it. Agent profiles (`ProfileManager.agentProfiles`) are
+/// hidden until the eye button in the toolbar reveals them in their own
+/// section; they can then be inspected, renamed, and deleted like any other.
 struct ProfilesSettingsView: View {
     @ObservedObject private var spaceManager = SpaceManager.shared
     @ObservedObject private var profileManager = ProfileManager.shared
 
     @State private var selectedProfileId: String?
+    /// Whether the list shows the agent profiles section. Off each time the
+    /// pane opens: agent profiles are hidden unless the user asks.
+    @State private var showsAgentProfiles = false
     /// The profile whose name is being edited in place, and the field's text.
     @State private var renamingProfileId: String?
     @State private var renameDraft = ""
-    @FocusState private var isListFocused: Bool
+    /// Gives the list the keyboard each time the pane is shown.
+    @ObservedObject var listFocus: SettingsListFocus
+    @FocusState private var focusedListGeneration: Int?
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -40,9 +47,8 @@ struct ProfilesSettingsView: View {
             if selectedProfileId == nil { selectInitialProfile() }
         }
         // Keep the selection valid as the profile list changes (create/delete,
-        // and a Profile that the data core holds as unavailable, which is not
-        // shown: `ProfileManager.shownProfiles`).
-        .onChange(of: profileManager.shownProfiles.map(\.profileId)) { ids in
+        // or the agent section being hidden).
+        .onChange(of: visibleProfiles.map(\.profileId)) { ids in
             if let sel = selectedProfileId, ids.contains(sel) { return }
             selectInitialProfile()
         }
@@ -66,9 +72,16 @@ struct ProfilesSettingsView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(profileManager.shownProfiles) { profile in
+                        ForEach(profileManager.userAssignableProfiles) { profile in
                             profileListRow(profile)
                                 .id(profile.profileId)
+                        }
+                        if showsAgentProfiles, !profileManager.agentProfiles.isEmpty {
+                            agentSectionHeader
+                            ForEach(profileManager.agentProfiles) { profile in
+                                profileListRow(profile)
+                                    .id(profile.profileId)
+                            }
                         }
                     }
                     .padding(6)
@@ -78,7 +91,10 @@ struct ProfilesSettingsView: View {
                 // these itself while it is editing.
                 .focusable()
                 .focusEffectDisabled()
-                .focused($isListFocused)
+                .focused($focusedListGeneration, equals: listFocus.generation)
+                .onChange(of: listFocus.generation) { _, generation in
+                    focusedListGeneration = generation
+                }
                 .onKeyPress(.return) {
                     guard renamingProfileId == nil, let profile = selectedProfile else { return .ignored }
                     beginRename(profile)
@@ -105,10 +121,43 @@ struct ProfilesSettingsView: View {
                               disabled: selectedProfile == nil,
                               action: renameSelected)
                 Spacer()
+                toolbarDivider
+                toolbarButton(systemName: showsAgentProfiles ? "eye.slash" : "eye",
+                              help: agentProfilesToggleTitle,
+                              disabled: profileManager.agentProfiles.isEmpty && !showsAgentProfiles,
+                              action: { showsAgentProfiles.toggle() })
+                    // The icon alone reads as "Show"/"Hide" to VoiceOver.
+                    .accessibilityLabel(agentProfilesToggleTitle)
             }
             .frame(height: 34)
         }
         .settingsCardChrome()
+    }
+
+    private var agentProfilesToggleTitle: String {
+        showsAgentProfiles
+            ? NSLocalizedString("settings.profiles.hideAgentProfilesTooltip", value: "Hide agent profiles",
+                                comment: "Profiles settings - tooltip of the toolbar button that hides the agent profiles section")
+            : NSLocalizedString("settings.profiles.showAgentProfilesTooltip", value: "Show agent profiles",
+                                comment: "Profiles settings - tooltip of the toolbar button that shows the profiles agents created for their own work")
+    }
+
+    private var agentSectionHeader: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(NSLocalizedString("settings.profiles.agentSectionTitle", value: "Agent Profiles",
+                                   comment: "Profiles settings - header of the list section with the profiles agents use, shown after the user's own profiles"))
+                .font(.system(size: 12))
+                .themedForeground(.textSecondary)
+            Text(NSLocalizedString("settings.profiles.agentSectionHint", value: "Used by agents for their own browsing. Hidden from your profile lists.",
+                                   comment: "Profiles settings - explanation under the Agent Profiles section header"))
+                .font(.system(size: 11))
+                .themedForeground(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
@@ -228,22 +277,44 @@ struct ProfilesSettingsView: View {
 
     // MARK: - Selection
 
+    /// The rows the list shows, in order: the user's profiles, then the agent
+    /// profiles while their section is revealed.
+    private var visibleProfiles: [PhiBrowserProfile] {
+        showsAgentProfiles
+            ? profileManager.userAssignableProfiles + profileManager.agentProfiles
+            : profileManager.userAssignableProfiles
+    }
+
     private var selectedProfile: PhiBrowserProfile? {
         guard let id = selectedProfileId else { return nil }
-        return profileManager.shownProfiles.first(where: { $0.profileId == id })
+        return visibleProfiles.first(where: { $0.profileId == id })
+    }
+
+    private func isAgentProfile(_ profile: PhiBrowserProfile) -> Bool {
+        PhiPreferences.AgentSpaces.isAgentProfile(profileId: profile.profileId,
+                                                  displayName: profile.displayName)
     }
 
     private var canDeleteSelected: Bool {
         // Step R5 (docs/phi-data-core.md): the core deletes the Profile's
         // Spaces with it and names every refusal in the preview, so a Profile
         // in use by a Space is deletable; only the default Profile is not.
-        guard let profile = selectedProfile else { return false }
-        return profile.profileId != LocalStore.defaultProfileId
+        guard let profile = selectedProfile,
+              profile.profileId != LocalStore.defaultProfileId else { return false }
+        // An agent profile can also back an open shadow window, which is not a
+        // Space.
+        if isAgentProfile(profile),
+           AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: {
+               $0.profileId == profile.profileId
+           }) {
+            return false
+        }
+        return true
     }
 
     private func selectInitialProfile() {
-        let preferred = profileManager.shownProfiles.first(where: { $0.profileId == LocalStore.defaultProfileId })
-            ?? profileManager.shownProfiles.first
+        let preferred = profileManager.userAssignableProfiles.first(where: { $0.profileId == LocalStore.defaultProfileId })
+            ?? profileManager.userAssignableProfiles.first
         if let profile = preferred {
             select(profile.profileId)
         } else {
@@ -255,12 +326,12 @@ struct ProfilesSettingsView: View {
         // Selecting another row cancels an edit in progress.
         if renamingProfileId != profileId { renamingProfileId = nil }
         selectedProfileId = profileId
-        isListFocused = true
+        focusedListGeneration = listFocus.generation
     }
 
     private func moveSelection(by offset: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
         guard renamingProfileId == nil else { return .ignored }
-        let ids = profileManager.shownProfiles.map(\.profileId)
+        let ids = visibleProfiles.map(\.profileId)
         guard !ids.isEmpty else { return .ignored }
         let current = selectedProfileId.flatMap { ids.firstIndex(of: $0) } ?? (offset > 0 ? -1 : ids.count)
         let next = min(max(current + offset, 0), ids.count - 1)
@@ -318,7 +389,7 @@ struct ProfilesSettingsView: View {
     private func endRename(_ profileId: String) {
         guard renamingProfileId == profileId else { return }
         renamingProfileId = nil
-        isListFocused = true
+        focusedListGeneration = listFocus.generation
     }
 
     /// The inline red message under the field: only a duplicate shows one. An
@@ -326,7 +397,8 @@ struct ProfilesSettingsView: View {
     private func renameError(for profile: PhiBrowserProfile) -> String? {
         let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              profileManager.displayNameExists(trimmed, excluding: profile.profileId) else { return nil }
+              profileManager.displayNameExists(trimmed, excluding: profile.profileId,
+                                               includingAgentProfiles: isAgentProfile(profile)) else { return nil }
         return ProfileNameFieldValidator.duplicateNameMessage
     }
 
@@ -335,7 +407,8 @@ struct ProfilesSettingsView: View {
     private func commitRename(_ profile: PhiBrowserProfile, text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              !profileManager.displayNameExists(trimmed, excluding: profile.profileId) else { return false }
+              !profileManager.displayNameExists(trimmed, excluding: profile.profileId,
+                                                includingAgentProfiles: isAgentProfile(profile)) else { return false }
         endRename(profile.profileId)
         guard trimmed != profile.displayName else { return true }
         profileManager.renameLocalProfile(profile.profileId, to: trimmed) { success, error in

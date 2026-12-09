@@ -73,6 +73,22 @@ final class TabPageColorTests: XCTestCase {
 
 @MainActor
 final class TabAudioStateTests: XCTestCase {
+    /// A pinned tab keeps its `Tab` after its contents close; the capture dot
+    /// must go with the contents.
+    func testRemovalClearsCaptureState() {
+        let wrapper = PageColorTestWebContentWrapper(urlString: "https://meet.example")
+        wrapper.isCapturingVideo = true
+        wrapper.isBeingMirrored = true
+        let tab = makeTab(wrapper)
+        XCTAssertTrue(tab.isCapturingMedia, "Precondition.")
+        XCTAssertTrue(tab.isBeingSharedRemotely, "Precondition.")
+
+        tab.setWebContentsWrapper(wrapper: nil)
+
+        XCTAssertFalse(tab.isCapturingMedia)
+        XCTAssertFalse(tab.isBeingSharedRemotely)
+    }
+
     func testSessionMuteRemainsVisibleAfterAudibilityExpires() {
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://media.example")
         wrapper.isCurrentlyAudible = true
@@ -365,6 +381,13 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
     func reloadBypassingCache() {}
     func goBack() {}
     func goForward() {}
+    func goBackInNewTab(foreground: Bool) {}
+    func goForwardInNewTab(foreground: Bool) {}
+    func reloadClearingCache() {}
+    var isDevToolsOpen: Bool { false }
+    func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
+    func goToNavigationHistoryEntry(uniqueId: Int) {}
+    func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}
     func stopLoading() {}
     func navigate(toURL urlString: String) { self.urlString = urlString }
     func navigateInPlace(toURL urlString: String) {}

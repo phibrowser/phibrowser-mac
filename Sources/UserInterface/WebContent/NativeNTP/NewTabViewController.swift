@@ -18,7 +18,10 @@ final class NewTabViewController: NSViewController {
     private var keyDownMonitor: Any?
 
     private lazy var omniBoxController: OmniBoxViewController = {
-        let controller = OmniBoxViewController(viewModel: .init(windowState: browserState), state: browserState)
+        let viewModel = OmniBoxViewModel(windowState: browserState)
+        // Opening behind this page would leave the user on an empty new tab.
+        viewModel.opensCommandSubmissionInBackground = false
+        let controller = OmniBoxViewController(viewModel: viewModel, state: browserState)
         controller.setActionDelegate(self)
         return controller
     }()

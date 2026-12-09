@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DC0A00000000000000000072 /* DataCoreLegacyExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000071 /* DataCoreLegacyExport.swift */; };
+		DC1C00000000000000000002 /* DataCoreImportCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000001 /* DataCoreImportCheck.swift */; };
+		DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */; };
+		DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */; };
+		DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */; };
+		DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */; };
 		032F940519944127A19A4AD6 /* ShortcutsStatusSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02871C6C7E9D44C08F43D639 /* ShortcutsStatusSection.swift */; };
 		04FE4637EFE3A1396687DD63 /* AISettingsConnectorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FCAEAE328C802016D87943 /* AISettingsConnectorViewModel.swift */; };
 		05170D58572AD0BE6C62021E /* KeyEnvelopeAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */; };
@@ -1739,6 +1745,12 @@
 		FBD200012FD0000000000002 /* FeedbackOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackOutbox.swift; sourceTree = "<group>"; };
 		FBD200012FD0000000000004 /* FeedbackV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackV2.swift; sourceTree = "<group>"; };
 		FED7DED52045A7D29820DB3B /* SyncableSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncableSettings.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000071 /* DataCoreLegacyExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreLegacyExport.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000001 /* DataCoreImportCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheck.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckDriver.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckScheduler.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLocalTrigger.swift; sourceTree = "<group>"; };
+		DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLiveInputs.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -2734,6 +2746,7 @@
 				B0F370CE2E4326EB000B51F9 /* Application */,
 				B02586F92E42FDA9001B08FC /* ChromiumBridge */,
 				37C1B0D62ED6D49D00DD4496 /* CommandDispatcher */,
+				DC0A000000000000000000F0 /* DataCore */,
 				CC2708A42E7A65E500B65AB8 /* LocalStorage */,
 				376CE4112F2897D30093D937 /* Networking */,
 				376CE3FF2F2891670093D937 /* Notifications */,
@@ -3586,6 +3599,35 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		DC0A000000000000000000F0 /* DataCore */ = {
+			isa = PBXGroup;
+			children = (
+				DC1C00000000000000000010 /* ImportCheck */,
+				DC0A00000000000000000075 /* LegacyExport */,
+			);
+			path = DataCore;
+			sourceTree = "<group>";
+		};
+		DC0A00000000000000000075 /* LegacyExport */ = {
+			isa = PBXGroup;
+			children = (
+				DC0A00000000000000000071 /* DataCoreLegacyExport.swift */,
+			);
+			path = LegacyExport;
+			sourceTree = "<group>";
+		};
+		DC1C00000000000000000010 /* ImportCheck */ = {
+			isa = PBXGroup;
+			children = (
+				DC1C00000000000000000001 /* DataCoreImportCheck.swift */,
+				DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */,
+				DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */,
+				DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */,
+				DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */,
+			);
+			path = ImportCheck;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -3625,6 +3667,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = B0C4696B2E3B10E2007F0C7A /* Build configuration list for PBXNativeTarget "PhiBrowser" */;
 			buildPhases = (
+				DC0A00000000000000000064 /* Check Phi Data Core Pin */,
 				B0C469442E3B10E1007F0C7A /* Sources */,
 				B0C469452E3B10E1007F0C7A /* Frameworks */,
 				B0C469462E3B10E1007F0C7A /* Resources */,
@@ -3803,6 +3846,31 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		DC0A00000000000000000064 /* Check Phi Data Core Pin */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"$(SRCROOT)/scripts/data-core-pin-inputs-$(PHI_DATA_CORE_IMPORT_CHECK_ENABLED).xcfilelist",
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/check_phi_data_core.py",
+				"$(SRCROOT)/PackageCollection/PhiDataCore.pin.json",
+				"$(SRCROOT)/Sources/DataCore/ImportCheck/DataCoreImportCheck.swift",
+			);
+			name = "Check Phi Data Core Pin";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/phi-data-core-pin.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nif [ \"$PHI_DATA_CORE_IMPORT_CHECK_ENABLED\" != \"YES\" ]; then\n    touch \"$DERIVED_FILE_DIR/phi-data-core-pin.stamp\"\n    exit 0\nfi\ncd \"$SRCROOT\"\n/usr/bin/python3 scripts/check_phi_data_core.py\nrevision=$(/usr/bin/python3 -c 'import json; print(json.load(open(\"PackageCollection/PhiDataCore.pin.json\"))[\"core_revision\"])')\nif ! grep -q \"pinnedCoreRevision = \\\"$revision\\\"\" Sources/DataCore/ImportCheck/DataCoreImportCheck.swift; then\n    echo \"error: DataCoreImportCheck.pinnedCoreRevision is not the pinned core revision $revision\"\n    exit 1\nfi\ntouch \"$DERIVED_FILE_DIR/phi-data-core-pin.stamp\"\n";
+			showEnvVarsInLog = 0;
+		};
 		E10000000000000000000010 /* Prune OpenSource Build */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -3856,6 +3924,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC0A00000000000000000072 /* DataCoreLegacyExport.swift in Sources */,
+				DC1C00000000000000000002 /* DataCoreImportCheck.swift in Sources */,
+				DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */,
+				DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */,
+				DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */,
+				DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */,
 				9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */,
 				DA2484AC034A4B8B8720361A /* LocalArchiveProvider.swift in Sources */,
 				D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */,

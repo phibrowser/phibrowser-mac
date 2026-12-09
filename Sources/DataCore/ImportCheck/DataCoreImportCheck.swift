@@ -104,6 +104,10 @@ final class DataCoreImportCheck {
     func perform(accountID: String, accountDirectory: URL, dataRoot: URL,
                  isCancelled: @escaping () -> Bool) -> Result {
         guard environment.isRemotelyEnabled() else { return .silent("disabled") }
+        // The account may leave before the run begins, while this decides
+        // whether to run: nothing is reported or remembered for it then,
+        // exactly as for a run that is cancelled.
+        if isCancelled() { return .silent("cancelled") }
         let remembers = environment.remembers
         var memory = Memory(environment.defaults)
         let key = memory.key(accountID: accountID, appBuild: environment.appBuild,
@@ -129,22 +133,25 @@ final class DataCoreImportCheck {
         let started = Date()
         let bytes = DataCoreImportCheckDriver.sourceBytes(in: accountDirectory) ?? 0
         var base: [String: Any] = ["store_size_bucket": Self.sizeBucket(bytes)]
-        if bytes > environment.maxSourceBytes {
-            return finish(skip: "store_too_large", base: base, key: key, memory: &memory)
-        }
-        let needed = 4 * bytes + environment.reservedFreeBytes
-        let free = environment.availableCapacity(environment.workRoot) ?? 0
-        if free < needed {
-            return finish(skip: "low_disk_space", base: base, key: key, memory: &memory)
+        let skip = skipReason(sourceBytes: bytes)
+        // Reading the size and the free space takes time, and the account
+        // may have left meanwhile.
+        if isCancelled() { return .silent("cancelled") }
+        if let skip {
+            return finish(skip: skip, base: base, key: key, memory: &memory)
         }
 
         if remembers {
             memory.running = key
             memory.save()
         }
+        // The same rule holds during the run, for the store's size at each
+        // copy: the running app may make the store grow after this point.
+        var configuration = environment.driver
+        configuration.admission = { [self] in skipReason(sourceBytes: $0) }
         let driver = DataCoreImportCheckDriver(
             accountDirectory: accountDirectory, dataRoot: dataRoot, workRoot: environment.workRoot,
-            backend: environment.backend, storageID: accountID, configuration: environment.driver,
+            backend: environment.backend, storageID: accountID, configuration: configuration,
             isCancelled: isCancelled, devicePersistentDomain: environment.devicePersistentDomain)
         let found = driver.run()
         memory = Memory(environment.defaults)
@@ -155,6 +162,9 @@ final class DataCoreImportCheck {
             return .silent("cancelled")
         }
         base["store_size_bucket"] = Self.sizeBucket(found.sourceBytes > 0 ? found.sourceBytes : bytes)
+        if case .skipped(let reason) = found.outcome {
+            return finish(skip: reason, base: base, key: key, memory: &memory)
+        }
         var properties = Self.properties(found).merging(base) { new, _ in new }
         properties["duration_seconds"] = (Date().timeIntervalSince(started) * 10).rounded() / 10
         if remembers {
@@ -164,6 +174,16 @@ final class DataCoreImportCheck {
         environment.note("[ImportCheck] \(properties["outcome"] ?? "") after \(found.requests.count) core steps, "
                          + "\(found.copyAttempts) copies")
         return report(properties)
+    }
+
+    /// Why legacy files of `sourceBytes` are not checked, or nil: they are
+    /// above the size limit, or the volume cannot spare four times their
+    /// size beyond the reserve (unknown free space counts as none). Asked
+    /// before a run and, by the driver, for the files' size at every copy.
+    private func skipReason(sourceBytes: Int64) -> String? {
+        if sourceBytes > environment.maxSourceBytes { return "store_too_large" }
+        let free = environment.availableCapacity(environment.workRoot) ?? 0
+        return free < 4 * sourceBytes + environment.reservedFreeBytes ? "low_disk_space" : nil
     }
 
     private func finish(skip reason: String, base: [String: Any], key: String, memory: inout Memory) -> Result {
@@ -225,6 +245,9 @@ final class DataCoreImportCheck {
             out["failed_step"] = step.rawValue
         case .cancelled:
             out["outcome"] = "cancelled"
+        case .skipped(let reason):
+            out["outcome"] = "skipped"
+            out["skip_reason"] = reason
         }
         if let problem = found.exportProblem { out["export_problem"] = DataCoreImportCheckDriver.tag(problem) }
         if !found.mismatches.isEmpty {

@@ -184,7 +184,8 @@ final class ImportCheckTests: XCTestCase {
     }
 
     private func check(_ device: Device, events: Box<Captured>, enabled: Bool = true, guestPending: Bool = false,
-                       free: Int64? = 1 << 40, maxSourceBytes: Int64 = DataCoreImportCheck.maxSourceBytes,
+                       free: Int64? = 1 << 40, capacity: ((URL) -> Int64?)? = nil,
+                       maxSourceBytes: Int64 = DataCoreImportCheck.maxSourceBytes,
                        driver: DataCoreImportCheckDriver.Configuration? = nil) -> DataCoreImportCheck {
         var configuration = driver ?? DataCoreImportCheckDriver.Configuration()
         if driver == nil { configuration.copyRetryDelays = [0] }
@@ -193,7 +194,7 @@ final class ImportCheckTests: XCTestCase {
             capture: { name, properties in events.value.events.append((name, properties)) },
             isRemotelyEnabled: { enabled },
             guestMigrationPending: { guestPending },
-            availableCapacity: { _ in free },
+            availableCapacity: capacity ?? { _ in free },
             devicePersistentDomain: { [suite = device.suite] in UserDefaults().persistentDomain(forName: suite) },
             backend: "staging",
             appBuild: "1.2.3 (456)",
@@ -416,7 +417,151 @@ final class ImportCheckTests: XCTestCase {
         assertUntouched(device, before: written, defaultsBefore: defaultsBefore)
     }
 
+    // MARK: A store that grows after the check started
+
+    /// A legacy sync file of the account, which the copy takes with the store.
+    private func syncMarker(_ device: Device) throws -> URL {
+        let sync = device.directory.appendingPathComponent("sync", isDirectory: true)
+        try FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
+        let marker = sync.appendingPathComponent("marker.json")
+        try Data("{}".utf8).write(to: marker)
+        return marker
+    }
+
+    /// The size limit holds for the store as it is when it is copied, not as
+    /// it was when the check began: a store that outgrew the limit meanwhile
+    /// (the user imports bookmarks) is not copied, and the check ends as the
+    /// skip that it would have been from the start.
+    func testAStoreThatOutgrowsTheSizeLimitDuringARunIsNotCopied() throws {
+        let device = try device()
+        try legacyStore(device)
+        let marker = try syncMarker(device)
+        let source = try XCTUnwrap(DataCoreImportCheckDriver.sourceBytes(in: device.directory))
+        let limit = source + 1024
+        var grown: [String: String] = [:]
+        var configuration = DataCoreImportCheckDriver.Configuration()
+        configuration.copyRetryDelays = [0]
+        configuration.afterDiscovery = { attempt in
+            guard attempt == 1 else { return }
+            // Eight times the limit, written while the first copy is prepared.
+            do { try Data(count: Int(8 * limit)).write(to: marker) } catch { XCTFail("\(error)") }
+            grown = self.tree(device.dataRoot)
+        }
+        let defaultsBefore = domain(device)
+
+        // The driver asks again just before the copy and stops there.
+        var asked: [Int64] = []
+        var direct = configuration
+        direct.admission = { bytes in
+            asked.append(bytes)
+            return bytes > limit ? "store_too_large" : nil
+        }
+        let report = DataCoreImportCheckDriver(
+            accountDirectory: device.directory, dataRoot: device.dataRoot, workRoot: device.workRoot,
+            backend: "staging", storageID: device.accountID, configuration: direct, isCancelled: { false },
+            devicePersistentDomain: { [suite = device.suite] in UserDefaults().persistentDomain(forName: suite) }).run()
+        XCTAssertEqual(report.outcome, .skipped("store_too_large"))
+        XCTAssertEqual(report.copyAttempts, 1, "the grown store is never copied")
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(asked.first, source)
+        XCTAssertGreaterThan(try XCTUnwrap(asked.last), 8 * limit)
+        XCTAssertEqual(report.requests, [], "nothing reaches the core")
+        XCTAssertEqual(workLeft(device), [])
+
+        // The check reports it once as the skip, with the size it found.
+        try Data("{}".utf8).write(to: marker)
+        let events = Box(Captured())
+        let check = check(device, events: events, maxSourceBytes: limit, driver: configuration)
+        XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
+        let after = try XCTUnwrap(DataCoreImportCheckDriver.sourceBytes(in: device.directory))
+        XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
+            "check_version": 1, "core_revision": "39249645c073",
+            "store_size_bucket": DataCoreImportCheck.sizeBucket(after),
+            "outcome": "skipped", "skip_reason": "store_too_large",
+        ] as NSDictionary)
+        XCTAssertEqual(perform(check, device), .silent("done"))
+        XCTAssertEqual(events.value.events.count, 1)
+        assertUntouched(device, before: grown, defaultsBefore: defaultsBefore)
+    }
+
+    /// The free space is judged again for the store's size at the copy: a
+    /// store that grew beyond what the volume can spare is not copied.
+    func testAStoreThatOutgrowsTheFreeSpaceDuringARunIsNotCopied() throws {
+        let device = try device()
+        try legacyStore(device)
+        let marker = try syncMarker(device)
+        let source = try XCTUnwrap(DataCoreImportCheckDriver.sourceBytes(in: device.directory))
+        var grown: [String: String] = [:]
+        var configuration = DataCoreImportCheckDriver.Configuration()
+        configuration.copyRetryDelays = [0]
+        configuration.afterDiscovery = { attempt in
+            guard attempt == 1 else { return }
+            do { try Data(count: 1024).write(to: marker) } catch { XCTFail("\(error)") }
+            grown = self.tree(device.dataRoot)
+        }
+        let defaultsBefore = domain(device)
+        let events = Box(Captured())
+        // Enough for the store as it was, with 16 bytes to spare.
+        let check = check(device, events: events, free: 4 * source + DataCoreImportCheck.reservedFreeBytes + 16,
+                          driver: configuration)
+        XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
+        XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
+            "check_version": 1, "core_revision": "39249645c073", "store_size_bucket": "lt_1mb",
+            "outcome": "skipped", "skip_reason": "low_disk_space",
+        ] as NSDictionary)
+        assertUntouched(device, before: grown, defaultsBefore: defaultsBefore)
+    }
+
     // MARK: Cancellation
+
+    /// A sign-out while the check still decides whether to run (it reads the
+    /// store's size and the free space) is a cancellation like any other: no
+    /// skip is reported for the account that left, and nothing is remembered,
+    /// so the same build checks the account when it signs in again.
+    func testASignOutBeforeTheRunReportsAndRemembersNothing() throws {
+        let device = try device()
+        try legacyStore(device)
+        let before = tree(device.dataRoot)
+        let defaultsBefore = domain(device)
+        let events = Box(Captured())
+        func remembered() -> [String] {
+            (device.defaults.dictionary(forKey: DataCoreImportCheck.defaultsKey)?["done"] as? [String]) ?? []
+        }
+        // The account signs out while the free space is read, and the space is short.
+        var signedOut = false
+        let short = check(device, events: events, capacity: { _ in
+            signedOut = true
+            return 0
+        })
+        XCTAssertEqual(perform(short, device, isCancelled: { signedOut }), .silent("cancelled"))
+        XCTAssertEqual(events.value.events.count, 0)
+        XCTAssertEqual(remembered(), [])
+        // The account signs out while a store above the limit is measured.
+        var calls = 0
+        XCTAssertEqual(perform(check(device, events: events, maxSourceBytes: 1), device,
+                               isCancelled: { calls += 1; return calls > 1 }), .silent("cancelled"))
+        XCTAssertEqual(events.value.events.count, 0)
+        XCTAssertEqual(remembered(), [])
+        assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
+        // It signs in again: the same build checks it.
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"))
+        XCTAssertEqual(events.value.events.count, 1)
+
+        // A run that never finished is not reported for an account that left
+        // either; its mark stays for the account's next bind.
+        let crashed = try self.device()
+        try legacyStore(crashed)
+        var memory = DataCoreImportCheck.Memory(crashed.defaults)
+        let key = memory.key(accountID: crashed.accountID, appBuild: "1.2.3 (456)",
+                             coreRevision: DataCoreImportCheck.pinnedCoreRevision)
+        memory.running = key
+        memory.save()
+        let later = Box(Captured())
+        XCTAssertEqual(perform(check(crashed, events: later), crashed, isCancelled: { true }), .silent("cancelled"))
+        XCTAssertEqual(later.value.events.count, 0)
+        XCTAssertEqual(DataCoreImportCheck.Memory(crashed.defaults).running, key)
+        XCTAssertEqual(perform(check(crashed, events: later), crashed), .reported(outcome: "interrupted"))
+    }
 
     /// A sign-out or another account stops a run at any point: nothing is
     /// reported or remembered, and nothing is left.

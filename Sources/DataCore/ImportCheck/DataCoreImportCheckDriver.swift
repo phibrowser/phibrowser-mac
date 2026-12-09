@@ -55,6 +55,10 @@ final class DataCoreImportCheckDriver {
         case cancelled
         /// The run took longer than its limit.
         case timedOut(Step)
+        /// The source no longer passes the check's admission
+        /// (`Configuration.admission`): it grew after the run began. The
+        /// reason is a closed tag.
+        case skipped(String)
     }
 
     /// Where the device's listed defaults came from, as the real import would
@@ -99,6 +103,12 @@ final class DataCoreImportCheckDriver {
         var copyRetryDelays: [TimeInterval] = [5, 15, 30, 60, 120]
         /// The hard limit of one run.
         var timeLimit: TimeInterval = 15 * 60
+        /// Whether a source of that many bytes may be copied: nil, or the
+        /// reason (a closed tag) that ends the run as skipped. The store
+        /// belongs to the running app and may grow during a run, so the
+        /// driver asks at every discovery and again just before each copy,
+        /// with the bytes of the files as they are then.
+        var admission: ((Int64) -> String?)?
         /// For tests only: called after each discovery, before the copy, with
         /// the attempt's number (1-based).
         var afterDiscovery: ((Int) -> Void)?
@@ -312,13 +322,25 @@ final class DataCoreImportCheckDriver {
             }
             report.otherSyncEntries = source.otherSyncEntries
             report.hasSyncState = !source.syncFiles.isEmpty
-            report.sourceBytes = Self.bytes(of: source.digestedFiles.filter { $0 != deviceSeal },
-                                            fileManager: fileManager)
             let sealedURL = work.appendingPathComponent("sealed", isDirectory: true)
             try? fileManager.removeItem(at: sealedURL)
+            // The earlier copy is gone, so the free space that the admission
+            // reads is the volume's without this run's copy.
+            let measured = { [fileManager] in
+                Self.bytes(of: source.digestedFiles.filter { $0 != deviceSeal }, fileManager: fileManager)
+            }
+            report.sourceBytes = measured()
+            if let reason = configuration.admission?(report.sourceBytes) { return .stopped(.skipped(reason)) }
             do {
                 let digest = try source.digest()
                 configuration.afterDiscovery?(attempt)
+                // The digest read every file, which takes time for a large
+                // store: the files are measured again just before the copy.
+                let bytes = measured()
+                if bytes != report.sourceBytes {
+                    report.sourceBytes = bytes
+                    if let reason = configuration.admission?(bytes) { return .stopped(.skipped(reason)) }
+                }
                 let sealed = try source.seal(into: sealedURL, fileManager: fileManager)
                 if try sealed.digest() == digest { return .copied(sealed, digest) }
                 changed = true

@@ -504,23 +504,33 @@ enum DataCoreLegacyExport {
         }
         var chunks: [Phi_Host_V1_LegacyExportChunk] = []
         var current = Phi_Host_V1_LegacyExportChunk()
-        func start() {
+        // The serialized size of `current`.
+        var currentBytes = 0
+        func start() throws {
             current = Phi_Host_V1_LegacyExportChunk()
             current.migration = migration
             current.index = UInt32(chunks.count)
+            currentBytes = try current.serializedData().count
         }
-        start()
+        try start()
+        // A record joins the chunk unless the chunk would then hold more than
+        // `maxChunkRecords` records or serialize to more than `maxChunkBytes`.
+        // A chunk's serialized size is that of its own fields plus, for each
+        // record, the record as a member of the repeated field (its tag, its
+        // length and its bytes), which a chunk of that one record and nothing
+        // else measures. So each record is measured once, and the growing
+        // chunk is not serialized again for every record.
+        var member = Phi_Host_V1_LegacyExportChunk()
         for record in ordered {
-            var candidate = current
-            candidate.records.append(record)
-            let size = try candidate.serializedData().count
-            if !current.records.isEmpty, candidate.records.count > maxChunkRecords || size > maxChunkBytes {
+            member.records = [record]
+            let recordBytes = try member.serializedData().count
+            if !current.records.isEmpty,
+               current.records.count + 1 > maxChunkRecords || currentBytes + recordBytes > maxChunkBytes {
                 chunks.append(current)
-                start()
-                current.records.append(record)
-            } else {
-                current = candidate
+                try start()
             }
+            current.records.append(record)
+            currentBytes += recordBytes
         }
         if !current.records.isEmpty { chunks.append(current) }
         // Format 1 needs at least one chunk; a legacy store holds its

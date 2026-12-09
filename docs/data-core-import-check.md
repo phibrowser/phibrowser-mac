@@ -100,8 +100,12 @@ check whose PostHog is configured. It follows the bound account:
 - A check of a signed-in account starts 5 minutes after the account is bound, on
   a private serial queue at utility priority, one at a time. The guest's store
   and other accounts' directories are never checked.
-- A sign-out, another account or the app's termination cancels the run. A
-  cancelled run reports nothing and is tried again at a later bind.
+- A sign-out, another account or the app's termination cancels the run, also
+  while the check still decides whether to run (it reads the files' size and
+  the free space). A cancelled run reports nothing, remembers nothing and is
+  tried again at a later bind. A run looks for a cancellation between its
+  steps and between the core's requests, not inside the read of the copied
+  store or the export's assembly.
 - A run has a hard limit of 15 minutes, and a store counts as busy after six
   copies (waits of 5, 15, 30, 60 and 120 seconds).
 
@@ -113,6 +117,14 @@ check whose PostHog is configured. It follows the bound account:
 | Legacy files over 512 MiB | Reported as `skipped`, `store_too_large` |
 | The volume's available capacity (`volumeAvailableCapacity`, not the opportunistic figure) below four times the legacy files plus 1 GiB, or unknown | Reported as `skipped`, `low_disk_space` |
 | The previous run of this check never finished (a crash) | Reported once as `interrupted`, not run again for this build |
+
+The size limit and the free space are judged before a run and again during it:
+the store belongs to the running app and may grow after the check began (the
+user imports bookmarks). The driver asks at every discovery of the files and
+once more just before each copy, with the files' size then and the volume's
+free space then; a store that no longer passes is not copied, and the run ends
+as the same `skipped` event. What stays is the moment between that last
+measurement and the read of the files.
 
 The app's standard defaults hold one key, `phi.dataCoreImportCheck`: a random
 salt, HMAC-SHA-256 digests of the reported (account, app build, core revision)

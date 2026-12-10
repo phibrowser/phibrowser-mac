@@ -412,10 +412,17 @@ struct ProfilesSettingsView: View {
         guard trimmed != profile.displayName else { return true }
         profileManager.renameProfile(profile.profileId, to: trimmed) { success, error in
             if !success {
-                let errAlert = NSAlert()
-                errAlert.messageText = NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error")
-                errAlert.informativeText = error ?? NSLocalizedString("settings.profiles.renameFailure.unknownError", value: "Unknown error", comment: "Fallback profile-rename error reason")
-                errAlert.runModal()
+                let configuration = PhiAlertAppKitConfiguration(
+                    title: NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error"),
+                    message: error ?? NSLocalizedString("settings.profiles.renameFailure.unknownError", value: "Unknown error", comment: "Fallback profile-rename error reason"),
+                    icon: .phiAlertIcon,
+                    primaryAction: PhiAlertAppKitAction(
+                        NSLocalizedString("settings.profiles.renameFailure.dismissButton", value: "OK", comment: "Profiles settings - Button dismissing the error shown when a profile couldn't be renamed"),
+                        role: .primary,
+                        response: .alertFirstButtonReturn
+                    )
+                )
+                _ = NSApp.runPhiAlert(configuration)
             }
         }
         return true
@@ -426,23 +433,14 @@ struct ProfilesSettingsView: View {
     }
 }
 
-/// Live validator for the new-profile name field inside an `NSAlert`. Owns the
-/// field and a vertical accessory (field above, an inline red message below) and
-/// keeps the alert's confirm button greyed out until the trimmed name is
-/// non-empty and unique. Errors appear inline without the alert flickering.
-/// Shared by every create entry point (Phi menu / Profiles settings /
-/// create-Space); renaming happens in place in the Profiles settings list. An
-/// empty field just disables confirm — no red message until the user types a
-/// duplicate.
-///
-/// The caller must keep the instance alive for the modal's lifetime; a local
-/// `let` across `runModal()` suffices (`NSTextField.delegate` is weak).
-final class ProfileNameFieldValidator: NSObject, NSTextFieldDelegate {
-    let field = NSTextField(frame: NSRect(x: 0, y: 20, width: 240, height: 24))
-    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 44))
-    private let errorLabel = NSTextField(labelWithString: "")
-    private weak var confirmButton: NSButton?
-
+/// The new-profile name prompt shared by every create entry point (Phi menu /
+/// Profiles settings / create-Space); renaming happens in place in the Profiles
+/// settings list. The confirm button stays disabled until the trimmed name is
+/// non-empty and unique, and a duplicate shows an inline message under the
+/// field. An empty field just disables confirm — no message until the user
+/// types a duplicate.
+@MainActor
+enum ProfileNameFieldValidator {
     /// The inline message for a name another profile already uses — shown by
     /// this prompt and by the in-place rename in Profiles settings.
     static var duplicateNameMessage: String {
@@ -450,71 +448,35 @@ final class ProfileNameFieldValidator: NSObject, NSTextFieldDelegate {
             comment: "Validation shown when a new or renamed profile name duplicates an existing profile")
     }
 
-    init(confirmButton: NSButton, placeholder: String) {
-        self.confirmButton = confirmButton
-        super.init()
-        field.placeholderString = placeholder
-        field.delegate = self
-        field.autoresizingMask = [.width]
-        errorLabel.frame = NSRect(x: 0, y: 0, width: 240, height: 16)
-        errorLabel.font = .systemFont(ofSize: 11)
-        errorLabel.textColor = .systemRed
-        errorLabel.autoresizingMask = [.width]
-        accessory.addSubview(field)
-        accessory.addSubview(errorLabel)
-        revalidate()
-    }
-
-    /// The field's trimmed contents — what the caller should persist.
-    var trimmedValue: String {
-        field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Presents the new-profile name alert modally and returns the confirmed,
-    /// trimmed name — or nil if the user cancelled. Centralizes the `NSAlert` +
-    /// field wiring that every create entry point would otherwise duplicate. The
-    /// live validator greys out the confirm button on an empty/duplicate name;
-    /// `ProfileManager` re-checks uniqueness at submit time.
+    /// trimmed name — or nil if the user cancelled. `ProfileManager` re-checks
+    /// uniqueness at submit time.
     static func presentCreate() -> String? {
-        // Pull the latest profile list before the live validator reads it: the
+        // Pull the latest profile list before the live validation reads it: the
         // singleton can still be empty if it was first touched before the
         // Chromium bridge came up, which would let an existing name pass the
         // inline check and then fail silently at submit time. refresh() is sync.
         ProfileManager.shared.refresh()
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog")
-        alert.informativeText = NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
-            comment: "Body of the create-profile dialog")
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.createDialog.createButton", value: "Create", comment: "Create button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.createDialog.cancelButton", value: "Cancel", comment: "Cancel button"))
-        let validator = ProfileNameFieldValidator(
-            confirmButton: alert.buttons[0],
-            placeholder: NSLocalizedString("settings.profiles.nameField.placeholder", value: "Profile name", comment: "Placeholder for the profile-name field"))
-        alert.accessoryView = validator.accessory
-        DispatchQueue.main.async {
-            validator.field.window?.makeFirstResponder(validator.field)
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return validator.trimmedValue
+        let name = NSApp.runPhiTextInputAlert(
+            title: NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog"),
+            message: NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
+                comment: "Body of the create-profile dialog"),
+            placeholder: NSLocalizedString("settings.profiles.nameField.placeholder", value: "Profile name", comment: "Placeholder for the profile-name field"),
+            confirmTitle: NSLocalizedString("settings.profiles.createDialog.createButton", value: "Create", comment: "Create button"),
+            cancelTitle: NSLocalizedString("settings.profiles.createDialog.cancelButton", value: "Cancel", comment: "Cancel button"),
+            validate: validateNewName
+        )
+        return name?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Greys out the confirm button unless the name is non-empty and unique, and
-    /// shows the inline red message only on a duplicate.
-    private func revalidate() {
-        let trimmed = trimmedValue
+    private static func validateNewName(_ text: String) -> PhiTextInputValidation {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            errorLabel.stringValue = ""
-            confirmButton?.isEnabled = false
-        } else if ProfileManager.shared.displayNameExists(trimmed, excluding: nil) {
-            errorLabel.stringValue = Self.duplicateNameMessage
-            confirmButton?.isEnabled = false
-        } else {
-            errorLabel.stringValue = ""
-            confirmButton?.isEnabled = true
+            return .invalid(message: nil)
         }
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        revalidate()
+        if ProfileManager.shared.displayNameExists(trimmed, excluding: nil) {
+            return .invalid(message: duplicateNameMessage)
+        }
+        return .valid
     }
 }

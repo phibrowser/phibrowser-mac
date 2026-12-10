@@ -531,23 +531,35 @@ class AccountViewModel: ObservableObject {
 
     @MainActor
     private func showLogoutConfirmation() -> Bool {
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("settings.account.logoutConfirmation.title", value: "Sign out of Phi?", comment: "Account settings - Sign-out confirmation dialog title")
-        alert.informativeText = NSLocalizedString("settings.account.logoutConfirmation.message", value: "You’ll return to the sign-in screen.", comment: "Account settings - Sign-out confirmation dialog message")
-        alert.addButton(withTitle: NSLocalizedString("settings.account.logoutConfirmation.cancelButton", value: "Cancel", comment: "Account settings - Cancel button in sign-out confirmation dialog"))
-        alert.addButton(withTitle: NSLocalizedString("settings.account.logoutConfirmation.logoutButton", value: "Sign out", comment: "Account settings - Sign-out button in sign-out confirmation dialog"))
-        alert.alertStyle = .warning
-        return alert.runModal() == .alertSecondButtonReturn
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.account.logoutConfirmation.title", value: "Sign out of Phi?", comment: "Account settings - Sign-out confirmation dialog title"),
+            message: NSLocalizedString("settings.account.logoutConfirmation.message", value: "You’ll return to the sign-in screen.", comment: "Account settings - Sign-out confirmation dialog message"),
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.account.logoutConfirmation.cancelButton", value: "Cancel", comment: "Account settings - Cancel button in sign-out confirmation dialog"),
+                response: .alertFirstButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.account.logoutConfirmation.logoutButton", value: "Sign out", comment: "Account settings - Sign-out button in sign-out confirmation dialog"),
+                role: .primary,
+                response: .alertSecondButtonReturn
+            )
+        )
+        return NSApp.runPhiAlert(configuration) == .alertSecondButtonReturn
     }
     
     @MainActor
     private func showLogoutFailedAlert() {
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("settings.account.logoutFailure.title", value: "Sign out failed", comment: "Account settings - Alert title when sign-out fails")
-        alert.informativeText = NSLocalizedString("settings.account.logoutFailure.message", value: "Something went wrong when signing out", comment: "Account settings - Alert message when sign-out fails")
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("settings.account.logoutFailure.dismissButton", value: "OK", comment: "Account settings - OK button to dismiss sign-out failed alert"))
-        alert.runModal()
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.account.logoutFailure.title", value: "Sign out failed", comment: "Account settings - Alert title when sign-out fails"),
+            message: NSLocalizedString("settings.account.logoutFailure.message", value: "Something went wrong when signing out", comment: "Account settings - Alert message when sign-out fails"),
+            icon: .phiAlertIcon,
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.account.logoutFailure.dismissButton", value: "OK", comment: "Account settings - OK button to dismiss sign-out failed alert"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        _ = NSApp.runPhiAlert(configuration)
     }
 
     @MainActor

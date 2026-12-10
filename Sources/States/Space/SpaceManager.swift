@@ -6769,15 +6769,21 @@ final class SpaceManager: ObservableObject {
         // we just deleted. Refuse and tell the user rather than racing the write.
         guard !ImportTargetLock.shared.isImporting(into: spaceId) else {
             AppLogWarn("[SpaceManager] refusing to delete space \(spaceId): import in progress")
-            let alert = NSAlert()
-            alert.messageText = NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.title", value: "Can’t delete this Space yet",
-                comment: "Title shown when deleting a Space is blocked by an in-progress import"
+            let configuration = PhiAlertAppKitConfiguration(
+                title: NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.title", value: "Can’t delete this Space yet",
+                    comment: "Title shown when deleting a Space is blocked by an in-progress import"
+                ),
+                message: NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.message", value: "An import is still adding bookmarks to this Space. Wait for it to finish, then try again.",
+                    comment: "Body shown when deleting a Space is blocked by an in-progress import"
+                ),
+                icon: .phiAlertIcon,
+                primaryAction: PhiAlertAppKitAction(
+                    NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.dismissButton", value: "OK", comment: "Dismiss button"),
+                    role: .primary,
+                    response: .alertFirstButtonReturn
+                )
             )
-            alert.informativeText = NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.message", value: "An import is still adding bookmarks to this Space. Wait for it to finish, then try again.",
-                comment: "Body shown when deleting a Space is blocked by an in-progress import"
-            )
-            alert.addButton(withTitle: NSLocalizedString("spaces.importProgress.deleteSpaceBlocked.dismissButton", value: "OK", comment: "Dismiss button"))
-            alert.runModal()
+            _ = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
             return
         }
         let deletionStoreIdentifier = storeIdentifier
@@ -7304,10 +7310,10 @@ final class SpaceManager: ObservableObject {
     /// active in any slot.
     ///
     /// `showAlerts` is the ONE difference between the two callers. The
-    /// import-lock guard raises a user-facing `NSAlert(...).runModal()` —
+    /// import-lock guard raises a user-facing synchronous `runPhiAlert` —
     /// correct for a rebind the user just asked for, wrong for one that arrived
     /// over the wire: it would pop a modal for an action the user never took,
-    /// and `runModal` blocks the main thread INSIDE the engine's `@MainActor`
+    /// and the alert blocks the main thread INSIDE the engine's `@MainActor`
     /// hop until it is dismissed, stalling the shared round queue and settings
     /// sync with it. The remote path refuses silently instead and the entity is
     /// retried next round, exactly like §9.2's import-lock tombstone path.
@@ -7340,15 +7346,21 @@ final class SpaceManager: ObservableObject {
         guard !ImportTargetLock.shared.isImporting(into: spaceId) else {
             AppLogWarn("[SpaceManager] refusing to change profile of space \(spaceId): import in progress")
             if showAlerts {
-                let alert = NSAlert()
-                alert.messageText = NSLocalizedString("spaces.importProgress.changeProfileBlocked.title", value: "Can’t change this Space’s profile yet",
-                    comment: "Title shown when changing a Space's profile is blocked by an in-progress import"
+                let configuration = PhiAlertAppKitConfiguration(
+                    title: NSLocalizedString("spaces.importProgress.changeProfileBlocked.title", value: "Can’t change this Space’s profile yet",
+                        comment: "Title shown when changing a Space's profile is blocked by an in-progress import"
+                    ),
+                    message: NSLocalizedString("spaces.importProgress.changeProfileBlocked.message", value: "An import is still adding bookmarks to this Space. Wait for it to finish, then try again.",
+                        comment: "Body shown when a Space action is blocked by an in-progress import"
+                    ),
+                    icon: .phiAlertIcon,
+                    primaryAction: PhiAlertAppKitAction(
+                        NSLocalizedString("spaces.importProgress.changeProfileBlocked.dismissButton", value: "OK", comment: "Dismiss button"),
+                        role: .primary,
+                        response: .alertFirstButtonReturn
+                    )
                 )
-                alert.informativeText = NSLocalizedString("spaces.importProgress.changeProfileBlocked.message", value: "An import is still adding bookmarks to this Space. Wait for it to finish, then try again.",
-                    comment: "Body shown when a Space action is blocked by an in-progress import"
-                )
-                alert.addButton(withTitle: NSLocalizedString("spaces.importProgress.changeProfileBlocked.dismissButton", value: "OK", comment: "Dismiss button"))
-                alert.runModal()
+                _ = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
             }
             return nil
         }
@@ -8906,17 +8918,29 @@ final class SpaceManager: ObservableObject {
     func requestCloseIncognitoSpace(spaceId: String) -> Bool {
         guard incognitoSpaces.contains(where: { $0.spaceId == spaceId }) else { return false }
         if !PhiPreferences.GeneralSettings.suppressCloseIncognitoSpaceWarning.loadValue() {
-            let alert = NSAlert()
-            alert.messageText = NSLocalizedString("spaces.closeIncognitoConfirmation.title", value: "This will also close this Incognito Space, are you sure?",
-                comment: "Title of the confirmation shown when a close would tear down an Incognito Space")
-            alert.alertStyle = .warning
-            alert.showsSuppressionButton = true
-            alert.suppressionButton?.title = NSLocalizedString("spaces.closeIncognitoConfirmation.doNotAskAgainCheckbox", value: "Do not ask again",
-                comment: "Suppression checkbox of the close-Incognito-Space confirmation")
-            alert.addButton(withTitle: NSLocalizedString("spaces.closeIncognitoConfirmation.closeButton", value: "Close", comment: "Confirm closing an Incognito Space"))
-            alert.addButton(withTitle: NSLocalizedString("spaces.closeIncognitoConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return false }
-            if alert.suppressionButton?.state == .on {
+            let configuration = PhiAlertAppKitConfiguration(
+                title: NSLocalizedString("spaces.closeIncognitoConfirmation.confirmTitle", value: "Close this Incognito Space?",
+                    comment: "Title of the confirmation shown when a close would tear down an Incognito Space"),
+                message: NSLocalizedString("spaces.closeIncognitoConfirmation.message", value: "Closing it also closes all of its tabs.",
+                    comment: "Body of the confirmation shown when a close would tear down an Incognito Space"),
+                style: .critical,
+                secondaryAction: PhiAlertAppKitAction(
+                    NSLocalizedString("spaces.closeIncognitoConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                    response: .alertSecondButtonReturn
+                ),
+                primaryAction: PhiAlertAppKitAction(
+                    NSLocalizedString("spaces.closeIncognitoConfirmation.closeButton", value: "Close", comment: "Confirm closing an Incognito Space"),
+                    role: .primary,
+                    response: .alertFirstButtonReturn
+                )
+            )
+            let result = NSApp.runPhiAlert(
+                configuration,
+                suppressionTitle: NSLocalizedString("spaces.closeIncognitoConfirmation.doNotAskAgainCheckbox", value: "Do not ask again",
+                    comment: "Suppression checkbox of the close-Incognito-Space confirmation")
+            )
+            guard result.response == .alertFirstButtonReturn else { return false }
+            if result.suppressed {
                 UserDefaults.standard.set(
                     true,
                     forKey: PhiPreferences.GeneralSettings.suppressCloseIncognitoSpaceWarning.rawValue

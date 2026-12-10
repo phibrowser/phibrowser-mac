@@ -1174,7 +1174,7 @@ extension AppController {
         }
     }
 
-    @objc func newProfile(_ sender: Any?) {
+    @MainActor @objc func newProfile(_ sender: Any?) {
         guard let name = ProfileNameFieldValidator.presentCreate() else { return }
         ProfileManager.shared.createProfile(displayName: name) { _ in }
     }
@@ -2788,21 +2788,16 @@ extension AppController {
 
     @objc func renameActiveSpace(_ sender: Any?) {
         guard let space = currentActiveSpace() else { return }
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("app.renameSpaceDialog.title", value: "Rename Space", comment: "Title of the rename-Space dialog")
-        alert.informativeText = NSLocalizedString("app.renameSpaceDialog.message", value: "Enter a new name for this Space.", comment: "Body of the rename-Space dialog")
-        alert.addButton(withTitle: NSLocalizedString("app.renameSpaceDialog.renameButton", value: "Rename", comment: "Rename button"))
-        alert.addButton(withTitle: NSLocalizedString("app.renameSpaceDialog.cancelButton", value: "Cancel", comment: "Cancel button"))
-        let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        textField.stringValue = space.name
-        textField.placeholderString = space.name
-        alert.accessoryView = textField
-        DispatchQueue.main.async {
-            textField.window?.makeFirstResponder(textField)
-            textField.selectText(nil)
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let trimmed = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = MainActor.assumeIsolated { NSApp.runPhiTextInputAlert(
+            title: NSLocalizedString("app.renameSpaceDialog.title", value: "Rename Space", comment: "Title of the rename-Space dialog"),
+            message: NSLocalizedString("app.renameSpaceDialog.message", value: "Enter a new name for this Space.", comment: "Body of the rename-Space dialog"),
+            initialText: space.name,
+            placeholder: space.name,
+            confirmTitle: NSLocalizedString("app.renameSpaceDialog.renameButton", value: "Rename", comment: "Rename button"),
+            cancelTitle: NSLocalizedString("app.renameSpaceDialog.cancelButton", value: "Cancel", comment: "Cancel button")
+        ) }
+        guard let name else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != space.name else { return }
         SpaceManager.shared.renameSpace(spaceId: space.spaceId, to: trimmed, expectedStoreIdentifier: space.storeIdentifier)
     }
@@ -2848,32 +2843,43 @@ extension AppController {
         // Changing the profile closes and respawns the Space's window (a
         // window's profile is baked in at spawn); its open tabs are
         // reopened on the new profile — confirm like Space deletion does.
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(
+        let title = String(
             format: NSLocalizedString("app.changeSpaceProfileConfirmation.title", value: "Change Profile to \u{201C}%@\u{201D}?", comment: "Title of the change-Space-profile confirmation"),
             profile.displayName
         )
         let pinnedTabScope = MainActor.assumeIsolated {
             AccountController.shared.localDataAccount?.localStorage.pinnedTabScope() ?? .profile
         }
+        let message: String
         switch pinnedTabScope {
         case .space:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.spaceScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks and pinned tabs stay with the Space.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.spaceScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks and pinned tabs stay with the Space.",
                 comment: "Body of the change-Space-profile confirmation with Space-scoped pinned tabs"
             )
         case .profile:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.profileScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs will be the new profile's.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.profileScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs will be the new profile's.",
                 comment: "Body of the change-Space-profile confirmation with Profile-scoped pinned tabs"
             )
         case .app:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.appScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs remain shared across the app.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.appScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs remain shared across the app.",
                 comment: "Body of the change-Space-profile confirmation with App-scoped pinned tabs"
             )
         }
-        alert.addButton(withTitle: NSLocalizedString("app.changeSpaceProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"))
-        alert.addButton(withTitle: NSLocalizedString("app.changeSpaceProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let configuration = PhiAlertAppKitConfiguration(
+            title: title,
+            message: message,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("app.changeSpaceProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("app.changeSpaceProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        let response = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
+        guard response == .alertFirstButtonReturn else { return }
         SpaceManager.shared.changeProfile(spaceId: space.spaceId, toProfileId: profileId, expectedStoreIdentifier: space.storeIdentifier)
     }
 

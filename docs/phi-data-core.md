@@ -24,16 +24,25 @@ the authority: `README.md`, `docs/architecture.md`, `docs/migration.md` and
 | Binary | `PhiCore.xcframework` inside the binding package, built from the pinned source or unpacked from its release asset |
 | Pinned revision | `PackageCollection/PhiDataCore.pin.json` records the core commit and build metadata. A release pin includes the asset URL and SHA-256. An unreleased commit uses `source_only: true` |
 
-This local Canary pins the unreleased Space palette fix (ABI 1.65). In a clean
-sibling checkout at the pinned commit, run `bash scripts/setup_host_tools.sh` once
-and `bash scripts/test-swift-binding.sh` to build the framework. In the browser checkout,
-`sh scripts/download_phi_data_core.sh` verifies the local installation.
+Install the core before the first client build, and again after the pin moves:
 
-With a public release pin, the same download script fetches the matching tag and
-`PhiCore.xcframework.zip`, verifies the checksum and installs the framework.
-An existing sibling must be a clean checkout of the pinned commit.
+```bash
+# Here: clones the pinned tag beside this checkout, fetches the release's library,
+# verifies it against the pinned SHA-256 and runs the pin check.
+sh scripts/download_phi_data_core.sh
+```
 
-To pin a new local build use `python3 scripts/check_phi_data_core.py --pin-source`.
+Since 2026-12-09 the pin names the core's public release `v0.4.0` (public revision
+`b8de1a0`, ABI 1.65), which holds the Space palette fix; the release before it was
+`v0.3.0` (`580d488`, ABI 1.64). A build needs neither the core's internal repository
+nor a Rust toolchain. An existing sibling must be a clean clone of the pinned commit;
+the script asks for anything else to be moved away.
+
+A commit of the core that has no release yet can be pinned from a local build: in a
+clean sibling checkout at that commit run `bash scripts/setup_host_tools.sh` once and
+`bash scripts/test-swift-binding.sh`, then here
+`python3 scripts/check_phi_data_core.py --pin-source`, which writes a pin with
+`source_only: true`; the download script then only verifies the local installation.
 Once that commit is released, `--release TAG SHA256` records the release asset.
 The check verifies the manifest and files for both kinds of pin. Since the core's manifest of
 2026-12-01 it also compares, each against the pin, the architecture, the deployment

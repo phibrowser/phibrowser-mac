@@ -275,13 +275,8 @@ class BrowserState {
     /// `pinnedTabs` publisher feeding `isSplitMembersAllPinned`.
     var pendingPinnedSplitMarkByCreateId: Set<String> = []
 
-    /// splitId → destination index (in `normalTabs` space) the caller wants
-    /// the freshly-created split relocated to once it exists. Set by the
-    /// closed-split drop paths (`openSplitBookmarkAsTabs`,
-    /// `unpinClosedPinnedSplit`), whose two panes are materialized
-    /// asynchronously and therefore land at the end of the strip. Consumed in
-    /// `handleSplitCreated`, which then relocates the pair to the drop index.
-    var pendingSplitMoveToNormalIndexByCreateId: [String: Int] = [:]
+    /// Requested placement for a new split, consumed after Chromium creates it.
+    var pendingSplitPlacementByCreateId: [String: SplitPlacement] = [:]
     /// splitId → URLs of the panes still to add to a closed split of three or
     /// four panes that is reopening. Drained one pane at a time as Chromium
     /// reports the split created or grown.
@@ -2617,6 +2612,7 @@ class BrowserState {
         guard candidates.count >= 2, candidates.count <= SplitGroup.maxPaneCount else { return }
         let didOpen: Bool
         let liveTabs = candidates.compactMap(\.existingTab)
+        let placement = bookmarkSplitPlacement(liveTabs: liveTabs)
         if liveTabs.count == candidates.count,
            Set(liveTabs.map(\.guid)).count == liveTabs.count {
             // Every unit is a live tab: one split of them all, in selection
@@ -2624,7 +2620,7 @@ class BrowserState {
             for tab in liveTabs {
                 makeTabNormalOpened(tabId: tab.guid)
             }
-            didOpen = createSplit(tabIds: liveTabs.map(\.guid), layout: .vertical) != nil
+            didOpen = createSplit(tabIds: liveTabs.map(\.guid), layout: .vertical, placement: placement) != nil
         } else if candidates.count != 2 {
             // A unit that still has to open a tab (a bookmark, a closed
             // pinned record) only pairs; the pending-split flows pair exactly
@@ -2636,7 +2632,8 @@ class BrowserState {
             makeTabNormalOpened(tabId: tab.guid)
             openNewTabAsSplit(partnerTabId: tab.guid,
                               newTabSlot: .right,
-                              partnerNavigateURL: URLProcessor.processUserInput(url))
+                              partnerNavigateURL: URLProcessor.processUserInput(url),
+                              placement: placement)
             didOpen = true
         } else if let url = candidates[0].pendingURLString,
                   let tab = candidates[1].existingTab,
@@ -2644,13 +2641,15 @@ class BrowserState {
             makeTabNormalOpened(tabId: tab.guid)
             openNewTabAsSplit(partnerTabId: tab.guid,
                               newTabSlot: .left,
-                              partnerNavigateURL: URLProcessor.processUserInput(url))
+                              partnerNavigateURL: URLProcessor.processUserInput(url),
+                              placement: placement)
             didOpen = true
         } else if let primaryURL = candidates[0].pendingURLString,
                   let secondaryURL = candidates[1].pendingURLString,
                   !primaryURL.isEmpty,
                   !secondaryURL.isEmpty {
-            openURLsAsSplit([primaryURL, secondaryURL].map(URLProcessor.processUserInput))
+            openURLsAsSplit([primaryURL, secondaryURL].map(URLProcessor.processUserInput),
+                            placement: placement)
             didOpen = true
         } else {
             return
@@ -9719,7 +9718,7 @@ class BrowserState {
         // the index falls within the group's run).
         openURLsAsSplit(bookmark.splitPaneURLs,
                         groupToken: tokenHex,
-                        insertionIndex: normalTabsIndex,
+                        placement: .normalIndex(normalTabsIndex),
                         layout: bookmark.layout ?? .vertical)
         return true
     }
@@ -9770,7 +9769,7 @@ class BrowserState {
             }
             openURLsAsSplit(urls,
                             groupToken: tokenHex,
-                            insertionIndex: normalTabsIndex,
+                            placement: .normalIndex(normalTabsIndex),
                             layout: layout)
             return true
         }
@@ -9967,7 +9966,7 @@ class BrowserState {
         // strip, so pass the drop index through — `handleSplitCreated`
         // relocates the finished split to it.
         openURLsAsSplit(bookmark.splitPaneURLs,
-                        insertionIndex: index,
+                        placement: .normalIndex(index),
                         layout: bookmark.layout ?? .vertical)
         bookmarkManager.removeBookmark(bookmark, recordingUndo: false)
     }

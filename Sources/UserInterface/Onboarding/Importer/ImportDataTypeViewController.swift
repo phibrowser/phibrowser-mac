@@ -14,6 +14,7 @@ enum ImportDataType: String, CaseIterable {
     case history = "history"
     case cookies = "cookies"
     case extensions = "extensions"
+    case passwords = "passwords"
 
     var displayName: String {
         switch self {
@@ -25,6 +26,8 @@ enum ImportDataType: String, CaseIterable {
             return NSLocalizedString("oobe.importDataType.cookiesToggle", value: "Cookies", comment: "Import data type - Cookies toggle label")
         case .extensions:
             return NSLocalizedString("oobe.importDataType.extensionsToggle", value: "Extensions", comment: "Import data type - Extensions toggle label")
+        case .passwords:
+            return NSLocalizedString("oobe.importDataType.passwordsToggle", value: "Saved passwords", comment: "Import data type - Saved passwords toggle label")
         }
     }
 
@@ -34,7 +37,7 @@ enum ImportDataType: String, CaseIterable {
         case .safari:
             return [.bookmarks, .history]
         case .chrome, .arc, .dia:
-            return [.bookmarks, .history, .cookies, .extensions]
+            return [.bookmarks, .history, .cookies, .extensions, .passwords]
         case .file:
             // File import exposes no per-type toggles; the file row uses a picker
             // body instead. Chromium decides what the file contains.

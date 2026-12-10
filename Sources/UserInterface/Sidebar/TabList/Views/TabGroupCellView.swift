@@ -1019,6 +1019,16 @@ final class TabGroupCellView: SidebarCellView {
         return groupItem
     }
 
+    /// The icon of the member row at `pointInCell`, for a popover opened
+    /// from its context menu to point at.
+    func memberIconAnchorView(at pointInCell: NSPoint) -> NSView? {
+        guard !effectiveIsCollapsed else { return nil }
+        let row = innerTable.row(at: innerTable.convert(pointInCell, from: self))
+        guard row >= 0 else { return nil }
+        let cell = innerTable.view(atColumn: 0, row: row, makeIfNecessary: false)
+        return (cell as? SidebarIconAnchoring)?.iconAnchorView
+    }
+
     func draggingImageForMemberTabId(_ tabId: Int) -> NSImage? {
         guard let row = currentMemberOrder.firstIndex(where: { key in
             if let split = splitsByKey[key] {

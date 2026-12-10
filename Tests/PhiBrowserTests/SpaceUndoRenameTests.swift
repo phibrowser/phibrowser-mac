@@ -109,6 +109,25 @@ final class SpaceUndoRenameTests: XCTestCase {
         XCTAssertNil(state.splitGroup(forId: "split-2")?.title)
     }
 
+    func testUndoDoesNotNameAnotherSplitSharingOnePane() async throws {
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        state.renameSplit("split", to: "Trip")
+        state.renameSplit("split", to: "")
+        state.splits = [SplitGroup(id: "split-2", tabIds: [1, 3], layout: .vertical, fractions: [0.5, 0.5])]
+
+        await perform(redo: false)
+        XCTAssertNil(state.splitGroup(forId: "split-2")?.title)
+    }
+
+    func testNamesAreCappedInLength() throws {
+        state.renameTab(try tab(1), to: String(repeating: "a", count: 300))
+        XCTAssertEqual(try tab(1).customTitle?.count, SplitGroup.maxNameLength)
+
+        state.handleSplitCreated(splitId: "split", tabIds: [2, 3], layout: .vertical, fractions: [0.5, 0.5])
+        state.renameSplit("split", to: String(repeating: "b", count: 300))
+        XCTAssertEqual(state.splitGroup(forId: "split")?.title?.count, SplitGroup.maxNameLength)
+    }
+
     func testSplitRenamedAgainSinceIsNotOverwritten() async throws {
         state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
         state.renameSplit("split", to: "Trip")

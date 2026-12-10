@@ -40,17 +40,20 @@ struct PinnedTabCreationInput: Sendable, Equatable {
     /// order. Empty for a solo tab.
     let paneTabIds: [Int]
     let layout: String?
+    let icon: String?
 
     init(tabId: Int,
          title: String,
          url: String,
          paneTabIds: [Int] = [],
-         layout: String? = nil) {
+         layout: String? = nil,
+         icon: String? = nil) {
         self.tabId = tabId
         self.title = title
         self.url = url
         self.paneTabIds = paneTabIds
         self.layout = layout
+        self.icon = icon
     }
 }
 
@@ -254,6 +257,9 @@ extension LocalStore {
                 model.isOpenned = false
                 model.isCreatedByChromium = false
                 model.pinLineageId = guid
+                if let icon = input.icon {
+                    model.icon = icon
+                }
                 // Insert before assigning ownership, as for the cross-owner copy above.
                 context.insert(model)
                 try self.applyCurrentPinnedTabOwner(

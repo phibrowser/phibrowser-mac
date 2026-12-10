@@ -80,19 +80,22 @@ final class SplitRenameUndoCommand: SpaceUndoCommand {
 
 @MainActor
 extension BrowserState {
-    /// The split an undo entry was made for: by id, else the one holding any
-    /// of its panes, since Chromium can rebuild a split under a new id.
+    /// The split an undo entry was made for: by id, else the one holding
+    /// exactly its panes, since Chromium can rebuild a split under a new id.
     func splitForUndo(splitId: String, paneIds: [Int]) -> SplitGroup? {
+        if let split = splitGroup(forId: splitId) { return split }
         let ids = SpaceUndoCenter.shared.ids
-        return splitGroup(forId: splitId) ?? paneIds.lazy
-            .compactMap { self.splitGroup(forTabId: Int(ids.resolve(String($0))) ?? $0) }
-            .first
+        let panes = paneIds.map { Int(ids.resolve(String($0))) ?? $0 }
+        guard let first = panes.first, let split = splitGroup(forTabId: first),
+              split.paneCount == panes.count,
+              panes.allSatisfy({ split.contains(tabId: $0) }) else { return nil }
+        return split
     }
 
     /// Names `tab` from its name field; an empty name goes back to the page
     /// title.
     func renameTab(_ tab: Tab, to newTitle: String) {
-        let title = SplitGroup.nonEmpty(newTitle)
+        let title = SplitGroup.nonEmpty(String(newTitle.prefix(SplitGroup.maxNameLength)))
         guard title != tab.customTitle else { return }
         if recordsSpaceUndo {
             SpaceUndoCenter.shared.record(
@@ -104,7 +107,8 @@ extension BrowserState {
     /// Names the split; an empty name clears it.
     func renameSplit(_ splitId: String, to rawTitle: String) {
         guard let group = splitGroup(forId: splitId) else { return }
-        let title = SplitGroup.nonEmpty(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+        let title = SplitGroup.nonEmpty(String(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(SplitGroup.maxNameLength)))
         guard title != group.title else { return }
         if recordsSpaceUndo {
             SpaceUndoCenter.shared.record(

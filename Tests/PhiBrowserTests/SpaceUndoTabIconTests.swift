@@ -128,6 +128,39 @@ final class SpaceUndoTabIconTests: XCTestCase {
         XCTAssertEqual(live.customIcon, icon)
     }
 
+    func testSavedPinnedRecordKeepsItsTitleAndIconFromChromium() throws {
+        let model = TabDataModel(title: "Pin", guid: "pin", index: 0,
+                                 url: try XCTUnwrap(URL(string: "https://pin.example")),
+                                 favicon: nil, createdDate: Date(), updatedDate: Date())
+        model.dataType = .pinnedTab
+        model.icon = icon
+        let record = Tab(with: model)
+        let wrapper = PageColorTestWebContentWrapper(urlString: "https://pin.example")
+
+        record.setWebContentsWrapper(wrapper: wrapper)
+        record.applyStoredTitle("Edited")
+        record.customIcon = nil
+
+        XCTAssertEqual(wrapper.updatedCustomTitles, [])
+        XCTAssertEqual(wrapper.updatedCustomIcons, [])
+    }
+
+    func testUnpinKeepsOnlyANameTheUserGave() {
+        let (record, live) = addOpenPin()
+        record.storedTitle = "Page"
+        live.title = "Page"
+
+        state.movePinnedTabOut(pinnedGuid: "pin", to: 0)
+        XCTAssertNil(live.customTitle)
+
+        let (edited, editedLive) = addOpenPin()
+        edited.storedTitle = "Work"
+        editedLive.title = "Page"
+
+        state.movePinnedTabOut(pinnedGuid: "pin", to: 0)
+        XCTAssertEqual(editedLive.customTitle, "Work")
+    }
+
     func testSplitIconIsUndoneAndRedone() async throws {
         state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
 

@@ -5600,7 +5600,12 @@ extension SidebarTabListViewController: NSMenuDelegate {
         }
         if let tab = (item as? Tab) ?? (item as? SplitSidebarItem)?.firstPane {
             let cell = outlineView.view(atColumn: 0, row: clickedRow, makeIfNecessary: false)
-            tab.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
+            if let groupCell = cell as? TabGroupCellView, let location = outlineView.rightClickedLocation {
+                tab.contextMenuAnchorView = groupCell.memberIconAnchorView(
+                    at: groupCell.convert(location, from: outlineView))
+            } else {
+                tab.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
+            }
         }
 
         if let sidebarItem = item as? SidebarItem,
@@ -6275,6 +6280,10 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
         cancelTabPreview(at: row, in: outlineView)
         guard let item = outlineView.item(atRow: row) as? SidebarItem else { return }
         if let split = item as? SplitSidebarItem {
+            if browserState.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                browserState.closeSplit(split.groupId)
+                return
+            }
             // Merged split row renders its panes side-by-side — route the
             // close to the pane whose segment the click landed in. Use the
             // cell frame (not the row rect) so the indent area on the left

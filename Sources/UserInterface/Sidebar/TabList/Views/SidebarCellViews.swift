@@ -1604,6 +1604,14 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
                     self.refreshFaviconForTab(tab)
                 }
                 .store(in: &cancellables)
+            tab.$customIcon
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self, weak tab] _ in
+                    guard let self, let tab else { return }
+                    self.refreshFaviconForTab(tab)
+                }
+                .store(in: &cancellables)
             tab.$url
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
@@ -1686,6 +1694,11 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         segment.faviconHandle?.cancel()
         segment.faviconHandle = nil
         let imageView = segment.iconView
+        if let icon = tab.customIcon,
+           let image = IconPickerSelection.fromStorageValue(icon)?.image(size: SideTabFaviconView.imageSize) {
+            imageView.image = image
+            return
+        }
         if let live = tab.liveFaviconData, let image = NSImage(data: live) {
             imageView.image = image
             return
@@ -1773,6 +1786,9 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
 
     /// Test seam: whether the pane segments show.
     var showsPanes: Bool { visibleSegments.contains { !$0.pane.isHidden } }
+
+    /// Test seam: the icon each shown pane leads with.
+    var paneIcons: [NSImage?] { visibleSegments.map(\.iconView.image) }
 
     /// Test seam: the split's icon leads its name in place of the pane count.
     var showsSplitIcon: Bool { !nameView.isHidden && paneCountBadge.showsIcon }

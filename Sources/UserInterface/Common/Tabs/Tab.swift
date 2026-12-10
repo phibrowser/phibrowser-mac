@@ -221,7 +221,7 @@ class Tab: WebContentRepresentable {
     /// copy with the tab's session, like `storedTitle`.
     @Published var customIcon: String? {
         didSet {
-            guard customIcon != oldValue else { return }
+            guard customIcon != oldValue, !isSavedRecord else { return }
             webContentWrapper?.updateTabCustomIcon(customIcon ?? "")
         }
     }
@@ -244,10 +244,14 @@ class Tab: WebContentRepresentable {
     /// a renamed tab keeps its name across restore and undo close.
     var storedTitle: String? {
         didSet {
-            guard storedTitle != oldValue else { return }
+            guard storedTitle != oldValue, !isSavedRecord else { return }
             webContentWrapper?.updateTabCustomTitle(storedTitle ?? "")
         }
     }
+    /// Built from a saved row, such as a pinned record. It can share its live
+    /// tab's wrapper but keeps its saved title and icon to itself: Chromium
+    /// holds only the names and icons given to the live tab.
+    private(set) var isSavedRecord = false
     /// The view showing this tab, in the sidebar or the tab bar, shows its
     /// inline rename field.
     @Published var isEditingTitle = false
@@ -399,11 +403,13 @@ class Tab: WebContentRepresentable {
 
         // A new WebContents starts out not kept loaded.
         pushKeepLoaded()
-        if let storedTitle, !storedTitle.isEmpty {
-            wrapper.updateTabCustomTitle(storedTitle)
-        }
-        if let customIcon {
-            wrapper.updateTabCustomIcon(customIcon)
+        if !isSavedRecord {
+            if let storedTitle, !storedTitle.isEmpty {
+                wrapper.updateTabCustomTitle(storedTitle)
+            }
+            if let customIcon {
+                wrapper.updateTabCustomIcon(customIcon)
+            }
         }
 
         // A change can come on whichever thread wrote it (the sync engine
@@ -733,6 +739,19 @@ class Tab: WebContentRepresentable {
     func applyStoredTitle(_ title: String) {
         storedTitle = title
         self.title = title
+    }
+
+    /// Keeps the title a saved item showed once this, its live tab, leaves
+    /// it, when the user gave it one: told by it differing from the title
+    /// this tab already shows.
+    func adoptSavedTitle(_ title: String?) {
+        guard let title, !title.isEmpty, title != self.title else { return }
+        applyStoredTitle(title)
+    }
+
+    func adoptNameAndIcon(ofPinnedRecord record: Tab) {
+        adoptSavedTitle(record.customTitle)
+        customIcon = record.customIcon
     }
 
     /// Names the tab; an empty name goes back to the page's own title.
@@ -1154,6 +1173,7 @@ extension Tab {
                   customGuid: dbModel.guid,
                   profileId: dbModel.profile?.profileId ?? dbModel.profileId,
                   faviconData: dbModel.favicon)
+        self.isSavedRecord = true
         self.isOpenned = false
         self.isPinned = (dbModel.dataType == .pinnedTab)
         self.allowsProfileScopedFaviconPersistence =

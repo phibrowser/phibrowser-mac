@@ -1507,6 +1507,10 @@ final class TabItemView: NSView {
             return
         }
         cancelPreviewForInteraction()
+        if splitTitle != nil, let splitId {
+            browserState?.closeSplit(splitId)
+            return
+        }
         // Merged split: one TabItemView hosts every pane side-by-side
         // (`sourceTab` first, then `mergedPanes` in slot order). Route to
         // the column the click landed in, matching the left-click routing

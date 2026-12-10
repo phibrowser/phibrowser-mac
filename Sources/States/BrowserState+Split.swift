@@ -143,6 +143,10 @@ struct SplitGroup: Equatable {
         self.icon = Self.nonEmpty(icon)
     }
 
+    /// Longest name a tab or split keeps. Chromium saves the name in one
+    /// session record, which has a size limit.
+    static let maxNameLength = 256
+
     /// Chromium reports a split without a name or icon as an empty string.
     static func nonEmpty(_ value: String?) -> String? {
         guard let value, !value.isEmpty else { return nil }

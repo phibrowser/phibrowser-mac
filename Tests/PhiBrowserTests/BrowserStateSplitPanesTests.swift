@@ -717,6 +717,20 @@ final class BrowserStateSplitPanesTests: XCTestCase {
         XCTAssertTrue(cell.showsPanes)
     }
 
+    func testSidebarPaneShowsItsTabIcon() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        let icon = IconPickerSelection.defaultSelection
+        state.tabs[0].customIcon = icon.storageValue
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let cell = SidebarSplitCellView()
+        cell.browserState = state
+        cell.configure(with: SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state))
+
+        let expected = icon.image(size: SideTabFaviconView.imageSize)
+        XCTAssertTrue(waitUntil { cell.paneIcons.first.flatMap { $0 } === expected })
+    }
+
     func testTabStripCellShowsSplitIcon() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])

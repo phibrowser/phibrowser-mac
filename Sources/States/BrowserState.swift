@@ -6801,7 +6801,7 @@ class BrowserState {
                     recordUnpin(of: opennedTab, record: record, normalIndex: normalTabOrder.count)
                 }
                 if let record {
-                    opennedTab.customIcon = record.customIcon
+                    opennedTab.adoptNameAndIcon(ofPinnedRecord: record)
                 }
                 clearPinnedSplitPartnerReference(forPinnedGuid: opennedTab.guidInLocalDB)
                 localStore.removePinnedTab(opennedTab, profileId: profileId, spaceId: spaceId)
@@ -8937,10 +8937,7 @@ class BrowserState {
             MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
-            if let storedTitle = pinnedTab.storedTitle {
-                normalTab.applyStoredTitle(storedTitle)
-            }
-            normalTab.customIcon = pinnedTab.customIcon
+            normalTab.adoptNameAndIcon(ofPinnedRecord: pinnedTab)
 
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalIndex,
@@ -8989,10 +8986,7 @@ class BrowserState {
         for pane in ordered {
             setBinding(nil, for: pane.live)
             pane.live.isPinned = false
-            if let storedTitle = pane.pinned.storedTitle {
-                pane.live.applyStoredTitle(storedTitle)
-            }
-            pane.live.customIcon = pane.pinned.customIcon
+            pane.live.adoptNameAndIcon(ofPinnedRecord: pane.pinned)
         }
 
         // Clear the pinned flag on the live split so its toolbar/sidebar
@@ -9435,9 +9429,7 @@ class BrowserState {
             for (livePane, record) in zip(live, records) {
                 setBinding(nil, for: livePane)
                 livePane.isPinned = false
-                if let storedTitle = record.storedTitle {
-                    livePane.applyStoredTitle(storedTitle)
-                }
+                livePane.adoptSavedTitle(record.customTitle)
             }
             // Resolve a SplitGroup to bind under the new bookmark. The live
             // SplitGroup is the common case; if none exists (the pinned
@@ -9567,7 +9559,7 @@ class BrowserState {
             }
             // Reuse the open Chromium tab and detach it from bookmark storage.
             setBinding(nil, for: chromiumTab)
-            chromiumTab.applyStoredTitle(bookmark.title)
+            chromiumTab.adoptSavedTitle(bookmark.title)
 
             // Insert the existing tab into the desired normal-tab position.
             insertIntoNormalTabOrder(tabGuid: chromiumTab.guid,
@@ -9793,10 +9785,7 @@ class BrowserState {
             MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalTabsIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
-            if let storedTitle = pinnedTab.storedTitle {
-                normalTab.applyStoredTitle(storedTitle)
-            }
-            normalTab.customIcon = pinnedTab.customIcon
+            normalTab.adoptNameAndIcon(ofPinnedRecord: pinnedTab)
             applyOptimisticGroupMembership(tabId: normalTab.guid, newToken: tokenHex)
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalTabsIndex,

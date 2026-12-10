@@ -62,12 +62,21 @@ enum AthenaCanaryInstaller {
 
     static func prepare(bundle: Bundle = .main, candidates: [URL] = candidateURLs,
                         destination: URL = installURL,
+                        runningInstance: () async -> URL?,
                         stopOlderInstances: (UInt64) async throws -> Bool) async throws -> Prepared {
         let files = FileManager.default
-        guard let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip"),
-              let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String else {
-            throw CocoaError(.fileReadCorruptFile)
+        let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip")
+        let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String
+        if archive == nil && digest == nil {
+            // Only the trial's builder embeds the package. A browser built without it,
+            // such as a developer's Debug build, has no build to require and nothing to
+            // install: it takes the Athena that runs, else the first verified installation.
+            guard let url = await runningInstance() ?? candidates.first(where: verified) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            return Prepared(url: url, stoppedOlderInstance: false)
         }
+        guard let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
         let build = try bundledBuild(in: archive)
         for url in candidates where verified(url) {
             if try buildNumber(at: url) >= build {

@@ -12,12 +12,6 @@ typealias SpaceModel = TabDataModelSchemaV15.SpaceModel
 typealias SpaceURLRule = TabDataModelSchemaV15.SpaceURLRule
 typealias BrowserDataSettingsModel = TabDataModelSchemaV15.BrowserDataSettingsModel
 
-/// A split bookmark's pane after `url` and `secondaryUrl`.
-struct SplitBookmarkExtraPane: Codable, Equatable, Hashable, Sendable {
-    var url: String
-    var title: String?
-}
-
 /// The JSON text form of the split-pane columns. An empty list is stored as nil, and text that
 /// doesn't decode reads as empty, so a damaged row falls back to a pair or a solo pin.
 enum SplitPaneColumnCoding {

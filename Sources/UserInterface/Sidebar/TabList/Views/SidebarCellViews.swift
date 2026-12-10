@@ -116,6 +116,42 @@ extension NSView {
     }
 }
 
+/// The pane count a named split shows in place of its favicons.
+final class SplitPaneCountBadge: NSView {
+    static let size = CGSize(width: 16, height: 16)
+    private let label = NSTextField(labelWithString: "")
+
+    var count = 0 {
+        didSet { label.stringValue = "\(count)" }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.cornerCurve = .continuous
+        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .labelColor
+        label.alignment = .center
+        addSubview(label)
+        label.snp.makeConstraints { make in
+            make.center.equalToSuperview()
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        }
+    }
+}
+
 final class TrailingFadeTextField: NSTextField {
     private static let fadeWidth: CGFloat = 10
 
@@ -289,7 +325,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private var isTabPreviewConfigured = false
     private var activeSuppressed = false
     private var touchPressObserver: TouchPressObserver?
-    private let titleEditor = TabTitleEditor()
+    private let titleEditor = InlineTitleEditor()
     weak var delegate: TabCellDelegate?
 
 
@@ -485,7 +521,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
             guard let tab else { return }
             tab.toggleAudioMuted()
         }
-        titleEditor.bind(tab, host: tabView) { [weak self] isEditing in
+        titleEditor.bind(tab, in: state, host: tabView) { [weak self] isEditing in
             guard let self else { return }
             if isEditing {
                 self.tabPreviewRegistration.cancelForInteraction()
@@ -674,6 +710,26 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     private let outerBackground = HoverableView()
+    /// Stands in for the panes while the split has a name or its name field
+    /// is open: the pane count, then the name.
+    private let nameView = HoverableView()
+    private let paneCountBadge = SplitPaneCountBadge()
+    private let nameLabel = TrailingFadeTextField()
+    private lazy var nameCloseHost = ZeroSafeAreaHostingView(rootView: AnyView(
+        UnifiedTabCloseButton(systemImage: "xmark", shrinksToFit: true) { [weak self] in
+            self?.closeNamedSplit()
+        }
+        .accessibilityLabel(Text(NSLocalizedString(
+            "sidebar.splitTab.closeSplitButtonAccessibilityLabel", value: "Close Split",
+            comment: "Sidebar split tab - Accessibility label for the button that closes every pane of a named split")))
+        .phiThemeObserver(themeObserver)
+    ))
+    private var nameLabelPaneTrailing: Constraint?
+    private var nameLabelCloseTrailing: Constraint?
+    private let nameEditor = InlineTitleEditor()
+    private var splitTitle: String?
+    private var isEditingName = false
+    private var showsName: Bool { splitTitle != nil || isEditingName }
     private var segments: [PaneSegment] = []
     /// Seams drawn in the gap between neighbouring segments so the split
     /// always reads as grouped tabs. Mirrors `splitDividerView` in the
@@ -762,11 +818,18 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     func handledPaneClick(onMouseDown event: NSEvent) -> Bool {
-        visibleSegments.contains { $0.pane.handledClick(onMouseDown: event) }
+        nameView.handledClick(onMouseDown: event)
+            || visibleSegments.contains { $0.pane.handledClick(onMouseDown: event) }
     }
 
     @discardableResult
     func handleDoubleClick(with event: NSEvent) -> Bool {
+        if showsName {
+            guard !isEditingName, nameCloseHost.isHidden
+                    || !nameCloseHost.bounds.contains(nameCloseHost.convert(event.locationInWindow, from: nil))
+            else { return false }
+            return nameView.handleDoubleClick(with: event)
+        }
         // Functional controls retain their own actions, including double-clicks.
         for segment in visibleSegments {
             for control in [segment.closeHost, segment.muteHost] where !control.isHidden {
@@ -790,6 +853,9 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         }
         toolTip = nil
         configuredSplitId = nil
+        nameEditor.reset()
+        splitTitle = nil
+        nameLabel.stringValue = ""
         endPaneLeaving()
         setPaneDropSlotHighlighted(nil)
         splitTabPreviewRegistration.invalidate()
@@ -819,6 +885,137 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         outerBackground.snp.makeConstraints { make in
             make.edges.equalToSuperview().inset(NSEdgeInsets(
                 top: 2, left: WebContentConstant.edgesSpacing, bottom: 2, right: WebContentConstant.edgesSpacing))
+        }
+        setupNameView()
+    }
+
+    private func setupNameView() {
+        nameView.backgroundColor = .clear
+        nameView.hoveredColor = .clear
+        nameView.selectedColor = .clear
+        nameView.enableClickAnimation = false
+        nameView.responseToClickAction = true
+        nameView.isHidden = true
+        nameView.shouldClickOnMouseDown = { [weak self] in
+            self?.browserState?.multiSelection.isActive != true
+        }
+        nameView.clickAction = { [weak self] in
+            guard let self else { return }
+            self.handlePaneClick(index: self.focusedPaneIndex)
+        }
+        nameView.doubleClickAction = { [weak self] event in
+            self?.handleNameDoubleClick(event: event)
+        }
+        outerBackground.addSubview(nameView)
+        nameView.snp.makeConstraints { make in
+            make.edges.equalToSuperview().inset(2)
+        }
+
+        nameView.addSubview(paneCountBadge)
+        paneCountBadge.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.leading.equalToSuperview().offset(Self.firstIconLeadingSpacing)
+            make.size.equalTo(SplitPaneCountBadge.size)
+        }
+
+        nameCloseHost.isHidden = true
+        nameView.addSubview(nameCloseHost)
+        nameCloseHost.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.trailing.equalToSuperview().offset(-2)
+            make.size.equalTo(CGSize(width: Self.closeButtonSize, height: Self.closeButtonSize))
+        }
+
+        nameLabel.font = NSFont.systemFont(ofSize: 13)
+        nameLabel.phi.setTextColor(.textPrimary)
+        nameLabel.lineBreakMode = .byClipping
+        nameLabel.maximumNumberOfLines = 1
+        nameLabel.cell?.lineBreakMode = .byClipping
+        nameLabel.cell?.truncatesLastVisibleLine = false
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        nameView.addSubview(nameLabel)
+        nameLabel.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.leading.equalTo(paneCountBadge.snp.trailing).offset(6)
+            nameLabelPaneTrailing = make.trailing.equalToSuperview()
+                .offset(-Self.titleTrailingSpacing).priority(.medium).constraint
+            nameLabelCloseTrailing = make.trailing.equalTo(nameCloseHost.snp.leading)
+                .offset(-Self.titleTrailingSpacing).priority(.medium).constraint
+        }
+        nameLabelCloseTrailing?.deactivate()
+
+        let field = nameEditor.field
+        nameView.addSubview(field)
+        field.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.height.equalTo(22)
+            make.leading.equalTo(nameLabel)
+            make.trailing.equalToSuperview().offset(-Self.titleTrailingSpacing)
+        }
+    }
+
+    private var focusedPaneIndex: Int {
+        visibleSegments.firstIndex { $0.tab?.isActive == true } ?? 0
+    }
+
+    /// Shows the name in place of the panes while the split has one or its
+    /// name field is open.
+    private func updateNameMode() {
+        let wasShowingName = !nameView.isHidden
+        nameView.isHidden = !showsName
+        nameLabel.stringValue = splitTitle ?? ""
+        nameLabel.toolTip = showsSplitTabPreview ? nil : splitTitle
+        nameLabel.isHidden = isEditingName
+        nameEditor.field.isHidden = !isEditingName
+        paneCountBadge.count = configuredPaneCount
+        if wasShowingName != showsName, configuredPaneCount > 0 {
+            layoutPaneColumns()
+        }
+        updateHoverChrome()
+    }
+
+    private func handleNameDoubleClick(event: NSEvent) {
+        cancelTabPreviewForInteraction()
+        guard let splitId = configuredSplitId,
+              splitState?.closeNamedSplitOnDoubleClick(splitId, modifierFlags: event.modifierFlags) != true
+        else { return }
+        beginNameEditingOnDoubleClick(event)
+    }
+
+    /// Opens the split's name field for a plain double-click.
+    @discardableResult
+    private func beginNameEditingOnDoubleClick(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+              let state = splitState, let splitId = configuredSplitId,
+              state.canRenameSplit(splitId) else { return false }
+        state.beginSplitTitleEditing(splitId)
+        return true
+    }
+
+    private func closeNamedSplit() {
+        cancelTabPreviewForInteraction()
+        guard let splitId = configuredSplitId else { return }
+        splitState?.closeSplit(splitId)
+    }
+
+    private func bindName(of splitId: String, in state: BrowserState) {
+        state.$splits
+            .map { splits in splits.first { $0.id == splitId }?.title }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] title in
+                self?.splitTitle = title
+                self?.updateNameMode()
+            }
+            .store(in: &cancellables)
+        nameEditor.bind(.split(splitId, in: state), host: nameView) { [weak self] isEditing in
+            guard let self else { return }
+            if isEditing {
+                self.cancelTabPreviewForInteraction()
+            }
+            self.isEditingName = isEditing
+            self.updateNameMode()
         }
     }
 
@@ -976,6 +1173,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         configuredPaneCount = count
         for index in 0..<count { _ = segment(at: index) }
         layoutPaneColumns()
+        paneCountBadge.count = count
         installStatusBadge(models: segments.prefix(count).map(\.statusModel))
     }
 
@@ -994,17 +1192,17 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private func layoutPaneColumns() {
         let count = configuredPaneCount
         for (index, segment) in segments.enumerated() {
-            segment.pane.isHidden = index >= count
+            segment.pane.isHidden = index >= count || showsName
             segment.pane.snp.removeConstraints()
         }
         for (index, divider) in dividers.enumerated() {
-            divider.isHidden = index >= count - 1
+            divider.isHidden = index >= count - 1 || showsName
             divider.snp.removeConstraints()
         }
         var columns: [NSView] = segments.prefix(count).map(\.pane)
         let dropSlot = paneDropSlot.map { max(0, min($0, count)) }
         paneDropPlaceholder.snp.removeConstraints()
-        paneDropPlaceholder.isHidden = dropSlot == nil
+        paneDropPlaceholder.isHidden = dropSlot == nil || showsName
         if let dropSlot {
             if paneDropPlaceholder.superview == nil {
                 outerBackground.addSubview(paneDropPlaceholder)
@@ -1043,7 +1241,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
             // The placeholder's own fill sets it apart, so the seam it
             // would sit against is dropped. So is the seam of the gap a
             // leaving pane gives up.
-            dividers[index].isHidden = dropSlot == index + 1 || closedGap == index + 1
+            dividers[index].isHidden = dropSlot == index + 1 || closedGap == index + 1 || showsName
             dividers[index].snp.makeConstraints { make in
                 make.centerX.equalTo(segments[index].pane.snp.trailing)
                     .offset(Self.segmentSpacing / 2)
@@ -1075,7 +1273,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private func handlePaneDoubleClick(index: Int, event: NSEvent) {
         guard let tab = segments[index].tab else { return }
         cancelTabPreviewForInteraction()
-        if !tab.closeOnDoubleClick(modifierFlags: event.modifierFlags) {
+        if !tab.closeOnDoubleClick(modifierFlags: event.modifierFlags),
+           !beginNameEditingOnDoubleClick(event) {
             handlePaneClick(index: index)
         }
     }
@@ -1228,6 +1427,15 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
             segment.closeHost.isHidden = !showsCloseButtons
             segment.setDropSymbol(dropSymbol)
         }
+        let showsNameClose = showsCloseButtons && showsName && !isEditingName
+        nameCloseHost.isHidden = !showsNameClose
+        if showsNameClose {
+            nameLabelPaneTrailing?.deactivate()
+            nameLabelCloseTrailing?.activate()
+        } else {
+            nameLabelCloseTrailing?.deactivate()
+            nameLabelPaneTrailing?.activate()
+        }
     }
 
     private func setCloseButtonSpaceReserved(_ reserved: Bool) {
@@ -1292,8 +1500,11 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
             splitTabPreviewRegistration.invalidate()
         }
         toolTip = nil
+        if let state {
+            bindName(of: split.groupId, in: state)
+        }
+        updateNameMode()
         updateSelected()
-        updateHoverChrome()
 
         for tab in panes {
             // Subscribe to each tab's audio state and route by tab identity
@@ -1408,6 +1619,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         for segment in visibleSegments {
             segment.titleLabel.toolTip = showsSplitTabPreview ? nil : segment.tab?.title
         }
+        nameLabel.toolTip = showsSplitTabPreview ? nil : splitTitle
     }
 
     func cancelTabPreviewForInteraction() {
@@ -1496,6 +1708,20 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
 
     /// Test seam: whether the row shows the selected fill.
     var showsSelection: Bool { outerBackground.isSelected }
+
+    /// Test seam: the name shown in place of the panes, nil while the panes
+    /// show or the name field is open.
+    var displayedSplitName: String? {
+        nameView.isHidden || isEditingName ? nil : nameLabel.stringValue
+    }
+
+    /// Test seam: the text in the split's open name field, nil while closed.
+    var splitNameFieldText: String? {
+        nameView.isHidden || nameEditor.field.isHidden ? nil : nameEditor.field.stringValue
+    }
+
+    /// Test seam: whether the pane segments show.
+    var showsPanes: Bool { visibleSegments.contains { !$0.pane.isHidden } }
 
     /// Test seam: the symbol the given pane's close button shows while it
     /// drops the pane, nil while it closes it.

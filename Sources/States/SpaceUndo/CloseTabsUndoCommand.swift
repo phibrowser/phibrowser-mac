@@ -114,7 +114,8 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
         let splits: [[AnyHashable: Any]] = snapshot.splits.compactMap { split in
             guard split.tabIds.allSatisfy({ pages[$0] != nil }) else { return nil }
             return ["keys": split.tabIds.map { String($0) },
-                    "layout": split.layout.rawValue, "fractions": split.fractions]
+                    "layout": split.layout.rawValue, "fractions": split.fractions,
+                    "title": split.title ?? ""]
         }
 
         state.isRestoringClosedTabs = true

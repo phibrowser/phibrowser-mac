@@ -580,17 +580,20 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Called when a split is created. `tabIds` holds the panes' tab ids in slot
 /// order (two to four; slot 0 is left in a vertical split, top in a
 /// horizontal one) and `fractions` each pane's share of the split axis in the
-/// same order, summing to 1.
+/// same order, summing to 1. `title` is the split's name, empty when it has
+/// none.
 - (void)splitCreated:(NSString *)splitId
               tabIds:(NSArray<NSNumber *> *)tabIds
               layout:(NSString *)layout   // @"vertical" | @"horizontal"
            fractions:(NSArray<NSNumber *> *)fractions
+               title:(NSString *)title
             windowId:(int64_t)windowId;
 
-/// Called when a split's layout or pane shares change.
+/// Called when a split's layout, pane shares or name change.
 - (void)splitVisualsChanged:(NSString *)splitId
                      layout:(NSString *)layout
                   fractions:(NSArray<NSNumber *> *)fractions
+                      title:(NSString *)title
                    windowId:(int64_t)windowId;
 
 /// Called when the split's panes change: a reorder (reverseTabsInSplit,
@@ -940,7 +943,7 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 ///     PRECEDING entry (first entry has none).
 ///   splitEvents — NSArray<NSDictionary*> of this window's split events in
 ///     fire order ("type": created|visualsChanged|contentsChanged|removed,
-///     plus splitId/tabIds/layout/fractions as applicable);
+///     plus splitId/tabIds/layout/fractions/title as applicable);
 ///     apply after the tabs.
 ///   activeTabId — NSNumber (int64), the window's final active tab; absent
 ///     when the window has none. Apply last.
@@ -1385,8 +1388,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// for a page to restore, plus an optional @"customTitle" (see
 /// updateTabCustomTitle:). `groups` entries hold @"keys" plus @"tokenHex" to
 /// rejoin a live group, or @"title", @"color" and @"collapsed" to create one.
-/// `splits` entries hold @"keys" (two to four, in pane order), @"layout"
-/// and @"fractions". Returns the new tab id for each restored key.
+/// `splits` entries hold @"keys" (two to four, in pane order), @"layout",
+/// @"fractions" and an optional @"title". Returns the new tab id for each
+/// restored key.
 - (NSDictionary<NSString *, NSNumber *> *)
     restoreTabsWithWindowId:(int64_t)windowId
                       order:(NSArray<NSDictionary *> *)order
@@ -2414,6 +2418,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)updateSplitFractions:(NSString *)splitId
                    fractions:(NSArray<NSNumber *> *)fractions
                     windowId:(int64_t)windowId;
+
+/// Name the split; an empty title clears the name. Chromium keeps it with the
+/// session and echoes it through splitVisualsChanged.
+- (void)updateSplitTitle:(NSString *)splitId
+                   title:(NSString *)title
+                windowId:(int64_t)windowId;
 
 /// Reverse the pane order of the split (a pair swaps).
 - (void)reverseTabsInSplit:(NSString *)splitId windowId:(int64_t)windowId;

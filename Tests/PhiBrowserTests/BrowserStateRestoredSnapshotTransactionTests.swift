@@ -88,13 +88,17 @@ final class BrowserStateRestoredSnapshotTransactionTests: XCTestCase {
         }
         for action in splitActions {
             switch action {
-            case let .created(splitId, tabIds, layout, fractions):
+            case let .created(splitId, tabIds, layout, fractions, title):
                 state.handleSplitCreated(splitId: splitId,
                                          tabIds: tabIds,
                                          layout: layout,
-                                         fractions: fractions)
-            case let .visualsChanged(splitId, layout, fractions):
-                state.handleSplitVisualsChanged(splitId: splitId, layout: layout, fractions: fractions)
+                                         fractions: fractions,
+                                         title: title)
+            case let .visualsChanged(splitId, layout, fractions, title):
+                state.handleSplitVisualsChanged(splitId: splitId,
+                                                layout: layout,
+                                                fractions: fractions,
+                                                title: title)
             case let .contentsChanged(splitId, tabIds):
                 state.handleSplitContentsChanged(splitId: splitId, tabIds: tabIds)
             case .removed(let splitId):

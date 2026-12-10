@@ -1343,7 +1343,8 @@ class SidebarTabListViewController: NSViewController {
     private func itemClicked(_ item: SidebarItem) {
         cancelPendingBookmarkEditRequest()
         endBookmarkEditing(except: bookmark(from: item))
-        browserState.endTabTitleEditing(except: item as? Tab)
+        browserState.endTabTitleEditing(except: item as? Tab,
+                                        keptSplitId: (item as? SplitSidebarItem)?.groupId)
         if item.isSelectable {
             userSelectedItem(item)
         } else {

@@ -106,8 +106,13 @@ final class TabItemView: NSView {
     private let pageAppearanceState = TabItemPageAppearanceState()
 
     private let backgroundLayer = TabBackgroundLayer()
-    private let titleEditor = TabTitleEditor()
+    private let titleEditor = InlineTitleEditor()
     private var isEditingTitle = false
+    /// The split this merged cell stands for, and its name.
+    private var splitId: String?
+    private var splitTitle: String?
+    private let paneCountBadge = SplitPaneCountBadge()
+    private let splitNameLabel = TrailingFadeTextField()
     
     // Unified Data Layer
     private let viewModel = TabViewModel()
@@ -172,6 +177,11 @@ final class TabItemView: NSView {
     private var mergedPaneCount = 0
     private var mergedPanes: ArraySlice<MergedPaneViews> { mergedPanePool.prefix(mergedPaneCount) }
     private var isMergedSplitCell: Bool { mergedPaneCount > 0 }
+    /// A named split, or one whose name field is open, shows its pane count
+    /// and name in place of the panes.
+    private var showsSplitName: Bool {
+        isMergedSplitCell && splitId != nil && (splitTitle != nil || isEditingTitle)
+    }
     /// Panes rendered by this cell, host included.
     private var paneCount: Int { 1 + mergedPaneCount }
     private var isDragHighlighted = false {
@@ -275,7 +285,7 @@ final class TabItemView: NSView {
 
     private var layoutMode: LayoutMode {
         if isPinned { return .pinned }
-        let compactThreshold = isMergedSplitCell
+        let compactThreshold = isMergedSplitCell && splitTitle == nil
             ? TabStripMetrics.Content.splitCompactModeThreshold(paneCount: paneCount)
             : TabStripMetrics.Content.compactModeThreshold
         if bounds.width < compactThreshold { return .compact }
@@ -300,6 +310,9 @@ final class TabItemView: NSView {
     /// point falls in the host column or the cell is not a merged split.
     private func mergedPane(at point: CGPoint) -> MergedPaneViews? {
         guard isMergedSplitCell, bounds.width > 0 else { return nil }
+        if showsSplitName {
+            return mergedPanes.first { $0.tab?.isActive == true }
+        }
         let column = Int(point.x / (bounds.width / CGFloat(paneCount)))
         let index = max(0, min(paneCount - 1, column))
         guard index > 0 else { return nil }
@@ -369,6 +382,16 @@ final class TabItemView: NSView {
         addSubview(muteButtonHostingView)
         addSubview(recordingIconHostingView)
         addSubview(titleHostingView)
+        paneCountBadge.isHidden = true
+        addSubview(paneCountBadge)
+        splitNameLabel.font = NSFont.systemFont(ofSize: 13)
+        splitNameLabel.textColor = .labelColor
+        splitNameLabel.lineBreakMode = .byClipping
+        splitNameLabel.maximumNumberOfLines = 1
+        splitNameLabel.cell?.lineBreakMode = .byClipping
+        splitNameLabel.cell?.truncatesLastVisibleLine = false
+        splitNameLabel.isHidden = true
+        addSubview(splitNameLabel)
         addSubview(titleEditor.field)
         addSubview(statusBadgeHostingView)
         addSubview(closeButtonHostingView)
@@ -761,16 +784,71 @@ final class TabItemView: NSView {
             }
         }
 
-        layoutTitleEditor(mode: mode, titleStartX: titleStartX)
+        let nameStartX = layoutSplitName(mode: mode)
+        layoutTitleEditor(mode: mode, titleStartX: nameStartX ?? titleStartX)
         layoutStatusBadge()
         updatePaneToolTips(mode: mode)
+    }
+
+    /// Shows a named split's pane count and name over its panes, with one
+    /// close button for the whole split; a compact cell shows the count
+    /// alone. Returns where the name starts, nil while no name shows.
+    private func layoutSplitName(mode: LayoutMode) -> CGFloat? {
+        paneCountBadge.isHidden = true
+        splitNameLabel.isHidden = true
+        guard showsSplitName, mode != .pinned else { return nil }
+        let metrics = TabStripMetrics.Content.self
+        for view in [faviconHostingView, openIndicatorHostingView, muteButtonHostingView,
+                     recordingIconHostingView, titleHostingView] {
+            view.isHidden = true
+        }
+        for pane in mergedPanes {
+            for view in pane.views {
+                view.isHidden = true
+            }
+        }
+        let badgeSize = SplitPaneCountBadge.size
+        paneCountBadge.count = paneCount
+        guard mode == .normal else {
+            // The name field takes the whole compact cell.
+            paneCountBadge.isHidden = isEditingTitle
+            paneCountBadge.frame = centeredFrame(for: badgeSize)
+            return nil
+        }
+        paneCountBadge.isHidden = false
+        paneCountBadge.frame = CGRect(
+            x: metrics.faviconLeading,
+            y: (bounds.height - badgeSize.height) / 2,
+            width: badgeSize.width,
+            height: badgeSize.height
+        )
+        let nameStartX = paneCountBadge.frame.maxX + metrics.titleToFavicon
+        closeButtonHostingView.isHidden = !shouldShowCloseButton
+        closeButtonHostingView.frame = CGRect(
+            x: bounds.width - metrics.closeButtonTrailing - metrics.closeButtonSize.width,
+            y: (bounds.height - metrics.closeButtonSize.height) / 2,
+            width: metrics.closeButtonSize.width,
+            height: metrics.closeButtonSize.height
+        )
+        let nameMaxX = shouldShowCloseButton
+            ? closeButtonHostingView.frame.minX - metrics.titleToCloseButton
+            : bounds.width - metrics.titleTrailing
+        splitNameLabel.stringValue = splitTitle ?? ""
+        splitNameLabel.isHidden = false
+        splitNameLabel.frame = CGRect(
+            x: nameStartX,
+            y: (bounds.height - metrics.titleHeight) / 2,
+            width: max(0, nameMaxX - nameStartX),
+            height: metrics.titleHeight
+        )
+        return nameStartX
     }
 
     /// The field takes the title's place; a compact tab has no title, so it
     /// spans the whole tab instead of its favicon and media icons.
     private func layoutTitleEditor(mode: LayoutMode, titleStartX: CGFloat) {
         let field = titleEditor.field
-        guard isEditingTitle, mode != .pinned, !isMergedSplitCell else {
+        guard isEditingTitle, mode != .pinned, !isMergedSplitCell || splitId != nil else {
             field.isHidden = true
             return
         }
@@ -780,6 +858,9 @@ final class TabItemView: NSView {
             for view in [faviconHostingView, openIndicatorHostingView, muteButtonHostingView, recordingIconHostingView] {
                 view.isHidden = true
             }
+            for pane in mergedPanes {
+                pane.faviconHostingView.isHidden = true
+            }
             startX = metrics.faviconLeading
         } else {
             startX = titleStartX
@@ -787,6 +868,7 @@ final class TabItemView: NSView {
         titleHostingView.isHidden = true
         closeButtonHostingView.isHidden = true
         shareInsteadButtonHostingView.isHidden = true
+        splitNameLabel.isHidden = true
         let height: CGFloat = 22
         field.isHidden = false
         field.frame = CGRect(
@@ -860,6 +942,8 @@ final class TabItemView: NSView {
             muteButtonHostingView,
             recordingIconHostingView,
             titleHostingView,
+            paneCountBadge,
+            splitNameLabel,
             titleEditor.field,
             statusBadgeHostingView,
             closeButtonHostingView,
@@ -1047,8 +1131,13 @@ final class TabItemView: NSView {
     private func makeCloseButtonRootView() -> AnyView {
         makeThemedRootView(
             UnifiedTabCloseButton { [weak self] in
-                self?.cancelPreviewForInteraction()
-                self?.sourceTab?.close()
+                guard let self else { return }
+                self.cancelPreviewForInteraction()
+                if self.showsSplitName, let splitId = self.splitId {
+                    self.browserState?.closeSplit(splitId)
+                } else {
+                    self.sourceTab?.close()
+                }
             }
         )
     }
@@ -1107,15 +1196,35 @@ final class TabItemView: NSView {
         updateAppearance()
         
         tabSharingState = browserState?.tabSharingState
-        if let tab = data.sourceTab, !data.isPinned, data.mergedSplitPanes.isEmpty {
-            titleEditor.bind(tab, host: self) { [weak self] isEditing in
-                guard let self else { return }
-                if isEditing {
-                    self.cancelPreviewForInteraction()
-                }
-                self.isEditingTitle = isEditing
-                self.layoutContent()
+        let onTitleEditingChanged: (Bool) -> Void = { [weak self] isEditing in
+            guard let self else { return }
+            if isEditing {
+                self.cancelPreviewForInteraction()
             }
+            self.isEditingTitle = isEditing
+            self.layoutContent()
+        }
+        splitId = nil
+        splitTitle = nil
+        if let tab = data.sourceTab, !data.isPinned, !data.mergedSplitPanes.isEmpty, let browserState,
+           let group = browserState.splitGroup(forTabId: tab.guid), browserState.canRenameSplit(group.id) {
+            let splitId = group.id
+            self.splitId = splitId
+            splitTitle = group.title
+            browserState.$splits
+                .map { splits in splits.first { $0.id == splitId }?.title }
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] title in
+                    guard let self, self.splitTitle != title else { return }
+                    self.splitTitle = title
+                    self.updateTitleHostingToolTips()
+                    self.layoutContent()
+                }
+                .store(in: &cancellables)
+            titleEditor.bind(.split(splitId, in: browserState), host: self, onEditingChanged: onTitleEditingChanged)
+        } else if let tab = data.sourceTab, !data.isPinned, data.mergedSplitPanes.isEmpty {
+            titleEditor.bind(tab, in: browserState, host: self, onEditingChanged: onTitleEditingChanged)
         } else {
             titleEditor.reset()
         }
@@ -1279,6 +1388,20 @@ final class TabItemView: NSView {
         setAccessibilityValue(isMergedSplit ? TabItemView.mergedSplitAccessibilityValue : nil)
     }
 
+    /// Test seam: the name shown in place of the panes, nil while the panes
+    /// show or the name field is open.
+    var displayedSplitName: String? {
+        splitNameLabel.isHidden ? nil : splitNameLabel.stringValue
+    }
+
+    /// Test seam: whether the pane count badge shows.
+    var showsPaneCountBadge: Bool { !paneCountBadge.isHidden }
+
+    /// Test seam: the text in the open name field, nil while closed.
+    var titleFieldText: String? {
+        titleEditor.field.isHidden ? nil : titleEditor.field.stringValue
+    }
+
     /// Identifier stamped on every visible normal-section strip tab cell.
     static let normalAccessibilityIdentifier = "tabStripTab"
     /// Identifier stamped on every visible pinned-section strip tab cell.
@@ -1298,6 +1421,13 @@ final class TabItemView: NSView {
             return
         }
         titleHostingView.toolTip = viewModel.displayTitle
+        if isMergedSplitCell, let splitTitle {
+            toolTip = splitTitle
+            for pane in mergedPanePool {
+                pane.titleHostingView.toolTip = nil
+            }
+            return
+        }
         guard isMergedSplitCell else {
             toolTip = viewModel.displayTitle
             for pane in mergedPanePool {
@@ -1352,7 +1482,8 @@ final class TabItemView: NSView {
     /// without re-installing the rects on every title change.
     @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
                     point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        mergedPane(at: point)?.viewModel.displayTitle ?? viewModel.displayTitle
+        if isMergedSplitCell, let splitTitle { return splitTitle }
+        return mergedPane(at: point)?.viewModel.displayTitle ?? viewModel.displayTitle
     }
 
     func setDragHighlighted(_ highlighted: Bool) {

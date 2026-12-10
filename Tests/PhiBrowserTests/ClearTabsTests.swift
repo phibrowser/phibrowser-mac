@@ -314,7 +314,8 @@ final class ClearTabsTests: XCTestCase {
         state.tabs[2].groupToken = "group"
         state.groups["group"] = WebContentGroupInfo(token: "group", title: "Research", color: .blue, isCollapsed: true)
         state.splits = [SplitGroup(id: "background", tabIds: [2, 3],
-                                  layout: .horizontal, fractions: [0.35, 0.65], isPinned: false)]
+                                  layout: .horizontal, fractions: [0.35, 0.65], isPinned: false,
+                                  title: "Reading")]
         let batch = ClosedTabsSnapshot(tabs: state.clearAllTabsCandidates, state: state)
         XCTAssertEqual(batch.groups.first?.title, "Research")
         XCTAssertEqual(batch.groups.first?.color, "blue")
@@ -542,6 +543,8 @@ extension ClearTabsTests {
         let splitID = try XCTUnwrap(live.createSplit(leftTabId: original[1].guid, rightTabId: original[2].guid, layout: .horizontal))
         live.updateSplitRatio(splitID, ratio: 0.35)
         try await waitFor { live.splits.count == 1 }
+        live.renameSplit(splitID, to: " Reading ")
+        try await waitFor { live.splits.first?.title == "Reading" }
         original[foregroundIndex].webContentWrapper?.setAsActiveTab()
         live.focuseTab(original[foregroundIndex])
         bridge.updateTabGroupCollapsed(withWindowId: Int64(browserID), tokenHex: group, isCollapsed: collapsed)
@@ -571,6 +574,7 @@ extension ClearTabsTests {
             let split = try XCTUnwrap(live.splits.first)
             XCTAssertEqual(split.layout, .horizontal)
             XCTAssertEqual(try XCTUnwrap(split.pairRatio), 0.35, accuracy: 0.01)
+            XCTAssertEqual(split.title, "Reading")
             XCTAssertEqual(live.focusingTab?.guid, original[foregroundIndex].guid)
             await SpaceUndoCenter.shared.perform(redo: true, in: liveUndoWindow)
             try await waitFor { live.normalTabs.count == 1 }

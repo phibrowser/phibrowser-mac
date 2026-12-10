@@ -121900,6 +121900,30 @@
         }
       }
     },
+    "sidebar.splitTab.defaultTitle" : {
+      "comment" : "Sidebar split tab - Name field text of a split that has no name yet; %lld is the number of panes",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld Tabs"
+          }
+        }
+      }
+    },
+    "sidebar.splitTab.closeSplitButtonAccessibilityLabel" : {
+      "comment" : "Sidebar split tab - Accessibility label for the button that closes every pane of a named split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Close Split"
+          }
+        }
+      }
+    },
     "sidebar.splitTab.closePaneButtonAccessibilityLabel" : {
       "comment" : "Sidebar split tab - Accessibility label for the button that closes one pane of the split",
       "extractionState" : "extracted_with_value",
@@ -124188,6 +124212,42 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Rename..."
+          }
+        }
+      }
+    },
+    "sidebar.tabContextMenu.renameSplit" : {
+      "comment" : "Tab context menu - Name the split this tab belongs to; the sidebar then shows the name instead of every pane",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename Split..."
+          }
+        }
+      }
+    },
+    "sidebar.tabContextMenu.restoreOriginalName" : {
+      "comment" : "Tab context menu - Drop the name the user gave a tab so it shows its page title again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Restore Original Name"
+          }
+        }
+      }
+    },
+    "sidebar.tabContextMenu.removeSplitName" : {
+      "comment" : "Tab context menu - Drop the name of the split this tab belongs to; the split shows every pane again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove Split Name"
           }
         }
       }
@@ -130859,6 +130919,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新命名"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.renameSplit" : {
+      "comment" : "Edit menu - Undo/Redo action name after renaming a split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename Split"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.renameTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after renaming a tab",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename Tab"
           }
         }
       }

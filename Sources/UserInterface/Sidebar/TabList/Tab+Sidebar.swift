@@ -201,6 +201,15 @@ extension Tab: ContextMenuRepresentable {
                 keyEquivalent: "")
             renameItem.representedObject = self
             items.append(renameItem)
+            if customTitle != nil {
+                let restoreNameItem = NSMenuItem(
+                    title: NSLocalizedString("sidebar.tabContextMenu.restoreOriginalName", value: "Restore Original Name",
+                        comment: "Tab context menu - Drop the name the user gave a tab so it shows its page title again"),
+                    action: #selector(SpaceSessionController.restoreTabName(_:)),
+                    keyEquivalent: "")
+                restoreNameItem.representedObject = self
+                items.append(restoreNameItem)
+            }
         }
 
         items.append(.separator())
@@ -214,6 +223,26 @@ extension Tab: ContextMenuRepresentable {
                 let paneTabId = existingSplit.contains(tabId: guid)
                     ? guid
                     : (state.tabs.first { $0.guidInLocalDB == guidInLocalDB && existingSplit.contains(tabId: $0.guid) }?.guid ?? guid)
+                if state.canRenameSplit(existingSplit.id) {
+                    let renameSplitItem = NSMenuItem(
+                        title: NSLocalizedString("sidebar.tabContextMenu.renameSplit", value: "Rename Split...",
+                            comment: "Tab context menu - Name the split this tab belongs to; the sidebar then shows the name instead of every pane"),
+                        action: #selector(renameSplit(_:)),
+                        keyEquivalent: "")
+                    renameSplitItem.target = self
+                    renameSplitItem.representedObject = existingSplit.id
+                    items.append(renameSplitItem)
+                    if existingSplit.title != nil {
+                        let removeSplitNameItem = NSMenuItem(
+                            title: NSLocalizedString("sidebar.tabContextMenu.removeSplitName", value: "Remove Split Name",
+                                comment: "Tab context menu - Drop the name of the split this tab belongs to; the split shows every pane again"),
+                            action: #selector(removeSplitName(_:)),
+                            keyEquivalent: "")
+                        removeSplitNameItem.target = self
+                        removeSplitNameItem.representedObject = existingSplit.id
+                        items.append(removeSplitNameItem)
+                    }
+                }
                 // Pinned splits don't expose "Reverse Panes" / "Move Pane" /
                 // "Remove from Split" — those are normal-split affordances.
                 // Unpinning a pinned split (via the "Unpin Split" item above)
@@ -1249,15 +1278,27 @@ extension Tab: ContextMenuRepresentable {
         state.moveTabInSplit(tabId: tabId, toSlot: slot + 1)
     }
 
+    @MainActor
+    @objc private func renameSplit(_ sender: NSMenuItem) {
+        guard let state = contextMenuState,
+              let splitId = sender.representedObject as? String else { return }
+        state.beginSplitTitleEditing(splitId)
+    }
+
+    @MainActor
+    @objc private func removeSplitName(_ sender: NSMenuItem) {
+        guard let state = contextMenuState,
+              let splitId = sender.representedObject as? String,
+              state.canRenameSplit(splitId) else { return }
+        state.renameSplit(splitId, to: "")
+    }
+
     /// Closes every pane of the split. `representedObject` is the split id.
     @MainActor
     @objc private func closeSplit(_ sender: NSMenuItem) {
         guard let state = contextMenuState,
-              let splitId = sender.representedObject as? String,
-              let group = state.splitGroup(forId: splitId) else { return }
-        let panes = group.tabIds.compactMap { id in state.tabs.first { $0.guid == id } }
-        state.noteBookmarkSplitClosing(group)
-        state.closeTabs(panes)
+              let splitId = sender.representedObject as? String else { return }
+        state.closeSplit(splitId)
     }
 
     @MainActor
@@ -1284,8 +1325,9 @@ extension Tab: ContextMenuRepresentable {
     }
 }
 
-/// Inline rename of ordinary tabs. Pinned tabs and bookmarks keep their own
-/// rename; a split's cell shows one title per pane.
+/// Inline rename of ordinary tabs and of splits shown in the tab list.
+/// Pinned tabs and bookmarks keep their own rename; a split pane goes by the
+/// split's name.
 extension BrowserState {
     func canRenameTitle(_ tab: Tab) -> Bool {
         !tab.isPinned
@@ -1293,39 +1335,118 @@ extension BrowserState {
             && normalTabs.contains { $0 === tab }
     }
 
+    /// A pane of a split opens the split's name field instead.
     func beginTitleEditingOnDoubleClick(_ tab: Tab, modifierFlags: NSEvent.ModifierFlags) -> Bool {
-        guard modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
-              canRenameTitle(tab) else { return false }
+        guard modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+        if let group = splitGroup(forTabId: tab.guid) {
+            guard canRenameSplit(group.id) else { return false }
+            beginSplitTitleEditing(group.id)
+            return true
+        }
+        guard canRenameTitle(tab) else { return false }
         beginTitleEditing(for: tab)
+        return true
+    }
+
+    /// A named split reads as one tab, so double-click-to-close closes all
+    /// of it.
+    func closeNamedSplitOnDoubleClick(_ splitId: String, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        guard splitGroup(forId: splitId)?.title != nil,
+              PhiPreferences.GeneralSettings.doubleClickToCloseTabs.loadValue(),
+              modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+        closeSplit(splitId)
         return true
     }
 
     func beginTitleEditing(for tab: Tab) {
         endTabTitleEditing(except: tab)
-        for bookmark in bookmarkManager.getAllBookmarks() where bookmark.isEditing {
-            bookmark.isEditing = false
-        }
+        endBookmarkEditing()
         tab.isEditingTitle = true
     }
 
-    func endTabTitleEditing(except keptTab: Tab? = nil) {
+    /// Ends every open tab or split name field but `keptTab`'s and
+    /// `keptSplitId`'s.
+    func endTabTitleEditing(except keptTab: Tab? = nil, keptSplitId: String? = nil) {
         for tab in tabs where tab.isEditingTitle && tab !== keptTab {
             tab.isEditingTitle = false
+        }
+        if editingSplitTitleId != nil, editingSplitTitleId != keptSplitId {
+            editingSplitTitleId = nil
+        }
+    }
+
+    /// Splits a pinned tab or bookmark stands for are named there instead.
+    func canRenameSplit(_ splitId: String) -> Bool {
+        guard let group = splitGroup(forId: splitId) else { return false }
+        return splitAllowsPaneRearrangement(group)
+    }
+
+    func beginSplitTitleEditing(_ splitId: String) {
+        guard canRenameSplit(splitId) else { return }
+        endTabTitleEditing()
+        endBookmarkEditing()
+        editingSplitTitleId = splitId
+    }
+
+    private func endBookmarkEditing() {
+        for bookmark in bookmarkManager.getAllBookmarks() where bookmark.isEditing {
+            bookmark.isEditing = false
         }
     }
 }
 
-/// Drives a tab's inline title field: it opens when `Tab.isEditingTitle`
-/// turns on, renames on Return or focus loss, and reverts on Esc. The host
-/// view places `field` and shows it while editing.
+extension SplitGroup {
+    /// The text a split's name field starts with while it has no name.
+    static func defaultTitle(paneCount: Int) -> String {
+        String(format: NSLocalizedString("sidebar.splitTab.defaultTitle", value: "%lld Tabs",
+                                         comment: "Sidebar split tab - Name field text of a split that has no name yet; %lld is the number of panes"),
+               paneCount)
+    }
+}
+
 @MainActor
-final class TabTitleEditor: NSObject, NSTextFieldDelegate {
+extension InlineTitleEditor.Target {
+    static func split(_ splitId: String, in state: BrowserState) -> Self {
+        Self(
+            id: "split:\(splitId)",
+            isEditing: state.$editingSplitTitleId.map { $0 == splitId }.eraseToAnyPublisher(),
+            isStillEditing: { [weak state] in state?.editingSplitTitleId == splitId },
+            currentTitle: { [weak state] in
+                guard let group = state?.splitGroup(forId: splitId) else { return "" }
+                return group.title ?? SplitGroup.defaultTitle(paneCount: group.paneCount)
+            },
+            endEditing: { [weak state] in
+                if state?.editingSplitTitleId == splitId {
+                    state?.editingSplitTitleId = nil
+                }
+            },
+            rename: { [weak state] in state?.renameSplit(splitId, to: $0) }
+        )
+    }
+}
+
+/// Drives an inline name field: it opens when the target starts editing,
+/// renames on Return or focus loss, and reverts on Esc. The host view places
+/// `field` and shows it while editing.
+@MainActor
+final class InlineTitleEditor: NSObject, NSTextFieldDelegate {
+    struct Target {
+        let id: AnyHashable
+        let isEditing: AnyPublisher<Bool, Never>
+        let isStillEditing: @MainActor () -> Bool
+        let currentTitle: @MainActor () -> String
+        let endEditing: @MainActor () -> Void
+        /// Gets the trimmed text, only when it differs from `currentTitle`.
+        let rename: @MainActor (String) -> Void
+    }
+
     let field = NSTextField()
-    private weak var tab: Tab?
+    private var target: Target?
     private weak var host: NSView?
     private var onEditingChanged: ((Bool) -> Void)?
     private var subscription: AnyCancellable?
     private var isActive = false
+    private var initialTitle = ""
 
     override init() {
         super.init()
@@ -1333,41 +1454,59 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
         field.delegate = self
     }
 
-    func bind(_ tab: Tab, host: NSView, onEditingChanged: @escaping (Bool) -> Void) {
+    func bind(_ tab: Tab, in state: BrowserState?, host: NSView, onEditingChanged: @escaping (Bool) -> Void) {
+        bind(Target(
+            id: ObjectIdentifier(tab),
+            isEditing: tab.$isEditingTitle.eraseToAnyPublisher(),
+            isStillEditing: { [weak tab] in tab?.isEditingTitle == true },
+            currentTitle: { [weak tab] in tab?.title ?? "" },
+            endEditing: { [weak tab] in tab?.isEditingTitle = false },
+            rename: { [weak tab, weak state] title in
+                guard let tab else { return }
+                if let state {
+                    state.renameTab(tab, to: title)
+                } else {
+                    tab.rename(to: title)
+                }
+            }
+        ), host: host, onEditingChanged: onEditingChanged)
+    }
+
+    func bind(_ target: Target, host: NSView, onEditingChanged: @escaping (Bool) -> Void) {
         self.host = host
         self.onEditingChanged = onEditingChanged
-        // Hosts reconfigure on every tab update; a rebind must not reset the
+        // Hosts reconfigure on every update; a rebind must not reset the
         // text being typed.
-        guard self.tab !== tab || subscription == nil else { return }
+        guard self.target?.id != target.id || subscription == nil else { return }
         reset()
         self.host = host
         self.onEditingChanged = onEditingChanged
-        self.tab = tab
-        subscription = tab.$isEditingTitle
+        self.target = target
+        subscription = target.isEditing
             .removeDuplicates()
             .sink { [weak self] isEditing in
                 self?.update(isEditing)
             }
     }
 
-    /// The tab keeps `isEditingTitle`, so the view that shows it next opens
+    /// The target stays in editing, so the view that shows it next opens
     /// the field again.
     func reset() {
         subscription = nil
-        tab = nil
+        target = nil
         isActive = false
         field.abortEditing()
         onEditingChanged?(false)
     }
 
     private func update(_ isEditing: Bool) {
-        guard let tab else { return }
+        guard let target else { return }
         guard isEditing else {
             // Ended from outside the field, such as a click on another tab:
             // keep what was typed, as Finder does.
             if isActive {
                 isActive = false
-                rename(tab, to: field.stringValue)
+                rename(target, to: field.stringValue)
                 if field.currentEditor() != nil {
                     field.window?.makeFirstResponder(nil)
                 }
@@ -1375,10 +1514,12 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
             onEditingChanged?(false)
             return
         }
-        field.stringValue = tab.title
+        initialTitle = target.currentTitle()
+        field.stringValue = initialTitle
         onEditingChanged?(true)
-        DispatchQueue.main.async { [weak self, weak tab] in
-            guard let self, let tab, tab.isEditingTitle, self.tab === tab,
+        let id = target.id
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let target = self.target, target.id == id, target.isStillEditing(),
                   let window = self.field.window else { return }
             self.host?.layoutSubtreeIfNeeded()
             guard window.makeFirstResponder(self.field) else { return }
@@ -1389,22 +1530,22 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
     }
 
     private func commit(_ rawTitle: String) {
-        guard let tab else { return }
+        guard let target else { return }
         isActive = false
-        tab.isEditingTitle = false
-        rename(tab, to: rawTitle)
+        target.endEditing()
+        rename(target, to: rawTitle)
     }
 
     private func cancel() {
         isActive = false
-        tab?.isEditingTitle = false
+        target?.endEditing()
     }
 
-    /// An empty name gives the tab back its page title.
-    private func rename(_ tab: Tab, to rawTitle: String) {
+    /// An empty name drops the name.
+    private func rename(_ target: Target, to rawTitle: String) {
         let newTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard newTitle != tab.title else { return }
-        tab.rename(to: newTitle)
+        guard newTitle != initialTitle else { return }
+        target.rename(newTitle)
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {

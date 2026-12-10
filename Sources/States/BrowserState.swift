@@ -537,6 +537,9 @@ class BrowserState {
         didSet { syncSplitBookmarkPaneMarks() }
     }
 
+    /// The split whose name field is open in the sidebar.
+    @Published var editingSplitTitleId: String?
+
     /// Pinned-tab DB guids that the user just asked to reopen as a split via
     /// `openPinnedSplit`. Auto-recreation only fires for guids in this set so
     /// that session-restored splits (which Chromium emits its own
@@ -5877,16 +5880,20 @@ class BrowserState {
         // order-maintenance mode.
         for action in snapshot.splitActions {
             switch action {
-            case let .created(splitId, tabIds, layout, fractions):
+            case let .created(splitId, tabIds, layout, fractions, title):
                 // Before the split lands, so it hides its panes behind the
                 // bookmark in this same transaction.
                 if isRestore { bindRestoredSplitToItsBookmark(splitId: splitId) }
                 handleSplitCreated(splitId: splitId,
                                    tabIds: tabIds,
                                    layout: layout,
-                                   fractions: fractions)
-            case let .visualsChanged(splitId, layout, fractions):
-                handleSplitVisualsChanged(splitId: splitId, layout: layout, fractions: fractions)
+                                   fractions: fractions,
+                                   title: title)
+            case let .visualsChanged(splitId, layout, fractions, title):
+                handleSplitVisualsChanged(splitId: splitId,
+                                          layout: layout,
+                                          fractions: fractions,
+                                          title: title)
             case let .contentsChanged(splitId, tabIds):
                 handleSplitContentsChanged(splitId: splitId, tabIds: tabIds)
             case .removed(let splitId):

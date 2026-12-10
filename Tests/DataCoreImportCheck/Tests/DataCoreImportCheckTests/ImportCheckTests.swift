@@ -145,6 +145,50 @@ final class ImportCheckTests: XCTestCase {
         try context.save()
     }
 
+    /// A hidden bookmark root as the legacy client creates it (the folder
+    /// placeholder address, index 0), stamped with `profileID` and `space`
+    /// and linked to `owner` when there is one.
+    @discardableResult
+    private func addRoot(_ guid: String, profileID: String, space: String, owner: ProfileModel?, title: String,
+                         in context: ModelContext) -> TabDataModel {
+        let tab = TabDataModel(title: title, guid: guid, index: 0, url: URL(string: "https://bookmark.phi/folder")!,
+                               favicon: nil, createdDate: Self.date(60), updatedDate: Self.date(60))
+        tab.type = 3
+        tab.profileId = profileID
+        tab.spaceId = space
+        tab.profile = owner
+        context.insert(tab)
+        return tab
+    }
+
+    /// What the legacy client leaves that it can no longer reach: the root of
+    /// the Space "work" under a former Profile ("Other", which still exists),
+    /// and the hidden roots of two Profiles that the user deleted (their rows
+    /// are gone, so the roots' relationship is empty and their Profile ID
+    /// names nothing). `configure` changes them before the save.
+    private func addUnreachableRoots(_ device: Device, moved: Bool = true, deleted: Bool = true,
+                                     configure: (TabDataModel, ModelContext) -> Void = { _, _ in }) throws {
+        let container = try container(device)
+        let context = ModelContext(container)
+        if moved {
+            let other = ProfileModel(guid: "other-guid", profileId: "Other", displayName: "Person 2")
+            other.createdDate = Self.date(6)
+            context.insert(other)
+            let otherRoot = addRoot("root-other", profileID: "Other", space: "default-space", owner: other,
+                                    title: "Bookmarks", in: context)
+            other.bookmarkRoot = otherRoot
+            configure(addRoot("stale-root", profileID: "Other", space: "work", owner: other, title: "Bookmarks",
+                              in: context), context)
+        }
+        if deleted {
+            for gone in ["Profile 3", "Profile 4"] {
+                configure(addRoot("root-of-" + gone, profileID: gone, space: "default-space", owner: nil,
+                                  title: "Bookmarks", in: context), context)
+            }
+        }
+        try context.save()
+    }
+
     // MARK: Witnesses of what the check leaves
 
     /// SHA-256 of every file under `directory`, by relative path; directories
@@ -314,6 +358,80 @@ final class ImportCheckTests: XCTestCase {
         expected["refusal_total"] = 2
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
+    }
+
+    /// The empty hidden roots that the legacy client cannot reach are left
+    /// out of the export: the store would import, and nothing is changed.
+    func testUnreachableEmptyRootsDoNotRefuseTheStore() throws {
+        for (moved, deleted) in [(true, false), (false, true), (true, true)] {
+            let device = try device()
+            try legacyStore(device)
+            try addUnreachableRoots(device, moved: moved, deleted: deleted)
+            let before = tree(device.dataRoot)
+            let defaultsBefore = domain(device)
+            let events = Box(Captured())
+            XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"),
+                           "moved \(moved), deleted \(deleted)")
+            // The Profile "Other" and its linked root are exported; the leftovers are not.
+            var expected = exported(tabs: moved ? 9 : 8)
+            expected["outcome"] = "would_import"
+            expected["rows_profile"] = moved ? 2 : 1
+            XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
+            assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
+        }
+    }
+
+    /// A leftover root that holds something (a child, a sync identity, an
+    /// edit stamp) is exported and refused by the core, as before.
+    func testAnUnreachableRootThatHoldsSomethingIsStillRefused() throws {
+        for (moved, kept) in [(true, "child"), (false, "child"), (true, "syncId"), (false, "syncId"),
+                              (true, "stamp"), (false, "stamp")] {
+            let device = try device()
+            try legacyStore(device)
+            try addUnreachableRoots(device, moved: moved, deleted: !moved) { root, context in
+                switch kept {
+                case "child":
+                    let child = TabDataModel(title: "Keep", guid: "child-of-" + root.guid, index: 0,
+                                             url: URL(string: "https://example.com/keep")!, favicon: nil,
+                                             createdDate: Self.date(61), updatedDate: Self.date(61))
+                    child.type = 2
+                    child.profileId = root.profileId
+                    child.profile = root.profile
+                    child.spaceId = root.spaceId
+                    child.parent = root
+                    context.insert(child)
+                case "syncId":
+                    root.syncId = UUID().uuidString.lowercased()
+                default:
+                    root.contentUpdatedDate = Self.date(62)
+                }
+            }
+            let before = tree(device.dataRoot)
+            let events = Box(Captured())
+            XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"),
+                           "moved \(moved), kept \(kept)")
+            let properties = events.value.events[0].1
+            XCTAssertGreaterThanOrEqual(properties["refusal_unplaced"] as? Int ?? 0, 1, "moved \(moved), kept \(kept)")
+            XCTAssertEqual(tree(device.dataRoot), before)
+        }
+    }
+
+    /// What a root of a deleted Profile costs when it is exported: one
+    /// refusal of each of three classes per root. (An index other than 0 is
+    /// not a root as the legacy client makes it, so the filter keeps it.)
+    func testARootOfADeletedProfileIsRefusedInThreeClasses() throws {
+        let device = try device()
+        try legacyStore(device)
+        try addUnreachableRoots(device, moved: false) { root, _ in root.index = 7 }
+        let events = Box(Captured())
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"))
+        var expected = exported(tabs: 10)
+        expected["outcome"] = "needs_repair"
+        expected["refusal_dangling_reference"] = 2
+        expected["refusal_wrong_kind"] = 2
+        expected["refusal_unplaced"] = 2
+        expected["refusal_total"] = 6
+        XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
     }
 
     func testATargetThatWouldNotMountIsReportedWithTheMountRefusal() throws {

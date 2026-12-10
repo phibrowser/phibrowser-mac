@@ -277,31 +277,54 @@ enum DataCoreLegacyExport {
         }
     }
 
-    /// Earlier clients can leave the hidden root of a Space under its former
-    /// Profile. Its bookmark list is scoped to both IDs. Omit only the empty,
-    /// unlinked placeholder when that Space already has its real root.
-    private static func tabsForExport(_ tabs: [TabDataModel], profiles: [ProfileModel],
-                                      spaces: [SpaceModel]) -> [TabDataModel] {
+    /// Leaves out the empty hidden bookmark roots that the legacy client can
+    /// no longer reach, so that such a leftover does not refuse the whole
+    /// store. Two cases, each a root folder that no Profile or Space links,
+    /// that has no children and was never synced or edited:
+    ///
+    /// - A Space that moved to another Profile keeps a placeholder root under
+    ///   its former Profile beside its real root. The legacy bookmark list
+    ///   selects by the Space and its owning Profile, so it never shows it.
+    /// - A Profile that the user deleted leaves its hidden root behind: the
+    ///   deletion removes the Profile's row and its rows without a Space,
+    ///   and this root is stamped with the default Space.
+    ///
+    /// A root with children, a sync identity or an edit stamp is exported and
+    /// judged by the core as before. The store itself is not changed.
+    static func tabsForExport(_ tabs: [TabDataModel], profiles: [ProfileModel],
+                              spaces: [SpaceModel]) -> [TabDataModel] {
         let roots = Set((profiles.compactMap(\.bookmarkRoot) + spaces.compactMap(\.bookmarkRoot))
             .map(\.persistentModelID))
+        let profileIDs = Set(profiles.map(\.profileId))
         let spacesByID = Dictionary(grouping: spaces, by: \.spaceId)
         let guidCounts = tabs.reduce(into: [String: Int]()) { $0[$1.guid, default: 0] += 1 }
 
-        return tabs.filter { tab in
-            guard tab.dataType == .bookmarkFolder, tab.parent == nil,
-                  !roots.contains(tab.persistentModelID),
-                  let id = tab.spaceId, id != LocalStore.defaultSpaceId,
+        func isEmptyUnlinkedRoot(_ tab: TabDataModel) -> Bool {
+            tab.dataType == .bookmarkFolder && tab.parent == nil && tab.children.isEmpty
+                && !roots.contains(tab.persistentModelID) && guidCounts[tab.guid] == 1
+                && tab.syncId == nil && tab.locationUpdatedDate == nil && tab.contentUpdatedDate == nil
+                && tab.source == TabSource.phi.rawValue && tab.index == 0 && tab.overrideTitle == nil
+                && tab.url.absoluteString == "https://bookmark.phi/folder"
+        }
+        func isStaleRootOfMovedSpace(_ tab: TabDataModel) -> Bool {
+            guard let id = tab.spaceId, id != LocalStore.defaultSpaceId,
                   let matches = spacesByID[id], matches.count == 1, let space = matches.first,
                   let profileID = tab.profileId, tab.profile?.profileId == profileID,
                   space.profileId != profileID,
                   let root = space.bookmarkRoot, root.dataType == .bookmarkFolder,
                   root.parent == nil, root.spaceId == id, root.profileId == space.profileId,
-                  tab.children.isEmpty, guidCounts[tab.guid] == 1,
-                  tab.syncId == nil, tab.locationUpdatedDate == nil, tab.contentUpdatedDate == nil,
-                  tab.source == TabSource.phi.rawValue, tab.index == 0, tab.overrideTitle == nil,
-                  tab.title == root.title, tab.url.absoluteString == "https://bookmark.phi/folder"
-            else { return true }
-            return false
+                  tab.title == root.title
+            else { return false }
+            return true
+        }
+        func isRootOfDeletedProfile(_ tab: TabDataModel) -> Bool {
+            guard let profileID = tab.profileId, tab.profile == nil, !profileIDs.contains(profileID),
+                  tab.spaceId != nil
+            else { return false }
+            return true
+        }
+        return tabs.filter { tab in
+            !(isEmptyUnlinkedRoot(tab) && (isStaleRootOfMovedSpace(tab) || isRootOfDeletedProfile(tab)))
         }
     }
 

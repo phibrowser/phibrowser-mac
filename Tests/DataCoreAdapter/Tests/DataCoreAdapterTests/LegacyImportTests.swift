@@ -326,6 +326,60 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(legacyDigests(account), before)
     }
 
+    /// The hidden root of a Profile that the user deleted: the Profile's row
+    /// is gone, so the root's relationship is empty and its Profile ID names
+    /// nothing; it is stamped with the default Space.
+    private func addRootOfDeletedProfile(to account: Account,
+                                         configure: (TabDataModel, ModelContext) -> Void = { _, _ in }) throws {
+        try writeStore(account) { context in
+            let root = TabDataModel(title: "Bookmarks", guid: "root-of-deleted-profile", index: 0,
+                                    url: URL(string: "https://bookmark.phi/folder")!, favicon: nil,
+                                    createdDate: Self.date(1), updatedDate: Self.date(1))
+            root.type = 3
+            root.profileId = "Profile 9"
+            root.spaceId = "default-space"
+            context.insert(root)
+            configure(root, context)
+        }
+    }
+
+    func testEmptyRootOfADeletedProfileDoesNotBlockTheImport() async throws {
+        let account = try account()
+        try neverSynced(account)
+        try addRootOfDeletedProfile(to: account)
+        let before = legacyDigests(account)
+        guard driver(account).run() == .activated else { return XCTFail("The deleted Profile's root blocked import") }
+        let snapshots = try await mountedSnapshots(account)
+        let ids = Set(snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+        XCTAssertTrue(ids.isSuperset(of: ["folder", "bookmark"]))
+        XCTAssertFalse(ids.contains("root-of-deleted-profile"))
+        XCTAssertEqual(legacyDigests(account), before)
+    }
+
+    func testRootOfADeletedProfileWithAChildOrSyncIdentityStillRefusesImport() throws {
+        for hasChild in [true, false] {
+            let account = try account()
+            try neverSynced(account)
+            try addRootOfDeletedProfile(to: account) { root, context in
+                if hasChild {
+                    let child = TabDataModel(title: "Keep", guid: "child", index: 0,
+                                             url: URL(string: "https://example.com/keep")!, favicon: nil,
+                                             createdDate: Self.date(2), updatedDate: Self.date(2))
+                    child.type = 2
+                    child.profileId = root.profileId
+                    child.spaceId = root.spaceId
+                    child.parent = root
+                    context.insert(child)
+                } else {
+                    root.syncId = UUID().uuidString.lowercased()
+                }
+            }
+            let before = legacyDigests(account)
+            guard case .needsRepair = driver(account).run() else { return XCTFail("Expected a refusal") }
+            XCTAssertEqual(legacyDigests(account), before)
+        }
+    }
+
     func testStaleRootWithAChildOrSyncIdentityStillRefusesImport() throws {
         for hasChild in [true, false] {
             let account = try account()

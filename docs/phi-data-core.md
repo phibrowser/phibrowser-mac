@@ -1270,6 +1270,15 @@ Profile's tab list. Linked roots, child folders, folders with children, and fold
 with sync identities or edit stamps remain subject to the normal import checks.
 The original store stays intact. A changed app build retries an earlier refusal.
 
+The exporter also omits the empty hidden root of a Profile that no longer has a row.
+The legacy deletion of a Profile (`deleteProfileRowCascadeThrowing`) removes the
+Profile's row and its rows without a Space; the Profile's root is stamped with the
+default Space, so it stays, with its relationship emptied. Exported, each such root is
+refused three times (`dangling_reference`, `wrong_kind`, `unplaced`). The same
+conditions apply as above: no children, no link, no sync identity, no edit stamp. Both
+cases share `DataCoreLegacyExport.tabsForExport`, which the development line's import
+check uses as well.
+
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
 which the build of `f86f58a6` could not open (`unreadableSource`, a safe failure: the legacy

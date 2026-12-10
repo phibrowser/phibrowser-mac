@@ -594,7 +594,34 @@ final class SpaceManager: ObservableObject {
         let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
         for spaceId in DataCoreSpaceRows.unpinned(storeSpaces.map(\.spaceId), themes: coreSpaceThemes,
                                                   skips: { agentSpaces.contains($0) }) {
-            setTheme(forSpaceId: spaceId, themeId: globalThemeId)
+            if let palette = coreSpaceThemes[spaceId]?.palette {
+                pinTheme(globalThemeId, keeping: palette, forSpaceId: spaceId)
+            } else {
+                setTheme(forSpaceId: spaceId, themeId: globalThemeId)
+            }
+        }
+    }
+
+    /// The launch's pin for a Space that has a palette and no pinned theme (a
+    /// Space whose colours were tuned before it ever got a pin, an imported
+    /// one among them). The legacy store wrote only the pin there and left the
+    /// palette; `SetSpaceTheme` drops it, so the palette is written back after
+    /// the pin, and the Space's colour is the one it renders with, palette
+    /// applied.
+    private func pinTheme(_ themeId: String, keeping palette: DataCoreSpaceTheme.Palette,
+                          forSpaceId spaceId: String) {
+        let previous = coreSpaceThemes[spaceId]
+        let optimistic = (previous ?? .none).pinning(themeId).presenting(.palette(palette))
+        coreSpaceThemes[spaceId] = optimistic
+        let hex = MainActor.assumeIsolated {
+            resolvedTheme(forSpaceId: spaceId)
+                .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
+                .hexRGBString
+        }
+        coreSpaceThemes[spaceId] = previous
+        sendCoreThemeWrite(spaceId, optimistic: optimistic) { writer, creations in
+            try await writer.setThemeKeepingPalette(space: spaceId, themeId: themeId, resolvedColorHex: hex,
+                                                    palette: palette, creations: creations)
         }
     }
 

@@ -93,6 +93,43 @@ final class SpaceThemeTests: XCTestCase {
         await store.close()
     }
 
+    /// The launch's pin of the global theme keeps the palette of a Space that
+    /// has one and no pinned theme, its text included; a plain pin drops it.
+    func testTheLaunchPinKeepsAPaletteThatAPlainPinDrops() async throws {
+        let store = try await TemporaryStore()
+        try await store.writeFirstRows()
+        let model = await started(store)
+        let writer = DataCoreSpaceWriter(model: model, session: store.session)
+        var palette = DataCoreSpaceTheme.Palette(hue: 0.25, saturation: 0.5, brightness: 0.75, harmony: .analogous)
+        palette.macJSON = #"{"version":7,"hue":0.25,"saturation":0.5,"brightness":0.75,"harmony":"analogous","colorCount":3,"opacity":0.23}"#
+        let space = "default-space"
+        let tuned = try await writer.setPresentation(space: space, .palette(palette), creations: nil)
+        XCTAssertTrue(DataCoreSpaceWrites.taken(tuned))
+        await eventually { self.theme(model, space)?.palette == palette }
+        XCTAssertNil(theme(model, space)?.themeId)
+        XCTAssertEqual(DataCoreSpaceRows.unpinned([space], themes: [space: try XCTUnwrap(theme(model, space))],
+                                                  skips: { _ in false }), [space])
+
+        let expected = try XCTUnwrap(theme(model, space)).pinning("ocean").presenting(.palette(palette))
+        let kept = try await writer.setThemeKeepingPalette(space: space, themeId: "ocean",
+                                                           resolvedColorHex: "#3366AA", palette: palette,
+                                                           creations: nil)
+        XCTAssertTrue(DataCoreSpaceWrites.taken(kept))
+        await eventually { self.theme(model, space) == expected }
+        XCTAssertEqual(theme(model, space)?.themeId, "ocean")
+        XCTAssertEqual(theme(model, space)?.palette, palette)
+        XCTAssertEqual(DataCoreSpaceRows.unpinned([space], themes: [space: expected], skips: { _ in false }), [])
+
+        // The control: a theme that the user chooses drops the palette.
+        let chosen = try await writer.setTheme(space: space, themeId: "forest", resolvedColorHex: "#225533",
+                                               creations: nil)
+        XCTAssertTrue(DataCoreSpaceWrites.taken(chosen))
+        await eventually { self.theme(model, space)?.themeId == "forest" }
+        XCTAssertNil(theme(model, space)?.palette)
+        model.end()
+        await store.close()
+    }
+
     func testThemesBeforeLoadChangesAndTheSpacesThatGetTheGlobalTheme() async throws {
         XCTAssertNil(DataCoreSpaceRows.themes(nil))
         let pinned = DataCoreSpaceTheme(themeId: "ocean")

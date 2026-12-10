@@ -241,6 +241,22 @@ extension DataCoreSpaceWriter {
         })
     }
 
+    /// Pins a theme and keeps the Space's palette: `SetSpaceTheme` drops a
+    /// palette, as a theme that the user chooses must, so the palette is
+    /// written back as it was, its text included, right after the pin. For
+    /// the pin that the app makes by itself at a launch
+    /// (`migrateLegacyFollowGlobalPinsIfNeeded`), through which the legacy
+    /// store kept the palette. Answers the pin's outcome when the pin was not
+    /// taken, else the palette's.
+    func setThemeKeepingPalette(space: String, themeId: String, resolvedColorHex: String,
+                                palette: DataCoreSpaceTheme.Palette,
+                                creations: DataCoreSpaceCreations?) async throws -> Phi_Host_V1_Outcome? {
+        let pinned = try await setTheme(space: space, themeId: themeId, resolvedColorHex: resolvedColorHex,
+                                        creations: creations)
+        guard DataCoreSpaceWrites.taken(pinned) else { return pinned }
+        return try await setPresentation(space: space, .palette(palette), creations: creations)
+    }
+
     /// One appearance edit through the write path, after a creation of the
     /// Space in flight.
     func setPresentation(space: String, _ value: DataCoreSpacePresentation,

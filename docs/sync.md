@@ -56,7 +56,9 @@ remains a separate prerequisite for native writes and Chromium ready-key exposur
 If bootstrap throws before returning a code, the pending flag is cleared: a lost
 account-creation response must not claim that the user saved an unseen code.
 An existing account then uses the ordinary join/recovery choices. This does not
-add a reset for an account whose only recovery code was lost during creation.
+add a reset of its own for an account whose only recovery code was lost during
+creation; such an account can use the join-method page's start-over choice
+("Starting over from a Mac that is not set up for sync" below).
 Local enrollment/confirmation writes report a local save error, distinct from
 connectivity failures, and a failed confirmation write keeps the gate closed.
 
@@ -246,7 +248,20 @@ Mac as the account's only active device, the row is **Reset sync** with a
 destructive **Reset…** button; otherwise it is **Remove this Mac from sync**.
 The list is only a hint: the server's check at reset time is the authority. If
 the list was stale and the removal answers 409 `last_device`, the same row flips
-to **Reset sync**. The setup window has no device list and keeps the
+to **Reset sync**. While the pane has no device list (`devicesKnown` false: the
+first list has not landed, or the last load failed) the row offers neither
+action: it reads "Checking which devices are set up for sync…", or after a
+failure "Couldn’t check which devices are set up for sync" with **Retry**. An
+empty list never reads as "not the only device". A removal already running and
+the server's `last_device` answer still decide the row. The pane's reloads never
+drop a device list: a reload or poll that arrives while a pass is running makes
+that pass go round once more with the newer generation, and the banner's read of
+the approval center runs beside the pass instead of holding it in flight
+(PHI-2002 staging, package 1101: after an answered "Was that you?" alert the pane
+showed no device list and offered the removal on the only Mac until it was
+reopened; a pass that waits for the center used to drop every later poll, and a
+list from a superseded load is discarded). A discarded list logs
+`settings device list discarded (superseded load)`. The setup window has no device list and keeps the
 remove-first flow: after a 409 `last_device` it disables the removal and offers
 **Remove this device and delete all sync data**. Both ask again in a
 destructive `NSAlert` before anything is sent.
@@ -303,8 +318,8 @@ does not resurrect a previous account, and removal alone does not request startu
 
 Account deletion (Settings → Account, `AccountDeletionLocalDataRemoval`) is not
 a sync cleanup path. Its finalize deletes the account-scoped device key item
-(`device-x25519-v1:<sub>`) of the account that booked the deletion and makes no
-revoke or reset call. The booking's subject is captured before the request is
+(`device-x25519-v1:<sub>`) of the account that booked the deletion, and its
+mirror (see "Shared device item"), and makes no revoke or reset call. The booking's subject is captured before the request is
 sent and re-checked when the response arrives, before a renewed token is
 reused, before the code is submitted and before the finalize. Under a different
 sign-in each of these refuses before acting and drops the booking; a finalize
@@ -435,6 +450,456 @@ runs; a round admitted before the episode finishes under the partial behaviour
 existing row from being created again, and a deletion of such a Space arriving
 from the account is applied); Chromium keeps syncing the mapped Profiles for the
 first 15 seconds; the reason is per pass, not per Profile.
+
+### Starting over from a Mac that is not set up for sync
+
+PHI-2002 (server contract: sync-service `docs/architecture.md`, "Reset sync from
+a Mac that is not set up for sync"). A returning user whose enrolled Macs are all
+gone and whose recovery code is lost can ask the server to delete the account's
+sync data and start over from a Mac that holds no envelope. The old data stays
+unrecoverable; the server only deletes after its own gates (every enrolled Mac
+unused for 30 days, a fresh sign-in, a 48-hour cooling-off re-checked at
+execution). This Mac never registers a device for the request: it is identified
+by the operation UUID, its `device_key_id` and its public key, as a join request
+is.
+
+**Entry.** The join-method page (`KeyLayerPhase.chooseJoinMethod`) shows a third
+choice, **Start over without the old data**, only when the account probe has
+answered that the account exists (`GET /keys/v1/account` 200) while this Mac has
+no envelope (`.needsJoin`), or when bootstrap answered `already_initialized`
+(`KeyLayerViewModel.canStartOver`). The model also needs the account's journal
+store, which only the setup window's model receives from the gate.
+
+The choice is offered only where the sync server has the reset-request routes
+(`KeyEnvelopeAPIClient.resetRequestsAvailable`, which follows `syncBaseURL`
+branch for branch): on builds that talk to staging (Canary, and Debug with
+staging sign-in). Stable builds talk to production, which does not have the
+routes yet, so they hide it; a request there would answer 404 without a code
+and leave an error page and a journal that cannot be cancelled. Make the
+production branch true once sync-service with the routes, the core-service
+reset notice and the Auth0 `auth_time` Action are live in production. A request
+already journaled is followed on any build.
+
+The same flag gates the other half, a Mac set up for sync answering such a request
+(next section): where it is false, `SyncResetApprovalCenter` makes no request to
+`/keys/v1/reset-requests/*` from any of its triggers and answers nothing, so
+no "Was that you?" alert and no Settings banner appear (its `requestsAvailable`
+argument, defaulting to the flag).
+
+**Flow** (`KeyLayerViewModel`, pages in `ResetRequestViews.swift`, copy in
+`ResetRequestStrings`):
+
+1. `.resetExplanation` states, in order: the account's data on the sync server is
+   deleted and cannot be recovered; every Mac set up for sync must have been
+   unused for 30 days; the user signs in again; nothing is deleted for 48 hours
+   after the request, and the user then finishes on this Mac; a Mac set up for
+   sync that comes online before then is asked first. **Learn more** opens
+   `https://phibrowser.com/help/[<locale>/]sync/#start-over-without-the-old-data`
+   (`SyncHelpLinks.startOverURL`, anchor `startOverAnchor`, provisional), with the
+   same locale and browser-target rules as the recovery-code article.
+2. Continue runs `AuthManager.reauthenticateInteractively()` (`.resetSigningIn`):
+   Auth0 web auth with `prompt=login` and `max_age=0` through the external-browser
+   provider, returning only after the new credentials for the same account are
+   stored. It never touches the expired-session state machine
+   (`reauthenticationState`) and never signs out: another account's sign-in
+   answers `.wrongAccount`, a failure `.failed`, both back to the explanation
+   with an inline error. Cancel on the page (or closing the window) calls
+   `cancelOngoingWebAuthentication()`; `.cancelled` returns to the explanation.
+   When the callback URL for the request reaches Phi, Phi activates itself and
+   raises the window the sign-in started from (here the setup window): the
+   browser that hands the callback over stays frontmost otherwise. The
+   external-browser user agent (`AuthManagerExternalBrowserWebAuthUserAgent`)
+   does this for every Auth0 sign-in, the ordinary one included, with the legacy
+   `activate(ignoringOtherApps:)`, the only form macOS 14+ honours from an
+   inactive app. After the user answered Safari's "allow this website to open
+   Phi?" sheet, macOS 26.6.2 declined that call (staging, package 1102), so
+   `CallbackForegroundReturn` falls back while Phi is not the frontmost
+   application: at 0.3 s Launch Services activates the running app
+   (`NSWorkspace.openApplication`, no new instance; the reopen event it sends is
+   ignored once, so no login or browser window opens and no URL is delivered
+   again) and the window is raised; at 1 s the Dock icon asks for attention.
+   Nothing runs after 2 s. Each step logs its route and whether Phi was active
+   and frontmost, and a last line logs the outcome.
+3. The request: withdraw every pending join ticket for this device's exact public
+   key (`AccountKeyManager.withdrawOutstandingJoinRequests`, the join rule; a
+   withdrawal is not account activity), write the journal, then
+   `PUT /keys/v1/reset-requests/{operation}` with `device_key_id`,
+   `requesting_public_key` (base64), `name` and `platform`, the values a join
+   request sends. Journal first, request second. A journaled operation whose
+   answer was lost (Try again, or Continue on the explanation again) is first
+   asked about with `GET`: the earlier `PUT` may have created it. If the server
+   knows it, its status is handled as in the table and nothing is sent again;
+   the journal keeps the operation. Only on 404 is the same operation sent
+   again. A replayed `PUT` cannot stand in for the question: the server checks
+   the age of the sign-in before it looks the operation up and compares the
+   Mac's name with the first attempt's, so it refuses a request that exists
+   with `stale_authentication` or `reset_request_conflict`. Sending a journaled
+   operation again withdraws nothing: the earlier attempt already did, and the
+   pending ticket for this key may by then be the request's own join row, which
+   the join route's deny would end as `denied`.
+4. `.waitingForReset(executeAfter)`: "You can finish starting over on this Mac
+   from <date>. Nothing is deleted until you do…", with **Cancel request** and
+   **Close**. Below the text, the verification code of this Mac's own key, under
+   "A Mac set up for sync will ask whether this was you and show this code. Let this
+   Mac join there only if the codes are the same." (`KeyLayerViewModel.startOverCode`,
+   `StartOverCodeView`, drawn like the ordinary join's code by `VerificationCodeText`).
+   The ready page (`.resetReady`) and the Settings row, pending and ready, show it
+   too; the ended-request cards do not. It is computed from this Mac's device public
+   key, the key the `PUT` sent (`AccountKeyManager.startOverVerificationCode`), only
+   while the current device key id equals the journal's `deviceKeyID`; otherwise no
+   code is shown. The Settings view model gets it through
+   `SyncKeyController.startOverVerificationCode()`. The Mac set up for sync shows the
+   same code before it lets this Mac join (next section). Close keeps the request. The page polls
+   `GET /keys/v1/reset-requests/{operation}` every 60 seconds while open, and the
+   window, when reopened, lands on this page and polls at once while the journal
+   holds an operation.
+5. Nothing is deleted at the date by itself. `POST …/execute` has one caller: the
+   status read that **Continue** started, when it finds the request still pending
+   at or after `execute_after` (`KeyLayerViewModel.pollResetOnce(continuePressed:)`).
+   Continue is pressed on the `.resetReady` page or on the Settings row **Ready
+   to start over**, which opens the window with that one read confirmed
+   (`beginSetup(startOverConfirmed:)`). The press is an argument of that read and
+   is kept nowhere: not in the model, not in the journal. So no earlier page, no
+   earlier window and no failed write can stand in for it, and a read that could
+   not reach the server, or an execute the server refused as `too_early`, leaves
+   nothing that executes later.
+
+   Every other status read that finds the request pending at or after its date
+   shows `.resetReady`: the Settings row's title and text ("The waiting period is
+   over. Continue to delete the old sync data and set up sync on this Mac.") with
+   **Cancel request** and **Continue**; Continue is never the default button.
+   That covers a waiting page left open across the date (in the window that made
+   the request too), the ordinary **Set up sync on this device** entry, a
+   reopened window, Try again on an error page, and a request whose cancel
+   failed. The user may have found the recovery code or another Mac since
+   asking; Cancel request returns to the join choices. Closing the window keeps
+   the request.
+
+**Journal.** `sync.resetRequest` in account defaults, beside
+`sync.pairingEnrollment` (`SyncResetRequestJournalStore`, wired by
+`PhiChromiumCoordinator` into `SyncKeyController.resetRequestJournal`). Version 1
+holds `operationId`, `deviceKeyID`, `createdAtMs`, and, once the server has
+answered, `executeAfterMs` and `joinRequestId`, so the waiting page and the
+Settings row show the date without a network call and an approval opens the right
+join row. Cancel and execute send the journaled `deviceKeyID`. Sign-out keeps the
+journal (the request lives on the server regardless), and another account never
+reads it. A Mac that unlocks with its own envelope drops a leftover journal and
+withdraws the request best effort.
+
+A request on the server that the journal no longer names cannot be seen or
+cancelled from this Mac, while a journal that names a request the server does
+not have is corrected by the next status read (404). So the journal is removed
+only when the request is known to be over or absent, and these rules decide it:
+
+- **One exchange at a time.** A status read, the request, a cancel and an
+  execute, each with the journal change its answer causes, take turns per
+  account (`SyncResetRequestExchangeGate.shared(forAccountID:)`,
+  `store.exchanges`). An exchange keeps running after its window closes, and
+  after a sign-out; the next window, Settings → Sync and the next sign-in to
+  the same account start theirs only after it has ended, and get an answer the
+  server gave later. Answers are therefore handled in the order the questions
+  were asked. A turn lasts one exchange (bounded by the 45-second request
+  timeout) and is never held across the fresh sign-in or the account probe.
+- **After its window closed, an exchange records only what its own request
+  did.** A `PUT` answered `pending` is journaled with its date (`restore(_:)`),
+  a cancel or execute that succeeded clears the journal, a refused `PUT` of a
+  new operation drops it. An answer to a question (`GET`) changes nothing: the
+  next window asks again.
+- **After a sign-out, a session writes nothing.** Each sign-in opens the
+  account defaults anew (`Account.userDefaults`), and every write of
+  `AccountUserDefaults` saves that instance's whole in-memory copy of the
+  plist. A late write from the signed-out session would put its old copy back
+  over everything the current session saved since, in every key. The store
+  therefore refuses to write once its account object is no longer
+  `AccountController.shared.account` (`mayWrite`). Nothing is lost: the journal
+  was written before the `PUT`, so the next session finds the operation on
+  disk, and its status read, which waits its turn, finds what the `PUT` did.
+- **A removal names its operation** (`clear(operation:)`): an answer about one
+  request never clears another.
+- **A refused `PUT` drops only an operation it alone sent.** An operation an
+  earlier attempt sent stays journaled through `stale_authentication`,
+  `devices_active`, `reset_request_exists`, `device_known` and
+  `reset_request_conflict`: that attempt may still create it. A later status
+  read drops it on 404. `account_not_found` drops it at once: an empty account
+  holds no request.
+- Transport and server errors keep the journal.
+
+What is left: a `PUT` that the server commits only after the client has stopped
+waiting for it (the request timed out, or Phi quit), when a status read answered
+404 before that commit and the user did not press Try again in between (Try again
+sends the same operation, which finds or creates the request). The request is
+then on the server without a journal. Nothing can execute it; an enrolled Mac
+can answer it, and it expires 7 days after its date. Closing this needs the
+server: `reset_request_exists` would have to name the operation when the
+pending request is this device key's own.
+
+| Where | Answer | Client |
+| --- | --- | --- |
+| `PUT` | 200 `pending` | Journal gets the date and join row; waiting page |
+| `PUT` | 409 `devices_active` | "A Mac set up for sync was used on <last_active_at>…"; Back to join method; journal cleared for an operation sent only now, kept for one sent before |
+| `PUT` | 409 `reset_request_exists` | "Another Mac already asked… from <execute_after>; … ask again from <execute_after + 7 days>"; journal as for `devices_active` |
+| `PUT` | 403 `stale_authentication` | The fresh sign-in runs once more; a second refusal shows fixed copy. An operation journaled by this attempt is cleared (nothing was created) and the second attempt is a new operation. An operation journaled by an earlier attempt is kept: that attempt may still create it after the question answered 404, so the second sign-in asks about it again (`GET`), and if that sign-in is abandoned the journal stays for the next window, Try again or the Settings row |
+| `PUT` | 404 `account_not_found` | Journal cleared; `.introduction` (first-device setup) |
+| `PUT` | 400 `device_known`, 400 | Fixed copy; journal as for `devices_active`; with nothing journaled Try again starts from the explanation |
+| `PUT` | 409 `reset_request_conflict` | Fixed copy; journal kept: the operation exists on the server with other input (it appeared after the question, and this Mac was renamed since); Try again reads its status |
+| `PUT` | transport, 5xx | Fixed copy; journal kept; Try again asks about the operation (`GET`) and sends it again only on 404 |
+| `GET` before a repeated `PUT` | any status | Handled as the `GET` rows below; nothing is sent |
+| `GET` before a repeated `PUT` | 404 | The same operation is sent again |
+| `GET` before a repeated `PUT` | 403 `not_requester` | Journal cleared; join method |
+| `GET` before a repeated `PUT` | transport | Fixed copy; journal kept; Try again asks again |
+| `GET` | `pending`, before `execute_after` | Keep waiting |
+| `GET` | `pending`, at or after `execute_after` | The ready page; execute only in the read that **Continue** started (step 5) |
+| `GET` | `approved` | Open the approved join row (`AccountKeyManager.pollJoin`), register, `verified()`, then pairing; journal cleared; nothing deleted |
+| `GET` | `denied` | "Another Mac declined this request."; Back to join method; journal cleared |
+| `GET` | `blocked` | The `devices_active` copy without a date; journal cleared |
+| `GET` | `expired` | "This request ran out…"; **Start over again** returns to the explanation; journal cleared |
+| `GET` | `cancelled` | Join method; journal cleared |
+| `GET` | 404 | Journal cleared; the account probe runs again. In a window that has closed: nothing |
+| `GET` | transport | The journal's date stays on the waiting page with an inline error; after **Continue**, the ready page with the error |
+| execute | 200, 404 `reset_request_not_found` | Journal cleared; the account probe runs again, finds no account, and routes to `.introduction`. The requester never had sync state, so nothing local is cleaned |
+| execute | 409 `too_early` | Keep waiting; the server's `execute_after` is shown and journaled; at that date the ready page again |
+| execute | 409 `devices_active` | As for the `PUT`; journal cleared |
+| execute | 409 `not_pending` | The status is read again and handled as above |
+| execute | other | Fixed copy; journal kept; Try again reads the status and shows the ready page if the request is still pending |
+| cancel | 200, 404, 403 `not_requester`, 409 `not_pending` with `cancelled` or `executed` | Journal cleared; join method |
+| cancel | 409 `not_pending` with `approved`, `denied`, `blocked` or `expired` (another Mac answered after the last status read; review finding 2) | The answer stands, on every cancel entry (`AccountKeyManager.cancelSyncReset` answers `.ended(status)`). Setup (waiting and ready page): as a status read that found it would, without a second read: `approved` continues through the approved join (the journal's join row; one status read when the journal has none yet), the others show their page and clear the journal. Settings → Sync: the row shows that answer as the status read does (`approved`: "Request approved" with **Continue setup**, journal kept; the others with **Dismiss**) |
+| cancel | 409 `not_pending` without a status | One status read (`GET`) decides as above; 404 there counts as withdrawn; a failed read keeps the journal and shows the cancel error |
+| cancel | transport | Inline error; journal and page kept; the request is still not executed without **Continue** (step 5) |
+
+**Settings → Sync.** While the journal holds an operation, the pane shows a
+**Start over pending** row with the date (from the journal) and **Cancel
+request** (`SyncKeyController.cancelResetRequest()`, the same cancel rules and
+the same turn-taking). The row says "You can finish starting over from <date>."
+Once
+the journaled `executeAfterMs` has passed (`now >= execute_after`,
+`DevicesSettingViewModel.StartOverPending`), the row reads **Ready to start
+over**, says the waiting period is over and that continuing deletes the old sync
+data and sets up sync on this Mac, and offers **Continue** beside **Cancel
+request**. Continue opens the setup window with its first status read confirmed
+(`ProfilePairingGate.requestPresentation(controller:startOverConfirmed:)`), so
+it reads the status at once and executes as in step 5; nothing executes and no
+window opens without that click. The pane never shows a second setup entry beside a row
+that is itself the way forward (ruled 2026-12-06): the ordinary **Set up sync on this
+device** card (`DevicesSettingViewModel.showsOrdinarySetupEntry`) is hidden while the row
+shows a request with a date, pending or ready (it shows the date, the verification code and
+**Cancel request**; Cancel request brings the card back), and while it shows an approved
+request (**Continue setup** is the entry, below). It is shown for a request the server
+ended otherwise (declined, refused, expired: setup is the next step) and for a journal
+that holds no date yet (the `PUT`'s answer never arrived): only the setup window can
+finish or repair that request, and if it is past its date there, setup shows its ready
+page and deletes nothing until Continue (step 5). A pending reconfiguration still wins
+over all of this. Before the date, the waiting page is therefore not reachable from
+Settings → Sync; the row carries what it shows (date, code, Cancel request). The row reads the journal on every load (each time the pane
+appears; closing the setup window reloads the pane), and while the pane is shown
+one wall-clock timer flips it at the date, so a Mac that slept through it flips
+on wake. The timer is a dispatch timer source with a one-second leeway;
+`asyncAfter` lets the system defer a long delay by up to a minute, which left
+the row showing a date that had passed. The timer stops when the pane
+disappears.
+
+The journal alone cannot tell that the request already ended on the server (an
+enrolled Mac declined it, for example), and the row would then offer Continue for a
+request that is over. So each pane load that finds a journal asks the server once
+(ruled 2026-12-02; no timer): `DevicesSettingViewModel` calls
+`SyncKeyController.readResetRequestStatus(isCurrent:)`, which takes the account's
+exchange turn and sends one `GET /keys/v1/reset-requests/{operation}`, never a `PUT`,
+an execute or a cancel. The answer counts only for the load that asked: a pane that
+disappeared or reloaded meanwhile gets nothing, and nothing is written for it.
+
+| Answer | Row |
+| --- | --- |
+| `pending` | Unchanged: pending, or ready by the journal's date |
+| `approved` | "Request approved" / "A Mac set up for sync let this Mac join. Nothing was deleted. Continue setup to finish." with **Continue setup**, which opens setup the ordinary way; setup reads the status and finishes the approved join (table above). No Continue, no Cancel request (a cancel answered `not_pending` would drop the journal the join needs) |
+| `denied` | The setup window's "Request declined" / "Another Mac declined this request." with **Dismiss** |
+| `blocked` | The setup window's `devices_active` title and copy without a date, with **Dismiss** |
+| `expired` | The setup window's "Request ran out" / "This request ran out. You can start over again." with **Dismiss** |
+| `cancelled`, 404, 403 `not_requester` | The journal is cleared for that operation in the same turn, as the setup window does; the row goes and the ordinary setup card comes back |
+| transport, 5xx, signed out, unknown status | Unchanged; the journal is kept |
+
+**Dismiss** (`SyncKeyController.dismissResetRequest(operation:)`) clears the journal
+for that operation only, in its own turn; a terminal request never becomes pending
+again, so this cannot strand a live one. While an answer is shown the row offers no
+Continue and no Cancel request, and the ordinary **Set up sync on this device** card
+is shown. Every write goes through the store, so `mayWrite` applies.
+
+Dates shown to the user use the user's locale (`ResetRequestStrings.formatted`),
+never the wire's RFC 3339. Logs carry the operation id, statuses and error codes
+only. A Mac set up for sync answers the request as the next section describes.
+
+### Answering a request to start over on a Mac that is set up for sync
+
+PHI-2002, the enrolled side (design §3.5 and §3.7). When another Mac has asked to
+start over, a Mac that holds the account key is asked "Was that you?" and can let
+that Mac join instead, decline, or leave the question open. Nothing here deletes or
+changes local sync state, and nothing here can make the server delete sooner: a Mac
+that comes online is account activity, so the server refuses the deletion at expiry
+whether or not anyone answers (`blocked`).
+
+**Owner.** `SyncResetApprovalCenter`, owned by `SyncKeyController`
+(`resetApprovals`), so it shares the account and key lifetime and `retire()` stops
+it. It asks only while this Mac holds the account key (`manager.currentARK != nil`);
+a Mac without it sends no request, and a pending request whose `device_key_id` is
+this Mac's own is ignored. Approval and decline go through `DeviceApprovalService`.
+On a build whose sync server has no reset-request routes
+(`KeyEnvelopeAPIClient.resetRequestsAvailable` false, stable builds today) it asks
+and answers nothing at all (`requestsAvailable`; see the gate in the previous section).
+
+**The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204
+none), single-flight: a trigger that arrives while a check is in flight shares its
+answer, except a trigger that carries news from the server (second review, finding B):
+the SSE `account` event, the stream's `ready` and the re-read after an answer
+(`Trigger.needsALaterRead`). The read in flight may have been answered before that news,
+so such a trigger waits for it and is then answered by one more read that started after
+it; every such trigger arriving during one read shares that single follow-up. Unlock
+(launch, wake), Settings (opened, or its 3-second poll) and the fallback tick carry no
+news and share the read in flight. A failed read keeps the last known request and prompts nothing. Triggers:
+
+| Trigger | Where |
+| --- | --- |
+| SSE `account` event (`reset_requested` or `reset_resolved`) | `PhiSyncInvalidationParser` returns `.account(kind)`; the coordinator hands `PhiSyncAccountNotice.event` to `PhiChromiumCoordinator`, which calls `check(.accountEvent)`. No data pull is scheduled |
+| A silent unlock that lands in `.unlocked` | `SyncKeyController.silentUnlockAndResolveOnce`, off the mapping pass's path |
+| Settings → Sync loads or polls its device list (every 3 s while open) | `DevicesSettingViewModel.refreshResetApproval()`, through `checkResetRequest` |
+| A native fallback tick while SSE is unhealthy (the 60-second cadence) | `PhiSyncInvalidationCoordinator.tick()` hands `.fallbackPoll`; a healthy stream's 300-second tick does not ask |
+| The SSE stream reaches `ready` (every connection, review finding 3) | The coordinator hands `PhiSyncAccountNotice.streamReady` right after requesting the data catch-up; `check(.streamReady)`. The service keeps no event log, so an `account` event sent while this Mac slept or was offline is lost, and a reconnect that reaches `ready` before the 60-second fallback tick would otherwise not ask until the next trigger. The check goes through the center's single-flight, never delays or fails the data pull, and a failed one only logs |
+
+**The alert.** When a check finds a request this process has not prompted for
+(`SyncResetPromptLedger`, process-wide, so a rebuilt controller does not prompt
+again), `SyncResetApprovalAlertPresenter` schedules an app-modal `NSAlert`: "Was
+that you?", the requesting Mac's name and platform, the request date and the date from
+which that Mac can delete the data (`execute_after`; nothing is deleted at that date by
+itself, the requesting Mac must press Continue, see step 5 above). Like the setup window, the modal session is entered from a run-loop
+callout, never from a main-actor task; unlike it, only in `.default` mode, so the
+alert waits for any other modal session to end instead of stacking on it. When it
+comes up it first checks that the request is still the pending one. Buttons:
+
+| Button | Effect |
+| --- | --- |
+| **Yes, let that Mac join** | The code step below first; only after the user confirms the codes are the same, `DeviceApprovalService.approveResetRequest`: the existing `POST /join-requests/{join_request_id}/approve`, sealing the in-memory ARK to the request's `requesting_public_key` exactly as an ordinary approval does, with this Mac as resolver, after the cross-check below. Success: "That Mac can now set up sync. Nothing was deleted." |
+| **No, it wasn't me** | `POST /reset-requests/{operation}/deny` with this Mac's `device_key_id`, then "Someone may have access to your account." with **Open Account Page** (`SyncHelpLinks.accountPageURL`, the account host of this build) |
+| **Not Now**, Escape | Decides nothing. The alert is not shown again this launch; the banner below carries the request |
+
+**The code step after Yes** (ruled 2026-12-02; this supersedes the design's §8 e, "no code
+on Yes", for this step). Without a code this Mac would seal the account key to whatever
+public key the server names. The code is the short fingerprint of the requesting Mac's
+public key (`PhiKeyCrypto.verificationCode(forPublicKey:)`, the ordinary join's code),
+computed locally on both Macs: this Mac from `request.requestingPublicKey`
+(`DeviceApprovalService.verificationCode(for:)`, the same bytes `approveResetRequest`
+compares and seals to), the requesting Mac from its own device key. Equal codes show that
+the key this Mac got is the key the requesting Mac made. They also stop a mistaken **Yes** on
+a request the user did not make: no Mac in front of them shows that code.
+
+After **Yes** (in the alert or the banner's **Approve**; one path,
+`SyncResetApprovalCenter.answer(.approve, to:)`) and before anything is sent, the presenter
+shows a second app-modal alert, "Check the code": the code alone (large, monospaced), with
+"“<name>” shows this code on its start-over page or in Settings → Sync. Let it join only if it
+shows the same code. If the codes are different, cancel, then decline the request in Settings
+→ Sync." Buttons: **Same code, let it join** (no key equivalent; Return presses nothing) and
+**Cancel** (Escape). It is scheduled like the first alert (run-loop callout, `.default` mode
+only, never stacked) and first checks that the request is still the pending one; if not, it
+shows nothing and confirms nothing. **Cancel** decides nothing, exactly like **Not Now**:
+nothing is sent, the request stays pending and the banner keeps offering it. Without a
+presenter nothing is approved.
+
+**Approval safeguards** (security review, kept with the code step):
+
+1. *Cross-check before the ARK leaves.* `approveResetRequest` reads
+   `GET /reset-requests/pending` again and refuses unless it is the same operation with the
+   same `device_key_id`, `requesting_public_key` and `join_request_id` as the request the
+   alert or banner showed (`ResetApprovalCheckError.noLongerPending` when there is none or
+   another one, `.mismatch` otherwise). It then reads `GET /join-requests/{join_request_id}`
+   and refuses (`.mismatch`) unless that row is `pending` and its `requesting_public_key` is
+   byte-equal to the request's. A refusal sends nothing, shows the error copy below, logs only
+   the operation id and the error type, and leaves the pending state as the server reports it.
+2. *Yes is never the default.* The alert has no default button: **Yes** has no key equivalent,
+   Return presses nothing, and Escape is **Not Now**. The banner's buttons carry no keyboard
+   shortcut.
+3. *Say what Yes does.* The alert's text says "Choose Yes only if you asked for this on that
+   Mac: that Mac then gets access to your synced data, and nothing is deleted."; the banner
+   says "Approve only if you asked for this on that Mac: that Mac then gets access to your
+   synced data."
+
+The code step closes the gap the security review named: without it this Mac trusted the
+requesting public key the server presents, and the cross-check, which compares server answers
+with each other and with what was shown, could not detect a server that substitutes that key
+consistently. A substituted key now shows a code the requesting Mac does not show. What is
+left is the code's length (the ordinary join's code, same strength) and a user who confirms
+without comparing.
+
+A failed answer shows the pane's approval error copy (no account key: "This device
+isn’t unlocked yet."; `not_pending`, a missing join row or a request no longer pending: "That request
+already expired."; otherwise, including a mismatch, the request-failed copy) and leaves the request pending. After
+any answer the center reads the pending request again with a fresh GET.
+
+**Settings → Sync.** While the pane is unlocked and a check answers a request, a
+banner above the device list shows the same facts with **Approve** and **Decline**,
+which run the same answers and show the same outcome alerts. The request's own join
+row stays in the waiting-for-approval list with its real expiry (`expires_at`) and
+"Asked to start sync over. Answer above." in place of a verification code (the banner's
+**Approve** shows it in the code step) and without buttons. Once the request resolves (answered here or in
+the alert, withdrawn, expired) its join row leaves the list together with the
+banner and stays out while a pending-list load still returns it, so it never
+shows as an ordinary join with a code and **Approve** (staging, package 1102).
+
+**After the request's date only Decline is offered** (review finding 4). The request's
+join row expires on the server at `execute_after` (the join approve route refuses an
+expired row with 409 `join_not_pending`; sync-service `internal/data/keys_join.go`,
+`ApproveJoinRequest`, `joinUnexpired`), while the request stays pending for 7 more days
+and its deny route has no date guard (`DenyResetRequest` in
+`internal/data/keys_reset_requests.go` checks only the enrolled device and `pending`).
+So an enrolled Mac that comes online in that window cannot let the other Mac join:
+`SyncResetApprovalCenter.canApprove` is false from `execute_after` by the local clock
+(the client has no server time) and, whatever the clock says, once an approval was
+refused with `join_not_pending`, or the join row read before sealing answered `expired`
+(the server computes it on read; `ResetApprovalCheckError.joinRowExpired`, second review,
+finding C), while the request is still pending. Both show "That request already
+expired."; a join row read as `approved` or `denied` (answered or withdrawn meanwhile)
+shows the same "no longer pending" copy without closing anything; a different public key
+or an unknown status stays a mismatch with the request-failed copy. Then the alert has
+no **Yes**: it says "“<name>” asked to start sync over, and the time to let it join from
+this Mac has passed. If that was not you, decline now to keep your synced data. If it was
+you and you want to keep your data, cancel the request on that Mac, then set up sync there
+again and approve it in Settings → Sync on this Mac." with the decline (no key
+equivalent) and **Not Now** (Escape). The banner says "“<name>” asked to start sync over.
+It can no longer join from here. Decline if this was not you." with **Decline** only. An
+approval that still arrives (an alert left open across the date, the waiting list) is
+refused before the code step. The waiting list has no row for it: the server's pending
+join list leaves out expired rows. Before the date nothing changes.
+
+**An ordinary Approve never skips the code step** (review finding 1). The join list
+carries nothing that marks a start-over request's row (sync-service's
+`GET /keys/v1/join-requests?status=pending` items are `request_id`, the public key,
+name, platform, status, `created_at`, `expires_at`; a reset row differs only in a long
+`expires_at`, which a staging cooling-off can shorten below 15 minutes, so it is not
+used; a server marker would be a follow-up). So the pane's own banner read can lose
+the race with the list or fail, and the row then shows the ordinary **Approve**. The
+rule therefore lives at the approval itself: `DeviceApprovalService.approve`, the only
+ordinary approval, reads `GET /keys/v1/reset-requests/pending` afresh before sealing
+(never a cached answer) where the routes exist. The request's join row throws
+`ResetApprovalCheckError.startOverRequest`, which `SyncResetApprovalCenter.approveJoin`
+(the pane's `approveJoinAction`) turns into the same path as the alert's **Yes** (code
+step, re-checks, seal); a failed read approves nothing and the pane shows the
+request-failed error with the row left as it was. Its only caller is the waiting
+list's **Approve** (`DevicesSettingViewModel.approve`). Builds without the routes
+approve as before, without the read. **Deny** is its twin (second review, finding A):
+the join deny route would also end the linked start-over request, but with no resolver
+(not account activity) and without this Mac's compromise warning. So
+`DeviceApprovalService.deny` classifies the row with the same fresh read; the request's
+join row throws `startOverRequest` and `SyncResetApprovalCenter.denyJoin` (the pane's
+`denyJoinAction`, called by the waiting list's **Deny**, `DevicesSettingViewModel.deny`,
+its only caller) takes the request's own decline: `POST /reset-requests/{op}/deny` with
+this device's key id, then the compromise warning, as the alert's **No**; a failed read
+denies nothing and shows the request-failed error. In addition, each load publishes the waiting
+list only after the running banner read has settled, so a request's row does not first
+appear as an ordinary one; the load itself does not wait for it (a slow read must not
+hold back the device list).
+
+**Join expiry.** `JoinRequestSummaryDTO` and `JoinRequestDTO` decode the optional
+`expires_at`; `DeviceApprovalService.listPendingApprovals` and
+`AccountKeyManager.pollJoin` use it as the deadline and fall back to `created_at`
+plus 15 minutes for a server that predates it (`JoinRequestLifetime`).
+
+No `UNUserNotificationCenter` notification is posted. Logs carry the operation id,
+the trigger and error codes; never the requesting Mac's name.
 
 ### Pairing page plan
 
@@ -767,6 +1232,146 @@ Otherwise a free local Default adopts an account default regardless of name (the
 first by uuid among several), and a known non-default never takes it. Once the
 Default is live-mapped, any other account default is twinned by name or created
 like an ordinary Profile, and its conflict is logged once per uuid.
+
+## Shared device item
+
+Since 2026-12-01 Phi Browser mirrors this Mac's sync device identity and state
+into one Keychain item that Athena reads, so that Phi Browser and Athena on one
+Mac are one device of the account and share its key (design: athena
+`docs/design/athena-sync-design.md`, sections 4.1 to 4.4). Phi Browser keeps its
+own device key item unchanged and is the only writer of the mirror; the
+Keychain cannot make Athena read-only, so that is a rule of Athena's code. The
+names below are a stored format another app reads and must not change.
+
+| Thing | Release | Canary (`NIGHTLY_BUILD`) |
+| --- | --- | --- |
+| Keychain access group | `87DQ3HMK5G.com.phibrowser.sync` | `87DQ3HMK5G.com.phibrowser.canary.sync` |
+| Item | generic password, service `com.phibrowser.sync.shared-device`, account `device-v1:<sub>` | same |
+| Change signal | Darwin notification `com.phibrowser.sync.shared-device.changed` | `com.phibrowser.canary.sync.shared-device.changed` |
+
+The group is listed in `keychain-access-groups` after the existing entry
+(`Resources/PhiBrowser.entitlements`, `Resources/PhiBrowser-Canary.entitlements`),
+so the app's default group, the first entry, does not change. The open-source
+entitlements do not claim it. The item is in the data-protection Keychain, not
+synchronizable, with the class of the device key item
+(`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), and every query names the
+group, because an add without one lands in the default group. Its service is
+not `com.phibrowser.sync.device-key`, so `DeviceKeyStore`'s queries, which name no
+group and so search every group the app claims, never match it.
+
+The value is one UTF-8 JSON object:
+
+```json
+{"v":1,"account":"<sub>","device_key_id":"<id>","x25519_private_key":"<base64 of the 32 raw bytes>","enrolled":true,"setup_complete":true,"epoch":1764576000000}
+```
+
+| Field | Written from |
+| --- | --- |
+| `device_key_id`, `x25519_private_key` | `DeviceKeyStore.deviceKeyId()` and a copy of the device key item, standard base64 |
+| `enrolled` | `sync.pairingEnrollment` is complete for this key (`SyncPairingEligibility.isPaired`) and no registration for this key is parked (`phi.sync.pendingDeviceRegistration.<id>`). There is no persisted "registered" flag; completion persists the identity verified after registration, so this is the closest. A device that verified and chose Finish later reads as not enrolled |
+| `setup_complete` | the same complete enrollment, and sync does not have to be set up again by the rule sync itself goes by (`SyncKeyController.requiresReconfiguration`): `marker.json` on disk (`requiresReconfiguration`, or a journaled `resetOperationId`), or the coordinator's runtime state (`nativeSyncRequiresReconfiguration`: an engine paused in memory, or a confirmed cleanup that has not finished) |
+| `epoch` | `sync.sharedDeviceEpoch` in the account defaults (below) |
+
+`SharedDeviceItem.mirroring` (`Sources/Sync/Keys/SharedDeviceItemPublisher.swift`)
+is the mapping; `SharedDeviceItemStore` (`Sources/Sync/Keys/SharedDeviceItemStore.swift`,
+Foundation and Security only) reads, writes and deletes the item. A write reads
+the item first and does nothing when it already holds the value; otherwise it is
+one `SecItemUpdate`, falling back to `SecItemAdd` only when there is no item
+(never delete-then-add), and then posts the change signal. The item is always
+written from Phi Browser's own state and never read back as state; an item that
+was deleted is written again with the same epoch. The signal is also posted
+without a write (`SharedDeviceItemPublisher.signalChange()`, signed-in account
+only) when this device's envelope was named on the key service (see "Account
+key state"): the item is unchanged, but a reader that makes keys from that
+envelope looks again.
+
+**When it is written.** `SharedDeviceItemPublisher.publish()`, only while its
+account is the signed-in one:
+
+- at the start of sync for a signed-in account and after every enrollment
+  change, through `ProfilePairingGate.pairingObserver`, which the coordinator
+  sets in `buildSyncKeyControllerIfNeeded()` before configuring enrollment
+  (configuration, begin, completion, recovery confirmation, legacy migration).
+  The device key is created or copied from the legacy item at that point too;
+- after a silent unlock that answered `.unlocked`, which may have sent a parked
+  registration or rotated a revoked key;
+- when **Remove this Mac from sync**, **Reset sync** or **Set up sync again**
+  returns, whatever its outcome;
+- when `marker.json` starts or stops requiring that sync be set up again
+  (`PhiSyncMarkerFile.blocksSetup`: `requiresReconfiguration`, or a journaled
+  `resetOperationId`). `FilePhiSyncMarkerStore.onSetupBlockChange` reports the
+  change from the write that made it, and the coordinator publishes on the main
+  actor. This is how the item follows an engine round that pauses on
+  `not_my_birthday`, which changes no enrollment, and how a reset shows as not
+  set up once its operation is journaled, before its request goes out. Added
+  2026-12-01 after review: without it Athena went on reading `setup_complete`
+  true, and kept its key, while Phi Browser was paused.
+
+  A write that asked for the requirement and could not be saved is reported
+  too, but the store keeps nothing about it: the publisher reads the file and
+  the coordinator's runtime state again. So an engine that paused on
+  `not_my_birthday` and could not save it shows as not set up at once (it is
+  paused in memory), a reset whose journal could not be saved changes nothing
+  (the controller throws before its request and sync keeps running), and a
+  cleanup whose first journal write failed stays not set up through a rebuilt
+  controller and its new marker store, because the coordinator keeps
+  `pendingNativeCleanup` until the cleanup completes. Changed 2026-12-02 after
+  a second review: the store used to remember a failed write as a pause of its
+  own, which stopped Athena for a reset that never started, and a rebuilt
+  controller forgot it while the engine it built was paused.
+
+**The epoch** changes after every operation that leaves local sync state no
+longer valid. Its truth is `sync.sharedDeviceEpoch` in the account defaults, a
+JSON record `{v, epoch, deviceKeyID, shownReady}` under its own key:
+`sync.pairingEnrollment` is rebuilt on every write and `marker.json` is deleted
+by the cleanup and on an account switch. `shownReady` says the epoch went out in
+an item with `setup_complete` true, so another app may hold sync state under it.
+Rules:
+
+- Raising is `max(old + 1, now in milliseconds since 1970)`. The shared cleanup
+  (`SyncKeyController.clearLocalSyncState`, behind remove, reset and set up
+  again) raises it right after the device key rotation, synchronously, so it is
+  on disk before the cleanup goes on and bound to the new key.
+- A missing record (first run) starts from now. Builds before this one never
+  write the key.
+- A record whose `deviceKeyID` is not the current key is raised at the next
+  publish: the key changed without this build raising the epoch, as when an
+  older build removed this Mac.
+- An epoch that was shown ready is spent once setup is no longer complete: a
+  publish that finds `setup_complete` false under a `shownReady` record raises
+  it. The raise therefore does not depend on the one write in the cleanup. It
+  is made again at every publish until it is saved, also after a relaunch.
+- An item with `setup_complete` true is written only when its record, with
+  `shownReady` true, is on disk. A raise that could not be saved is owed
+  (in memory): the next publish makes it, and until it is saved no ready item
+  goes out. An item that is not set up is written all the same, under the
+  saved epoch, because Athena has to see that state. Added 2026-12-01 after
+  review: a failed save in the cleanup was only logged, and the next publish
+  showed the old epoch as ready.
+- The epoch must never return to an earlier value. A user-data import that
+  restores an older account defaults file can roll the record back; when the
+  restore predates a removal the key differs and the epoch is raised, but a
+  restore across a set up again that kept the key is not detected. Nor is a
+  set up again during which the account defaults refused every write and Phi
+  Browser was relaunched before one succeeded.
+
+**Failure isolation.** Sync behaves exactly as before whatever happens to the
+item. No sync path waits on, branches on or fails because of it: the
+publisher's calls neither throw nor return anything, and a failed epoch save
+only skips a ready item or holds it back. Every failure (a build not signed into the group gets
+`-34018`, as local ad-hoc, unsigned Debug and open-source builds do; a locked
+Keychain; an unreadable device key) is logged once per launch with its
+`OSStatus`, never with key material, and otherwise ignored. The private key is
+only in the two Keychain items and in memory for the length of one write.
+
+**Deletion.** Only where Phi Browser deletes its own device key item for the
+account: account deletion (`AccountDeletionLocalDataRemoval`). Self-revoke and
+reset rotate the key, and the next publish writes the new one.
+
+**Downgrade.** An older build does not write the item, so it goes stale until a
+current build starts again. If the older build rotated the key, Athena holds a
+key the service has revoked, is refused the envelope and pauses; the current
+build then raises the epoch on its first publish because the key changed.
 
 ## Sync status contract
 
@@ -1188,6 +1793,20 @@ with no account, or a native cleanup) reset every key and set `enabled` to false
 assignment at launch keeps them. The uuid keys never leave the device; the snapshot carries one
 bool and three counts.
 
+The Space counts in analytics (`profile_space_snapshot` and the `total_spaces` of Space action
+events) need the hidden-Space set at launch too, and it has no mirror: it is read from the
+account's own stores. `PhiSpaceSyncState.hiddenSpaceIdsForCounting` answers from
+`SpaceSyncMappingManager.hiddenSpaceIds(storedIn:)`, which resolves the stored table's hidden
+cursors through the stored Space mapping, whenever the `hiddenSpaceIds` cache does not describe
+the account whose local data is in use, and from the cache when it does. The cache names its
+account (`hiddenSpaceIdsAccountID`): `loadCaches(from:for:)` sets it when the wiring is built, and
+`resetCaches(leavingSync:)` clears it when the wiring is dropped by a sign-out or an account
+switch, so the next account reads its own stores until its wiring is built. It is kept when this
+Mac leaves sync: the account stays, its hidden Spaces are shown again, and the count follows the
+list, not the stores still being cleaned up. The stored read happens only while no engine runs for
+that account and writes nothing. The Space list itself is filtered by the cache alone, so until
+the load it shows the Spaces the count leaves out.
+
 ## Framework sync endpoint
 
 `ChromiumLauncher` supplies a channel-specific default `--sync-url` to the
@@ -1349,11 +1968,26 @@ data: {}
 event: invalidate
 data: {"namespace":"chromium:phi","data_types":[2000],"source_client_id":"producer-id"}
 
+event: account
+data: {"kind":"reset_requested"}
+
 ```
+
+`account` (PHI-2002) carries `kind` `reset_requested` or `reset_resolved` and nothing
+else; an unknown kind is ignored and a payload without a string `kind` is malformed.
+It is not a data hint: it schedules no pull and hands the owner an account notice
+(the pending reset-request check, "Answering a request to start over on a Mac that
+is set up for sync"). The fallback tick hands the same notice while the stream is
+unhealthy.
 
 `ready` schedules catch-up for native sync and, through the optional bridge, all
 eligible Chromium Profiles. `chromium:phi` with type 2000 requests a native pull;
-`chromium:<profile-uuid>` forwards the type list to that Profile's engine. The service
+`chromium:<profile-uuid>` forwards the type list to that Profile's engine. A hint
+for any other namespace is well formed and ignored: the service sends every hint to
+every device of the account, and the account's other products sync under segments of
+their own (Athena's Folio under `chromium:folio`), so only a segment that is a UUID
+is read as a Profile (since 2026-12-01; before that such a hint was forwarded to
+Chromium and could start a mapping repair pass). The service
 sends no hint for a Profile registration, but the new account Profile's first Chromium
 commit does: a Profile hint whose UUID has no persisted mapping here and is not known to be
 undecryptable runs one `runMappingRepairPass()` through the pause's reconciler
@@ -2533,7 +3167,7 @@ The engine must preserve these persistence, retry and account-isolation rules.
 
   | Rule | Behaviour |
   |---|---|
-  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed. The constant's doc comment keeps the version history. |
+  | When to bump | Whenever an inbound refusal predicate of any kind is relaxed, and whenever an older build took an entity in but kept less of it than this build needs (version 2: the remote bytes of a parked owned item). The constant's doc comment keeps the version history. |
   | Older table | A table without the key decodes as 0. A downgrade re-encodes it without the key, so the next upgrade replays again. |
   | Fresh table | Starts at the current version; its first live pull is already a full replay. |
   | Trigger | A version below the current one is a third trigger of `armSpaceReplayIfNeeded`, the gate-opening replay. It persists the nil marker, then latches the version with the drain flags in one table write. |
@@ -2550,10 +3184,34 @@ The engine must preserve these persistence, retry and account-isolation rules.
   (`phi.sync.unreadableSettings`: reason, domain-key fingerprint, build); the
   marker advances page by page and the drain finalizes as usual, so Space and
   owned-item publication continue. `pushSettings` keeps refusing through
-  `storedEntityId != nil && storedLastEntity == nil`. The entry of a later
+  `storedEntityId != nil && storedLastEntity == nil`, and rewinds the marker
+  there only when no record exists (a baseline lost without a refusal), so
+  that one re-read restores it. The entry of a later
   pull replays the data type once, marker-first, when the domain key or the
   build has changed; a tombstone heals by the round counter, which now counts
   rounds from the record rather than requiring the tombstone to be re-sent.
+  The round that arms the heal publishes no settings, whichever driver
+  started it (`settingsMayPublishThisRound`, checked by `pushSettings`).
+- **A parked item that lands gets a server baseline.** An owned item (bookmark,
+  pinned tab, URL rule) whose inbound entity was parked lands in a later round
+  with no arrival beside it, so landing has no remote bytes to write `server`
+  from. The cursor therefore keeps the remote entity it was parked with
+  (`pendingServer`, set and dropped together with `pendingApply`), and landing
+  writes `server` from it. The parked payload cannot stand in: one parked by a
+  failed or locked landing is the merge result, which may carry a local edit or
+  a normalization the account does not have, and using it would mark that
+  difference as published. `pendingServer` is not a baseline and nothing
+  compares against it; a failed landing still writes no baseline. A payload
+  parked before this field existed carries no remote bytes, and one that
+  landed on an older build left a cursor with no `server` behind a marker
+  that is past the entity. Inbound acceptance version 2 replays the data type
+  once for both: the arrival supplies the account's bytes, and a difference
+  from the landed baseline is then published. An arrival equal to the landed
+  baseline lands nothing, so it writes `server` into a cursor that has none,
+  and only when its raw bytes equal that baseline; a cursor's existing
+  `server` is never replaced this way. Any other arrival that landed nothing
+  was refused or set aside (an illegal rank is refused in the plan), and
+  taking its bytes would republish the local row over the account's entity.
 - **A failed account-wide reorder fails its page.** The Space table rolls
   back to what the page found, the failure counts as a cursor-save failure
   (marker held, no publication), and the replay retries the reorder; kept rank
@@ -2690,10 +3348,16 @@ The engine must preserve these persistence, retry and account-isolation rules.
   `PUT /keys/v1/account` succeeded the ARK is cached and the recovery code is
   returned no matter what; a failed device registration is parked as the ARK
   sealed to this device's own key (`phi.sync.pendingDeviceRegistration.<id>`,
-  ciphertext only) and finished by `unlockAtStartup()`. The recovery-code
+  ciphertext only, with its key state beside it) and finished by
+  `unlockAtStartup()`. The exception is evidence that the account was reset
+  after this setup created it (see "Account key state"): an account read that
+  shows another setup's recovery envelope or no account, or a named
+  registration refused with `key_state_changed`. Nothing is then registered,
+  parked or cached, and no code is shown. The recovery-code
   window refuses to close until the user confirms they saved the code.
 - **A revoked device identity is rotated, not resubmitted.** `POST
-  /keys/v1/devices` answering 409 rotates the device key and retries once. The
+  /keys/v1/devices` answering 409 rotates the device key and retries once,
+  except 409 `key_state_changed`, which rotates nothing and is not retried. The
   key is stored `ThisDeviceOnly`, so a migrated or restored Mac does not share
   an identity with its source.
 - **Key API requests are bound to the stack's account.** `SyncKeyStack.make`
@@ -2720,6 +3384,191 @@ The engine must preserve these persistence, retry and account-isolation rules.
 - **Guest migration ignores soft-deleted rules** on both stores: a Space
   deletion soft-deletes its rules for the sync tombstone, and a Guest store has
   no engine to purge them.
+
+## Account key state
+
+Every ARK belongs to one account key state, named on `/keys/v1` by
+`key_state_id` (a UUID, never reused). An account reset ends the key state and
+the next setup starts a new one. A writer may name the key state of the ARK it
+hands to the service; the service checks the name in the same transaction and
+refuses a stale one with 409 `{"code":"key_state_changed"}`, writing nothing, so
+a device that still holds an ARK from before a reset cannot seal it into the new
+account. A `key_state_id` in any answer is a binding the service checked and
+stored with the bytes it comes with; anything else answers `""`. The client
+names only an id it obtained together with its ARK. Athena reads this device's
+envelope and creates its own domain key only when the envelope is named.
+
+Why / when: 2026-12-02. The fourth review of Athena sync stage 1 found that
+released builds named nothing, so Athena could not create the account's first
+Folio key on devices enrolled after the service change. The fifth review found
+that the evidence used to name an unnamed device (the account's current key
+state reported next to the `phi` key) let a device holding an ARK from before a
+reset name itself if it was the first to write `phi` in the new account, that
+bootstrap went on after a read showing another setup's account, and that a
+downgrade could pair a parked key state id with another envelope. The sixth
+review (also 2026-12-02) found that a device knowing its key state could still
+create `phi` unconditionally with an old ARK: through the fallback on a 404
+from the conditional route, or when the ARK was dropped while the first read
+was in flight.
+
+2026-12-07, decided by the product owner: with only a bound `phi` key as
+evidence, no device of an account set up before key states (or set up later by
+a build that names nothing) named its envelope unless the user joined again with
+the recovery code or reset sync, so Athena's sync never turned on for existing
+users. For an account with no recorded reset, the account's current key state
+reported with an unbound `phi` key is evidence again (rule below), replacing
+"an unbound `phi` key is never evidence" and the consequence that followed from
+it. The service keeps a record of every reset, which survives the reset, and
+sends the account's key state only for an account without one; that rule also
+came from the product owner on 2026-12-07. What remains is stated below. The
+rules below are the result.
+
+- **The ARK and its key state travel together.** `AccountKeyManager` keeps the
+  id next to the ARK under `arkLock`; both are set and cleared together
+  (`currentKeyStateId`; `currentARKAndKeyState` reads the pair in one lock
+  acquisition). Nil means not known. On reads a missing field, JSON null and
+  `""` all mean "not named"; ids are otherwise opaque and sent back as received.
+- **Where each flow gets the id.**
+
+  | Flow | Source of the id |
+  |---|---|
+  | Bootstrap | `PUT /account` answers 200 with the `key_state_id` that write created: used directly. Only when it answers 204 with no body (an instance that predates key states), `GET /account`: the same `recovery_ark_envelope` this bootstrap sealed (random nonce, so that row is this setup's) gives its id, possibly none; another envelope, or no account (404), means the account was reset and set up again in between, so the setup is void (`AccountKeyError.keyStateChanged`: nothing registered, parked or cached, no code shown); a read that fails (network, 5xx) leaves the ARK unnamed and setup continues. |
+  | Parked registration | The envelope stays under `phi.sync.pendingDeviceRegistration.<id>`, where older builds read it. The id sits under `phi.sync.pendingDeviceRegistrationKeyState.<id>` together with the SHA-256 of the envelope it belongs to, and is used only while that digest matches the envelope found. An older build (after a downgrade) can replace or remove only the envelope; a leftover id would otherwise be sent with another envelope, refused as stale, and that parked ARK, possibly the only copy, dropped. A mismatched or orphaned id is ignored and removed; an entry without one registers unnamed. |
+  | Recovery code | The same `GET /account` answer the recovery envelope came from (named only while that envelope was written with a check). |
+  | Join by approval | The approver sends its own id with the grant (none when it has none); the joiner takes `granted_key_state_id` from the same `GET /join-requests/{id}` answer as the envelope. |
+  | Startup unlock | `key_state_id` of this device's `GET /devices/{id}/envelope`. |
+  | `phi` domain key | See the last three rules below. |
+
+- **Writes name it when it is known.** `POST /devices` (only together with
+  `ark_envelope`), `POST /join-requests/{id}/approve`,
+  `PUT /devices/{id}/envelope` and the conditional `phi` write carry it; it is
+  omitted when not known. An instance that predates key states ignores it and
+  reports none, and every flow then behaves as before. The app has no
+  recovery-code rotation (`POST /keys/v1/recovery` is never called), so the
+  service's named rotation has no client here.
+- **`key_state_changed` is matched on the body code only**
+  (`KeyAPIError.keyStateChanged`); every other 409 keeps its meaning. It never
+  rotates the device key. What each flow does with it:
+
+  | Flow | Outcome | What the user sees |
+  |---|---|---|
+  | Bootstrap | Nothing parked, ARK not cached, `AccountKeyError.keyStateChanged` | Setup error page ("Couldn't connect to sync…") with **Try again**, which re-runs routing from the account as it is now |
+  | Parked retry at startup | Entry cleared, nothing unlocked, `.needsJoin` | The ordinary join/recovery choices |
+  | Recovery code | ARK not cached, `AccountKeyError.keyStateChanged` | Code entry stays open with the connection error; a retry reads the account again |
+  | Join (joiner) | ARK not cached, `pollJoin` answers `.expired` | "Request expired" page with **Try another way** |
+  | Approved join row of a start-over request (`completeApprovedReset`, the same `pollJoin`) | ARK not cached, `.expired`; the journal is cleared as for an expired request | The start-over page "Request ran out" with **Start over again** (`.resetRefused(.expired)`) |
+  | Approve (approver) | The request stays pending | Devices pane error "Couldn't load sync information…" |
+  | `phi` create | `PhiDomainKeyManager.domainKey()` throws; nothing is written and nothing is cached | The sync round fails on the existing "domain key unavailable" path (status shows a sync error) and is refused again each round, until the next unlock finds no envelope for this device and goes to the join choice |
+  | `phi` create, conditional route answers 404 (not a refusal) | `domainKey()` throws `KeyAPIError.http(404)`; nothing is written | Same "domain key unavailable" path, status "Server error"; each later round retries and succeeds once an instance with the route answers |
+
+- **Phi Browser creates the `phi` key named when it knows the key state, and
+  never with an ARK it no longer holds.** `PhiDomainKeyManager.domainKey()`
+  reads the ARK and its key state together (`currentARKAndKeyState`) once,
+  before the first request, and again immediately before the create. If the
+  manager no longer holds that ARK (discarded, self-revoke, reconfiguration),
+  nothing is written and it throws `ProfileKeyManagerError.notUnlocked`. If it
+  does, the id it holds now is used (it may have been named meanwhile); an id
+  known at the start is kept for that ARK. With a key state id the key is
+  created only with `PUT /keys/v1/key-states/{id}/domains/phi`: 204 created
+  (bound to that key state); 409 `key_state_changed` throws (above); any other
+  409 means another key already exists, which is re-read and adopted as before;
+  404 means an instance without the route, and nothing is written (there is no
+  fallback). Only an ARK with no known key state creates on the unconditional
+  `PUT /keys/v1/domains/phi`, as released builds do. So during a service rollout
+  or rollback, a named device's first `phi` create waits for an instance that
+  has the route; an account's real devices are never locked out by a key a
+  device with a previous ARK wrote.
+- **Evidence for naming an unnamed device.** `GET /keys/v1/domains/phi`
+  reports the key's own binding (`key_state_id`: the key state its writer named
+  on the conditional route, or vouched for later; `""` for a key written on the
+  unconditional route or before key states) and the account's current key state
+  (`account_key_state_id`, read in the same snapshot; absent from an older
+  instance). Only an existing key counts (the first read, or the winner re-read
+  after a lost create race; never a key the same call just created), and only
+  once it has opened with this device's ARK, while `AccountKeyManager` holds
+  that ARK with no key state:
+  - bound to K: a named device wrote it, or vouched for it, under K with this
+    ARK, so this ARK is K's. The device is named K. The account field is not
+    used.
+  - unbound, read with `account_key_state_id` K: the device is named K, and
+    when that succeeded it vouches for the key under K (rule below), so the
+    account's other devices then name themselves from the binding. This is how
+    the first device of an account set up before key states that comes up
+    names itself, with no action from the user. The service sends the field
+    only for an account with no recorded reset, which covers every account as it
+    stands today and every account that is never reset.
+  - unbound, and the field absent (an older instance) or `""` (an account with
+    a recorded reset): nothing is named. An account reset from now on is named
+    only through the strict paths (the id carried from setup, recovery or
+    approval, or a bound `phi` key), so a device from before that reset cannot
+    be named through the `phi` key.
+
+  Naming is `nameKeyState(_:provenFor:)`: it re-seals the ARK to this device's
+  key, sends `PUT /devices/{id}/envelope` with K (the service checks in that
+  write that K is current; `key_state_changed` records nothing and vouches
+  nothing), and records K next to the ARK only if the manager still holds the
+  same ARK.
+- **A named device vouches for an unbound `phi` key.** When an existing key
+  reads unbound, opens with this device's ARK, and the manager holds that same
+  ARK with key state K (read with `currentARKAndKeyState`, again right before
+  sending; a dropped ARK sends nothing), the same envelope bytes are submitted
+  to the conditional route under K. The service binds a
+  byte-identical unbound key to K, after which the account's unnamed devices
+  name themselves by the rule above.
+- **Naming and vouching are best effort, and retried while they can still
+  succeed.** Both run off the domain-key load path and never delay or fail a
+  load; a failure is logged and changes nothing. `PhiDomainKeyManager` keeps
+  what an evidence step still owes (the naming and/or the vouch) with the
+  evidence it rests on (the envelope bytes, the key state to name with, the ARK
+  that opened the key), and a later load, including one served from its cache,
+  tries again: one attempt at a time, no sooner than 30 s after the first
+  failure, doubling to at most 15 minutes, reset when the owed work changes
+  (for example the naming succeeded and only the vouch is left).
+  - May pass, so retried: network and 5xx failures, a 404 from an instance
+    without the conditional route (the vouch), a naming already in flight.
+  - Given up: on success; on an answer final for that evidence
+    (`key_state_changed`, the account was reset since; for the vouch, a
+    conflict, another key is there); when the manager no longer holds that ARK;
+    on sign-out or a stopped sync (`clear()`), and when a newer server read
+    replaces the evidence.
+
+  Reusing stored evidence is safe: the service checks a naming against the
+  account's current key state, so evidence from before a reset is refused,
+  never applied. A retry that succeeds behaves like a first success (the id is
+  recorded only while the same ARK is held unnamed, `onKeyStateNamed` fires
+  once, the vouch follows a naming from the account field). A manager that
+  already has an id never names again; a bound key is never vouched for.
+  Decided 2026-12-07 after review: a short service failure at the first naming
+  otherwise left the device unnamed, and Athena's sync paused, until the next
+  launch.
+- **Athena hears of a naming at once.** After a naming succeeds (from a binding
+  or from the account field), `AccountKeyManager.onKeyStateNamed` fires; the
+  coordinator wires it to `SharedDeviceItemPublisher.signalChange()`, which
+  posts the shared device item's change notification without writing the item
+  (see "Shared device item"). Athena retries its key fetch at that signal
+  instead of at its next periodic retry. `AccountKeyManager` knows nothing of
+  the shared item, and nothing in sync waits on, branches on or fails because
+  of it.
+- **What remains.**
+  - A device from before a reset running a build that names nothing can still
+    register late (for example a parked registration) and be the first to write
+    `phi`, unconditionally and unbound, with its old ARK. That write still
+    succeeds and breaks the account's Phi sync until it is reset again, as
+    before. A build that names its key state cannot do this: its registration
+    and its `phi` create are refused.
+  - For a reset from before the service kept its record, such a device is also
+    named from the account field at its next key load and binds that key, so
+    keys made from its envelope (Athena's Folio key) cannot be opened by the
+    account's real devices. Accepted: for a key state that exists today, the
+    time in which a stale device could have been first to write `phi` is long
+    past, and Phi sync of that account is already broken. The service can
+    withdraw the path entirely by no longer answering `account_key_state_id`.
+  - An account that is reset from now on and set up again by a build that names
+    nothing gets no automatic naming: its devices are named by a recovery-code
+    join once they run this build. One set up again by this build needs none
+    (setup names the key state).
+- **Known gap.** Profile key writes are still unconditional: they do not name a
+  key state.
 
 ## URL Rules
 
@@ -2753,8 +3602,11 @@ written" restart window falls on them.
 - Two flags on the shared Space table, `urlRulesHadRecords` and
   `urlRulesReplayedForEmptyTable`, decide whether an empty table is a loss and
   gate the one-shot full replay that repairs it. They are independent of the
-  bookmark and pinned-tab flags. A birthday mismatch preserves both flags until
-  explicit reconfiguration clears the native sync state. The loss criterion is never "local rows still
+  bookmark and pinned-tab flags. A birthday mismatch clears neither flag; only
+  explicit reconfiguration, which clears the native sync state, does. The
+  replay flag is also re-armed by any later load of the cursor table that
+  returns a published cursor, never by a save, so that a second loss can be
+  repaired too. The loss criterion is never "local rows still
   carry a `syncId`": every live rule row carries one, so that test would replay
   the whole type on every round.
 - The local projection is not frozen at the start of a round. The first read
@@ -2774,7 +3626,9 @@ written" restart window falls on them.
 - The counter line for `urlrules` ends with six rule-specific fields:
   `normalized`, `owner_moved`, `adopted`, `collapsed`, `transferred`,
   `yield_no_partner`. Their steady state is zero. `normalized` counts inbound
-  entities the engine had to normalize before landing (those are republished);
+  entities the engine had to normalize before landing (those are republished,
+  unless refusal rejects the entity: a refused entity lands nothing, and
+  neither its normalization nor a claim on it republishes the local row);
   `owner_moved` counts the target changes that survived batch merging.
   `adopted`, `collapsed`, `transferred` and `yield_no_partner` are filled by the
   claim, collapse and yield passes. `transferred` counts the transfers that
@@ -2837,7 +3691,10 @@ refusals) and the first-replay cases in
 `PhiSyncEngineSpaceTests` and `PhiSyncEngineOwnedItemsTests`. The account reset is also covered by `DevicesSettingRemoveDeviceTests` (the
 offer and its outcomes), `KeyEnvelopeAPIClientTests` (body-code mapping) and the
 hostless `build-scripts/test-sync-pairing.sh` (journal, resume) and
-`test-sync-devices.sh` (wire mapping). Use the [testing guide](testing.md) for hosted execution;
+`test-sync-devices.sh` (wire mapping). Account key states are covered by the
+hostless `test-sync-key-state.sh` (every flow, parked entries, naming),
+`test-sync-devices.sh` (wire fields, `key_state_changed`, account create id and the conditional domain write) and
+`test-sync-join.sh` (what setup shows). Use the [testing guide](testing.md) for hosted execution;
 compiling an XCTest bundle does not execute it.
 
 The [convergence harness](../Tests/SyncConvergence/README.md) exercises production

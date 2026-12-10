@@ -145,11 +145,15 @@ struct PhiSpaceSyncTable: Codable, Equatable {
     /// Inbound acceptance version (docs/sync.md, "Inbound acceptance version"). Bump it whenever
     /// an inbound refusal predicate of any kind is relaxed, so every entity an older build
     /// refused is pulled once more. A refusal records nothing and the shared data-type-2000
-    /// marker walks past it, so without a bump the entity never lands after an upgrade.
+    /// marker walks past it, so without a bump the entity never lands after an upgrade. Bump it
+    /// also when an older build took an entity in but kept less of it than this build needs,
+    /// and only the entity itself can supply the rest.
     ///
     /// History:
     /// - 1 (2026-10): URL rule hosts of the `app:<bundle id>` form (App rules).
-    static let currentInboundAcceptanceVersion = 1
+    /// - 2 (2026-12): owned-item cursors whose parked payload landed, or is still parked, without
+    ///   the remote bytes for `server` (builds before `PhiOwnedItemCursor.pendingServer`).
+    static let currentInboundAcceptanceVersion = 2
     /// The acceptance version of the build that last replayed data type 2000 for this account.
     /// A table written by an older build lacks the key and decodes as 0, which arms one
     /// marker-first replay (`PhiSyncEngine.armSpaceReplayIfNeeded`). A fresh table starts at the
@@ -565,6 +569,26 @@ final class PhiSpaceSyncState {
     /// Local Space IDs for SpaceManager.handleSpacesUpdate filtering (SpaceManager.swift:2691-2692),
     /// preserving its existing semantics.
     private(set) var hiddenSpaceIds: Set<String> = []
+    /// The account whose Spaces `hiddenSpaceIds` describes: the one the sync wiring loaded it for, kept
+    /// when that account's wiring is dropped because this Mac leaves sync (its hidden Spaces are shown
+    /// again, so the empty set is the answer). nil when the set is empty only because nothing was
+    /// read: before the wiring is built, and after a sign-out or an account switch dropped it.
+    private(set) var hiddenSpaceIdsAccountID: String?
+    /// The account whose local data is in use, and the hidden set resolved from its stored table and
+    /// Space mapping. Set once at startup by `PhiChromiumCoordinator`, not with the account-bound
+    /// seams above: they have to answer while no wiring is built. Closures so the account and the
+    /// mapping stay out of this layer.
+    var dataAccountID: (() -> String?)?
+    var storedHiddenSpaceIds: (() -> Set<String>)?
+    /// The hidden set for a Space count, which may be taken while the wiring is not built: at launch
+    /// it waits for the login refresh, after a sign-in for the login to complete. `hiddenSpaceIds`
+    /// answers when it describes the account whose data is in use, the stored set otherwise. No
+    /// engine runs for that account then, so nothing else is writing its store (the facade's one
+    /// direct-store exception).
+    var hiddenSpaceIdsForCounting: Set<String> {
+        if let cached = hiddenSpaceIdsAccountID, cached == dataAccountID?() { return hiddenSpaceIds }
+        return storedHiddenSpaceIds?() ?? []
+    }
     /// syncUuids with real account entities (§3.5); excluded from changed comparison.
     private(set) var publishedSyncUuids: Set<String> = []
     private(set) var hasDrainedFullReplay = false
@@ -582,6 +606,20 @@ final class PhiSpaceSyncState {
     private var locallyDeletingProfileUuids: Set<String> = []
 
     func isHidden(_ spaceId: String) -> Bool { hiddenSpaceIds.contains(spaceId) }
+
+    /// The wiring built for `accountID` loads its stored table. The account is named first: the
+    /// refresh can republish the Space list, and a count taken there reads this cache.
+    func loadCaches(from table: PhiSpaceSyncTable, for accountID: String) {
+        hiddenSpaceIdsAccountID = accountID
+        refreshCaches(from: table)
+    }
+
+    /// The wiring is dropped. `leavingSync` is this Mac leaving sync, where the account stays and
+    /// the emptied caches describe it; otherwise they describe no account until the next load.
+    func resetCaches(leavingSync: Bool) {
+        if !leavingSync { hiddenSpaceIdsAccountID = nil }
+        refreshCaches(from: PhiSpaceSyncTable())
+    }
 
     /// Called by the engine after every table write, and by the fallback path.
     func refreshCaches(from table: PhiSpaceSyncTable) {

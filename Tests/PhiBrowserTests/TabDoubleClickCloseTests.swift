@@ -79,6 +79,35 @@ final class TabDoubleClickCloseTests: XCTestCase {
         XCTAssertEqual(tab.closeCount, 1)
     }
 
+    func testMiddleClickOnPinnedTabClosesOnlyItsLiveTab() throws {
+        let pin = makeTab(1)
+        pin.guidInLocalDB = "saved-pin"
+        pin.isPinned = true
+        let live = makeTab(2)
+        live.guidInLocalDB = pin.guidInLocalDB
+        let other = makeTab(3)
+        let state = try makeState(tabs: [live, other])
+        let view = TabItemView()
+        view.frame = NSRect(x: 0, y: 0, width: 56, height: 36)
+        view.configure(with: TabRenderData(id: "pin", title: "Pin", url: pin.url ?? "",
+                                           isActive: false, isPinned: true, isSplitGroupActive: false, sourceTab: pin),
+                       browserState: state)
+        let window = host(view)
+        defer { window.close() }
+        let mouseDown = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown,
+                                              mouseCursorPosition: .zero, mouseButton: .center))
+        let click = try XCTUnwrap(NSEvent(cgEvent: mouseDown))
+        XCTAssertEqual(click.buttonNumber, 2)
+        view.otherMouseDown(with: click)
+        XCTAssertEqual(live.closeCount, 1)
+
+        state.tabs = [other]
+        view.otherMouseDown(with: click)
+        XCTAssertEqual(live.closeCount, 1)
+        XCTAssertEqual(pin.closeCount, 0)
+        XCTAssertEqual(other.closeCount, 0)
+    }
+
     func testHorizontalSplitDoubleClickClosesOnlyClickedPane() throws {
         let left = makeTab(1)
         let right = makeTab(2)

@@ -1284,6 +1284,37 @@ extension LocalStore {
             }
         }
     }
+
+    /// Copies a bookmark folder with everything in it right below the original.
+    /// One transaction: a failure leaves no partial copy behind.
+    func duplicateBookmarkFolder(_ guid: String,
+                                 as newGuid: String,
+                                 profileId: String,
+                                 expectedSpaceId: String) {
+        performBackgroundWriteRollingBack({ context in
+            guard let source = try self.bookmarkNode(with: guid, in: context),
+                  source.dataType == .bookmarkFolder,
+                  source.profileId == profileId,
+                  source.spaceId == expectedSpaceId,
+                  let parent = source.parent else {
+                throw LocalStoreWriteError.rowNotFound
+            }
+            let siblings = try self.children(of: parent, in: context)
+            let index = (siblings.firstIndex(where: { $0.guid == guid }) ?? siblings.count - 1) + 1
+            let now = Date()
+            _ = try self.cloneBookmarkSubtree(source,
+                                              to: parent,
+                                              at: index,
+                                              guid: newGuid,
+                                              profileId: profileId,
+                                              spaceId: expectedSpaceId,
+                                              createdDate: now,
+                                              in: context)
+            parent.updatedDate = now
+        }, onError: { error in
+            AppLogError("[BookmarkDuplicate] Failed to duplicate folder \(guid): \(error)")
+        })
+    }
     
     /// Updates bookmark title and URL, normalizing the URL when provided.
     /// `secondaryUrl` / `secondaryTitle` are split-bookmark specific: pass
@@ -1485,6 +1516,38 @@ extension LocalStore {
             node.contentUpdatedDate = now
         }
         node.updatedDate = now
+    }
+
+    /// Checks and writes both fields in one transaction so replay cannot overwrite a later edit.
+    func replaceSavedPage(_ target: SavedPageReplacement.Target, guid: String,
+                          profileId: String, spaceId: String,
+                          expected: SavedPageReplacement.Values,
+                          replacement value: SavedPageReplacement.Values) async throws -> Bool {
+        try await performBackgroundWriteAndWaitThrowing { db in
+            let row: TabDataModel
+            switch target {
+            case .bookmark:
+                guard let bookmark = try self.bookmarkNode(with: guid, in: db),
+                      bookmark.dataType == .bookmark, bookmark.profileId == profileId,
+                      bookmark.spaceId == spaceId, bookmark.secondaryUrl == nil else { return false }
+                row = bookmark
+            case .pinnedTab:
+                guard let pin = try self.activePinnedTab(resolving: guid, profileId: profileId, spaceId: spaceId, in: db),
+                      pin.splitPartnerGuid == nil, pin.decodedSplitPaneGuids.isEmpty else { return false }
+                row = pin
+            }
+            let usesOverride = target == .bookmark && row.overrideTitle?.isEmpty == false
+            let title = usesOverride ? row.overrideTitle : row.title
+            guard row.url == expected.url, expected.title == nil || title == expected.title else { return false }
+            row.url = value.url
+            if let title = value.title {
+                if usesOverride { row.overrideTitle = title } else { row.title = title }
+            }
+            row.updatedDate = Date()
+            if target == .bookmark { row.contentUpdatedDate = row.updatedDate }
+            else { row.needUpdateMetaData = true }
+            return true
+        }
     }
 
     /// Deletes a bookmark or folder and compacts sibling indexes.
@@ -2111,6 +2174,7 @@ private extension LocalStore {
     func cloneBookmarkSubtree(_ source: TabDataModel,
                               to parent: TabDataModel,
                               at index: Int,
+                              guid: String? = nil,
                               profileId: String,
                               spaceId: String,
                               createdDate: Date,
@@ -2121,7 +2185,7 @@ private extension LocalStore {
                                             profileId: profileId,
                                             parent: parent,
                                             index: index,
-                                            guid: nil,
+                                            guid: guid,
                                             spaceId: spaceId,
                                             now: createdDate,
                                             in: context)
@@ -2140,7 +2204,7 @@ private extension LocalStore {
                                            url: source.url,
                                            parent: parent,
                                            index: index,
-                                           guid: nil,
+                                           guid: guid,
                                            spaceId: spaceId,
                                            secondaryUrl: source.secondaryUrl,
                                            secondaryTitle: source.secondaryTitle,

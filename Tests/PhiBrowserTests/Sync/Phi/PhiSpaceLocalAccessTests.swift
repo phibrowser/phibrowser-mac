@@ -60,7 +60,9 @@ final class FakePhiSpaceAccess: PhiSpaceLocalAccess {
     private(set) var calls: [Call] = []
     private(set) var droppedMappings: [String] = []
 
-    func currentSpaces() -> [PhiLocalSpace] { spaces }
+    /// In strip order, as `LocalStore.getAllSpaces` returns them: the snapshot's rank pass
+    /// reads the local order from this array, and `applyOrder` only rewrites `sortOrder`.
+    func currentSpaces() -> [PhiLocalSpace] { spaces.sorted { $0.sortOrder < $1.sortOrder } }
     func allSpacesForOrdering() -> [PhiLocalSpace] { orderableSpaces ?? spaces }
     func globalUuid(forProfileId profileId: String) -> String? { uuidByProfileId[profileId] }
     func localProfileId(forGlobalUuid uuid: String) -> String? { profileIdByUuid[uuid] }

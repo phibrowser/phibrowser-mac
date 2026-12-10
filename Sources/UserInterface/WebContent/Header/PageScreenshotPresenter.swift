@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import PostHog
 import UniformTypeIdentifiers
 
 /// Presents export UI for the exact image copied by the screenshot service.
@@ -21,6 +22,7 @@ enum PageScreenshotPresenter {
         toastCenter: OverlayToastCenter = .shared,
         save: @escaping @MainActor (Data, String, Int) -> Void = savePNG
     ) {
+        PostHogSDK.shared.capture(area ? "page_area_screenshot_captured" : "full_page_screenshot_captured")
         let fileName = suggestedFileName(title: title)
         let action = OverlayToastAction(
             title: NSLocalizedString("browser.screenshot.saveAction", value: "Save",
@@ -54,7 +56,13 @@ enum PageScreenshotPresenter {
                         handler: { savePNG(pngData, suggestedFileName(title: title), windowId) }))
                 return
             }
-            ScreenshotEditorWindowController(canvas: bitmap, fileName: suggestedFileName(title: title), parent: parent).showWindow(nil)
+            let editor = ScreenshotEditorWindowController(canvas: bitmap, fileName: suggestedFileName(title: title), parent: parent)
+            editor.onExported = { [width = bitmap.width, height = bitmap.height] snapshot in
+                if !snapshot.annotations.isEmpty || snapshot.width != width || snapshot.height != height {
+                    PostHogSDK.shared.capture("edited_screenshot_saved")
+                }
+            }
+            editor.showWindow(nil)
         }
     }
 

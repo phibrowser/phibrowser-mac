@@ -529,7 +529,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
     /// scrolls under a still pointer does not take the highlight over.
     private var isScrollingToHighlight = false
 
-    private let background = BookmarkFolderPreviewContentView.makeBackground()
+    private let background = HoverPanelBackground.make(cornerRadius: BookmarkFolderPreviewLayout.cornerRadius)
     private let searchIcon = NSImageView()
     let searchField = NSTextField()
     private let separator = BookmarkFolderPreviewSeparatorView()
@@ -809,14 +809,19 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
             completion(result.image)
         }
     }
+}
 
-    /// Liquid Glass on macOS 26+, a behind-window blur before it.
-    private static func makeBackground() -> NSView {
+/// Surface of the sidebar hover panels: Liquid Glass on macOS 26+, a
+/// behind-window blur before it. Both round their own corners, so the panel's
+/// window shadow follows the outline.
+@MainActor
+enum HoverPanelBackground {
+    static func make(cornerRadius: CGFloat) -> NSView {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = Layout.cornerRadius
-            // The rows are siblings above the glass; it still requires a content view.
+            glass.cornerRadius = cornerRadius
+            // Content is drawn by siblings above the glass; it still requires a content view.
             glass.contentView = NSView()
             return glass
         }
@@ -824,8 +829,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
         blur.material = .popover
         blur.blendingMode = .behindWindow
         blur.state = .active
-        // The mask gives the window shadow the panel's rounded outline.
-        blur.maskImage = roundedMask(radius: Layout.cornerRadius)
+        blur.maskImage = roundedMask(radius: cornerRadius)
         return blur
     }
 

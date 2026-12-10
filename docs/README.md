@@ -45,6 +45,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 - [Companion apps](companion-apps.md): first-party companion admission, page actions and the Folio fallback
 - [Notification cards](notification-cards.md): action and working cards, and revoking them
 - [Sidecar scene restoration](sidecar-travel-back.md)
+- [Space Undo](space-undo.md): per-Space undo and redo for tab closes, pins and bookmarks
 - [Sentinel lifecycle](sentinel-lifecycle.md) and [Phi Chat hotkey](sentinel-phi-chat-hotkey.md)
 - [Bitwarden integration](bitwarden-password-manager.md)
 - [Native sync contracts](sync.md) and [Sync E2E cases](sync-e2e-test-cases.md)

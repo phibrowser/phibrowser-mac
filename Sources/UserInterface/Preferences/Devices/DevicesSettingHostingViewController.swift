@@ -164,6 +164,62 @@ final class DevicesSettingHostingViewController: NSViewController {
             self?.syncKeyController?.requiresReconfiguration == true
                 || PhiChromiumCoordinator.shared.nativeSyncRequiresReconfiguration
         }
+        viewModel.resetRequestJournal = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID else { return nil }
+            return self?.syncKeyController?.resetRequestJournal?.load()
+        }
+        // The row's one status read per pane load, and its Dismiss: through the controller and
+        // the account's exchange turn, bound to this pane's account.
+        viewModel.readResetRequestStatus = { [weak self] isCurrent in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.readResetRequestStatus(isCurrent: isCurrent)
+        }
+        viewModel.startOverVerificationCode = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID else { return nil }
+            return self?.syncKeyController?.startOverVerificationCode()
+        }
+        viewModel.dismissResetRequestAction = { [weak self] operation in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.dismissResetRequest(operation: operation)
+        }
+        viewModel.cancelResetRequestAction = { [weak self] in
+            guard let controller = self?.syncKeyController else {
+                throw DevicesRemoveDeviceError.syncControllerUnavailable
+            }
+            return try await controller.cancelResetRequest()
+        }
+        // Another Mac's request to start sync over: the same center the alert uses, bound to this
+        // pane's account (docs/sync.md, "Answering a request to start over on a Mac that is set
+        // up for sync").
+        viewModel.checkResetRequest = { [weak self] in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return nil }
+            return await controller.resetApprovals.check(.settings)
+        }
+        // Every ordinary Approve goes through the center: a start-over request's join row takes
+        // the code step there instead of the ordinary approval.
+        if let center = syncKeyController?.resetApprovals {
+            viewModel.canApproveResetRequest = { [weak center] in center?.canApprove($0) ?? false }
+            viewModel.approveJoinAction = { [weak center] item in
+                guard AccountController.shared.account?.userID == accountID, let center else {
+                    throw DevicesRemoveDeviceError.syncControllerUnavailable
+                }
+                try await center.approveJoin(item)
+            }
+            viewModel.denyJoinAction = { [weak center] item in
+                guard AccountController.shared.account?.userID == accountID, let center else {
+                    throw DevicesRemoveDeviceError.syncControllerUnavailable
+                }
+                try await center.denyJoin(item)
+            }
+        }
+        viewModel.answerResetRequest = { [weak self] choice, request in
+            guard AccountController.shared.account?.userID == accountID,
+                  let controller = self?.syncKeyController else { return }
+            await controller.resetApprovals.answer(choice, to: request)
+        }
         viewModel.profileNames = { Dictionary(uniqueKeysWithValues:
             ProfileManager.shared.userAssignableProfiles.map { ($0.profileId, $0.displayName) }) }
         boundManager = syncStack.manager
@@ -171,6 +227,7 @@ final class DevicesSettingHostingViewController: NSViewController {
             removeModel: removeModel,
             onJoinThisDevice: { [weak self] in self?.presentKeyLayer() },
             onResolvePairing: { [weak self] in self?.presentKeyLayer() },
+            onContinueStartOver: { [weak self] in self?.presentKeyLayer(startOverConfirmed: true) },
             needsPairingCheck: { [weak self] in self?.syncKeyController != nil && !ProfilePairingGate.shared.isPaired }))
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -185,7 +242,10 @@ final class DevicesSettingHostingViewController: NSViewController {
     }
 
     /// All setup entry points share the coordinator-owned enrollment host.
-    private func presentKeyLayer() {
+    /// `startOverConfirmed` is true only for **Continue** on the **Ready to start over** row:
+    /// setup then executes the request without asking again. Every other entry that finds a
+    /// request past its date lands on setup's own ready page first.
+    private func presentKeyLayer(startOverConfirmed: Bool = false) {
         guard let controller = syncKeyController else { return }
         guard !viewModel.isReconfiguring else { return }
         if controller.requiresReconfiguration {
@@ -218,7 +278,8 @@ final class DevicesSettingHostingViewController: NSViewController {
             // An upgraded device whose launch-time legacy check failed would otherwise
             // be sent through matching again although its pairing is already complete.
             guard !(await PhiChromiumCoordinator.shared.verifyPendingLegacyEnrollment()) else { return }
-            ProfilePairingGate.shared.requestPresentation(controller: controller)
+            ProfilePairingGate.shared.requestPresentation(controller: controller,
+                                                          startOverConfirmed: startOverConfirmed)
         }
     }
 }

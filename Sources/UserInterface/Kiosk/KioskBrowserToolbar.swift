@@ -109,6 +109,11 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     private lazy var profileHostingView = NSHostingView(
         rootView: KioskProfileMenu(
             currentProfileId: browserState.profileId,
+            showsPrivateIdentity: browserState.isWebAuthenticationSession && browserState.isIncognito,
+            canSwitch: !browserState.isWebAuthenticationSession ||
+                ChromiumLauncher.sharedInstance().bridge?.responds(
+                    to: #selector(PhiChromiumBridgeProtocol.switchAuthenticationProfile(windowId:profileId:completion:))
+                ) == true,
             onSelect: { [weak self] profileId in
                 self?.onProfileSelection?(profileId)
             }
@@ -169,16 +174,21 @@ final class KioskBrowserToolbar: NSVisualEffectView {
 
     func configureActions(
         onProfileSelection: @escaping (String) -> Void,
-        onSpaceSelection: @escaping (String) -> Void,
-        onOmniBoxRequest: @escaping () -> Void
+        onSpaceSelection: ((String) -> Void)? = nil,
+        onOmniBoxRequest: (() -> Void)? = nil
     ) {
         self.onProfileSelection = onProfileSelection
         self.onSpaceSelection = onSpaceSelection
         self.onOmniBoxRequest = onOmniBoxRequest
     }
 
-    func updateAddress(with url: String?) {
-        addressField.stringValue = displayAddressText(for: url)
+    func updateAddress(with url: String?, committedOrigin: String? = nil) {
+        if browserState.isWebAuthenticationSession {
+            // An opaque committed origin is serialized by Chromium as "null".
+            addressField.stringValue = committedOrigin ?? ""
+        } else {
+            addressField.stringValue = displayAddressText(for: url)
+        }
     }
 
     func showSpaceSelectionMenu() {
@@ -190,7 +200,7 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     }
 
     func updateCanGoBack(_ canGoBack: Bool) {
-        guard self.canGoBack != canGoBack else { return }
+        guard !browserState.isWebAuthenticationSession, self.canGoBack != canGoBack else { return }
         self.canGoBack = canGoBack
 
         if canGoBack, backButtonHostingView.isHidden {
@@ -224,7 +234,7 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     }
 
     var addressBarAnchorView: NSView {
-        addressBarContainer
+        browserState.isWebAuthenticationSession ? addressField : addressBarContainer
     }
 
     var controlCenterYsForTesting: [CGFloat] {
@@ -243,6 +253,32 @@ final class KioskBrowserToolbar: NSVisualEffectView {
         material = .headerView
         blendingMode = .withinWindow
         state = .active
+
+        if browserState.isWebAuthenticationSession {
+            addressField.isEditable = false
+            addressField.isSelectable = false
+            addressField.isBezeled = false
+            addressField.drawsBackground = false
+            addressField.alignment = .center
+            addressField.lineBreakMode = .byTruncatingHead
+            profileHostingView.identifier = NSUserInterfaceItemIdentifier("authenticationProfileMenu")
+            profileHostingView.safeAreaRegions = []
+            addSubview(profileHostingView)
+            profileHostingView.snp.makeConstraints { make in
+                make.trailing.equalToSuperview().inset(8)
+                make.centerY.equalToSuperview()
+                make.width.lessThanOrEqualTo(160)
+                make.height.equalTo(Layout.addressBarHeight)
+            }
+            addSubview(addressField)
+            addressField.snp.makeConstraints { make in
+                make.leading.equalToSuperview().offset(Layout.trafficLightInset)
+                make.trailing.equalTo(profileHostingView.snp.leading).offset(-6)
+                make.centerY.equalToSuperview()
+                make.height.equalTo(Layout.addressBarHeight)
+            }
+            return
+        }
 
         addressBarContainer.wantsLayer = true
         addressBarContainer.layer?.cornerCurve = .circular
@@ -373,15 +409,21 @@ final class KioskBrowserToolbar: NSVisualEffectView {
 private struct KioskProfileMenu: View {
     @ObservedObject private var profileManager: ProfileManager
     let currentProfileId: String
+    let canSwitch: Bool
+    let showsPrivateIdentity: Bool
     let onSelect: (String) -> Void
     @State private var menuPresenter = KioskProfileMenuPresenter()
 
     init(
         currentProfileId: String,
+        showsPrivateIdentity: Bool,
+        canSwitch: Bool,
         profileManager: ProfileManager = .shared,
         onSelect: @escaping (String) -> Void
     ) {
         self.currentProfileId = currentProfileId
+        self.canSwitch = canSwitch
+        self.showsPrivateIdentity = showsPrivateIdentity
         self.profileManager = profileManager
         self.onSelect = onSelect
     }
@@ -404,8 +446,15 @@ private struct KioskProfileMenu: View {
     }()
 
     private var currentProfileName: String {
-        profileManager.profile(for: currentProfileId)?.displayName
-            ?? currentProfileId
+        let name = profileManager.profile(for: currentProfileId)?.displayName ?? currentProfileId
+        guard showsPrivateIdentity else { return name }
+        if currentProfileId == SpaceManager.incognitoProfileId {
+            return NSLocalizedString("spaces.builtIn.incognito.singleSpaceName", value: "Incognito", comment: "Built-in Incognito Space name when only one is open")
+        }
+        return String(format: NSLocalizedString(
+            "kiosk.authentication.privateProfile", value: "%@ (Incognito)",
+            comment: "Authentication toolbar - Name of the Profile used for a private sign-in"
+        ), name)
     }
 
     var body: some View {
@@ -441,6 +490,8 @@ private struct KioskProfileMenu: View {
             value: "Switch Profile",
             comment: "Kiosk toolbar - Accessibility label for the current-profile menu"
         ))
+        .disabled(!canSwitch)
+        .accessibilityValue(Text(verbatim: currentProfileName))
         .onAppear {
             profileManager.refresh()
         }

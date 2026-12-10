@@ -18,7 +18,10 @@ struct WebContentHeaderView: View {
     let onSidebarTap: () -> Void
     let onBackTap: () -> Void
     let onForwardTap: () -> Void
+    var onBackSecondaryClick: (() -> Void)?
+    var onForwardSecondaryClick: (() -> Void)?
     let onRefreshTap: () -> Void
+    var onRefreshSecondaryClick: (() -> Void)?
     let onStopLoadingTap: () -> Void
     let onChatTap: () -> Void
     let onFeedbackTap: () -> Void
@@ -49,7 +52,10 @@ struct WebContentHeaderView: View {
         onSidebarTap: @escaping () -> Void,
         onBackTap: @escaping () -> Void,
         onForwardTap: @escaping () -> Void,
+        onBackSecondaryClick: (() -> Void)? = nil,
+        onForwardSecondaryClick: (() -> Void)? = nil,
         onRefreshTap: @escaping () -> Void,
+        onRefreshSecondaryClick: (() -> Void)? = nil,
         onStopLoadingTap: @escaping () -> Void,
         onChatTap: @escaping () -> Void,
         onFeedbackTap: @escaping () -> Void,
@@ -67,7 +73,10 @@ struct WebContentHeaderView: View {
         self.onSidebarTap = onSidebarTap
         self.onBackTap = onBackTap
         self.onForwardTap = onForwardTap
+        self.onBackSecondaryClick = onBackSecondaryClick
+        self.onForwardSecondaryClick = onForwardSecondaryClick
         self.onRefreshTap = onRefreshTap
+        self.onRefreshSecondaryClick = onRefreshSecondaryClick
         self.onStopLoadingTap = onStopLoadingTap
         self.onChatTap = onChatTap
         self.onFeedbackTap = onFeedbackTap
@@ -232,6 +241,7 @@ struct WebContentHeaderView: View {
                     systemName: "chevron.left",
                     isEnabled: state.canGoBack,
                     accessibilityLabel: NSLocalizedString("browser.webContentHeader.backButton.accessibilityLabel", value: "Back", comment: "Web content header - Accessibility description for back navigation button"),
+                    onSecondaryClick: onBackSecondaryClick,
                     action: onBackTap
                 )
 
@@ -239,12 +249,14 @@ struct WebContentHeaderView: View {
                     systemName: "chevron.right",
                     isEnabled: state.canGoForward,
                     accessibilityLabel: NSLocalizedString("browser.webContentHeader.forwardButton.accessibilityLabel", value: "Forward", comment: "Web content header - Accessibility description for forward navigation button"),
+                    onSecondaryClick: onForwardSecondaryClick,
                     action: onForwardTap
                 )
 
                 RefreshStopNavigationButton(
                     isProgressVisible: state.isProgressVisible,
                     onRefreshTap: onRefreshTap,
+                    onRefreshSecondaryClick: onRefreshSecondaryClick,
                     onStopLoadingTap: onStopLoadingTap
                 )
             }
@@ -255,6 +267,7 @@ struct WebContentHeaderView: View {
 private struct RefreshStopNavigationButton: View {
     let isProgressVisible: Bool
     let onRefreshTap: () -> Void
+    var onRefreshSecondaryClick: (() -> Void)?
     let onStopLoadingTap: () -> Void
 
     @StateObject private var lottieState = LottieAnimationViewState()
@@ -264,6 +277,7 @@ private struct RefreshStopNavigationButton: View {
     var body: some View {
         ZStack {
             RefreshNavigationButton(lottieState: lottieState, action: onRefreshTap)
+                .overlay(SecondaryClickPassthrough(onSecondaryClick: isProgressVisible ? nil : onRefreshSecondaryClick))
                 .opacity(isProgressVisible ? 0 : 1)
                 .allowsHitTesting(!isProgressVisible)
                 .accessibilityHidden(isProgressVisible)
@@ -329,6 +343,7 @@ struct NavigationButton: View {
     /// Vertical offset for the hover background relative to the icon (negative moves up).
     var hoverBackgroundOffsetY: CGFloat = 0
     var onAnchorResolved: ((NSView?) -> Void)? = nil
+    var onSecondaryClick: (() -> Void)? = nil
     let action: () -> Void
 
     @State private var isHovering = false
@@ -351,6 +366,7 @@ struct NavigationButton: View {
         .onHover { hovering in
             isHovering = hovering
         }
+        .overlay(SecondaryClickPassthrough(onSecondaryClick: isEnabled ? onSecondaryClick : nil))
         .accessibilityLabel(accessibilityLabel ?? "")
         .background(controlAnchorBackground)
     }

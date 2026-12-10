@@ -46,6 +46,26 @@ final class AccountKeyManagerTests: XCTestCase {
             var getDomainKeyCalls = 0
             var putDomainKeyCalls = 0
             var beforePutDomainKey: ((String) -> Void)?
+            var resetRequestPutResults: [Result<ResetRequestDTO, Error>] = []
+            var resetRequestGetResults: [Result<ResetRequestDTO, Error>] = []
+            var resetRequestCancelError: Error?
+            var resetRequestExecuteErrors: [Error?] = []
+            var resetRequestPuts: [(operationId: UUID, deviceKeyId: String, publicKey: Data)] = []
+            var resetRequestGets: [UUID] = []
+            var resetRequestCancels: [(operationId: UUID, deviceKeyId: String)] = []
+            var resetRequestExecutes: [(operationId: UUID, deviceKeyId: String)] = []
+            var beforeResetRequestPut: (() -> Void)?
+            var pendingResetResults: [Result<PendingResetRequestDTO?, Error>] = []
+            var pendingResetGets = 0
+            var beforePendingResetAnswerOnce: (() async -> Void)?
+            var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] = []
+            var resetRequestDenyError: Error?
+            var approveJoinError: Error?
+            var listedDevices: [AccountDeviceDTO] = []
+            var listDevicesCalls = 0
+            var beforeListDevicesOnce: (() async -> Void)?
+            var beforeResetRequestGetOnce: (() async -> Void)?
+            var beforeResetRequestPutAnswerOnce: (() async -> Void)?
         }
 
         private let lock = NSLock()
@@ -57,7 +77,27 @@ final class AccountKeyManagerTests: XCTestCase {
             return try body(&state)
         }
 
-        func listDevices() async throws -> [AccountDeviceDTO] { [] }
+        /// `GET /keys/v1/devices`: `listedDevices`, after `beforeListDevicesOnce` (a gate a test
+        /// holds to keep the first read in flight).
+        func listDevices() async throws -> [AccountDeviceDTO] {
+            let hook = locked { s -> (() async -> Void)? in
+                s.listDevicesCalls += 1
+                let hook = s.beforeListDevicesOnce
+                s.beforeListDevicesOnce = nil
+                return hook
+            }
+            await hook?()
+            return locked { $0.listedDevices }
+        }
+        var listedDevices: [AccountDeviceDTO] {
+            get { locked { $0.listedDevices } }
+            set { locked { $0.listedDevices = newValue } }
+        }
+        var listDevicesCalls: Int { locked { $0.listDevicesCalls } }
+        var beforeListDevicesOnce: (() async -> Void)? {
+            get { locked { $0.beforeListDevicesOnce } }
+            set { locked { $0.beforeListDevicesOnce = newValue } }
+        }
         var account: AccountKeyStateDTO? {
             get { locked { $0.account } }
             set { locked { $0.account = newValue } }
@@ -75,13 +115,13 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.deviceEnvelopeError = newValue } }
         }
 
-        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
             locked { s in
-                if s.initialized { return false }
+                if s.initialized { return .alreadyInitialized }
                 s.initialized = true
                 s.account = AccountKeyStateDTO(recoverySalt: salt, kdfVersion: kdfVersion,
                     kdfParams: kdfParams, recoveryArkEnvelope: recoveryEnvelope, arkGeneration: 1)
-                return true
+                return .created(keyStateId: nil)  // as an instance that predates key states (204)
             }
         }
         func getAccount() async throws -> AccountKeyStateDTO? { account }
@@ -91,7 +131,8 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.postDeviceErrorOnce = newValue } }
         }
         var postDeviceCalls: Int { locked { $0.postDeviceCalls } }
-        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {
+        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                        keyStateId: String?) async throws {
             try locked { s in
                 s.postDeviceCalls += 1
                 if let error = s.postDeviceErrorOnce { s.postDeviceErrorOnce = nil; throw error }
@@ -107,7 +148,7 @@ final class AccountKeyManagerTests: XCTestCase {
         var getDeviceEnvelopeCalls: Int { locked { $0.getDeviceEnvelopeCalls } }
         var getDeviceEnvelopeInFlight: Int { locked { $0.getDeviceEnvelopeInFlight } }
         var maxGetDeviceEnvelopeInFlight: Int { locked { $0.maxGetDeviceEnvelopeInFlight } }
-        func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? {
+        func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
             let hook = locked { s -> (() async -> Void)? in
                 s.getDeviceEnvelopeCalls += 1
                 s.getDeviceEnvelopeInFlight += 1
@@ -120,8 +161,11 @@ final class AccountKeyManagerTests: XCTestCase {
             if let hook { await hook() }
             return try locked { s in
                 if let error = s.deviceEnvelopeError { throw error }
-                return s.envelopes[deviceKeyId]
+                return s.envelopes[deviceKeyId].map { DeviceEnvelopeDTO(arkEnvelope: $0) }
             }
+        }
+        func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {
+            locked { $0.envelopes[deviceKeyId] = arkEnvelope }
         }
 
         var revokedDeviceKeyIds: [String] { locked { $0.revokedDeviceKeyIds } }
@@ -206,9 +250,16 @@ final class AccountKeyManagerTests: XCTestCase {
             guard let dto = joinRequests[id] else { throw JoinRequestError.notFound }
             return dto
         }
-        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
-            locked { s in
+        /// Thrown by the next approvals (after recording the call), until cleared.
+        var approveJoinError: Error? {
+            get { locked { $0.approveJoinError } }
+            set { locked { $0.approveJoinError = newValue } }
+        }
+        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                                keyStateId: String?) async throws {
+            try locked { s in
                 s.approveCalls.append((id, grantedArkEnvelope, resolvedByDeviceKeyId))
+                if let error = s.approveJoinError { throw error }
                 if let dto = s.joinRequests[id] {
                     s.joinRequests[id] = JoinRequestDTO(requestId: dto.requestId, requestingPublicKey: dto.requestingPublicKey,
                         name: dto.name, platform: dto.platform, status: "approved", grantedArkEnvelope: grantedArkEnvelope,
@@ -321,11 +372,11 @@ final class AccountKeyManagerTests: XCTestCase {
             set { locked { $0.beforePutDomainKey = newValue } }
         }
 
-        func getDomainKey(domain: String) async throws -> Data? {
+        func getDomainKey(domain: String) async throws -> DomainKeyDTO? {
             try locked { s in
                 s.getDomainKeyCalls += 1
                 if let error = s.domainEndpointError { throw error }
-                return s.domainEnvelopes[domain]
+                return s.domainEnvelopes[domain].map { DomainKeyDTO(domainKeyEnvelope: $0) }
             }
         }
         func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
@@ -341,6 +392,141 @@ final class AccountKeyManagerTests: XCTestCase {
                 return true
             }
         }
+        /// An instance that predates key states has no conditional route (404).
+        func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+            .routeMissing
+        }
+
+        // MARK: Reset requests: scripted answers, consumed in order; every call is recorded.
+
+        /// Answers for the next `PUT`s; when empty, a pending request 48 hours out.
+        var resetRequestPutResults: [Result<ResetRequestDTO, Error>] {
+            get { locked { $0.resetRequestPutResults } }
+            set { locked { $0.resetRequestPutResults = newValue } }
+        }
+        /// Answers for the next `GET`s; when empty, 404 `reset_request_not_found`.
+        var resetRequestGetResults: [Result<ResetRequestDTO, Error>] {
+            get { locked { $0.resetRequestGetResults } }
+            set { locked { $0.resetRequestGetResults = newValue } }
+        }
+        var resetRequestCancelError: Error? {
+            get { locked { $0.resetRequestCancelError } }
+            set { locked { $0.resetRequestCancelError = newValue } }
+        }
+        /// Answers for the next executes (`nil` is 200); when empty, 200.
+        var resetRequestExecuteErrors: [Error?] {
+            get { locked { $0.resetRequestExecuteErrors } }
+            set { locked { $0.resetRequestExecuteErrors = newValue } }
+        }
+        /// Runs at the start of each `PUT`, before its answer (to observe the journal).
+        /// The next `getResetRequest` awaits this after it is recorded, so a test can hold the
+        /// status read in flight.
+        var beforeResetRequestGetOnce: (() async -> Void)? {
+            get { locked { $0.beforeResetRequestGetOnce } }
+            set { locked { $0.beforeResetRequestGetOnce = newValue } }
+        }
+        /// The next `putResetRequest` awaits this after it is recorded, so a test can hold the
+        /// request in flight.
+        var beforeResetRequestPutAnswerOnce: (() async -> Void)? {
+            get { locked { $0.beforeResetRequestPutAnswerOnce } }
+            set { locked { $0.beforeResetRequestPutAnswerOnce = newValue } }
+        }
+        var beforeResetRequestPut: (() -> Void)? {
+            get { locked { $0.beforeResetRequestPut } }
+            set { locked { $0.beforeResetRequestPut = newValue } }
+        }
+        var resetRequestPuts: [(operationId: UUID, deviceKeyId: String, publicKey: Data)] { locked { $0.resetRequestPuts } }
+        var resetRequestGets: [UUID] { locked { $0.resetRequestGets } }
+        var resetRequestCancels: [(operationId: UUID, deviceKeyId: String)] { locked { $0.resetRequestCancels } }
+        var resetRequestExecutes: [(operationId: UUID, deviceKeyId: String)] { locked { $0.resetRequestExecutes } }
+
+        func putResetRequest(operationId: UUID, deviceKeyId: String, publicKey: Data,
+                             name: String, platform: String) async throws -> ResetRequestDTO {
+            let hook = locked { s -> (() -> Void)? in
+                s.resetRequestPuts.append((operationId, deviceKeyId, publicKey))
+                return s.beforeResetRequestPut
+            }
+            hook?()
+            let hold = locked { s -> (() async -> Void)? in
+                let hold = s.beforeResetRequestPutAnswerOnce
+                s.beforeResetRequestPutAnswerOnce = nil
+                return hold
+            }
+            await hold?()
+            return try locked { s in
+                guard !s.resetRequestPutResults.isEmpty else {
+                    return ResetRequestDTO(operationId: operationId.uuidString.lowercased(), status: "pending",
+                                           createdAt: Date(), executeAfter: Date().addingTimeInterval(48 * 3600),
+                                           joinRequestId: "reset-join")
+                }
+                return try s.resetRequestPutResults.removeFirst().get()
+            }
+        }
+        func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO {
+            let hook = locked { s -> (() async -> Void)? in
+                s.resetRequestGets.append(operationId)
+                let hook = s.beforeResetRequestGetOnce
+                s.beforeResetRequestGetOnce = nil
+                return hook
+            }
+            await hook?()
+            return try locked { s in
+                guard !s.resetRequestGetResults.isEmpty else { throw ResetRequestError.notFound }
+                return try s.resetRequestGetResults.removeFirst().get()
+            }
+        }
+        func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try locked { s in
+                s.resetRequestCancels.append((operationId, deviceKeyId))
+                if let error = s.resetRequestCancelError { throw error }
+            }
+        }
+        func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try locked { s in
+                s.resetRequestExecutes.append((operationId, deviceKeyId))
+                if !s.resetRequestExecuteErrors.isEmpty, let error = s.resetRequestExecuteErrors.removeFirst() {
+                    throw error
+                }
+                // 200: the account's sync data is gone.
+                s.account = nil
+                s.initialized = false
+                s.envelopes = [:]
+            }
+        }
+
+        /// Answers for the next pending GETs; when empty, 204.
+        var pendingResetResults: [Result<PendingResetRequestDTO?, Error>] {
+            get { locked { $0.pendingResetResults } }
+            set { locked { $0.pendingResetResults = newValue } }
+        }
+        var pendingResetGets: Int { locked { $0.pendingResetGets } }
+        var resetRequestDenies: [(operationId: UUID, deviceKeyId: String)] { locked { $0.resetRequestDenies } }
+        var resetRequestDenyError: Error? {
+            get { locked { $0.resetRequestDenyError } }
+            set { locked { $0.resetRequestDenyError = newValue } }
+        }
+        /// Runs once inside the next pending GET, after it was counted and its answer taken (the
+        /// answer is what the server said when the request arrived), before it returns.
+        var beforePendingResetAnswerOnce: (() async -> Void)? {
+            get { locked { $0.beforePendingResetAnswerOnce } }
+            set { locked { $0.beforePendingResetAnswerOnce = newValue } }
+        }
+        func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+            let (answer, hook) = locked { s -> (Result<PendingResetRequestDTO?, Error>, (() async -> Void)?) in
+                s.pendingResetGets += 1
+                let hook = s.beforePendingResetAnswerOnce
+                s.beforePendingResetAnswerOnce = nil
+                return (s.pendingResetResults.isEmpty ? .success(nil) : s.pendingResetResults.removeFirst(), hook)
+            }
+            await hook?()
+            return try answer.get()
+        }
+        func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try locked { s in
+                s.resetRequestDenies.append((operationId, deviceKeyId))
+                if let error = s.resetRequestDenyError { throw error }
+            }
+        }
     }
 
     // In-memory fake device key: same fingerprinting algorithm as `DeviceKeyStore`
@@ -350,9 +536,9 @@ final class AccountKeyManagerTests: XCTestCase {
     /// In-memory `PendingDeviceRegistrationStoring` (review A8), shared between two managers to
     /// model a relaunch.
     final class MemoryPendingRegistrations: PendingDeviceRegistrationStoring {
-        private(set) var envelopes: [String: Data] = [:]
-        func load(deviceKeyId: String) -> Data? { envelopes[deviceKeyId] }
-        func save(_ envelope: Data, deviceKeyId: String) { envelopes[deviceKeyId] = envelope }
+        private(set) var envelopes: [String: PendingDeviceRegistration] = [:]
+        func load(deviceKeyId: String) -> PendingDeviceRegistration? { envelopes[deviceKeyId] }
+        func save(_ registration: PendingDeviceRegistration, deviceKeyId: String) { envelopes[deviceKeyId] = registration }
         func clear(deviceKeyId: String) { envelopes.removeValue(forKey: deviceKeyId) }
     }
 
@@ -581,7 +767,8 @@ final class AccountKeyManagerTests: XCTestCase {
         let ticket = try await joiner.requestJoinApproval()
         let joinerPub = try joinerProvider.loadOrCreatePrivateKey().publicKey
         let sealed = try PhiKeyCrypto.sealToPublicKey(arkBytes, recipient: joinerPub)
-        try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver")
+        try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed, resolvedByDeviceKeyId: "approver",
+                                         keyStateId: nil)
 
         let result = try await joiner.pollJoin(requestId: ticket.requestId)
         XCTAssertEqual(result, .approved)
@@ -659,7 +846,7 @@ final class AccountKeyManagerTests: XCTestCase {
             approver.currentARK!.withUnsafeBytes { Data($0) },
             recipient: joinerProvider.loadOrCreatePrivateKey().publicKey)
         try await api.approveJoinRequest(id: ticket.requestId, grantedArkEnvelope: sealed,
-                                         resolvedByDeviceKeyId: "approver")
+                                         resolvedByDeviceKeyId: "approver", keyStateId: nil)
         let expectation = XCTNSNotificationExpectation(name: .phiAccountKeyDidUnlock, object: joiner)
 
         let result = try await joiner.pollJoin(requestId: ticket.requestId)

@@ -116,6 +116,9 @@ final class SyncKeyController {
     func isCurrentAccount() -> Bool { !isRetired }
     var profileListEnumerated = true
     func isProfileListEnumerated() -> Bool { profileListEnumerated }
+    /// `retire()` also retires the start-over approval center; the passes need nothing else of it.
+    final class ResetApprovals { func retire() {} }
+    let resetApprovals = ResetApprovals()
     /* PRODUCTION_PASS_STATE */
     /* PRODUCTION_KEY_DELIVERY */
     /* PRODUCTION_PASSES */

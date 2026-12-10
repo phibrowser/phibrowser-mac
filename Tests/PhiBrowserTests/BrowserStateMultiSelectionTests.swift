@@ -11,7 +11,7 @@ private final class BatchRecordingBrowserState: BrowserState {
     var closedTabBatches: [[Int]] = []
     var duplicatedTabBatches: [[Int]] = []
 
-    override func closeTabs(_ tabs: [Tab]) {
+    override func closeTabs(_ tabs: [Tab], recordsUndo: Bool = true) {
         closedTabBatches.append(tabs.map(\.guid))
     }
 
@@ -2600,6 +2600,13 @@ private final class TestWebContentWrapper: NSObject, WebContentWrapper {
     func reloadBypassingCache() {}
     func goBack() {}
     func goForward() {}
+    func goBackInNewTab(foreground: Bool) {}
+    func goForwardInNewTab(foreground: Bool) {}
+    func reloadClearingCache() {}
+    var isDevToolsOpen: Bool { false }
+    func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
+    func goToNavigationHistoryEntry(uniqueId: Int) {}
+    func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}
     func stopLoading() {}
     func navigate(toURL urlString: String) { self.urlString = urlString }
     func navigateInPlace(toURL urlString: String) {}

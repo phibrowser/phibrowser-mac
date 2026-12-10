@@ -627,7 +627,7 @@ class SidebarTabListViewController: NSViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateSeparatorButtonVisibility() }
             .store(in: &cancellables)
-        browserState.$isRestoringClearedTabs
+        browserState.$isRestoringClosedTabs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateSeparatorButtonVisibility() }
             .store(in: &cancellables)
@@ -2423,41 +2423,55 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
 
         guard !bookmarks.contains(where: { $0.isFolder }) else { return false }
         let destinationIndex = calculateTabDestinationIndex(from: resolvedIndex)
-        var didMove = false
-        if !tabIds.isEmpty {
-            guard commitNormalTabBatchDrop(tabIds: tabIds,
-                                           to: destinationIndex,
-                                           targetGroupToken: nil) else {
-                return false
-            }
-            didMove = true
-        }
-
-        var bookmarkInsertionIndex = destinationIndex + (didMove ? tabIds.count : 0)
-        for bookmark in bookmarks {
-            guard !bookmark.isFolder else { continue }
-            if handleBookmarkDropToNormalList(bookmark: bookmark,
-                                              destinationIndex: bookmarkInsertionIndex) {
+        return browserState.undoGesture(TabMoveActionName.moveToTabs) {
+            var didMove = false
+            if !tabIds.isEmpty {
+                guard commitNormalTabBatchDrop(tabIds: tabIds,
+                                               to: destinationIndex,
+                                               targetGroupToken: nil) else {
+                    return false
+                }
                 didMove = true
-                bookmarkInsertionIndex += bookmark.secondaryUrl?.isEmpty == false ? 2 : 1
             }
+
+            var bookmarkInsertionIndex = destinationIndex + (didMove ? tabIds.count : 0)
+            for bookmark in bookmarks {
+                guard !bookmark.isFolder else { continue }
+                if handleBookmarkDropToNormalList(bookmark: bookmark,
+                                                  destinationIndex: bookmarkInsertionIndex) {
+                    didMove = true
+                    bookmarkInsertionIndex += bookmark.secondaryUrl?.isEmpty == false ? 2 : 1
+                }
+            }
+            if didMove {
+                browserState.clearMultiSelection()
+            }
+            return didMove
         }
-        if didMove {
-            browserState.clearMultiSelection()
-        }
-        return didMove
     }
 
     private func acceptBookmarkBatchToBookmarkArea(bookmarks: [Bookmark],
                                                    tabIds: [Int],
                                                    parent: Bookmark?,
                                                    index: Int?) -> Bool {
+        browserState.undoGesture(TabMoveActionName.moveToBookmarks) {
+            moveBookmarkBatchToBookmarkArea(bookmarks: bookmarks, tabIds: tabIds, parent: parent, index: index)
+        }
+    }
+
+    private func moveBookmarkBatchToBookmarkArea(bookmarks: [Bookmark],
+                                                 tabIds: [Int],
+                                                 parent: Bookmark?,
+                                                 index: Int?) -> Bool {
         let bookmarkGuids = bookmarks.map(\.guid)
         guard browserState.canMoveSelectedBookmarks(bookmarkGuids: bookmarkGuids,
                                                     to: parent) else {
             return false
         }
 
+        // Undo runs a gesture's steps last to first: the moved bookmarks go
+        // back to their indexes only once the new ones are gone.
+        browserState.recordMoveOfSelectedBookmarks(bookmarkGuids: bookmarkGuids)
         var insertionIndex = index
         var didMove = false
         if !tabIds.isEmpty {
@@ -2474,7 +2488,8 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
 
         if browserState.moveSelectedBookmarks(bookmarkGuids: bookmarkGuids,
                                               to: parent,
-                                              index: insertionIndex) {
+                                              index: insertionIndex,
+                                              recordingUndo: false) {
             didMove = true
         }
 
@@ -2588,6 +2603,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
             "targetIdx=\(targetIdx) targetGroupToken=\(targetGroupToken ?? "nil") " +
             "membershipWillChange=\(membershipWillChange) before=\(beforeOrder)"
         )
+        let reorder = browserState.tabReorderSnapshot(tabIds)
         browserState.moveNormalTabsLocally(tabIds: tabIds,
                                            to: targetIdx,
                                            syncChromiumOrder: !membershipWillChange)
@@ -2620,6 +2636,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
             browserState.applyOptimisticGroupMembership(updates: membershipUpdates)
             browserState.syncNormalTabsRelativeOrderToChromium(tabIds: tabIds)
         }
+        browserState.recordTabReorder(since: reorder)
 
         browserState.clearMultiSelection()
         setDropFeedback(.none)
@@ -2986,6 +3003,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
                 let membershipWillChange = oldToken != newToken
                 let shouldDeferChromiumOrderSync =
                     membershipWillChange && splitCompanions.isEmpty
+                let reorder = browserState.tabReorderSnapshot([draggedTab.guid])
                 if let oldIdx = oldIdx, oldIdx != targetIdx {
                     browserState.moveNormalTabLocally(
                         from: oldIdx,
@@ -3034,6 +3052,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
                         }
                     }
                 }
+                browserState.recordTabReorder(since: reorder)
 
                 setDropFeedback(.none)
                 return true
@@ -4286,6 +4305,7 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
             "[TAB_GROUPS] closeGroup→bridge windowId=\(browserState.windowId) " +
             "token=\(group.token)"
         )
+        browserState.expectUndoableGroupClose(token: group.token)
         bridge.closeGroup(withWindowId: Int64(browserState.windowId),
                           tokenHex: group.token)
     }
@@ -5931,6 +5951,7 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
         let membershipWillChange = oldToken != token
         let shouldDeferChromiumOrderSync =
             membershipWillChange && splitCompanions.isEmpty
+        let reorder = browserState.tabReorderSnapshot([tab.guid])
         if let oldIdx, oldIdx != targetIdx {
             browserState.moveNormalTabLocally(
                 from: oldIdx,
@@ -5977,6 +5998,7 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
                     withinGroupToken: token)
             }
         }
+        browserState.recordTabReorder(since: reorder)
         setDropFeedback(.none)
         return true
     }
@@ -6251,11 +6273,20 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             let target = split.panes[Self.splitSegmentIndex(at: location.x,
                                                             in: cellRect,
                                                             paneCount: split.paneCount)]
-            tabSectionController.closeTab(target)
+            if !browserState.closeSplitSavedInSidebar(containingTabId: target.guid) {
+                tabSectionController.closeTab(target)
+            }
             return
         }
-        guard let tab = item as? Tab, !tab.isPinned else { return }
-        tabSectionController.closeTab(tab)
+        if let bookmark = bookmark(from: item), !bookmark.isFolder {
+            browserState.closeBookmark(bookmark)
+        } else if let tab = item as? Tab {
+            if tab.isPinned {
+                browserState.closeOpenPinnedTab(tab)
+            } else {
+                tabSectionController.closeTab(tab)
+            }
+        }
     }
 }
 

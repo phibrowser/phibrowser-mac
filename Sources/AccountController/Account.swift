@@ -240,7 +240,14 @@ class AccountController {
         ) else {
             return
         }
+        resetPostHogIdentity()
+        #endif
+    }
+
+    func resetPostHogIdentity() {
         PostHogSDK.shared.reset()
+        #if !PHI_OSS_BUILD
+        SentinelTelemetryConsentPublisher.shared.synchronizeCurrentState()
         #endif
     }
 
@@ -253,7 +260,7 @@ class AccountController {
         ) else {
             return
         }
-        PostHogSDK.shared.reset()
+        resetPostHogIdentity()
     }
 
     private func resetPostHogIdentityBeforeIdentifyingIfNeeded(
@@ -268,7 +275,7 @@ class AccountController {
         ) else {
             return
         }
-        PostHogSDK.shared.reset()
+        resetPostHogIdentity()
     }
 
     /// Best-effort refresh of the existing per-account profile cache. The

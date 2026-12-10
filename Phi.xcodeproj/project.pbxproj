@@ -191,6 +191,8 @@
 		3908371DDE11819BEE6F447A /* ContentBlockingAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFBF4E016A9AE2F4AD2AC8D /* ContentBlockingAnalytics.swift */; };
 		392281252FC7DEB695D315D9 /* data_type_progress_marker.pb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 562A69946E80AE3B680976E0 /* data_type_progress_marker.pb.swift */; };
 		3AC0FFEE00000000000000A1 /* PageSharingPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC0FFEE00000000000000A2 /* PageSharingPresenter.swift */; };
+		3AC0FFEE00000000000000B1 /* NavigationHistoryMenuPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC0FFEE00000000000000B2 /* NavigationHistoryMenuPresenter.swift */; };
+		3AC0FFEE00000000000000B3 /* ReloadMenuPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC0FFEE00000000000000B4 /* ReloadMenuPresenter.swift */; };
 		3AC6117E11925E637EB4711A /* SentinelBackupCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11E8BEE1510290AB35D5C5AD /* SentinelBackupCoordination.swift */; };
 		3BCDDE6FBABE4BD8A51F0127 /* TabGroupCellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7E61A49E8A472DB330779E /* TabGroupCellView.swift */; };
 		3C86DD3C9BAE1F787AE0386A /* PhiBookmarkLocalAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F44B5AD0F29A6489A7E04E /* PhiBookmarkLocalAccess.swift */; };
@@ -280,6 +282,18 @@
 		5C518564BC39D8D844BCA4EF /* ContentBlockingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */; };
 		5C9DFB8372DB4793A7BD5338 /* ShortcutsSearchSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 964EAB29D5704D82B509194D /* ShortcutsSearchSection.swift */; };
 		5D1FCB130435E47C4C7D387A /* PhiURLRuleLocalAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0749CDB5BD32A8DC759F2C88 /* PhiURLRuleLocalAccess.swift */; };
+		5DA11E03DDC76706532E741C /* SpaceUndo/SpaceUndoCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA01E03DDC76706532E741C /* SpaceUndo/SpaceUndoCenter.swift */; };
+		5DA15D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA05D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift */; };
+		5DA16E0759126AC194418552 /* SpaceUndo/PinUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418552 /* SpaceUndo/PinUndoCommand.swift */; };
+		AB447B0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB447A0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift */; };
+		5DA16E0759126AC194418553 /* SpaceUndo/SpaceDeletionUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418553 /* SpaceUndo/SpaceDeletionUndoCommand.swift */; };
+		5DA16E0759126AC194418554 /* SpaceUndo/TabMoveUndoSteps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418554 /* SpaceUndo/TabMoveUndoSteps.swift */; };
+		5DA16E0759126AC194418555 /* SpaceUndo/SpaceWindowSlot+Undo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418555 /* SpaceUndo/SpaceWindowSlot+Undo.swift */; };
+		5DA16E0759126AC194418556 /* SpaceUndo/SpaceMoveUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418556 /* SpaceUndo/SpaceMoveUndoCommands.swift */; };
+		5DA16E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */; };
+		5DA16E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */; };
+		5DA36E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */; };
+		5DA1B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */; };
 		5EA17ABC0000000000000100 /* SearchTabsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA17ABC0000000000000110 /* SearchTabsModels.swift */; };
 		5EA17ABC0000000000000101 /* SearchTabsQueryMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA17ABC0000000000000111 /* SearchTabsQueryMatcher.swift */; };
 		5EA17ABC0000000000000102 /* SearchTabsChromiumProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA17ABC0000000000000112 /* SearchTabsChromiumProvider.swift */; };
@@ -355,6 +369,7 @@
 		8E4C94962F10AEED00B09A80 /* TabBackgroundLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4C94952F10AEED00B09A80 /* TabBackgroundLayer.swift */; };
 		8E4C949A2F10D01500B09A80 /* TabStripLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4C94992F10D01500B09A80 /* TabStripLayout.swift */; };
 		8E4C949C2F10DA5800B09A80 /* NewTabButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4C949B2F10DA5800B09A80 /* NewTabButton.swift */; };
+		5A7C0D5E2FF1000000000005 /* SpaceChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */; };
 		8E4FD9BF2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */; };
 		8E571D5030131FEF00E3FBE7 /* SessionRestorePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */; };
 		8E5A0C122FB0000100A1B2C3 /* SpaceRootCellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */; };
@@ -406,6 +421,7 @@
 		8FF95777BCBFEDC9B06AA3F7 /* SidebarActiveTabArrowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E22B38E35689E8A90A4F9F3F /* SidebarActiveTabArrowView.swift */; };
 		9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2721744939044054B6B15042 /* TabArchiveSettingsView.swift */; };
 		91EBBA3B9E637B630495B980 /* PhiDomainKeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BC93AB5984C221F1F3BC595 /* PhiDomainKeyManager.swift */; };
+		92DA00C21D63504A4C31943E /* MV2SupportSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */; };
 		93F3161C2203AC7808AB8099 /* HistoryRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC59328BD3CF210E5DAB85E6 /* HistoryRoute.swift */; };
 		957735A9AD184AC362A69E70 /* SyncKeyStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = A55D7E5143F932DF1031B744 /* SyncKeyStack.swift */; };
 		968126DBA688716A15DFAC27 /* KeyLayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EAE9BC2177CD71475820E2A /* KeyLayerViewModel.swift */; };
@@ -533,19 +549,30 @@
 		C0D1D0022FEA000000000002 /* SidebarTabListViewController+MultiSelectionDragPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D1D0012FEA000000000001 /* SidebarTabListViewController+MultiSelectionDragPreview.swift */; };
 		C0D3F1082026090800000001 /* SidebarFileDropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D3F1082026090800000002 /* SidebarFileDropView.swift */; };
 		C1D7A5E0B3F24E6A9C0D1F12 /* SyncPairingLocalResetMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D7A5E0B3F24E6A9C0D1F11 /* SyncPairingLocalResetMarker.swift */; };
+		E2A0C3B1D4F5061728394B02 /* SyncResetApprovalCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */; };
+		E2A0C3B1D4F5061728394B04 /* ResetApprovalStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */; };
+		E2A0C3B1D4F5061728394B06 /* SyncResetApprovalAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */; };
 		C1D7A5E0B3F24E6A9C0D1F22 /* PhiLocalDataReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D7A5E0B3F24E6A9C0D1F21 /* PhiLocalDataReset.swift */; };
 		C1EA20261102000100000001 /* BrowserState+ClearTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EA20261102000100000002 /* BrowserState+ClearTabs.swift */; };
 		C49B2B714C01498AA04150DB /* TabArchiveRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */; };
 		C4B5F60A8D7C41059A2F2001 /* SidebarSpacePagination.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B5F60A8D7C41059A2F2002 /* SidebarSpacePagination.swift */; };
+		5A7C0D5E2FF1000000000003 /* SpacesStripRowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7C0D5E2FF1000000000004 /* SpacesStripRowLayout.swift */; };
+		5A7C0D5E2FF1000000000001 /* SpacesStripRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7C0D5E2FF1000000000002 /* SpacesStripRowView.swift */; };
 		C4B5F60A8D7C41059A2F2003 /* SidebarSpacesStripFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B5F60A8D7C41059A2F2004 /* SidebarSpacesStripFooter.swift */; };
 		C5BADF6174A250C6CE32EA57 /* DeviceApprovalService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80221E1E435653384260DC4 /* DeviceApprovalService.swift */; };
 		C5F9F384A23E1553837E302C /* AccountKeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F0024EB323125F300021F9D /* AccountKeyManager.swift */; };
 		C605E8D49C0B02E0FD2D4613 /* DevicesSettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D71320854F15DA33B8D7BA /* DevicesSettingView.swift */; };
+		C65099E6160780146A69D3F7 /* SharedDeviceItemStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */; };
 		C70000000000000000000011 /* CustomTooltipController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000001 /* CustomTooltipController.swift */; };
 		C70000000000000000000012 /* CustomTooltip+Hosting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000002 /* CustomTooltip+Hosting.swift */; };
 		C70000000000000000000013 /* CommandShortcutTooltipContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000003 /* CommandShortcutTooltipContent.swift */; };
 		C80000000000000000000011 /* TabPreviewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000001 /* TabPreviewController.swift */; };
 		C80000000000000000000012 /* SplitTabPreviewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000002 /* SplitTabPreviewController.swift */; };
+		C80000000000000000000013 /* SitePreviewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000003 /* SitePreviewModels.swift */; };
+		C80000000000000000000014 /* SitePreviewStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000004 /* SitePreviewStore.swift */; };
+		C80000000000000000000015 /* SitePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000005 /* SitePreviewView.swift */; };
+		C80000000000000000000016 /* SitePreviewUnreadDot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000006 /* SitePreviewUnreadDot.swift */; };
+		C80000000000000000000017 /* SitePreviewCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80000000000000000000007 /* SitePreviewCalendarView.swift */; };
 		C8D702469B5164CDCB72E3C8 /* PhiKeyCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6CCBCF92F493BE791DFAC3A /* PhiKeyCrypto.swift */; };
 		CA7DF0170000000000000003 /* ShareTechMono-Regular.ttf in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000001 /* ShareTechMono-Regular.ttf */; };
 		CA7DF0170000000000000004 /* ShareTechMono-OFL.txt in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000002 /* ShareTechMono-OFL.txt */; };
@@ -724,7 +751,11 @@
 		E259000200000000000002 /* ScreenShareMirroredBorderOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E259000100000000000001 /* ScreenShareMirroredBorderOverlayView.swift */; };
 		E25901000000000000000002 /* TabSharingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25901000000000000000001 /* TabSharingBridge.swift */; };
 		E25901000000000000000004 /* BrowserTabSharingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25901000000000000000003 /* BrowserTabSharingState.swift */; };
+		E2A0C3B1D4F5061728394A02 /* SyncResetRequestJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */; };
+		E2A0C3B1D4F5061728394A04 /* ResetRequestStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */; };
+		E2A0C3B1D4F5061728394A06 /* ResetRequestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */; };
 		E370A139F91360CDE908398F /* HistoryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B98A4DF1C36AC6484F20C3 /* HistoryListView.swift */; };
+		E5D553F47E94B2C3D0D47B80 /* SharedDeviceItemPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */; };
 		E6286B95132C8EB3B8FCBE48 /* PhiHybridClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686180214AA06E31EB555BEB /* PhiHybridClock.swift */; };
 		E6286B95132C8EB3B8FCBE49 /* PhiDefaultSpaceMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686180214AA06E31EB555BEC /* PhiDefaultSpaceMirror.swift */; };
 		EA9211000000000000000001 /* LibraryOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibraryOverlayController.swift */; };
@@ -926,6 +957,7 @@
 		19CAA64FCFB847AE89F14608 /* LocalArchiveProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalArchiveProvider.swift; sourceTree = "<group>"; };
 		1BEC0EBA18BE1C83C17B3D73 /* ProfileKeyManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileKeyManager.swift; sourceTree = "<group>"; };
 		1EAE9BC2177CD71475820E2A /* KeyLayerViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyLayerViewModel.swift; path = UI/KeyLayerViewModel.swift; sourceTree = "<group>"; };
+		223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemStore.swift; sourceTree = "<group>"; };
 		23216985BAC98CA63F9CB2AC /* WaitingForApprovalView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WaitingForApprovalView.swift; path = UI/WaitingForApprovalView.swift; sourceTree = "<group>"; };
 		254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyEnvelopeAPIClient.swift; sourceTree = "<group>"; };
 		26E0CB91197F4D9D6B21F51D /* KeyLayerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyLayerView.swift; path = UI/KeyLayerView.swift; sourceTree = "<group>"; };
@@ -1096,6 +1128,8 @@
 		37FC8DA92F39B2DE004675B8 /* LayoutModeSettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutModeSettingView.swift; sourceTree = "<group>"; };
 		38B4BC3A8362D0949084AC79 /* PhiSyncMarkerFile.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiSyncMarkerFile.swift; sourceTree = "<group>"; };
 		3AC0FFEE00000000000000A2 /* PageSharingPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageSharingPresenter.swift; sourceTree = "<group>"; };
+		3AC0FFEE00000000000000B2 /* NavigationHistoryMenuPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationHistoryMenuPresenter.swift; sourceTree = "<group>"; };
+		3AC0FFEE00000000000000B4 /* ReloadMenuPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReloadMenuPresenter.swift; sourceTree = "<group>"; };
 		3D65DDDE1F39C8D1E868E132 /* PairingStepBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PairingStepBar.swift; path = UI/PairingStepBar.swift; sourceTree = "<group>"; };
 		3DBF40D64EB16F125973C878 /* PairingDataSummary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PairingDataSummary.swift; path = UI/PairingDataSummary.swift; sourceTree = "<group>"; };
 		3DBF9BA56BD068BB2E7DEDBE /* PhiSyncProtocolClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiSyncProtocolClient.swift; sourceTree = "<group>"; };
@@ -1176,6 +1210,18 @@
 		5C4EF2000000000000000002 /* ScreenshotAnnotationWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotAnnotationWidgets.swift; sourceTree = "<group>"; };
 		5C4EF2000000000000000003 /* ScreenshotEditorViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotEditorViewport.swift; sourceTree = "<group>"; };
 		5C4EF4000000000000000001 /* ScreenshotEditorControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotEditorControls.swift; sourceTree = "<group>"; };
+		5DA01E03DDC76706532E741C /* SpaceUndo/SpaceUndoCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/SpaceUndoCenter.swift; sourceTree = "<group>"; };
+		5DA05D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/BookmarkUndoCommands.swift; sourceTree = "<group>"; };
+		5DA06E0759126AC194418552 /* SpaceUndo/PinUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/PinUndoCommand.swift; sourceTree = "<group>"; };
+		AB447A0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/ReplaceSavedPageUndoCommand.swift; sourceTree = "<group>"; };
+		5DA06E0759126AC194418553 /* SpaceUndo/SpaceDeletionUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/SpaceDeletionUndoCommand.swift; sourceTree = "<group>"; };
+		5DA06E0759126AC194418554 /* SpaceUndo/TabMoveUndoSteps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabMoveUndoSteps.swift; sourceTree = "<group>"; };
+		5DA06E0759126AC194418555 /* SpaceUndo/SpaceWindowSlot+Undo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceUndo/SpaceWindowSlot+Undo.swift"; sourceTree = "<group>"; };
+		5DA06E0759126AC194418556 /* SpaceUndo/SpaceMoveUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/SpaceMoveUndoCommands.swift; sourceTree = "<group>"; };
+		5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabReorderUndoCommand.swift; sourceTree = "<group>"; };
+		5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabGroupUndoCommands.swift; sourceTree = "<group>"; };
+		5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/SplitUndoCommands.swift; sourceTree = "<group>"; };
+		5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/CloseTabsUndoCommand.swift; sourceTree = "<group>"; };
 		5EA17ABC0000000000000110 /* SearchTabsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchTabsModels.swift; sourceTree = "<group>"; };
 		5EA17ABC0000000000000111 /* SearchTabsQueryMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchTabsQueryMatcher.swift; sourceTree = "<group>"; };
 		5EA17ABC0000000000000112 /* SearchTabsChromiumProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchTabsChromiumProvider.swift; sourceTree = "<group>"; };
@@ -1231,6 +1277,7 @@
 		79EAC38D7D0DEEE2A1E0CEC3 /* TabDataModelSchemaV11.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabDataModelSchemaV11.swift; sourceTree = "<group>"; };
 		7A5B00A02EF0000000000002 /* MemoryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryButton.swift; sourceTree = "<group>"; };
 		7A6B0C1D2E3F4A5B6C7D8E02 /* TabGroupBridging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabGroupBridging.swift; sourceTree = "<group>"; };
+		7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MV2SupportSetting.swift; sourceTree = "<group>"; };
 		7B00AAAA000000040000A4B4 /* PostHogEnv.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogEnv.swift; sourceTree = "<group>"; };
 		7B00AAAA000000060000A6B6 /* PostHogConfig.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogConfig.generated.swift; sourceTree = "<group>"; };
 		7C0A10013041000100000001 /* SentinelTelemetryConsentSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentinelTelemetryConsentSync.swift; sourceTree = "<group>"; };
@@ -1257,6 +1304,7 @@
 		8E4C94952F10AEED00B09A80 /* TabBackgroundLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabBackgroundLayer.swift; sourceTree = "<group>"; };
 		8E4C94992F10D01500B09A80 /* TabStripLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabStripLayout.swift; sourceTree = "<group>"; };
 		8E4C949B2F10DA5800B09A80 /* NewTabButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewTabButton.swift; sourceTree = "<group>"; };
+		5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceChipView.swift; sourceTree = "<group>"; };
 		8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeroSafeAreaHostingView.swift; sourceTree = "<group>"; };
 		8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRestorePreference.swift; sourceTree = "<group>"; };
 		8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceRootCellView.swift; sourceTree = "<group>"; };
@@ -1438,18 +1486,29 @@
 		B7A100013001000000000001 /* SentinelLanguagePreferenceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentinelLanguagePreferenceSync.swift; sourceTree = "<group>"; };
 		B7A100013001000000000003 /* PhiChatHotkeyPreferenceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiChatHotkeyPreferenceSync.swift; sourceTree = "<group>"; };
 		BBA82AA897D6414799AC4148 /* TabArchiveRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TabArchiveRecord.swift; path = Sources/States/TabArchive/TabArchiveRecord.swift; sourceTree = SOURCE_ROOT; };
+		BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemPublisher.swift; sourceTree = "<group>"; };
 		C0D1D0012FEA000000000001 /* SidebarTabListViewController+MultiSelectionDragPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarTabListViewController+MultiSelectionDragPreview.swift"; sourceTree = "<group>"; };
 		C0D3F1082026090800000002 /* SidebarFileDropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarFileDropView.swift; sourceTree = "<group>"; };
 		C1D7A5E0B3F24E6A9C0D1F11 /* SyncPairingLocalResetMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncPairingLocalResetMarker.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncResetApprovalCenter.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetApprovalStrings.swift; path = UI/ResetApprovalStrings.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SyncResetApprovalAlert.swift; path = UI/SyncResetApprovalAlert.swift; sourceTree = "<group>"; };
 		C1D7A5E0B3F24E6A9C0D1F21 /* PhiLocalDataReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiLocalDataReset.swift; sourceTree = "<group>"; };
 		C1EA20261102000100000002 /* BrowserState+ClearTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserState+ClearTabs.swift"; sourceTree = "<group>"; };
 		C4B5F60A8D7C41059A2F2002 /* SidebarSpacePagination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSpacePagination.swift; sourceTree = "<group>"; };
+		5A7C0D5E2FF1000000000004 /* SpacesStripRowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesStripRowLayout.swift; sourceTree = "<group>"; };
+		5A7C0D5E2FF1000000000002 /* SpacesStripRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesStripRowView.swift; sourceTree = "<group>"; };
 		C4B5F60A8D7C41059A2F2004 /* SidebarSpacesStripFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSpacesStripFooter.swift; sourceTree = "<group>"; };
 		C70000000000000000000001 /* CustomTooltipController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomTooltipController.swift; sourceTree = "<group>"; };
 		C70000000000000000000002 /* CustomTooltip+Hosting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CustomTooltip+Hosting.swift"; sourceTree = "<group>"; };
 		C70000000000000000000003 /* CommandShortcutTooltipContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandShortcutTooltipContent.swift; sourceTree = "<group>"; };
 		C80000000000000000000001 /* TabPreviewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabPreviewController.swift; sourceTree = "<group>"; };
 		C80000000000000000000002 /* SplitTabPreviewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitTabPreviewController.swift; sourceTree = "<group>"; };
+		C80000000000000000000003 /* SitePreviewModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SitePreviewModels.swift; sourceTree = "<group>"; };
+		C80000000000000000000004 /* SitePreviewStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SitePreviewStore.swift; sourceTree = "<group>"; };
+		C80000000000000000000005 /* SitePreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SitePreviewView.swift; sourceTree = "<group>"; };
+		C80000000000000000000006 /* SitePreviewUnreadDot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SitePreviewUnreadDot.swift; sourceTree = "<group>"; };
+		C80000000000000000000007 /* SitePreviewCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SitePreviewCalendarView.swift; sourceTree = "<group>"; };
 		C80221E1E435653384260DC4 /* DeviceApprovalService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceApprovalService.swift; sourceTree = "<group>"; };
 		CA7DF0170000000000000001 /* ShareTechMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ShareTechMono-Regular.ttf"; sourceTree = "<group>"; };
 		CA7DF0170000000000000002 /* ShareTechMono-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ShareTechMono-OFL.txt"; sourceTree = "<group>"; };
@@ -1626,6 +1685,9 @@
 		E259000100000000000001 /* ScreenShareMirroredBorderOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenShareMirroredBorderOverlayView.swift; sourceTree = "<group>"; };
 		E25901000000000000000001 /* TabSharingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSharingBridge.swift; sourceTree = "<group>"; };
 		E25901000000000000000003 /* BrowserTabSharingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserTabSharingState.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncResetRequestJournal.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetRequestStrings.swift; path = UI/ResetRequestStrings.swift; sourceTree = "<group>"; };
+		E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ResetRequestViews.swift; path = UI/ResetRequestViews.swift; sourceTree = "<group>"; };
 		E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromiumHistoryProvider.swift; sourceTree = "<group>"; };
 		E6F87A73A956B5A8B0CD9F91 /* PhiProfileLocalAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiProfileLocalAccess.swift; sourceTree = "<group>"; };
 		E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryView.swift; sourceTree = "<group>"; };
@@ -1764,6 +1826,12 @@
 				DB90EAB144A61C14E0121301 /* ChromiumSyncStatus.swift */,
 				DB90EAB144A61C14E0121101 /* SyncPairingState.swift */,
 				C1D7A5E0B3F24E6A9C0D1F11 /* SyncPairingLocalResetMarker.swift */,
+				E2A0C3B1D4F5061728394A01 /* SyncResetRequestJournal.swift */,
+				E2A0C3B1D4F5061728394A03 /* ResetRequestStrings.swift */,
+				E2A0C3B1D4F5061728394A05 /* ResetRequestViews.swift */,
+				E2A0C3B1D4F5061728394B01 /* SyncResetApprovalCenter.swift */,
+				E2A0C3B1D4F5061728394B03 /* ResetApprovalStrings.swift */,
+				E2A0C3B1D4F5061728394B05 /* SyncResetApprovalAlert.swift */,
 				72996560FA6510FB58EDDFFF /* PairingWizardViewModel.swift */,
 				6FFFE1C0B7A7B38B0B896CF4 /* PairingWizardView.swift */,
 				3D65DDDE1F39C8D1E868E132 /* PairingStepBar.swift */,
@@ -1875,6 +1943,8 @@
 				377D21EB2F52C67300A68BE5 /* WebContentAddressBarMenu.swift */,
 				5C1B0C0A0000000000000E10 /* SiteContentBlockingToggle.swift */,
 				3AC0FFEE00000000000000A2 /* PageSharingPresenter.swift */,
+				3AC0FFEE00000000000000B2 /* NavigationHistoryMenuPresenter.swift */,
+				3AC0FFEE00000000000000B4 /* ReloadMenuPresenter.swift */,
 				5C4EE0000000000000000003 /* PageScreenshotPresenter.swift */,
 				5C4EF0000000000000000002 /* PageScreenshotRegionSelector.swift */,
 			);
@@ -2413,6 +2483,8 @@
 				D6CCBCF92F493BE791DFAC3A /* PhiKeyCrypto.swift */,
 				6EE9BDB8D95B7A16A1E96582 /* RecoveryCode.swift */,
 				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
+				223F1360B9BF154299084481 /* SharedDeviceItemStore.swift */,
+				BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */,
 				254713996DC310106F1FF7A7 /* KeyEnvelopeAPIClient.swift */,
 				9F0024EB323125F300021F9D /* AccountKeyManager.swift */,
 				2A6C5B5F1BFE5B4B137F20E6 /* UI */,
@@ -2492,6 +2564,7 @@
 				8EEBD76A2FAB1731008CBD9A /* TabGroupChipView.swift */,
 				8EE5BEEB2F14FF9800698D7D /* TabCloseButton.swift */,
 				8E4C949B2F10DA5800B09A80 /* NewTabButton.swift */,
+				5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */,
 				8E4C94952F10AEED00B09A80 /* TabBackgroundLayer.swift */,
 				8E9E96A82F0F6E64002D0D21 /* TabItemView.swift */,
 			);
@@ -2685,6 +2758,7 @@
 				A4BC0BCCBF13A16ECD96ED4E /* AIChatPanelBridging.swift */,
 				7A6B0C1D2E3F4A5B6C7D8E02 /* TabGroupBridging.swift */,
 				A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */,
+				7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */,
 				8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */,
 				E25901000000000000000001 /* TabSharingBridge.swift */,
 				ACDC00000000000000000C01 /* AgentCDP */,
@@ -2909,6 +2983,11 @@
 			children = (
 				C80000000000000000000001 /* TabPreviewController.swift */,
 				C80000000000000000000002 /* SplitTabPreviewController.swift */,
+				C80000000000000000000003 /* SitePreviewModels.swift */,
+				C80000000000000000000004 /* SitePreviewStore.swift */,
+				C80000000000000000000005 /* SitePreviewView.swift */,
+				C80000000000000000000006 /* SitePreviewUnreadDot.swift */,
+				C80000000000000000000007 /* SitePreviewCalendarView.swift */,
 			);
 			path = TabPreview;
 			sourceTree = "<group>";
@@ -3089,6 +3168,8 @@
 			children = (
 				CC59CE000002000000000002 /* SpacesStripView.swift */,
 				C4B5F60A8D7C41059A2F2002 /* SidebarSpacePagination.swift */,
+				5A7C0D5E2FF1000000000004 /* SpacesStripRowLayout.swift */,
+				5A7C0D5E2FF1000000000002 /* SpacesStripRowView.swift */,
 				C4B5F60A8D7C41059A2F2004 /* SidebarSpacesStripFooter.swift */,
 				CC59CE0000020000000000A2 /* SpaceSwitchBandSurface.swift */,
 				CC4F00030000000000000002 /* SpaceURLRulesEditor.swift */,
@@ -3327,6 +3408,18 @@
 				747241560000000000000011 /* TravelBackScene.swift */,
 				747241560000000000000012 /* BrowserState+TravelBack.swift */,
 				C1EA20261102000100000002 /* BrowserState+ClearTabs.swift */,
+				5DA06E0759126AC194418552 /* SpaceUndo/PinUndoCommand.swift */,
+				AB447A0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift */,
+				5DA06E0759126AC194418553 /* SpaceUndo/SpaceDeletionUndoCommand.swift */,
+				5DA06E0759126AC194418554 /* SpaceUndo/TabMoveUndoSteps.swift */,
+				5DA06E0759126AC194418555 /* SpaceUndo/SpaceWindowSlot+Undo.swift */,
+				5DA06E0759126AC194418556 /* SpaceUndo/SpaceMoveUndoCommands.swift */,
+				5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */,
+				5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */,
+				5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */,
+				5DA05D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift */,
+				5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */,
+				5DA01E03DDC76706532E741C /* SpaceUndo/SpaceUndoCenter.swift */,
 				5A454E000000000000000011 /* KioskBrowserState.swift */,
 				CCAA000C2F00010000000002 /* BrowserState+PinnedTabScope.swift */,
 				CCAA000E2F00010000000002 /* BrowserState+PinnedTabTransfer.swift */,
@@ -3774,6 +3867,7 @@
 				EF7BF5709C02A5EF0C4EAD3E /* AIChatPanelBridging.swift in Sources */,
 				7A6B0C1D2E3F4A5B6C7D8E01 /* TabGroupBridging.swift in Sources */,
 				5C518564BC39D8D844BCA4EF /* ContentBlockingSettings.swift in Sources */,
+				92DA00C21D63504A4C31943E /* MV2SupportSetting.swift in Sources */,
 				5A454E000000000000000001 /* KioskBrowserState.swift in Sources */,
 				5A454E000000000000000002 /* KioskBrowserContentViewController.swift in Sources */,
 				5A454E000000000000000004 /* KioskBrowserToolbar.swift in Sources */,
@@ -3804,6 +3898,11 @@
 				C70000000000000000000013 /* CommandShortcutTooltipContent.swift in Sources */,
 				C80000000000000000000011 /* TabPreviewController.swift in Sources */,
 				C80000000000000000000012 /* SplitTabPreviewController.swift in Sources */,
+				C80000000000000000000013 /* SitePreviewModels.swift in Sources */,
+				C80000000000000000000014 /* SitePreviewStore.swift in Sources */,
+				C80000000000000000000015 /* SitePreviewView.swift in Sources */,
+				C80000000000000000000016 /* SitePreviewUnreadDot.swift in Sources */,
+				C80000000000000000000017 /* SitePreviewCalendarView.swift in Sources */,
 				CCEF2D222E584F1700FDDEB2 /* URLProcessor.swift in Sources */,
 				A81113410000000000000004 /* FirstTimeActionTracker.swift in Sources */,
 				4D454D4F5259000000000001 /* MemoryUsageModels.swift in Sources */,
@@ -3867,6 +3966,18 @@
 				747241560000000000000001 /* TravelBackScene.swift in Sources */,
 				747241560000000000000002 /* BrowserState+TravelBack.swift in Sources */,
 				C1EA20261102000100000001 /* BrowserState+ClearTabs.swift in Sources */,
+				5DA16E0759126AC194418552 /* SpaceUndo/PinUndoCommand.swift in Sources */,
+				AB447B0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift in Sources */,
+				5DA16E0759126AC194418553 /* SpaceUndo/SpaceDeletionUndoCommand.swift in Sources */,
+				5DA16E0759126AC194418554 /* SpaceUndo/TabMoveUndoSteps.swift in Sources */,
+				5DA16E0759126AC194418555 /* SpaceUndo/SpaceWindowSlot+Undo.swift in Sources */,
+				5DA16E0759126AC194418556 /* SpaceUndo/SpaceMoveUndoCommands.swift in Sources */,
+				5DA16E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift in Sources */,
+				5DA16E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift in Sources */,
+				5DA36E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift in Sources */,
+				5DA15D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift in Sources */,
+				5DA1B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift in Sources */,
+				5DA11E03DDC76706532E741C /* SpaceUndo/SpaceUndoCenter.swift in Sources */,
 				747241560000000000000003 /* TravelBackMessageHandler.swift in Sources */,
 				376CE4022F2891670093D937 /* ExtensionMessaging.swift in Sources */,
 				376CE4032F2891670093D937 /* NotificationCardManager.swift in Sources */,
@@ -3994,6 +4105,7 @@
 				8E4C94962F10AEED00B09A80 /* TabBackgroundLayer.swift in Sources */,
 				8E8008F82FA1A73A00EB24C5 /* TabGroupSidebarItem.swift in Sources */,
 				8E4C949C2F10DA5800B09A80 /* NewTabButton.swift in Sources */,
+				5A7C0D5E2FF1000000000005 /* SpaceChipView.swift in Sources */,
 				8E8008D72FA1A59800EB24C5 /* GroupColor.swift in Sources */,
 				8E0B00012FC0000000000001 /* GroupOverviewState.swift in Sources */,
 				8E0B00022FC0000000000001 /* BrowserState+GroupOverview.swift in Sources */,
@@ -4253,6 +4365,8 @@
 				5C1B0C0F0000000000000E15 /* ContentBlockingCustomFilterSheet.swift in Sources */,
 				5C1B0C110000000000000E17 /* ContentBlockingRuleSetSheet.swift in Sources */,
 				3AC0FFEE00000000000000A1 /* PageSharingPresenter.swift in Sources */,
+				3AC0FFEE00000000000000B1 /* NavigationHistoryMenuPresenter.swift in Sources */,
+				3AC0FFEE00000000000000B3 /* ReloadMenuPresenter.swift in Sources */,
 				5C4EE0000000000000000004 /* PageScreenshotPresenter.swift in Sources */,
 				CC98F89C2E8BC71800DAD237 /* Settings.swift in Sources */,
 				376CE4092F28917C0093D937 /* NotificationMessageCardView.swift in Sources */,
@@ -4331,6 +4445,8 @@
 				CC59CE000001000000000001 /* SpaceManager.swift in Sources */,
 				CC59CE000002000000000001 /* SpacesStripView.swift in Sources */,
 				C4B5F60A8D7C41059A2F2001 /* SidebarSpacePagination.swift in Sources */,
+				5A7C0D5E2FF1000000000003 /* SpacesStripRowLayout.swift in Sources */,
+				5A7C0D5E2FF1000000000001 /* SpacesStripRowView.swift in Sources */,
 				C4B5F60A8D7C41059A2F2003 /* SidebarSpacesStripFooter.swift in Sources */,
 				CC59CE0000020000000000A1 /* SpaceSwitchBandSurface.swift in Sources */,
 				CC59CE000003000000000001 /* ProfileManager.swift in Sources */,
@@ -4386,6 +4502,8 @@
 				C8D702469B5164CDCB72E3C8 /* PhiKeyCrypto.swift in Sources */,
 				2F3F30219641EDD78FE06E96 /* RecoveryCode.swift in Sources */,
 				6CA74AE48DC58F4968B8DD4E /* DeviceKeyStore.swift in Sources */,
+				C65099E6160780146A69D3F7 /* SharedDeviceItemStore.swift in Sources */,
+				E5D553F47E94B2C3D0D47B80 /* SharedDeviceItemPublisher.swift in Sources */,
 				05170D58572AD0BE6C62021E /* KeyEnvelopeAPIClient.swift in Sources */,
 				C5F9F384A23E1553837E302C /* AccountKeyManager.swift in Sources */,
 				968126DBA688716A15DFAC27 /* KeyLayerViewModel.swift in Sources */,
@@ -4442,6 +4560,12 @@
 				DB90EAB144A61C14E0121302 /* ChromiumSyncStatus.swift in Sources */,
 				DB90EAB144A61C14E0121102 /* SyncPairingState.swift in Sources */,
 				C1D7A5E0B3F24E6A9C0D1F12 /* SyncPairingLocalResetMarker.swift in Sources */,
+				E2A0C3B1D4F5061728394A02 /* SyncResetRequestJournal.swift in Sources */,
+				E2A0C3B1D4F5061728394A04 /* ResetRequestStrings.swift in Sources */,
+				E2A0C3B1D4F5061728394A06 /* ResetRequestViews.swift in Sources */,
+				E2A0C3B1D4F5061728394B02 /* SyncResetApprovalCenter.swift in Sources */,
+				E2A0C3B1D4F5061728394B04 /* ResetApprovalStrings.swift in Sources */,
+				E2A0C3B1D4F5061728394B06 /* SyncResetApprovalAlert.swift in Sources */,
 				C1D7A5E0B3F24E6A9C0D1F22 /* PhiLocalDataReset.swift in Sources */,
 				8D2E1AF84824992526795C3F /* PairingWizardViewModel.swift in Sources */,
 				72458E59165A0E8FA89654B5 /* PairingWizardView.swift in Sources */,

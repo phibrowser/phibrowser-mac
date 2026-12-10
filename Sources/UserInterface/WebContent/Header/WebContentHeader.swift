@@ -143,6 +143,8 @@ class WebContentHeader: NSView {
     private var hostingHeldWidthConstraint: NSLayoutConstraint?
     private let state = WebContentHeaderState()
     private let downloadViewModel = DownloadButtonViewModel()
+    private let navigationHistoryMenu = NavigationHistoryMenuPresenter()
+    private let reloadMenu = ReloadMenuPresenter()
     private var cancellables = Set<AnyCancellable>()
     /// Subscriptions to `aiChatEnabled` on the other panes of the current
     /// tab's split, rebuilt whenever the tab or split membership changes.
@@ -252,8 +254,18 @@ class WebContentHeader: NSView {
             onForwardTap: { [weak self] in
                 self?.forwardButtonClicked()
             },
+            onBackSecondaryClick: { [weak self] in
+                self?.showNavigationHistory(forward: false)
+            },
+            onForwardSecondaryClick: { [weak self] in
+                self?.showNavigationHistory(forward: true)
+            },
             onRefreshTap: { [weak self] in
                 self?.refreshButtonClicked()
+            },
+            onRefreshSecondaryClick: { [weak self] in
+                guard let self else { return }
+                self.reloadMenu.show(browserState: self.owningBrowserState)
             },
             onStopLoadingTap: { [weak self] in
                 self?.stopLoadingButtonClicked()
@@ -627,13 +639,17 @@ class WebContentHeader: NSView {
     @objc private func backButtonClicked() {
         if owningBrowserState?.closePeekForBackForwardNavigation() == true { return }
         if owningBrowserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        owningBrowserState?.focusingTab?.goBack()
+        owningBrowserState?.focusingTab?.goBack(forButtonClick: NSApp.currentEvent)
     }
 
     @objc private func forwardButtonClicked() {
         if owningBrowserState?.closePeekForBackForwardNavigation() == true { return }
         if owningBrowserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        owningBrowserState?.focusingTab?.goForward()
+        owningBrowserState?.focusingTab?.goForward(forButtonClick: NSApp.currentEvent)
+    }
+
+    private func showNavigationHistory(forward: Bool) {
+        navigationHistoryMenu.show(forward: forward, browserState: owningBrowserState, in: self)
     }
 
     @objc private func refreshButtonClicked() {

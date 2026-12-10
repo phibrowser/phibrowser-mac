@@ -57,6 +57,25 @@ protocol LocalProfileCreating: AnyObject {
 
 enum NativeSyncResetError: Error { case cleanupFailed }
 
+/// What Settings → Sync's one status read found for the journaled start-over request
+/// (`SyncKeyController.readResetRequestStatus`).
+struct SyncResetRequestRowStatus: Equatable {
+    enum Outcome: Equatable {
+        /// Still pending: the row stays as the journal says (pending, or ready by date).
+        case pending
+        /// A Mac set up for sync let this Mac join; setup finishes the join.
+        case approved
+        case denied
+        /// Refused at execution because a Mac set up for sync was used (`blocked`).
+        case blocked
+        case expired
+        /// Cancelled, gone (404) or not this device's: the journal was cleared in the same turn.
+        case cleared
+    }
+    let operationId: UUID
+    let outcome: Outcome
+}
+
 /// App-scoped owner of the sync key layer: silently unlocks the ARK at
 /// startup/login, resolves local-profile -> global-profile mappings, caches
 /// per-profile sync info for the bridge's synchronous hot-path pull, and pings
@@ -132,12 +151,25 @@ final class SyncKeyController {
     /// The account's `sync.pairingLocalReset` marker (docs/sync.md, "Replacing this Mac's data at
     /// pairing"). Nil means unwired/test construction.
     private let localResetMarker: SyncPairingLocalResetMarkerStore?
+    /// The account's `sync.resetRequest` journal (docs/sync.md, "Starting over from a Mac that
+    /// is not set up for sync"), read by the setup window and Settings → Sync. Nil means
+    /// unwired/test construction.
+    let resetRequestJournal: SyncResetRequestJournalStore?
+    /// Another Mac's request to start sync over, as this Mac answers it (docs/sync.md, "Answering
+    /// a request to start over on a Mac that is set up for sync"). Asks only while this Mac holds
+    /// the account key; its presenter is wired by the coordinator, so tests and unwired
+    /// construction show no alert.
+    private(set) lazy var resetApprovals = SyncResetApprovalCenter(
+        approvals: approvals, isEnrolled: { [weak self] in self?.manager.currentARK != nil })
     /// Local data access for the pairing reset, wired by the coordinator. Nil means unwired/test
     /// construction, and `localDataReset()` then answers nil.
     private let localResetAccess: PhiLocalDataReset.LocalAccess?
     /// The Profile deletion journal the reset's no-history check reads. Defaults to the facade's
     /// account-bound store; nil from it means the journal cannot be read.
     private let profileDeletionIntents: @MainActor () -> (any PhiProfileDeletionIntentStore)?
+    /// The shared device item Athena reads (docs/sync.md, "Shared device item"). Nil means
+    /// unwired/test construction. Its calls never throw and nothing here reads a result from them.
+    private let sharedDevice: SharedDeviceItemPublisher?
 
     /// What an announcement says about the two pairing predicates it arrives
     /// with. `false, false` is produced by all three cases and means something
@@ -284,10 +316,12 @@ final class SyncKeyController {
          runtimeRequiresReconfiguration: @escaping () -> Bool = { false },
          runtimeRemovalPending: @escaping () -> Bool = { false },
          localResetMarker: SyncPairingLocalResetMarkerStore? = nil,
+         resetRequestJournal: SyncResetRequestJournalStore? = nil,
          localResetAccess: PhiLocalDataReset.LocalAccess? = nil,
          profileDeletionIntents: @escaping @MainActor () -> (any PhiProfileDeletionIntentStore)? = {
              PhiSpaceSyncState.shared.profileDeletionIntentStore
          },
+         sharedDevice: SharedDeviceItemPublisher? = nil,
          unlockRetryDelay: @escaping (Int) -> Duration = SyncKeyController.defaultUnlockRetryDelay) {
         self.isPairingComplete = isPairingComplete
         self.unlockRetryDelay = unlockRetryDelay
@@ -314,8 +348,10 @@ final class SyncKeyController {
         self.markerStore = markerStore
         self.clearAllSyncIds = clearAllSyncIds
         self.localResetMarker = localResetMarker
+        self.resetRequestJournal = resetRequestJournal
         self.localResetAccess = localResetAccess
         self.profileDeletionIntents = profileDeletionIntents
+        self.sharedDevice = sharedDevice
     }
 
     /// While true, `profileSyncInfo` answers nil for every Profile; setting it
@@ -444,6 +480,117 @@ final class SyncKeyController {
         spaceKeys?.allMappings() ?? [:]
     }
 
+    // MARK: - Starting over from a Mac that is not set up for sync (docs/sync.md)
+
+    /// Settings → Sync's **Cancel request**: withdraws the journaled reset request and drops
+    /// the journal, as one exchange (`SyncResetRequestExchangeGate`): it starts after an
+    /// exchange a closed setup window left running, and reads the journal that one left.
+    /// Answers that leave nothing to withdraw count as done
+    /// (`AccountKeyManager.cancelSyncReset`); a transport failure throws and keeps the journal.
+    /// A request that could not be cancelled is still never executed without **Continue**
+    /// (`KeyLayerViewModel.pollResetOnce`).
+    ///
+    /// Returns nil when the request is withdrawn (journal dropped), or the row status of a request
+    /// another Mac had already answered (review finding 2): `approved` keeps the journal so
+    /// **Continue setup** can finish the join; `denied`, `blocked` and `expired` are shown as the
+    /// status read shows them, and the row's **Dismiss** drops the journal.
+    @discardableResult
+    func cancelResetRequest() async throws -> SyncResetRequestRowStatus? {
+        guard let resetRequestJournal else { return nil }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        // Signed out while waiting: the next session cancels from its own Settings.
+        guard !isRetired, isCurrentAccount() else { throw CancellationError() }
+        guard let journal = resetRequestJournal.load() else { return nil }
+        let operation = journal.operationId.uuidString.lowercased()
+        let outcome = try await manager.cancelSyncReset(operationId: journal.operationId,
+                                                        deviceKeyId: journal.deviceKeyID)
+        guard case .ended(let status) = outcome, let row = Self.rowOutcome(forTerminalStatus: status) else {
+            resetRequestJournal.clear(operation: journal.operationId)
+            AppLogInfo("[phi-sync] reset request \(operation) cancelled from Settings")
+            return nil
+        }
+        AppLogInfo("[phi-sync] reset request \(operation) had already ended before cancel from Settings: \(status)")
+        return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: row)
+    }
+
+    /// The row outcome of a terminal status that leaves something to show.
+    static func rowOutcome(forTerminalStatus status: String) -> SyncResetRequestRowStatus.Outcome? {
+        switch status {
+        case "approved": return .approved
+        case "denied": return .denied
+        case "blocked": return .blocked
+        case "expired": return .expired
+        default: return nil
+        }
+    }
+
+    /// Where the journaled request stands, as Settings → Sync reads it once when the pane loads
+    /// (docs/sync.md, "Starting over from a Mac that is not set up for sync", Settings → Sync).
+    /// `GET` only, in the account's exchange turn: never a `PUT`, never an execute. An answer that
+    /// ends the request without anything for the user to read (`cancelled`, 404, `not_requester`)
+    /// clears the journal for that operation in the same turn, as the setup window does; the
+    /// other terminal answers are only reported, and the row's **Dismiss** clears them
+    /// (`dismissResetRequest(operation:)`). `isCurrent` is asked after the answer: a pane that
+    /// closed or reloaded meanwhile gets nothing and nothing is written. Nil when nothing is
+    /// journaled, the read failed, or the answer is unknown: the row stays as the journal says.
+    func readResetRequestStatus(isCurrent: @escaping @MainActor () -> Bool) async -> SyncResetRequestRowStatus? {
+        guard let resetRequestJournal else { return nil }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        guard !isRetired, isCurrentAccount(), isCurrent(), let journal = resetRequestJournal.load() else { return nil }
+        let operation = journal.operationId.uuidString.lowercased()
+        let outcome: SyncResetRequestRowStatus.Outcome
+        do {
+            let request = try await manager.syncResetStatus(operationId: journal.operationId)
+            guard !isRetired, isCurrentAccount(), isCurrent() else { return nil }
+            switch request.status {
+            case "pending": outcome = .pending
+            case "approved": outcome = .approved
+            case "denied": outcome = .denied
+            case "blocked": outcome = .blocked
+            case "expired": outcome = .expired
+            case "cancelled", "executed":
+                resetRequestJournal.clear(operation: journal.operationId)
+                outcome = .cleared
+            default:
+                AppLogWarn("[phi-sync] reset request \(operation) has an unknown status: \(request.status)")
+                return nil
+            }
+            AppLogInfo("[phi-sync] reset request \(operation) status read from Settings: \(request.status)")
+        } catch ResetRequestError.notFound, ResetRequestError.notRequester {
+            guard !isRetired, isCurrentAccount(), isCurrent() else { return nil }
+            resetRequestJournal.clear(operation: journal.operationId)
+            AppLogInfo("[phi-sync] reset request \(operation) is gone; journal dropped from Settings")
+            outcome = .cleared
+        } catch {
+            AppLogWarn("[phi-sync] reset request \(operation) status read from Settings failed: \(PhiSyncLog.describe(error))")
+            return nil
+        }
+        return SyncResetRequestRowStatus(operationId: journal.operationId, outcome: outcome)
+    }
+
+    /// The verification code of the journaled start-over request, for the Settings row
+    /// (`AccountKeyManager.startOverVerificationCode`): nil when nothing is journaled or the
+    /// request was made under another device key.
+    func startOverVerificationCode() -> String? {
+        guard let journal = resetRequestJournal?.load() else { return nil }
+        return manager.startOverVerificationCode(journaledDeviceKeyID: journal.deviceKeyID)
+    }
+
+    /// The row's **Dismiss** after the status read reported a declined, refused or expired
+    /// request: drops the journal for that operation only, in the account's exchange turn. A
+    /// terminal request never becomes pending again, so this cannot strand a live one.
+    func dismissResetRequest(operation: UUID) async {
+        guard let resetRequestJournal else { return }
+        let turn = await resetRequestJournal.exchanges.begin()
+        defer { turn.end() }
+        guard !isRetired, isCurrentAccount() else { return }
+        if resetRequestJournal.clear(operation: operation) {
+            AppLogInfo("[phi-sync] reset request \(operation.uuidString.lowercased()) dismissed from Settings")
+        }
+    }
+
     // MARK: - Replacing this Mac's data at pairing (docs/sync.md, "Enrollment and setup")
 
     /// The resume marker for this device key, or nil.
@@ -518,6 +665,8 @@ final class SyncKeyController {
         guard !isRetired, !cleaningLocalState else { throw CancellationError() }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        // Whatever the outcome: the key, enrollment, journal or epoch may have changed.
+        defer { sharedDevice?.publish() }
         let deviceKeyId = try manager.deviceKeyProviderForTesting.deviceKeyId()
         try await profileKeys.revokeDevice(deviceKeyId: deviceKeyId)
         guard !isRetired, isCurrentAccount() else { throw CancellationError() }
@@ -539,6 +688,7 @@ final class SyncKeyController {
         guard !isRetired, !cleaningLocalState else { throw CancellationError() }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        defer { sharedDevice?.publish() }
         let deviceKeyId = try manager.deviceKeyProviderForTesting.deviceKeyId()
         let operationId = markerStore?.load().resetOperationId ?? UUID()
         try journalResetOperation(operationId)
@@ -561,6 +711,7 @@ final class SyncKeyController {
         }
         cleaningLocalState = true
         defer { cleaningLocalState = false }
+        defer { sharedDevice?.publish() }
         var removingDevice = markerStore?.load().removalPending == true || runtimeRemovalPending()
         if let operationId = markerStore?.load().resetOperationId {
             do {
@@ -625,6 +776,10 @@ final class SyncKeyController {
         try manager.discardLocalRegistration()
         clearResolved()
         if removingDevice { try deviceKeyRotator?.rotateForCurrentAccount() }
+        // Removal, reset and set up again all pass here: from now on this Mac's local sync state
+        // is no longer valid, for Athena too. After the rotation, so the epoch is bound to the
+        // new key and the next publish does not raise it a second time.
+        sharedDevice?.raiseEpoch()
 
         profileKeys.removeAllMappings()
         spaceKeys?.removeAllMappings()
@@ -747,7 +902,14 @@ final class SyncKeyController {
         cancelUnlockRetry()
         switch result {
         case .unlocked:
-            break
+            // The unlock may have sent a parked registration, or rotated a revoked key on the way.
+            sharedDevice?.publish()
+            // The moment a drawer Mac wakes up: ask whether another Mac wants to start sync over.
+            // Off the unlock's path, so the mapping pass below does not wait for it.
+            Task { @MainActor [weak self] in
+                guard let self, !self.isRetired else { return }
+                await self.resetApprovals.check(.unlock)
+            }
         case .needsJoin:
             // The only branch that withdraws keys while the account key is held, so it
             // leaves a trace: nothing in `clearResolved()` logs (acceptance 2026-10-10).
@@ -852,6 +1014,7 @@ final class SyncKeyController {
         autoCreateTask?.cancel()
         defaultFlagBackfillTask?.cancel()
         launchTelemetryTask?.cancel()
+        resetApprovals.retire()
         clearResolved()
     }
 
@@ -1278,7 +1441,7 @@ final class SyncKeyController {
                 let transient = status == 0 || status == 401 || status == 403 || status == 408
                     || status == 429 || status >= 500
                 return transient ? .heldTransient : .definitiveFailure
-            case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound: return .definitiveFailure
+            case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound, .keyStateChanged: return .definitiveFailure
             }
         case let error as ProfileKeyManagerError:
             switch error {
@@ -1313,7 +1476,7 @@ final class SyncKeyController {
             if status == 401 || status == 403 { return .signInExpired }
             if status >= 500 || status == 429 || status == 408 { return .serverError }
             return .other
-        case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound: return .other
+        case .decode, .lastActiveDevice, .notLastDevice, .deviceNotFound, .keyStateChanged: return .other
         }
     }
 

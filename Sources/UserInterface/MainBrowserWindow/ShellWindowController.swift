@@ -49,6 +49,17 @@ final class ShellWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    /// Same contract as the Chromium browser window's property of this name:
+    /// an `NSUserInterfaceLayoutDirection` raw value, nil keeps AppKit's.
+    /// Set through `NSWindow.setTitlebarLayoutDirection(_:)`.
+    @objc var phiTitlebarLayoutDirection: NSNumber?
+
+    override var windowTitlebarLayoutDirection: NSUserInterfaceLayoutDirection {
+        phiTitlebarLayoutDirection
+            .flatMap { NSUserInterfaceLayoutDirection(rawValue: $0.intValue) }
+            ?? super.windowTitlebarLayoutDirection
+    }
+
     /// Every session of the slot is built with this window, and
     /// `NSWindowController.init(window:)` makes each one the window's
     /// `nextResponder`; reassigning `windowController` later leaves that link
@@ -649,6 +660,23 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Takes the closing shell off screen while its sessions are still being
+    /// torn down; `show()` brings it back. Flushed because the hide otherwise
+    /// reaches the screen only once the main thread is idle again, which is
+    /// after the teardown.
+    func hideAheadOfTeardown() {
+        window.orderOut(nil)
+        CATransaction.flush()
+    }
+
+    /// Takes the closing shell off screen for good, ahead of the teardown
+    /// `closeForTeardown()` still has to finish.
+    func hideForTeardown() {
+        allowsClose = true
+        window.delegate = nil
+        hideAheadOfTeardown()
     }
 
     /// Closes the shell for good. Only the slot calls this, after its

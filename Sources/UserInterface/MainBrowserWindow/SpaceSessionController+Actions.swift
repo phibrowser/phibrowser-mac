@@ -9,6 +9,7 @@ import SwiftData
 
 extension SpaceSessionController {
     @IBAction func newBrowserTab(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // While the agent controls this Space, the watching user can't add tabs
         // to its workspace. This is the choke point for every New Tab affordance
         // — the sidebar "+" cell and floating button, the horizontal strip, and
@@ -107,6 +108,7 @@ extension SpaceSessionController {
     }
 
     @IBAction func openLocationBar(_ sender: Any?) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         var addressView = sender as? NSView
         if addressView == nil,
            PhiPreferences.GeneralSettings.loadLayoutMode() != .performance {
@@ -133,6 +135,7 @@ extension SpaceSessionController {
     }
     
     @objc func toggleOmniBox(fromAddressBar: Bool, addressView: NSView? = nil) {
+        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         if searchTabsContainerViewController?.hasShown ?? false {
             searchTabsContainerViewController?.hideSearchTabs()
         }
@@ -392,23 +395,25 @@ extension SpaceSessionController {
                 // including `.some("")` to clear.
                 let secondaryUrlUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryUrl ?? "")
                 let secondaryTitleUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryTitle ?? "")
-                state.bookmarkManager.updateBookmark(
-                    guid: bookmarkGuid,
-                    title: result.title,
-                    url: result.url,
-                    secondaryUrl: secondaryUrlUpdate,
-                    secondaryTitle: secondaryTitleUpdate,
-                    splitExtraPanes: result.extraPanes
-                )
-                if let newParentGuid = result.parentFolderGuid,
-                   newParentGuid != originalParentGuid {
-                    if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
-                        state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
-                    } else {
-                        state.localStore.moveBookmark(
-                            bookmarkGuid, profileId: state.profileId,
-                            to: newParentGuid, newIndex: Int.max
-                        )
+                state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                    state.bookmarkManager.updateBookmark(
+                        guid: bookmarkGuid,
+                        title: result.title,
+                        url: result.url,
+                        secondaryUrl: secondaryUrlUpdate,
+                        secondaryTitle: secondaryTitleUpdate,
+                        splitExtraPanes: result.extraPanes
+                    )
+                    if let newParentGuid = result.parentFolderGuid,
+                       newParentGuid != originalParentGuid {
+                        if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
+                            state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+                        } else {
+                            state.localStore.moveBookmark(
+                                bookmarkGuid, profileId: state.profileId,
+                                to: newParentGuid, newIndex: Int.max
+                            )
+                        }
                     }
                 }
             }
@@ -641,13 +646,14 @@ extension SpaceSessionController: NSMenuItemValidation {
         }
 
         if !liveTabs.isEmpty {
+            browserState.expectUndoableClose(of: liveTabs)
             // Close inactive panes first so the IDC_CLOSE_TAB path in
             // `Tab.close()` lands on whichever pane is still focused.
             for pane in liveTabs where !pane.isActive {
-                pane.close()
+                pane.close(recordingUndo: false)
             }
             for pane in liveTabs where pane.isActive {
-                pane.close()
+                pane.close(recordingUndo: false)
             }
             return
         }

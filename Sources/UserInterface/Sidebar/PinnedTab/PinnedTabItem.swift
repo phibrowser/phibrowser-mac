@@ -144,6 +144,16 @@ private final class PinnedPeekBadgeView: NSView {
 }
 
 final class PinnedTabCardBackgroundView: HoverableView {
+    var middleClickAction: ((NSEvent) -> Void)?
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, let middleClickAction else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        middleClickAction(event)
+    }
+
     // A press beside the favicon hits this surface and starts a tab drag.
     override var mouseDownCanMoveWindow: Bool { false }
 }
@@ -170,13 +180,15 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     static let accessibilityIdentifier = "sidebarPinnedTab"
     private static let faviconSize: CGFloat = 18
     private static let faviconCornerRadius: CGFloat = 4
+    private static let unreadDotInset: CGFloat = 6
     private var iconImageView: TabFaviconImageView!
-    private var backgroundView: HoverableView!
+    private var backgroundView: PinnedTabCardBackgroundView!
     private var openIndicatorHost: TabDecorativeHostingView!
     private var peekBadge: PinnedPeekBadgeView!
     private var discardedOutlineHost: TabDecorativeHostingView!
     private var statusBadgeHost: TabDecorativeHostingView!
     private var captureBadgeHost: TabRecordingIconHostingView!
+    private let unreadDot = SitePreviewUnreadDot()
     private let statusModel = TabStatusModel()
     private var tab: Tab?
     private weak var browserState: BrowserState?
@@ -186,8 +198,11 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private var faviconLoadHandle: ProfileScopedFaviconLoadHandle?
     private let tabPreviewRegistration = TabPreviewRegistration()
     private var showsTabPreview = false
+    private var isIconPopoverShown = false
+    private var isSitePreviewPresented = false
 
     var itemClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
+    var itemMiddleClicked: ((Tab) -> Void)?
     var itemDoubleClicked: ((Tab?, NSEvent.ModifierFlags) -> Void)?
     // Shared context menu bound to the entire pinned item.
     /// An embedding surface supplies actions with its own explicit owner.
@@ -210,6 +225,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        itemMiddleClicked = nil
         populateContextMenu = nil
         cancellables.removeAll()
         peekFaviconCancellables.removeAll()
@@ -219,13 +235,15 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         iconImageView.alphaValue = 1
         tabPreviewRegistration.invalidate()
         peekBadge.isHidden = true
-        backgroundView.isHoverPinned = false
+        isIconPopoverShown = false
+        updateHoverPinned()
         peekBadge.faviconImage = nil
         statusModel.prepareForReuse()
         updateStatusBadge(isSuppressed: false)
         openIndicatorHost.isHidden = true
         openIndicatorHost.alphaValue = 1
         captureBadgeHost.isHidden = true
+        unreadDot.bind(url: nil, browserState: nil)
         tab = nil
         browserState = nil
     }
@@ -248,6 +266,12 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             self?.tabPreviewRegistration.cancelForInteraction()
             self?.itemClicked?(self?.tab, modifierFlags)
         }
+        backgroundView.middleClickAction = { [weak self] _ in
+            guard let self else { return }
+            guard let tab = self.tab, let action = self.itemMiddleClicked else { return }
+            self.tabPreviewRegistration.cancelForInteraction()
+            action(tab)
+        }
         backgroundView.doubleClickAction = { [weak self] event in
             self?.tabPreviewRegistration.cancelForInteraction()
             self?.itemDoubleClicked?(self?.tab, event.modifierFlags)
@@ -258,6 +282,10 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         tabPreviewRegistration.onEligibilityChanged = { [weak self] isEligible in
             self?.showsTabPreview = isEligible
             self?.updateToolTip()
+        }
+        tabPreviewRegistration.onInteractivePresentationChange = { [weak self] isPresented in
+            self?.isSitePreviewPresented = isPresented
+            self?.updateHoverPinned()
         }
         
         // Favicon image view.
@@ -329,6 +357,13 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
         }
 
+        // In the card's corner, clear of the favicon, whose own badges can be red.
+        backgroundView.addSubview(unreadDot)
+        unreadDot.snp.makeConstraints { make in
+            make.trailing.bottom.equalToSuperview().inset(Self.unreadDotInset)
+            make.size.equalTo(SitePreviewUnreadDot.diameter)
+        }
+
         statusBadgeHost = TabDecorativeHostingView(
             rootView: TabCornerBadgeView(model: statusModel)
         )
@@ -379,6 +414,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
         setupFavicon()
         updateOpenIndicatorOpacity()
+        unreadDot.bind(url: tab.pinnedUrl ?? tab.url, browserState: browserState)
         if let browserState {
             tabPreviewRegistration.configure(
                 anchorView: view,
@@ -420,7 +456,8 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
                     // highlight does not drop until the pointer next moves.
                     self.backgroundView.updateTrackingAreas()
                 }
-                self.backgroundView.isHoverPinned = isShowing
+                self.isIconPopoverShown = isShowing
+                self.updateHoverPinned()
             }
             .store(in: &cancellables)
 
@@ -624,6 +661,10 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
                 )
             }
         }
+    }
+
+    private func updateHoverPinned() {
+        backgroundView.isHoverPinned = isIconPopoverShown || isSitePreviewPresented
     }
 
     private func updateToolTip() {

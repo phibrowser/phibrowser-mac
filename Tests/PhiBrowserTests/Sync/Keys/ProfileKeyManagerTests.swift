@@ -296,17 +296,21 @@ final class ProfileKeyManagerTests: XCTestCase {
         }
 
         // Serial-only endpoints: straight through to the shared fake.
-        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> Bool {
+        func putAccount(salt: Data, kdfVersion: String, kdfParams: Data, recoveryEnvelope: Data) async throws -> AccountCreation {
             try await inner.putAccount(salt: salt, kdfVersion: kdfVersion,
                                        kdfParams: kdfParams, recoveryEnvelope: recoveryEnvelope)
         }
         func getAccount() async throws -> AccountKeyStateDTO? { try await inner.getAccount() }
-        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?) async throws {
+        func postDevice(deviceKeyId: String, publicKey: Data, name: String, platform: String, arkEnvelope: Data?,
+                        keyStateId: String?) async throws {
             try await inner.postDevice(deviceKeyId: deviceKeyId, publicKey: publicKey,
-                                       name: name, platform: platform, arkEnvelope: arkEnvelope)
+                                       name: name, platform: platform, arkEnvelope: arkEnvelope, keyStateId: keyStateId)
         }
-        func getDeviceEnvelope(deviceKeyId: String) async throws -> Data? {
+        func getDeviceEnvelope(deviceKeyId: String) async throws -> DeviceEnvelopeDTO? {
             try await inner.getDeviceEnvelope(deviceKeyId: deviceKeyId)
+        }
+        func putDeviceEnvelope(deviceKeyId: String, arkEnvelope: Data, keyStateId: String?) async throws {
+            try await inner.putDeviceEnvelope(deviceKeyId: deviceKeyId, arkEnvelope: arkEnvelope, keyStateId: keyStateId)
         }
         func revokeDevice(deviceKeyId: String) async throws {
             try await inner.revokeDevice(deviceKeyId: deviceKeyId)
@@ -323,14 +327,38 @@ final class ProfileKeyManagerTests: XCTestCase {
         func getJoinRequest(id: String) async throws -> JoinRequestDTO {
             try await inner.getJoinRequest(id: id)
         }
-        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String) async throws {
+        func approveJoinRequest(id: String, grantedArkEnvelope: Data, resolvedByDeviceKeyId: String,
+                                keyStateId: String?) async throws {
             try await inner.approveJoinRequest(id: id, grantedArkEnvelope: grantedArkEnvelope,
-                                               resolvedByDeviceKeyId: resolvedByDeviceKeyId)
+                                               resolvedByDeviceKeyId: resolvedByDeviceKeyId, keyStateId: keyStateId)
         }
         func denyJoinRequest(id: String) async throws { try await inner.denyJoinRequest(id: id) }
-        func getDomainKey(domain: String) async throws -> Data? { try await inner.getDomainKey(domain: domain) }
+        func getDomainKey(domain: String) async throws -> DomainKeyDTO? { try await inner.getDomainKey(domain: domain) }
         func putDomainKey(domain: String, envelope: Data) async throws -> Bool {
             try await inner.putDomainKey(domain: domain, envelope: envelope)
+        }
+        func putBoundDomainKey(keyStateId: String, domain: String, envelope: Data) async throws -> BoundDomainKeyWrite {
+            try await inner.putBoundDomainKey(keyStateId: keyStateId, domain: domain, envelope: envelope)
+        }
+        func putResetRequest(operationId: UUID, deviceKeyId: String, publicKey: Data,
+                             name: String, platform: String) async throws -> ResetRequestDTO {
+            try await inner.putResetRequest(operationId: operationId, deviceKeyId: deviceKeyId,
+                                            publicKey: publicKey, name: name, platform: platform)
+        }
+        func getResetRequest(operationId: UUID) async throws -> ResetRequestDTO {
+            try await inner.getResetRequest(operationId: operationId)
+        }
+        func cancelResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.cancelResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+        }
+        func executeResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.executeResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
+        }
+        func getPendingResetRequest() async throws -> PendingResetRequestDTO? {
+            try await inner.getPendingResetRequest()
+        }
+        func denyResetRequest(operationId: UUID, deviceKeyId: String) async throws {
+            try await inner.denyResetRequest(operationId: operationId, deviceKeyId: deviceKeyId)
         }
     }
 

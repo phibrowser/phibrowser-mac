@@ -290,6 +290,10 @@ class BookmarkManager: ObservableObject {
     
     /// Pending bookmark guid that should enter edit mode once UI is ready.
     private var pendingEditGuid: String?
+
+    /// A folder created to be named inline. Its first rename is part of the
+    /// Add Folder undo entry.
+    private var inlineNamedFolderGuid: String?
     
     /// Expanded folder guids preserved across refreshes.
     private var expandedFolderGuids: Set<String> = []
@@ -350,10 +354,15 @@ class BookmarkManager: ObservableObject {
                     if self.hasSameSidebarTree(as: bookmarks) {
                         self.applyNonLayoutUpdates(from: bookmarks)
                     } else {
+                        let deletedFolder = self.latestUndoableFolderRemoval()
                         self.saveExpandedState()
                         let reused = self.mappedModels(from: bookmarkModels, reusingExistingBookmarks: true)
                         self.rootFolder = Bookmark(title: "Bookmarks", children: reused)
                         self.rebuildIndex()
+                        if let deletedFolder, self.bookmarkIndex[deletedFolder] == nil,
+                           let state = self.browserState {
+                            OverlayToastCenter.shared.showFolderDeletedConfirmation(in: state)
+                        }
                     }
                     self.browserState?.unbindRestoredSplitsWhoseBookmarkIsGone()
                     self.browserState?.syncAllBookmarksOpenedState()
@@ -460,6 +469,11 @@ class BookmarkManager: ObservableObject {
     func updateFolderIcon(guid: String, iconName: String) {
         guard let bookmark = bookmarkIndex[guid], bookmark.isFolder else { return }
         guard bookmark.folderIconName != iconName else { return }
+        let oldIconName = bookmark.folderIconName
+        recordUndo {
+            BookmarkEditUndoCommand(field: .folderIcon, guid: guid, oldValue: oldIconName,
+                                    newValue: iconName, spaceId: $0)
+        }
         bookmark.folderIconName = iconName
         localStore?.updateBookmark(guid, profileId: scope.profileId, title: nil, url: nil,
                                    iconName: iconName, expectedSpaceId: scope.spaceId)
@@ -548,6 +562,24 @@ class BookmarkManager: ObservableObject {
                         splitExtraPanes: [SplitBookmarkExtraPane]? = nil) {
         guard localStore != nil else { return }
         let profileId = scope.profileId
+        let isInlineNaming = guid == inlineNamedFolderGuid
+        if isInlineNaming { inlineNamedFolderGuid = nil }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.beginGesture(BookmarkEditUndoCommand.editActionName) }
+        if let title, !title.isEmpty, let oldTitle = bookmarkIndex[guid]?.title, oldTitle != title,
+           !(isInlineNaming && isLatestUndoAddition(ofFolder: guid)) {
+            recordUndo {
+                BookmarkEditUndoCommand(field: .title, guid: guid, oldValue: oldTitle,
+                                        newValue: title, spaceId: $0)
+            }
+        }
+        if let newURL = localStore?.normalizedURL(from: url)?.absoluteString,
+           let oldURL = bookmarkIndex[guid]?.url, oldURL != newURL {
+            recordUndo {
+                BookmarkEditUndoCommand(field: .url, guid: guid, oldValue: oldURL,
+                                        newValue: newURL, spaceId: $0)
+            }
+        }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.endGesture() }
         localStore?.updateBookmark(guid,
                                                 profileId: profileId,
                                                 title: title,
@@ -650,11 +682,14 @@ class BookmarkManager: ObservableObject {
         guard localStore != nil else { return }
         let profileId = scope.profileId
         let spaceId = scope.spaceId
+        let guid = UUID().uuidString
+        recordAddition(guid: guid, parentGuid: parentGuid, index: targetIndex, isFolder: false)
         localStore?.createBookmark(url: url,
                                                 title: title,
                                                 profileId: profileId,
                                                 parentId: parentGuid,
                                                 index: targetIndex,
+                                                guid: guid,
                                                 spaceId: spaceId,
                                                 favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData))
     }
@@ -674,11 +709,14 @@ class BookmarkManager: ObservableObject {
         guard localStore != nil else { return }
         let profileId = scope.profileId
         let spaceId = scope.spaceId
+        let guid = UUID().uuidString
+        recordAddition(guid: guid, parentGuid: parent?.guid, index: targetIndex, isFolder: false)
         localStore?.createBookmark(url: primaryURL,
                                                 title: title,
                                                 profileId: profileId,
                                                 parentId: parent?.guid,
                                                 index: targetIndex,
+                                                guid: guid,
                                                 spaceId: spaceId,
                                                 secondaryUrl: secondaryURL,
                                                 secondaryTitle: secondaryTitle,
@@ -689,10 +727,14 @@ class BookmarkManager: ObservableObject {
     func addFolder(title: String,
                    to parent: Bookmark? = nil,
                    guid: String? = nil,
-                   targetIndex: Int? = nil) {
+                   targetIndex: Int? = nil,
+                   namedInline: Bool = false) {
         guard localStore != nil else { return }
         let profileId = scope.profileId
         let spaceId = scope.spaceId
+        let guid = guid ?? UUID().uuidString
+        if namedInline { inlineNamedFolderGuid = guid }
+        recordAddition(guid: guid, parentGuid: parent?.guid, index: targetIndex, isFolder: true)
         localStore?.createDirectory(title: title,
                                                  profileId: profileId,
                                                  parentId: parent?.guid,
@@ -706,6 +748,8 @@ class BookmarkManager: ObservableObject {
         let newGuid = UUID().uuidString
         pendingEditGuid = newGuid
         guard localStore != nil else { return }
+        inlineNamedFolderGuid = newGuid
+        recordAddition(guid: newGuid, parentGuid: parent?.guid, index: nil, isFolder: true)
         let profileId = scope.profileId
         let spaceId = scope.spaceId
         localStore?.createDirectory(title: title, profileId: profileId, parentId: parent?.guid, guid: newGuid, spaceId: spaceId)
@@ -722,6 +766,7 @@ class BookmarkManager: ObservableObject {
         guard localStore != nil else { return }
         let profileId = scope.profileId
         let spaceId = scope.spaceId
+        recordAddition(guid: newGuid, parentGuid: parent?.guid, index: nil, isFolder: true, childCount: 1)
         localStore?.createDirectoryWithBookmark(folderTitle: title,
                                                              folderGuid: newGuid,
                                                              profileId: profileId,
@@ -760,16 +805,84 @@ class BookmarkManager: ObservableObject {
     
     /// Triggers inline rename mode for the given bookmark.
     func triggerRename(for bookmark: Bookmark) {
+        endInlineFolderNaming()
         NotificationCenter.default.post(name: .bookmarkStartEditing, object: bookmark)
     }
+
+    /// A rename the user starts later is its own undo step, even when the
+    /// inline naming kept the default name.
+    func endInlineFolderNaming() {
+        inlineNamedFolderGuid = nil
+    }
     
-    func removeBookmark(_ bookmark: Bookmark) {
+    /// `recordingUndo` is false when the bookmark moves somewhere else
+    /// (a pinned or ordinary tab) rather than being deleted.
+    func removeBookmark(_ bookmark: Bookmark, recordingUndo: Bool = true) {
         guard localStore != nil else { return }
         let profileId = scope.profileId
+        if recordingUndo { recordRemoval(of: [bookmark]) }
         browserState?.closeOpenTabsForRemovedBookmark(bookmark)
         localStore?.deleteBookmark(bookmark.guid, profileId: profileId, expectedSpaceId: scope.spaceId)
     }
     
+    /// Records a user gesture in the window's Undo history. Replays of an undo
+    /// or redo, Incognito, Kiosk and agent windows are not recorded, nor is Library,
+    /// whose manager edits a Space the key window may not show.
+    func recordUndo(_ makeCommand: @MainActor (_ spaceId: String) -> SpaceUndoCommand) {
+        guard let browserState else { return }
+        let spaceId = scope.spaceId
+        MainActor.assumeIsolated {
+            guard browserState.recordsSpaceUndo, !SpaceUndoCenter.shared.isApplying else { return }
+            SpaceUndoCenter.shared.record(makeCommand(spaceId), in: browserState, spaceId: spaceId)
+        }
+    }
+
+    @MainActor
+    private func latestUndoableFolderRemoval() -> String? {
+        guard let browserState,
+              let entry = SpaceUndoCenter.shared.windowForState(browserState)?.undoHistory.undoStack.last,
+              entry.spaceId == scope.spaceId,
+              let command = entry.command as? BookmarkPresenceUndoCommand,
+              let guid = command.removedFolderGuid, bookmarkIndex[guid] != nil else { return nil }
+        return guid
+    }
+
+    /// The Add Folder entry keeps the title the folder has when it is undone.
+    private func isLatestUndoAddition(ofFolder guid: String) -> Bool {
+        guard let browserState else { return false }
+        return MainActor.assumeIsolated {
+            let center = SpaceUndoCenter.shared
+            return (center.windowForState(browserState)?.undoHistory.undoStack.last?.command
+                as? BookmarkPresenceUndoCommand)?.isAddition(ofFolder: guid, ids: center.ids) == true
+        }
+    }
+
+    func recordRemoval(of bookmarks: [Bookmark]) {
+        guard !bookmarks.isEmpty else { return }
+        let profileId = scope.profileId
+        let root = rootFolder
+        recordUndo {
+            BookmarkPresenceUndoCommand(removing: bookmarks, root: root, profileId: profileId, spaceId: $0)
+        }
+    }
+
+    func recordMove(of bookmarks: [Bookmark]) {
+        guard !bookmarks.isEmpty else { return }
+        let profileId = scope.profileId
+        let root = rootFolder
+        recordUndo {
+            BookmarkMoveUndoCommand(moving: bookmarks, root: root, profileId: profileId, spaceId: $0)
+        }
+    }
+
+    func recordAddition(guid: String, parentGuid: String?, index: Int?, isFolder: Bool, childCount: Int = 0) {
+        let profileId = scope.profileId
+        recordUndo {
+            BookmarkPresenceUndoCommand(addedGuid: guid, parentGuid: parentGuid, index: index, isFolder: isFolder,
+                                        childCount: childCount, profileId: profileId, spaceId: $0)
+        }
+    }
+
     func findBookmark(byURL url: String) -> Bookmark? {
         guard let normalized = localStore?.normalizedURL(from: url)?.absoluteString else { return nil }
         return getAllBookmarks().first { !$0.isFolder && $0.url == normalized }
@@ -789,6 +902,11 @@ class BookmarkManager: ObservableObject {
     func moveBookmark(_ bookmark: Bookmark, to newParent: Bookmark, at index: Int? = nil) {
         guard localStore != nil else { return }
         let profileId = scope.profileId
+        let currentParent = bookmark.parent ?? rootFolder
+        let lastIndex = max(newParent.children.count - (currentParent === newParent ? 1 : 0), 0)
+        if currentParent !== newParent || min(index ?? .max, lastIndex) != newParent.children.firstIndex(of: bookmark) {
+            recordMove(of: [bookmark])
+        }
         localStore?.moveBookmark(bookmark.guid, profileId: profileId, to: newParent.guid, newIndex: index ?? Int.max)
     }
     

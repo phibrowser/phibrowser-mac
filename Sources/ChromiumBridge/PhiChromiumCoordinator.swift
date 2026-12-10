@@ -18,6 +18,13 @@ import SwiftUI
     /// match for the same window queues behind (rather than stacks on or
     /// replaces) the prompt and dismissal can tear the right one down.
     private var activeChoosers: [Int64: NSWindow] = [:]
+    private typealias AuthSelection = (requestID: UUID, host: String?, finish: (String?) -> Void)
+    private var authReadinessWaits: [UUID: AnyCancellable] = [:]
+    private var authRestoreWaits: [UUID: () -> Void] = [:]
+    // Chromium window IDs are positive. Windowless authentication prompts
+    // share one standalone chooser and its FIFO, just like a hosted chooser.
+    private static let windowlessChooserID: Int64 = -1
+    private var activeAuthSelections: [Int64: AuthSelection] = [:]
     /// Ask requests that arrived while a chooser was already up for the same
     /// source window, in arrival order. One chooser is shown at a time; the
     /// next one is presented when the current one is answered or declined, so
@@ -26,7 +33,8 @@ import SwiftUI
     private var pendingChooserRequests: [Int64: [(urlString: String,
                                                   defaultSpaceId: String,
                                                   sourceIsNewTab: Bool,
-                                                  ordinaryNewTab: Bool)]] = [:]
+                                                  ordinaryNewTab: Bool,
+                                                  auth: AuthSelection?)]] = [:]
     /// `willClose` observers for the source windows hosting an active chooser,
     /// keyed the same way. Drained in lockstep with `activeChoosers` so a
     /// source window closing mid-prompt can't leak its overlay NSWindow (the
@@ -325,8 +333,51 @@ import SwiftUI
         let localResetMarker = SyncPairingLocalResetMarkerStore(
             readData: { account.userDefaults.object(forKey: SyncPairingLocalResetMarkerStore.defaultsKey) as? Data },
             writeData: { account.userDefaults.set($0, forKey: SyncPairingLocalResetMarkerStore.defaultsKey) })
-        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches").
-        ProfilePairingGate.shared.pairingObserver = { SyncLaunchAnalytics.recordPaired($0) }
+        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
+        // so user-data import rolls them back together. Create it before engine construction: self-revocation
+        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
+        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
+        let markerStore = FilePhiSyncMarkerStore(
+            fileURL: syncDirectory.appendingPathComponent("marker.json"))
+        // The item's `setup_complete` goes by what sync itself goes by (`SyncKeyController
+        // .requiresReconfiguration`): the journal on disk, and this coordinator's runtime state,
+        // which outlives a rebuilt controller and its new marker store. That is an engine paused
+        // in memory and a confirmed cleanup that is not finished, whose first journal write may
+        // have failed with the enrollment still in place.
+        let sharedDevice = Self.makeSharedDevicePublisher(
+            account: account, markerStore: markerStore,
+            runtimeRequiresReconfiguration: { [weak self] in self?.nativeSyncRequiresReconfiguration == true })
+        // The engine pausing on `not_my_birthday`, a journaled reset and the confirmed cleanup all
+        // change marker.json without changing the enrollment, so they publish from here: Athena
+        // must stop counting on this Mac's sync state when Phi Browser does. The engine writes
+        // from its own actor; the publisher belongs to the main actor.
+        markerStore.onSetupBlockChange = { [weak sharedDevice] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { sharedDevice?.publish() }
+            } else {
+                DispatchQueue.main.async { sharedDevice?.publish() }
+            }
+        }
+        // Naming this device's envelope (docs/sync.md, "Account key state") changes nothing in
+        // the item, but Athena makes its key from that envelope: signal it to look again now.
+        stack.manager.onKeyStateNamed = { [weak sharedDevice] in
+            DispatchQueue.main.async { sharedDevice?.signalChange() }
+        }
+        // The reset-request journal (docs/sync.md, "Starting over from a Mac that is not set up
+        // for sync"): account-scoped, beside `sync.pairingEnrollment`; sign-out keeps it. It
+        // writes only while this sign-in is the current one: a later write would save this
+        // session's whole copy of the account defaults over the next session's.
+        let resetRequestJournal = SyncResetRequestJournalStore(
+            readData: { account.userDefaults.object(forKey: SyncResetRequestJournalStore.defaultsKey) as? Data },
+            writeData: { account.userDefaults.set($0, forKey: SyncResetRequestJournalStore.defaultsKey) },
+            mayWrite: { AccountController.shared.account === account },
+            exchanges: .shared(forAccountID: account.userID))
+        // The launch snapshot's `sync_enabled` mirror (docs/sync.md, "Launch snapshot caches"), and
+        // the shared device item after every enrollment change, the configuration below included.
+        ProfilePairingGate.shared.pairingObserver = {
+            SyncLaunchAnalytics.recordPaired($0)
+            sharedDevice.publish()
+        }
         // Bind the fail-closed prerequisite before any unlock callback can start sync.
         do {
             let deviceID = try stack.manager.deviceKeyProviderForTesting.deviceKeyId()
@@ -362,7 +413,6 @@ import SwiftUI
         // Create these stores here, before `buildPhiSyncEngine`: self-revocation (§9.1) must delete their
         // files even when unavailable device keys prevent engine construction. Both paths must share these
         // objects.
-        let syncDirectory = account.userDataStorage.appendingPathComponent("sync")
         let bookmarkAccess = AccountPhiBookmarkAccess(account: account)
         let bookmarkStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("bookmarks-cursors.json"))
@@ -373,11 +423,6 @@ import SwiftUI
         // closure below (§4.4, final two paragraphs).
         let urlRuleStore = FileOwnedItemStateStore(
             fileURL: syncDirectory.appendingPathComponent("urlrules-cursors.json"))
-        // M3-4a §2.10: shared progress marker and store birthday live in `marker.json` alongside the tables,
-        // so user-data import rolls them back together. Create it before engine construction: self-revocation
-        // (§4.4) must delete the file even without an engine. Controller and engine share this object.
-        let markerStore = FilePhiSyncMarkerStore(
-            fileURL: syncDirectory.appendingPathComponent("marker.json"))
         syncKeyController = SyncKeyController(
             manager: stack.manager, approvals: stack.approvals, profileKeys: profileKeys,
             spaceKeys: spaceKeys,
@@ -455,7 +500,12 @@ import SwiftUI
                     && self?.pendingNativeCleanup?.removingDevice == true
             },
             localResetMarker: localResetMarker,
-            localResetAccess: Self.pairingResetLocalAccess(account: account))
+            resetRequestJournal: resetRequestJournal,
+            localResetAccess: Self.pairingResetLocalAccess(account: account),
+            sharedDevice: sharedDevice)
+
+        // The "Was that you?" alert for another Mac's request to start sync over.
+        syncKeyController?.resetApprovals.presenter = SyncResetApprovalAlertPresenter()
 
         // The main-thread facade: read-only caches plus the no-engine fallback. Cleared in
         // `invalidateSyncKeyController()` — the store and the two closures are bound to THIS
@@ -502,7 +552,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.localSpaceProfileIds = {
             account.localStorage.getAllSpaces().map { ($0.spaceId, $0.profileId) }
         }
-        PhiSpaceSyncState.shared.refreshCaches(from: spaceStateStore.load())
+        PhiSpaceSyncState.shared.loadCaches(from: spaceStateStore.load(), for: account.userID)
         ProfilePairingGate.shared.modalHost = AppModalPairingHost()
         ProfilePairingGate.shared.start(controller: syncKeyController)
         // Re-resolve when the profile list changes (keyed by profile ids so a
@@ -591,6 +641,28 @@ import SwiftUI
             scheduleLegacyEnrollmentRetries()
         }
         return syncKeyController
+    }
+
+    /// The shared device item for `account` (docs/sync.md, "Shared device item"), written from the
+    /// same state sync itself reads: the device key item, `sync.pairingEnrollment`, the parked
+    /// registration, `marker.json` with the coordinator's runtime pause, and the epoch in the
+    /// account defaults.
+    @MainActor
+    private static func makeSharedDevicePublisher(
+        account: Account, markerStore: FilePhiSyncMarkerStore,
+        runtimeRequiresReconfiguration: @escaping () -> Bool) -> SharedDeviceItemPublisher {
+        let deviceKeys = DeviceKeyStore(accountId: account.userID)
+        let parkedRegistrations = DefaultsPendingDeviceRegistrationStore()
+        return SharedDeviceItemPublisher(
+            store: SharedDeviceItemStore(accountId: account.userID, failureLog: .app),
+            deviceKeyId: { try deviceKeys.deviceKeyId() },
+            privateKey: { try deviceKeys.loadOrCreatePrivateKey().rawRepresentation },
+            enrollmentRecord: { account.userDefaults.object(forKey: ProfilePairingGate.enrollmentDefaultsKey) as? Data },
+            isRegistrationParked: { parkedRegistrations.load(deviceKeyId: $0) != nil },
+            requiresReconfiguration: { markerStore.load().blocksSetup || runtimeRequiresReconfiguration() },
+            readEpoch: { account.userDefaults.object(forKey: SharedDeviceEpoch.defaultsKey) as? Data },
+            writeEpoch: { account.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) },
+            isCurrentAccount: { AccountController.shared.account === account })
     }
 
     /// Local data access for the pairing reset (docs/sync.md, "Replacing this Mac's data at
@@ -892,6 +964,21 @@ import SwiftUI
                     }
                 }
                 if pullPhi { await engine.pullOnce() }
+            },
+            accountNotice: { [weak self] notice in
+                // Another Mac's request to start sync over (docs/sync.md, "Answering a request to
+                // start over on a Mac that is set up for sync"). The center asks only while this
+                // Mac holds the account key.
+                guard let self, self.phiSyncEngine === builtEngine,
+                      AccountController.shared.account?.userID == accountId,
+                      let controller = self.syncKeyController else { return }
+                let trigger: SyncResetApprovalCenter.Trigger
+                switch notice {
+                case .fallbackPoll: trigger = .fallbackPoll
+                case .streamReady: trigger = .streamReady
+                case .event: trigger = .accountEvent
+                }
+                Task { @MainActor in await controller.resetApprovals.check(trigger) }
             })
         let chromiumStatus = ChromiumSyncStatus()
         syncHelper?.stop()
@@ -1566,7 +1653,7 @@ import SwiftUI
         PhiSpaceSyncState.shared.syncUuidLookup = nil
         SpaceManager.shared.ruleTieBreakKeyResolver = { _ in nil }
         PhiSpaceSyncState.shared.localSpaceProfileIds = nil
-        PhiSpaceSyncState.shared.refreshCaches(from: PhiSpaceSyncTable())
+        PhiSpaceSyncState.shared.resetCaches(leavingSync: nativeSyncCleanupInProgress)
         ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?()
     }
 
@@ -2083,6 +2170,128 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         return true
     }
 
+    func resolveAuthenticationKiosk(for url: URL, requestID: UUID,
+                                    completion: @escaping (PhiAuthenticationKioskDecision, String?, Bool) -> Void) {
+        MainActor.assumeIsolated {
+            let manager = SpaceManager.shared
+            guard manager.hasLoadedURLRules, let storeID = manager.storeIdentifier,
+                  canOpenExternalLinksInKiosk() else {
+                waitForAuthenticationReadiness(requestID: requestID, manager: manager) { [weak self] sameStore in
+                    guard let self, sameStore else {
+                        completion(.unavailable, nil, false)
+                        return
+                    }
+                    resolveAuthenticationKiosk(for: url, requestID: requestID, completion: completion)
+                }
+                LoginController.shared.orderFrontLoginWindowIfNeeded()
+                return
+            }
+            let finish: (String?) -> Void = { [weak self] spaceID in
+                guard let spaceID else {
+                    completion(.canceled, nil, false)
+                    return
+                }
+                guard self?.canOpenExternalLinksInKiosk() == true,
+                      manager.acceptsStoreAction(from: storeID), manager.isLiveURLRuleTarget(spaceID) else {
+                    completion(.unavailable, nil, false)
+                    return
+                }
+                if spaceID == SpaceManager.kioskRuleTargetId {
+                    completion(.proceed, nil, false)
+                } else if SpaceManager.isIncognitoSpaceId(spaceID) {
+                    completion(.proceed, SpaceManager.incognitoProfileId, true)
+                } else {
+                    let profile = manager.profileId(forURLRuleTargetSpaceId: spaceID)
+                    completion(profile?.isEmpty == false ? .proceed : .unavailable, profile, false)
+                }
+            }
+            let rules = manager.allRules.filter { manager.isLiveURLRuleTarget($0.spaceId) }
+            switch ExternalKioskURLRuleResolver.decision(for: url, rules: rules) {
+            case .useKiosk:
+                finish(SpaceManager.kioskRuleTargetId)
+            case let .useKioskWithSpaceIdentity(target), let .openInSpace(target):
+                finish(target)
+            case let .ask(defaultSpaceId):
+                authRestoreWaits[requestID] = { [weak self] in
+                    guard let self, manager.acceptsStoreAction(from: storeID) else {
+                        completion(.unavailable, nil, false)
+                        return
+                    }
+                    let controllers = SpaceSessionControllersManager.shared
+                    let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
+                    presentAuthenticationChooser(candidates: candidates, requestURL: url, defaultSpaceId: defaultSpaceId,
+                                                 requestID: requestID, finish: finish)
+                }
+                manager.runAfterWindowlessRestore(entry: "authentication Ask rule") { [weak self] in
+                    self?.authRestoreWaits.removeValue(forKey: requestID)?()
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func presentAuthenticationChooser(candidates: [SpaceSessionController], requestURL: URL, defaultSpaceId: String,
+                                      requestID: UUID, finish: @escaping (String?) -> Void) {
+        let hosts = candidates.filter(\.isPresentedOrLegacy)
+        let source = hosts.first { $0.window?.isVisible == true }
+            ?? hosts.first { $0.window?.isMiniaturized == true }
+        if let window = source?.window, window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        presentChooser(forURL: "", defaultSpaceId: defaultSpaceId,
+                       sourceWindowId: source.map { Int64($0.windowId) } ?? Self.windowlessChooserID,
+                       sourceIsNewTab: false,
+                       auth: (requestID, requestURL.host(), finish))
+    }
+
+    @MainActor
+    func waitForAuthenticationReadiness(requestID: UUID, manager: SpaceManager,
+                                        timeout: DispatchQueue.SchedulerTimeType.Stride = .seconds(300),
+                                        completion: @escaping (Bool) -> Void) {
+        let originalStore = manager.storeIdentifier
+        let center = NotificationCenter.default
+        // Deliver after the binding transaction, including @Published's willSet.
+        let readiness = manager.$hasLoadedURLRules.map { _ in () }
+            .merge(with: center.publisher(for: .browserAccessStateDidChange).map { _ in () },
+                   center.publisher(for: .kioskExternalLinkAccessDidChange).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .map { false }
+        let deadline = Just(true).delay(for: timeout, scheduler: DispatchQueue.main)
+        authReadinessWaits[requestID] = readiness.merge(with: deadline)
+            .sink { [weak self] expired in
+                guard let self, authReadinessWaits[requestID] != nil else { return }
+                if expired {
+                    authReadinessWaits.removeValue(forKey: requestID)
+                    completion(false)
+                    return
+                }
+                guard manager.hasLoadedURLRules, let currentStore = manager.storeIdentifier,
+                      canOpenExternalLinksInKiosk() else { return }
+                authReadinessWaits.removeValue(forKey: requestID)
+                completion(originalStore == nil || originalStore == currentStore)
+            }
+    }
+
+    func cancelAuthenticationKioskSelection(_ requestID: UUID) {
+        MainActor.assumeIsolated {
+            authReadinessWaits.removeValue(forKey: requestID)
+            authRestoreWaits.removeValue(forKey: requestID)
+            for (windowID, queue) in pendingChooserRequests {
+                if let index = queue.firstIndex(where: { $0.auth?.requestID == requestID }) {
+                    var remaining = queue
+                    remaining.remove(at: index)
+                    pendingChooserRequests[windowID] = remaining.isEmpty ? nil : remaining
+                    return
+                }
+            }
+            if let windowID = activeAuthSelections.first(where: { $0.value.requestID == requestID })?.key {
+                dismissChooser(windowId: windowID)
+                presentNextQueuedChooser(windowId: windowID)
+            }
+        }
+    }
+
     /// A navigation matched a Space URL rule whose action is "ask every time"
     /// and Chromium cancelled it. Dims the source window and presents the
     /// destination chooser (current Space first, Kiosk in a separate final
@@ -2110,20 +2319,24 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false) {
+    private func presentChooser(forURL urlString: String, defaultSpaceId: String, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false, auth: AuthSelection? = nil) {
         if activeChoosers[sourceWindowId] != nil {
             pendingChooserRequests[sourceWindowId, default: []].append(
                 (urlString: urlString,
                  defaultSpaceId: defaultSpaceId,
-                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab))
+                 sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab, auth: auth))
             return
         }
         let manager = SpaceManager.shared
         let spaces = manager.spaces
-        guard !spaces.isEmpty,
-              let controller = SpaceSessionControllersManager.shared
-                  .controller(for: Int(sourceWindowId)),
-              let sourceWindow = controller.window else {
+        let standalone = auth != nil && sourceWindowId == Self.windowlessChooserID
+        let controller = SpaceSessionControllersManager.shared.controller(for: Int(sourceWindowId))
+        let sourceWindow = controller?.window
+        guard standalone || (sourceWindow != nil && (auth != nil || !spaces.isEmpty)) else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             // A Kiosk default with no source Browser: the Kiosk sentinel in
             // `routeAskedURL` inherits the source Browser's profile, which
             // is gone, so open a Kiosk directly and fall back to the default
@@ -2153,7 +2366,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // while this one is in the background (an agent Space navigating,
         // a redirect after a switch). Nobody can answer for it, so the
         // navigation stays where it started, as a decline would keep it.
-        guard controller.isPresentedOrLegacy else {
+        guard standalone || controller?.isPresentedOrLegacy == true else {
+            if let auth {
+                auth.finish(nil)
+                return
+            }
             AppLogInfo("[SpaceChooser] source window \(sourceWindowId) is not on screen; keeping the URL in its Space")
             manager.routeAskedURL(urlString,
                                   toSpaceId: nil,
@@ -2170,7 +2387,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // offered. It leads when the navigation started in an Incognito
         // Space (that Space is then the resolution target) and trails
         // the user Spaces otherwise.
-        let currentSpaceId = controller.spaceId
+        let currentSpaceId = controller?.spaceId ?? manager.currentDefaultSpaceId
         let currentIsIncognito = SpaceManager.isIncognitoSpaceId(currentSpaceId)
         let userSpaces = spaces.filter { !SpaceManager.isIncognitoSpaceId($0.spaceId) }
         var ordered = userSpaces.filter { $0.spaceId == currentSpaceId }
@@ -2188,7 +2405,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // Resolve each Space's theme (pinned theme + custom overlay
         // opacity) for the source window's appearance, so a row's tint
         // matches what that Space actually looks like.
-        let appearance = sourceWindow.effectiveAppearance.phiAppearance
+        let appearance = (sourceWindow?.effectiveAppearance ?? NSApp.effectiveAppearance).phiAppearance
         let items: [SpaceChooserItem] = ordered.map { space in
             if space.spaceId == SpaceManager.kioskRuleTargetId {
                 return SpaceChooserItem(
@@ -2210,8 +2427,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // The generic Incognito choice is "current" whenever the
             // navigation started in any Incognito Space — that Space is
             // what the choice resolves to.
-            let isCurrent = space.spaceId == currentSpaceId
-                || (currentIsIncognito && space.spaceId == SpaceManager.incognitoRuleTargetId)
+            let isCurrent = !standalone && (space.spaceId == currentSpaceId
+                || (currentIsIncognito && space.spaceId == SpaceManager.incognitoRuleTargetId))
             return SpaceChooserItem(
                 id: space.spaceId,
                 name: space.name,
@@ -2228,50 +2445,59 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let boxBackground = Color(
             nsColor: currentTheme.color(for: .windowOverlayBackground, appearance: appearance))
 
-        let chooser = SpaceChooserView(items: items, boxBackground: boxBackground) { [weak self] chosen in
+        let resolve = auth?.finish ?? { chosen in
+            manager.routeAskedURL(urlString, toSpaceId: chosen, sourceWindowId: sourceWindowId,
+                                  sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+        }
+        let chooser = SpaceChooserView(items: items, defaultSpaceId: defaultSpaceId, boxBackground: boxBackground,
+                                       isStandalone: standalone, authenticationHost: auth?.host) { [weak self] chosen in
+            if let auth, self?.activeAuthSelections[sourceWindowId]?.requestID != auth.requestID { return }
             self?.dismissChooser(windowId: sourceWindowId)
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: chosen,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
+            resolve(chosen)
             self?.presentNextQueuedChooser(windowId: sourceWindowId)
         }
 
-        // Borderless child window over the source window: a child window
-        // sits above the parent (and its accelerated web-content surface)
-        // and moves with it, so the dim reliably covers the whole window.
+        let hosting = NSHostingView(rootView: chooser)
         let overlay = SpaceChooserOverlayWindow(
-            contentRect: sourceWindow.frame,
-            styleMask: .borderless,
+            contentRect: sourceWindow?.frame ?? NSRect(origin: .zero, size: hosting.fittingSize),
+            styleMask: standalone ? [.titled, .closable] : .borderless,
             backing: .buffered,
             defer: false)
-        overlay.isOpaque = false
-        overlay.backgroundColor = .clear
-        overlay.hasShadow = false
         overlay.isReleasedWhenClosed = false
-        overlay.contentView = NSHostingView(rootView: chooser)
-        overlay.setFrame(sourceWindow.frame, display: false)
-
-        sourceWindow.addChildWindow(overlay, ordered: .above)
+        overlay.contentView = hosting
+        if let sourceWindow {
+            overlay.isOpaque = false
+            overlay.backgroundColor = .clear
+            overlay.hasShadow = false
+            overlay.setFrame(sourceWindow.frame, display: false)
+            sourceWindow.addChildWindow(overlay, ordered: .above)
+        } else {
+            overlay.title = NSLocalizedString("sidebar.spaceChooser.signInTitle", value: "Choose a Space to sign in",
+                                              comment: "Title of the standalone Space chooser for a sign-in request")
+            overlay.level = .floating
+            overlay.center()
+        }
         overlay.makeKeyAndOrderFront(nil)
         self.activeChoosers[sourceWindowId] = overlay
-        self.chooserDeclines[sourceWindowId] = {
-            SpaceManager.shared.routeAskedURL(urlString,
-                                              toSpaceId: nil,
-                                              sourceWindowId: sourceWindowId,
-                                              sourceIsNewTab: sourceIsNewTab, ordinaryNewTab: ordinaryNewTab)
-        }
+        activeAuthSelections[sourceWindowId] = auth
+        self.chooserDeclines[sourceWindowId] = { resolve(nil) }
         // Tear the prompt down if the source window closes underneath it,
         // so a stranded entry can't accumulate for the session. The token
         // is removed in `dismissChooser`. Hosted mode watches the source
         // Space's own Browser window: the shell outlives it.
         self.chooserCloseObservers[sourceWindowId] = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
-            object: controller.lifecycleWindow ?? sourceWindow,
+            object: controller?.lifecycleWindow ?? sourceWindow ?? overlay,
             queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    let selection = self?.activeAuthSelections[sourceWindowId]
                     self?.dismissChooser(windowId: sourceWindowId)
-                    self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    selection?.finish(nil)
+                    if standalone {
+                        self?.presentNextQueuedChooser(windowId: sourceWindowId)
+                    } else {
+                        self?.dropQueuedChoosers(windowId: sourceWindowId)
+                    }
                 }
             }
     }
@@ -2289,7 +2515,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             presentChooser(forURL: next.urlString,
                            defaultSpaceId: next.defaultSpaceId,
                            sourceWindowId: windowId,
-                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab)
+                           sourceIsNewTab: next.sourceIsNewTab, ordinaryNewTab: next.ordinaryNewTab, auth: next.auth)
         }
     }
 
@@ -2299,6 +2525,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func dropQueuedChoosers(windowId: Int64) {
         guard let queue = pendingChooserRequests.removeValue(forKey: windowId),
               !queue.isEmpty else { return }
+        for request in queue { request.auth?.finish(nil) }
         AppLogWarn("[SpaceChooser] source window \(windowId) closed; dropping \(queue.count) queued ask prompt(s)")
     }
 
@@ -2372,6 +2599,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // behind this one either; keep each URL in its Space, in order.
         let queued = pendingChooserRequests.removeValue(forKey: windowId) ?? []
         for request in queued {
+            if let auth = request.auth {
+                auth.finish(nil)
+                continue
+            }
             MainActor.assumeIsolated {
                 SpaceManager.shared.routeAskedURL(request.urlString,
                                                   toSpaceId: nil,
@@ -2383,6 +2614,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     private func dismissChooser(windowId: Int64) {
+        activeAuthSelections.removeValue(forKey: windowId)
         chooserDeclines.removeValue(forKey: windowId)
         if let token = chooserCloseObservers.removeValue(forKey: windowId) {
             NotificationCenter.default.removeObserver(token)
@@ -2558,10 +2790,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func metricsReportingEnabledChanged(_ enabled: Bool) {
+        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #if !PHI_OSS_BUILD
         SentinelTelemetryConsentPublisher.shared.metricsReportingEnabledChanged(
             enabled
         )
-        AccountController.shared.metricsReportingEnabledChanged(enabled)
+        #endif
     }
 
     func captureAnalyticsEvent(_ eventName: String, module: String, properties: [String: Any]) {
@@ -2925,6 +3159,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
 
+        let kioskPresentation = KioskWindowPresentationRequest(bridgeContext: presentationContext)
         if canUseBrowser,
            SpaceSessionControllersManager.shared.findControllerWith(window: window) == nil {
             // Restored sibling-Space windows must be concealed for the whole
@@ -2966,9 +3201,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     profileId: profileId,
                     spaceId: spaceId,
                     slot: resolvedSlot,
-                    presentationRequest: KioskWindowPresentationRequest(
-                        bridgeContext: presentationContext
-                    ),
+                    presentationRequest: kioskPresentation,
                     chromiumWindow: hosted ? window : nil
                 )
             }
@@ -3011,16 +3244,13 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 browserType: browserType,
                 profileId: profileId,
                 spaceId: spaceId,
-                slot: resolvedSlot
+                slot: resolvedSlot,
+                isWebAuthenticationSession: kioskPresentation == .webAuthenticationSession
             )
             
             if !ApplicationState.shared.isGuestMigrationRecoveryInProgress {
                 DispatchQueue.main.async {
-                    LoginController.shared.showLoginWindow()
-                    if let loginWindow = LoginController.shared.loginWindowController?.window {
-                        loginWindow.makeKeyAndOrderFront(nil)
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
+                    LoginController.shared.showLoginWindow(activatingApp: true)
                 }
                 AppLogInfo("🌐 [Chromium] ✅ Window stored as dangling, login window will be shown")
             } else {
@@ -3458,7 +3688,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let activeTabId = NativeTabCreationContext.intValue(snapshot["activeTabId"])
         // Moves also remove source-window state; Chromium owns destination contents.
         let ids = removals.compactMap { NativeTabCreationContext.intValue($0["id"]) }
-        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId)
+        // The recently-closed entry a close left behind, so Undo can restore the page's history.
+        var restoreEntryIds: [Int: Int] = [:]
+        var movedIds: Set<Int> = []
+        for removal in removals {
+            guard let id = NativeTabCreationContext.intValue(removal["id"]) else { continue }
+            if let entryId = NativeTabCreationContext.intValue(removal["restoreEntryId"]) {
+                restoreEntryIds[id] = entryId
+            }
+            if (removal["isDeleted"] as? Bool) == false { movedIds.insert(id) }
+        }
+        return .tabsRemoved(ids, indices: indices, activeTabId: activeTabId,
+                            restoreEntryIds: restoreEntryIds, movedIds: movedIds)
     }
 
     func getWebContentSuperView() -> NSView? {
@@ -3483,6 +3724,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
+
+        // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
+        // count is taken at launch, before the login refresh lets the sync wiring be built.
+        MainActor.assumeIsolated {
+            PhiSpaceSyncState.shared.dataAccountID = { AccountController.shared.localDataAccount?.userID }
+            PhiSpaceSyncState.shared.storedHiddenSpaceIds = {
+                guard let account = AccountController.shared.localDataAccount else { return [] }
+                return SpaceSyncMappingManager.hiddenSpaceIds(storedIn: account.userDefaults)
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .phiAuthSessionDidChange, object: nil, queue: .main

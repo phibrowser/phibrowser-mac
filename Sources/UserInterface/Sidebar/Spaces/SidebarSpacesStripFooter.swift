@@ -44,7 +44,7 @@ final class SidebarSpacesStripFooter: NSView {
         let visible = isActive && switcher != nil
             && PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
             && SpaceManager.shared.spaces.count > 1
-        rowHeight.constant = visible ? SpacesStripView.sidebarHeight : 0
+        rowHeight.constant = visible ? SpacesStripRowView.height : 0
         switcher?.isHidden = !visible
     }
 }
@@ -111,14 +111,29 @@ final class SidebarSpaceSwitcherView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    override var isHidden: Bool {
-        didSet {
-            if isHidden {
-                setHoveredSpace(nil, animated: false)
-            } else if needsReload {
-                reload(relayout: true)
-            }
-        }
+    /// Every resident Space keeps its sidebar, and so this switcher, in the
+    /// shell window, hidden through an ancestor. Those stay idle and catch up,
+    /// without animation, when shown again.
+    private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        setHoveredSpace(nil, animated: false)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        catchUpIfShown()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        catchUpIfShown()
+    }
+
+    private func catchUpIfShown() {
+        guard needsReload, isShown else { return }
+        reload(relayout: true)
     }
 
     private func bindModel() {
@@ -144,7 +159,7 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func reload(relayout: Bool = false) {
-        guard !isHidden else {
+        guard isShown else {
             needsReload = true
             return
         }
@@ -180,7 +195,7 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func activeSpaceChanged() {
-        guard !isHidden else {
+        guard isShown else {
             needsReload = true
             return
         }
@@ -206,7 +221,10 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func refreshIcons() {
-        guard !isHidden else { return }
+        guard isShown else {
+            needsReload = true
+            return
+        }
         let isDark = currentAppearance.isDark
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let tasks = AgentSpaceManager.shared.tasksBySpaceId
@@ -483,7 +501,7 @@ final class SidebarSpaceSwitcherView: NSView {
     /// Answers the menus' "Change Icon…" while the switcher sits at the bottom;
     /// the header strip, detached then, answers it at the top.
     private func presentIconPicker() {
-        guard !isHiddenOrHasHiddenAncestor, window != nil else { return }
+        guard isShown else { return }
         if let owner = resolveOwnerController(), let visible = slot.visibleController, visible !== owner { return }
         guard let spaceId = slot.activeSpaceId, let space = liveSpace(spaceId) else { return }
         let popover = NSPopover()

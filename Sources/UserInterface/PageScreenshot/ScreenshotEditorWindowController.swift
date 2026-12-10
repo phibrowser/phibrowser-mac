@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelegate {
     let model: ScreenshotEditorModel
+    var onExported: ((ScreenshotSnapshot) -> Void)?
     private let fileName: String
     private var retainedWhileOpen: ScreenshotEditorWindowController?
     private var savedGeneration = 0
@@ -282,6 +283,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
                 try await write(snapshot, format, url)
                 savedGeneration = generation
                 window.isDocumentEdited = model.generation != savedGeneration
+                onExported?(snapshot)
             } catch {
                 let alert = NSAlert()
                 alert.messageText = NSLocalizedString("browser.screenshot.saveFailed", value: "Could not save the screenshot",

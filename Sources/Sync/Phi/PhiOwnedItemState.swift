@@ -85,7 +85,15 @@ struct PhiOwnedItemCursor: Codable, Equatable {
     /// additionally ensure no live local row claims the identity.
     var ownerUuid: String?
     /// Inbound entity parked until its bookmark Space/parent or pin owner lands.
-    var pendingApply: Data?
+    var pendingApply: Data? {
+        didSet { if pendingApply == nil { pendingServer = nil } }
+    }
+    /// The remote entity `pendingApply` was parked with, kept so that landing can write `server`
+    /// from it. `pendingApply` cannot serve: a payload parked by a failed or locked landing is the
+    /// merge result. It is not a baseline and nothing compares against it; it becomes `server` only
+    /// when the parked payload lands, and is dropped with `pendingApply`. Optional so existing cursor
+    /// files decode unchanged; nil (a payload parked before this field) leaves `server` as it was.
+    var pendingServer: Data?
     /// Unresolved owner UUID for §11 parked diagnostics and §4.4 unpark checks.
     var pendingOwnerUuid: String?
     /// True when pin landing parked pendingApply only because its owner resolves locally but in another

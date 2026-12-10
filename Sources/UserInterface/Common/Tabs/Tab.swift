@@ -23,6 +23,10 @@ struct TabSecurityInfo {
     let certificates: [SecCertificate]
     let raw: [String: Any]
 
+    var locationOrigin: String? {
+        raw["committedOrigin"] as? String
+    }
+
     init(isSecure: Bool, certificates: [SecCertificate], raw: [String: Any]) {
         self.isSecure = isSecure
         self.certificates = certificates
@@ -231,6 +235,8 @@ class Tab: WebContentRepresentable {
     var storedTitle: String?
     /// Original URL persisted in the database for pinned tabs, immune to navigation KVO.
     var pinnedUrl: String?
+    /// Locally replaced saved URLs awaiting store publication, in write order.
+    var pendingSavedURLReplacements: [String] = []
     /// Creation date persisted on the pinned-tab record, exported as
     /// ADD_DATE by the Netscape bookmark HTML export. nil for tabs not
     /// built from a pinned record.
@@ -762,7 +768,12 @@ class Tab: WebContentRepresentable {
         return true
     }
 
+    /// A user close: it becomes an entry in the Space's Undo history.
     @objc func close() {
+        close(recordingUndo: true)
+    }
+
+    func close(recordingUndo: Bool) {
         // While the agent controls its Space, the watching user cannot close
         // its tabs (the ✕ button, split close, ⌘W all funnel here) — the agent
         // drives tab lifecycle over CDP. Taking control re-enables it.
@@ -770,6 +781,11 @@ class Tab: WebContentRepresentable {
            let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
            MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(state.spaceId) }) {
             return
+        }
+        let recordUndo = { [self] in
+            guard recordingUndo, windowId != 0,
+                  let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { return }
+            MainActor.assumeIsolated { state.expectUndoableClose(of: [self]) }
         }
         if isActive, windowId != 0 {
             let manager = SpaceSessionControllersManager.shared
@@ -792,6 +808,7 @@ class Tab: WebContentRepresentable {
                 }
                 controller.slot?.markTabDrivenClose(for: controller.spaceId)
             }
+            recordUndo()
             state?.prepareForActiveTabClose(tabId: guid)
             // Let Chromium handle active-tab teardown to avoid close flicker.
             ChromiumLauncher.sharedInstance().bridge?.executeCommand(
@@ -799,6 +816,7 @@ class Tab: WebContentRepresentable {
                 windowId: Int64(windowId)
             )
         } else {
+            recordUndo()
             webContentWrapper?.close()
         }
     }
@@ -933,6 +951,31 @@ class Tab: WebContentRepresentable {
     
     func goForward() {
         webContentWrapper?.goForward()
+    }
+
+    func goBack(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goBackInNewTab(foreground: foreground)
+        } else {
+            goBack()
+        }
+    }
+
+    func goForward(forButtonClick event: NSEvent?) {
+        if let foreground = Self.newTabForeground(forButtonClick: event) {
+            webContentWrapper?.goForwardInNewTab(foreground: foreground)
+        } else {
+            goForward()
+        }
+    }
+
+    /// As in Chrome: ⌘-click on Back/Forward opens the page in a new
+    /// background tab, ⌘⇧-click in a new foreground tab. Nil for a plain click.
+    static func newTabForeground(forButtonClick event: NSEvent?) -> Bool? {
+        guard let event, event.type == .leftMouseUp, event.modifierFlags.contains(.command) else {
+            return nil
+        }
+        return event.modifierFlags.contains(.shift)
     }
     
     func reload() {

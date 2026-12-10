@@ -105,16 +105,44 @@ struct InvalidationTests {
         func hint(_ namespace: String, _ types: [Int] = [5]) -> PhiSyncInvalidation {
             PhiSyncInvalidation(namespace: namespace, dataTypes: types, sourceClientID: "cache-guid")
         }
-        let mapped: Set = ["u-default", "u-work"]
+        let uDefault = "0a6f1c52-3d2e-4b7a-9c41-5e8d7f6a1b01", uWork = "1b7e2d63-4e3f-4c8b-8d52-6f9e8a7b2c02"
+        let uSealed = "2c8f3e74-5f40-4d9c-9e63-7a0f9b8c3d03", uNew = "3d904f85-6a51-4ead-af74-8b1a0c9d4e04"
+        let uOther = "4ea15a96-7b62-4fbe-b085-9c2b1dae5f05"
+        let mapped: Set = [uDefault, uWork]
         let find = { (hints: [PhiSyncInvalidation]) in
-            PhiSyncInvalidation.unmappedProfileUUID(in: hints, mapped: mapped, ignoring: ["u-sealed"])
+            PhiSyncInvalidation.unmappedProfileUUID(in: hints, mapped: mapped, ignoring: [uSealed])
         }
-        try expect(find([hint("chromium:phi", [2000]), hint("chromium:u-default"), hint("chromium:u-work")]) == nil,
+        try expect(find([hint("chromium:phi", [2000]), hint("chromium:\(uDefault)"), hint("chromium:\(uWork)")]) == nil,
                    "A mapped Profile or Phi hint read as a new account Profile")
-        try expect(find([hint("chromium:u-sealed")]) == nil, "An undecryptable account Profile triggers a pass on every commit")
-        try expect(find([hint("chromium:phi", [2001]), hint("chromium:u-default"), hint("chromium:u-new"), hint("chromium:u-other")]) == "u-new",
+        try expect(find([hint("chromium:\(uSealed)")]) == nil, "An undecryptable account Profile triggers a pass on every commit")
+        try expect(find([hint("chromium:phi", [2001]), hint("chromium:\(uDefault)"), hint("chromium:\(uNew)"), hint("chromium:\(uOther)")]) == uNew,
                    "A newly registered account Profile was not found")
         print("PASS unmapped Profile hint: only a namespace with no mapping and an envelope that opens here counts")
+    }
+
+    /// Every device of the account receives the hints of every namespace. A namespace whose
+    /// segment is not a UUID belongs to another product: its hint is well formed, so the
+    /// stream stays open, and it names no Profile, so nothing is forwarded to Chromium and
+    /// no mapping repair pass starts.
+    static func foreignNamespaceHintTests() throws {
+        let profile = "3d904f85-6a51-4ead-af74-8b1a0c9d4e04"
+        let foreign = ["folio", "phi-agent", "phi", "\(profile)-x", String(profile.dropLast()), profile.replacingOccurrences(of: "-", with: "")]
+        for segment in foreign {
+            let hint = PhiSyncInvalidation(namespace: "chromium:\(segment)", dataTypes: [2000], sourceClientID: "peer")
+            try expect(hint.isValid, "A hint for chromium:\(segment) was rejected as malformed")
+            try expect(hint.profileUUID == nil, "chromium:\(segment) was read as a Profile namespace")
+            try expect(PhiSyncInvalidation.unmappedProfileUUID(in: [hint], mapped: [], ignoring: []) == nil,
+                       "chromium:\(segment) was read as a newly registered account Profile")
+        }
+        for segment in [profile, profile.uppercased()] {
+            let hint = PhiSyncInvalidation(namespace: "chromium:\(segment)", dataTypes: [5], sourceClientID: "peer")
+            try expect(hint.profileUUID == segment, "A Profile namespace was not recognized: \(segment)")
+        }
+        var parser = PhiSyncInvalidationParser()
+        let frame = "event: invalidate\ndata: {\"namespace\":\"chromium:folio\",\"data_types\":[2000],\"source_client_id\":\"peer\"}\n\n"
+        try expect(try parser.feed(Data(frame.utf8)) == [.invalidate(PhiSyncInvalidation(namespace: "chromium:folio", dataTypes: [2000], sourceClientID: "peer"))],
+                   "A hint for another product's namespace closed the stream")
+        print("PASS foreign namespace hint: well formed, names no Profile, starts no repair pass")
     }
 
     @MainActor
@@ -433,14 +461,78 @@ struct InvalidationTests {
         print("PASS live HTTP: bearer/header/query contract, streaming frames, status/MIME rejection, redirect refusal, cancellation")
     }
 
+    /// PHI-2002: the SSE `account` event and the fallback cadence hand the owner an account notice
+    /// (the pending reset-request check); neither is a data pull. An older parser ignores the event.
+    @MainActor
+    static func accountNoticeTests() async throws {
+        var parser = PhiSyncInvalidationParser()
+        let wire = "event: account\ndata: {\"kind\":\"reset_requested\"}\n\nevent: account\r\ndata: {\"kind\":\"reset_resolved\"}\r\n\r\n"
+            + "event: account\ndata: {\"kind\":\"future_kind\"}\n\n"
+        try expect(try parser.feed(Data(wire.utf8)) == [.account(.resetRequested), .account(.resetResolved)],
+                   "Account events parse; an unknown kind is ignored")
+        for invalid in ["event: account\ndata: []\n\n", "event: account\ndata: {}\n\n", "event: account\ndata: {\"kind\":1}\n\n"] {
+            var parser = PhiSyncInvalidationParser()
+            do { _ = try parser.feed(Data(invalid.utf8)); throw Failure.assertion("Accepted malformed account event") }
+            catch is PhiSyncInvalidationError { }
+        }
+
+        let transport = Transport()
+        var time: TimeInterval = 100
+        let state = PullState()
+        var notices: [PhiSyncAccountNotice] = []
+        var config = PhiSyncInvalidationCoordinator.Configuration()
+        config.tickInterval = 3600
+        config.coalescingInterval = 0.01
+        config.retryDelay = { _ in 0.01 }
+        let coordinator = PhiSyncInvalidationCoordinator(configuration: config, now: { time },
+            stream: { receive in try await transport.run(receive: receive) },
+            pull: { state.demands.append($0) },
+            accountNotice: { notices.append($0) })
+        defer { coordinator.stop() }
+        coordinator.start()
+        try await eventually("Initial catch-up") {
+            let connections = await transport.count
+            return state.demands.count == 1 && connections == 1
+        }
+        // Unhealthy (no `ready` yet): the 60-second fallback tick also asks for the account notice.
+        time = 160; coordinator.tick()
+        try await eventually("Fallback tick pulls") { state.demands.count == 2 }
+        try expect(notices == [.fallbackPoll], "An unhealthy fallback tick asks for the pending check")
+        try await transport.send("event: ready\ndata: {}\n\n")
+        try await eventually("Ready catch-up") { state.demands.count == 3 }
+        try expect(coordinator.isHealthy, "Stream healthy after ready")
+        try expect(notices == [.fallbackPoll, .streamReady],
+                   "Ready asks for the pending check once: the stream replays no missed account event")
+        try await transport.send("event: account\ndata: {\"kind\":\"reset_requested\"}\n\n")
+        try expect(notices == [.fallbackPoll, .streamReady, .event(.resetRequested)], "An account event reaches the owner at once")
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try expect(state.demands.count == 3, "An account event schedules no data pull")
+        // Healthy: the 300-second tick pulls but does not ask; SSE carries the notice.
+        time = 460; coordinator.tick()
+        try await eventually("Healthy tick pulls") { state.demands.count == 4 }
+        try expect(notices.count == 3, "A healthy tick does not poll for the pending request")
+        // A reconnect that reaches ready again asks again, and the data catch-up still runs.
+        let connectionsBefore = await transport.count
+        let demandsBefore = state.demands.count
+        coordinator.reconnect()
+        try await eventually("Another connection") { (await transport.count) > connectionsBefore }
+        try await transport.send("event: ready\ndata: {}\n\n")
+        try await eventually("Ready catch-up after reconnect") { state.demands.count > demandsBefore }
+        try expect(notices.last == .streamReady && notices.filter { $0 == .streamReady }.count == 2,
+                   "Each ready asks once")
+        print("PASS account notices: account event kinds, malformed payloads, fallback-only polling, a check on every ready, no data pull")
+    }
+
     static func main() async {
         do {
             try parserTests()
             try unmappedProfileHintTests()
+            try foreignNamespaceHintTests()
             try await schedulerTests()
             try await pairingCatchUpTests()
             try await manualCatchUpTests()
             try await unavailableServerTests()
+            try await accountNoticeTests()
             try await httpTests()
             guard CommandLine.arguments.count == 2 else { throw Failure.assertion("Missing loopback fixture URL") }
             try await liveHTTPTests(baseURL: CommandLine.arguments[1])

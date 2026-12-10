@@ -202,6 +202,12 @@ typedef NS_ENUM(NSUInteger, BrowserType) {
     BrowserTypeDia
 };
 
+typedef NS_ENUM(NSInteger, PhiAuthenticationKioskDecision) {
+    PhiAuthenticationKioskDecisionProceed,
+    PhiAuthenticationKioskDecisionCanceled,
+    PhiAuthenticationKioskDecisionUnavailable,
+};
+
 /// Loading state mapped from Chromium TabNetworkState.
 typedef NS_ENUM(NSInteger, PhiTabLoadingState) {
     PhiTabLoadingStateNone = 0,
@@ -243,6 +249,9 @@ typedef NS_ENUM(NSInteger, PhiWindowCloseState) {
     PhiWindowCloseStateAttemptingClose = 1,
     /// Alive with the attempting flag cleared — the user kept this window.
     PhiWindowCloseStateNotAttempting = 2,
+    /// Past the beforeunload phase: every tab agreed to close and the unload
+    /// handlers are running. Nothing is waiting on the user from here.
+    PhiWindowCloseStateUnloading = 3,
 };
 
 /// What a `materializeGhostWindow:` attempt did. The two refusals are told
@@ -639,6 +648,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// On the UI thread, resolve the starting URL once. A nil profile uses
+/// Chromium's normal profile selection. Incognito Space supplies its synthetic
+/// profile ID with incognito set. A declined request must not navigate.
+/// Clients implementing this callback also host the read-only authentication Kiosk.
+- (void)resolveAuthenticationKioskWithCommittedOriginForURL:(NSURL *)url
+                               requestID:(NSUUID *)requestID
+                              completion:(void (^)(PhiAuthenticationKioskDecision decision, NSString * _Nullable profileId, BOOL incognito))completion
+    NS_SWIFT_NAME(resolveAuthenticationKiosk(for:requestID:completion:));
+- (void)cancelAuthenticationKioskSelection:(NSUUID *)requestID
+    NS_SWIFT_NAME(cancelAuthenticationKioskSelection(_:));
+
 /// A companion app's page action was chosen in the web-content right-click
 /// menu (the list `setPageActionContextMenu:` pushed). The Mac client sends
 /// `pageActions.invoked` to the channel `channelId` that registered
@@ -870,9 +890,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
             restoredFromWindowId:(int64_t)restoredFromWindowId
                  restoredSpaceId:(NSString * _Nullable)restoredSpaceId
           restoredClosedWindowId:(int64_t)restoredClosedWindowId;
-/// Presentation-aware variant of the above. `presentationContext` is present
-/// only for user-triggered Kiosk opens that native UI should animate. Current
-/// keys are kind (`cursorZoom`) and the screen-coordinate anchorX / anchorY.
+/// Kiosk presentation context. The cursorZoom kind carries screen-coordinate
+/// anchorX / anchorY. The webAuthenticationSession kind requests a read-only
+/// location indicator for the lifetime of the window.
 - (void)mainBrowserWindowCreated:(NSWindow *)window
                             type:(ChromiumBrowserType)browserType
                        profileId:(NSString *)profileId
@@ -2153,6 +2173,16 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
 
+/// MV2 support: the app-level setting that lets Manifest V2 extensions
+/// install and run in every profile, held in Chromium local state (an absent
+/// key means off). It applies only after Phi restarts: setMV2SupportEnabled:
+/// changes the setting but never what this run allows. isMV2SupportInEffect
+/// is the value this run read from the setting at startup, so the two differ
+/// while a change waits for a restart. Main thread only.
+- (BOOL)isMV2SupportEnabled;
+- (void)setMV2SupportEnabled:(BOOL)enabled;
+- (BOOL)isMV2SupportInEffect;
+
 /// Marks Sign out's session-restore discard (Mac ADR 0012). Call this on both
 /// Sign out paths once the Sign out is committed, before closing the windows.
 /// The mark is recorded in Chromium local state and written to disk at once;
@@ -2316,7 +2346,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Get security state and certificate chain for a tab.
 /// @param tabId The tab ID. Pass <= 0 to use active tab in the window.
 /// @param windowId The window ID. Pass <= 0 to use the active window.
-/// @return Dictionary containing security_state/SSLStatus fields and cert chain
+/// @return Dictionary containing the serialized committedOrigin (opaque: "null"),
+///         security_state/SSLStatus fields and cert chain
 ///         DER encoded as Base64 strings.
 - (NSDictionary<NSString *, id> * _Nullable)getTabSecurityInfo:(int64_t)tabId
                                                        windowId:(int64_t)windowId;
@@ -2766,6 +2797,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// Restarts the existing OS request at its original URL in the selected Profile.
+/// A failed switch leaves the current authorization page active.
+- (void)switchAuthenticationWindow:(int64_t)windowId
+                         toProfile:(NSString *)profileId
+                        completion:(void (^)(BOOL switched))completion
+    NS_SWIFT_NAME(switchAuthenticationProfile(windowId:profileId:completion:));
+
 /// Phi auth session state changed on the Mac side (login, logout, token
 /// renewal completion, reauthentication required). No payload by design:
 /// Chromium re-reads the session via GetAuth0AccessTokenSyncly() and
@@ -2973,6 +3011,15 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (BOOL)setMuted:(BOOL)muted expectedToken:(NSString*)expectedToken;
 @end
 
+/// One entry of a tab's Back or Forward list.
+@protocol PhiNavigationHistoryEntry <NSObject>
+/// Identifies the entry within its tab; stays valid while the entry exists.
+@property (nonatomic, assign, readonly) NSInteger uniqueId;
+@property (nonatomic, copy, readonly) NSString *url;
+/// The page title, or the URL when the page has none.
+@property (nonatomic, copy, readonly) NSString *title;
+@end
+
 @protocol WebContentWrapper <NSObject>
 
 /// Lazily created, scoped exclusively to this wrapper's WebContents.
@@ -3072,8 +3119,31 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 - (void)close;
 - (void)reload;
 - (void)reloadBypassingCache;
+/// As Chrome's "Empty Cache and Hard Reload": empties the profile's whole HTTP
+/// cache, not only this site's, then reloads bypassing the cache.
+- (void)reloadClearingCache;
+/// Whether a DevTools window, docked or undocked, inspects this tab.
+@property(nonatomic, readonly) BOOL isDevToolsOpen;
 - (void)goBack;
 - (void)goForward;
+/// Opens a copy of this tab, history included, in a new tab and goes back (or
+/// forward) there. `foreground` activates the new tab.
+- (void)goBackInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goBackInNewTab(foreground:));
+- (void)goForwardInNewTabInForeground:(BOOL)foreground
+    NS_SWIFT_NAME(goForwardInNewTab(foreground:));
+/// The entries before (or after) the current one, nearest first, at most as
+/// many as Chrome lists for a right-click on Back/Forward.
+- (NSArray<id<PhiNavigationHistoryEntry>> *)navigationHistoryEntriesForward:(BOOL)forward
+    NS_SWIFT_NAME(navigationHistoryEntries(forward:));
+/// Goes to an entry from navigationHistoryEntriesForward:; does nothing once
+/// the entry is gone.
+- (void)goToNavigationHistoryEntry:(NSInteger)uniqueId
+    NS_SWIFT_NAME(goToNavigationHistoryEntry(uniqueId:));
+/// As goToNavigationHistoryEntry:, in a copy of this tab opened in a new tab.
+- (void)goToNavigationHistoryEntryInNewTab:(NSInteger)uniqueId
+                                foreground:(BOOL)foreground
+    NS_SWIFT_NAME(goToNavigationHistoryEntryInNewTab(uniqueId:foreground:));
 - (void)stopLoading;
 - (void)navigateToURL:(NSString *)urlString;
 /// navigateToURL for a bound tab (Pinned tab, Bookmark Tab): the load stays in

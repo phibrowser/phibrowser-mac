@@ -261,6 +261,9 @@ struct CommandDispatcher {
                 }
                 return true
             }
+            if let focused = state.focusingTab {
+                MainActor.assumeIsolated { state.expectUndoableClose(of: [focused]) }
+            }
             return false
         case .IDC_FOCUS_LOCATION:
             windowController.openLocationBar(nil)
@@ -429,20 +432,6 @@ struct CommandDispatcher {
                 .findControllerWith(window: window) as? KioskBrowserWindowController,
            let command = interceptedKioskCommand(for: event) {
             return kiosk.handleCommand(command)
-        }
-
-        if let key = ShortcutsKey.eventKeys(for: event)?.canonical {
-            for (command, redo) in [(CommandWrapper.IDC_CONTENT_CONTEXT_UNDO, false), (.IDC_CONTENT_CONTEXT_REDO, true)] {
-                if key == Shortcuts.key(for: command),
-                   let state = AppController.tabCleanupHistoryState(redo: redo),
-                   SpaceSessionControllersManager.shared.findControllerWith(window: window)?.browserState === state {
-                    if !state.isRestoringClearedTabs {
-                        if redo { state.clearTabsUndoManager.redo() }
-                        else { state.clearTabsUndoManager.undo() }
-                    }
-                    return true
-                }
-            }
         }
 
         // An applicable binding owns the key even when its action currently

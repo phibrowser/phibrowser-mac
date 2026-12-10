@@ -94,6 +94,18 @@ final class SpaceSwitchTiming: @unchecked Sendable {
     }
 }
 
+/// One close of a shell window by the user (its close button, ⇧⌘W): the id
+/// and start time its `[WindowClose]` log lines share.
+struct ShellCloseTrace {
+    let id = String(UUID().uuidString.prefix(8))
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+
+    func log(_ message: @autoclosure () -> String) {
+        let elapsed = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
+        AppLogInfo(String(format: "[WindowClose] %@ +%.0fms ", id, elapsed) + message())
+    }
+}
+
 /// App-scoped owner of the Space list and per-window-group active-space
 /// selection.
 ///
@@ -483,6 +495,28 @@ final class SpaceManager: ObservableObject {
         spaces.filter { !Self.isIncognitoSpaceId($0.spaceId) && !$0.isAgentSpace }
     }
 
+    /// The first-run store is empty until its default Space has been seeded.
+    var hasStoredSpacesForAnalytics: Bool { !lastStoreSpaces.isEmpty }
+
+    /// Count ordinary Spaces across windows. The hidden set is applied here
+    /// as well as in `handleSpacesUpdate` because the synchronous bind seed
+    /// is published unfiltered. The list is also unfiltered while the sync
+    /// state has not loaded the account's hidden set (at launch, until the
+    /// login refresh); `hiddenSpaceIdsForCounting` answers from the stored
+    /// set then, so those Spaces are left out from the first count on.
+    var userSpaceCountForAnalytics: Int {
+        Self.userSpaceCountForAnalytics(in: spaces)
+    }
+
+    static func userSpaceCountForAnalytics(
+        in spaces: [Space],
+        hidden: Set<String> = MainActor.assumeIsolated { PhiSpaceSyncState.shared.hiddenSpaceIdsForCounting }
+    ) -> Int {
+        spaces.filter {
+            !isIncognitoSpaceId($0.spaceId) && !$0.isAnyAgentSpace && !hidden.contains($0.spaceId)
+        }.count
+    }
+
     /// One-shot guard for `migrateLegacyFollowGlobalPinsIfNeeded`.
     private var hasMigratedLegacyThemePins = false
 
@@ -738,7 +772,7 @@ final class SpaceManager: ObservableObject {
     /// `AppController.scheduleForwardOpenURLsToChromium`: forwarding earlier
     /// on a cold launch would resolve the URL against a routing table pushed
     /// without the persisted rules and silently bypass Space URL routing.
-    private(set) var hasLoadedURLRules = false
+    @Published private(set) var hasLoadedURLRules = false
 
     /// Loaded once per bind from `AccountUserDefaults.slotsRestoreSnapshot`.
     /// Each entry describes one user-perceived slot at the moment of the
@@ -1316,12 +1350,12 @@ final class SpaceManager: ObservableObject {
     /// its last controller closes (see `SpaceWindowSlot.unregisterWindow`),
     /// `SpaceSessionControllersManager.removeEmptyDanglingSlots`, and
     /// `reclaimMintedSlot` below when a mint's window never arrived.
-    func removeSlot(_ slot: SpaceWindowSlot) {
+    func removeSlot(_ slot: SpaceWindowSlot, shellClose: ShellCloseTrace? = nil) {
         // Resolved before the reattach binding below is dropped — it is the
         // binding that scopes the park set to this slot's entries.
         let parkedGhosts = parkedGhostEntries(for: slot)
         slots.removeAll { $0 === slot }
-        slot.closeShellIfPresent()
+        slot.closeShellIfPresent(hidingFirstFor: shellClose)
         // Paired with the mint line in `createSlot`: the two together are what
         // let a log bundle tell "the registry drained" from "one slot stayed
         // behind", which is the whole of the windowless-reopen predicate.
@@ -1571,6 +1605,39 @@ final class SpaceManager: ObservableObject {
         return spawnPersistedSpaceWindow()
     }
 
+    /// A Dock click that found only shells already off screen for their
+    /// close; answered once the last of them is gone.
+    private var hasReopenDeferredDuringHiddenClose = false
+
+    /// Holds a Dock reopen back while every browser window left belongs to a
+    /// shell hidden ahead of its teardown (`isShellHiddenForClose`). Those
+    /// slots still hold windows, so the windowless reopen would refuse and
+    /// Chromium's handler would open a window of its own.
+    func deferReopenDuringHiddenClose() -> Bool {
+        guard slots.contains(where: { $0.isShellHiddenForClose }),
+              !slots.contains(where: {
+                  !$0.isShellHiddenForClose
+                      && (!$0.windowsBySpaceId.isEmpty || $0.hasSpawnInFlight)
+              }),
+              !liveNonShadowWindows.contains(where: {
+                  $0.slot?.isShellHiddenForClose != true
+              }) else { return false }
+        hasReopenDeferredDuringHiddenClose = true
+        AppLogInfo("[SpaceManager] reopen deferred: the windows left are shells hidden for their close")
+        return true
+    }
+
+    func answerReopenDeferredDuringHiddenClose() {
+        guard hasReopenDeferredDuringHiddenClose,
+              !slots.contains(where: { $0.isShellHiddenForClose }) else { return }
+        hasReopenDeferredDuringHiddenClose = false
+        // A turn later: the window whose close ended the wait is still in the
+        // window registry here.
+        DispatchQueue.main.async { [weak self] in
+            _ = self?.reopenOnPersistedSpaceIfWindowless()
+        }
+    }
+
     /// True when the app has no browser window but has hosted a slot window this
     /// session, or is still in its silent launch — the state a Dock reopen or
     /// an external-link open handles.
@@ -1654,13 +1721,15 @@ final class SpaceManager: ObservableObject {
     /// expression, not two: a second spelling of the same rule would drift
     /// from the predicate, and the drifted line would misattribute the refusal
     /// — the one thing that line exists to say.
-    private var liveNonShadowWindowCount: Int {
+    private var liveNonShadowWindowCount: Int { liveNonShadowWindows.count }
+
+    private var liveNonShadowWindows: [SpaceSessionController] {
         SpaceSessionControllersManager.shared.getAllWindows()
             .filter {
                 $0.browserType != .shadow
                     && $0.browserType != .kiosk
                     && $0.browserType != .kioskIncognito
-            }.count
+            }
     }
 
     /// Opens a single plain window on the persisted last-active Space — the
@@ -6219,6 +6288,8 @@ final class SpaceManager: ObservableObject {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
             return
         }
+        // The OS request is bound to this window's WebContents until completion.
+        guard (sourceState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // A Kiosk carries the default Space id only as a BrowserState placeholder;
         // it does not belong to that Space. Keep the ordinary same-Space no-op,
         // but let Kiosk transfer into the real default Space.
@@ -6323,6 +6394,8 @@ final class SpaceManager: ObservableObject {
                     }
                     if !recreatesURL {
                         guard let sourceWrapper else { return }
+                        sourceState.recordSpaceMove([sourceState.tabSpaceMoveUndo([tab], to: targetSpaceId)],
+                                                    spaceId: targetSpaceId)
                         let stripIndex = targetState.scheduleSpaceTabMove(tabGuid: tabGuid)
                         sourceWrapper.moveSplit(toWindow: targetState.windowId.int64Value,
                                                 at: stripIndex)
@@ -6391,7 +6464,7 @@ final class SpaceManager: ObservableObject {
 
     private func captureKioskOpenedInSpace() {
         PostHogSDK.shared.capture("kiosk_opened_in_space", properties: [
-            "total_spaces": spaces.count,
+            "total_spaces": userSpaceCountForAnalytics,
         ])
     }
 
@@ -6434,7 +6507,7 @@ final class SpaceManager: ObservableObject {
 
         @MainActor
         func closeSourceTabsAfterURLRecreation() {
-            tabs.forEach { $0.close() }
+            tabs.forEach { $0.close(recordingUndo: false) }
         }
     }
 
@@ -6529,7 +6602,9 @@ final class SpaceManager: ObservableObject {
             return false
         }
 
-        slot.activate(spaceId: targetSpaceId, onSwapSettled: { [weak slot] in
+        slot.activate(spaceId: targetSpaceId, onActivationFailed: {
+            MainActor.assumeIsolated { completion(false) }
+        }, onSwapSettled: { [weak slot] in
             MainActor.assumeIsolated {
                 guard let slot,
                       let targetState = slot.windowController(for: targetSpaceId)?.browserState else {
@@ -6668,7 +6743,7 @@ final class SpaceManager: ObservableObject {
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
     }
 
-    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil) {
+    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true) {
         guard acceptsStoreAction(from: expectedStoreIdentifier),
               !pendingDeletionSpaceIds.contains(spaceId) else { return }
         // Incognito Spaces have no store rows to delete — "delete" for them
@@ -6706,6 +6781,7 @@ final class SpaceManager: ObservableObject {
             return
         }
         let deletionStoreIdentifier = storeIdentifier
+        let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
         closeSpaceWindows(spaceId: spaceId) { [weak self] succeeded in
             guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
@@ -6713,15 +6789,17 @@ final class SpaceManager: ObservableObject {
                 self.pendingDeletionSpaceIds.remove(spaceId)
                 return
             }
-            self.finishDeletingSpace(spaceId: spaceId)
+            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot)
         }
     }
 
     /// Called only after every slot has finished presenting its replacement.
     /// `completion` (the pairing reset's awaitable entry only) reports whether the cascade
     /// committed; it is called exactly once on every path.
-    private func finishDeletingSpace(spaceId: String, completion: ((Bool) -> Void)? = nil) {
+    private func finishDeletingSpace(spaceId: String, undoSnapshot: SpaceSnapshot? = nil,
+                                     completion: ((Bool) -> Void)? = nil) {
         discardClaimedSpaceContent(spaceId: spaceId)
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         let remainingUserSpaces = userSpaces.filter {
             $0.spaceId != spaceId && !pendingDeletionSpaceIds.contains($0.spaceId)
         }
@@ -6811,6 +6889,7 @@ final class SpaceManager: ObservableObject {
                 self.handleSpacesUpdate(account.localStorage.getAllSpaces())
                 self.pendingDeletionSpaceIds.remove(spaceId)
                 self.reloadURLRulesFromStore()
+                if let undoSnapshot { SpaceUndoCenter.shared.recordSpaceDeletion(undoSnapshot) }
                 completion?(true)
             } catch {
                 // Nothing was delivered, so there is nothing to roll back in sync.
@@ -7732,6 +7811,36 @@ final class SpaceManager: ObservableObject {
     /// Removes all per-Space theme maps' entries for a Space id that is
     /// going away for good; nothing else prunes them and the id never
     /// comes back.
+    func themeRecords(forSpaceId spaceId: String) -> SpaceThemeRecords {
+        guard let defaults = boundAccount?.userDefaults else { return SpaceThemeRecords() }
+        return SpaceThemeRecords(themeId: defaults.spaceThemeIds()[spaceId],
+                                 palette: defaults.spaceThemePalettes()[spaceId],
+                                 overlayOpacities: defaults.spaceOverlayOpacities()[spaceId],
+                                 saturations: defaults.spaceThemeSaturations()[spaceId],
+                                 pureSliderValue: defaults.spacePureThemeSliderValues()[spaceId])
+    }
+
+    func restoreThemeRecords(_ records: SpaceThemeRecords, forSpaceId spaceId: String) {
+        guard let defaults = boundAccount?.userDefaults else { return }
+        if let themeId = records.themeId {
+            defaults.setSpaceThemeIds(defaults.spaceThemeIds().merging([spaceId: themeId]) { $1 })
+        }
+        if let palette = records.palette {
+            _ = defaults.setSpaceThemePalettes(defaults.spaceThemePalettes().merging([spaceId: palette]) { $1 })
+        }
+        if let opacities = records.overlayOpacities {
+            defaults.setSpaceOverlayOpacities(defaults.spaceOverlayOpacities().merging([spaceId: opacities]) { $1 })
+        }
+        if let saturations = records.saturations {
+            defaults.setSpaceThemeSaturations(defaults.spaceThemeSaturations().merging([spaceId: saturations]) { $1 })
+        }
+        if let value = records.pureSliderValue {
+            defaults.setSpacePureThemeSliderValues(defaults.spacePureThemeSliderValues().merging([spaceId: value]) { $1 })
+        }
+        reapplyResolvedTheme(forSpaceId: spaceId)
+        postSpaceThemeDidChange(spaceId: spaceId)
+    }
+
     func clearThemeRecords(forSpaceId spaceId: String) {
         guard let account = boundAccount else { return }
         var palettes = account.userDefaults.spaceThemePalettes()
@@ -8856,6 +8965,7 @@ final class SpaceManager: ObservableObject {
     private func removeIncognitoSpaceDescriptor(_ spaceId: String) {
         guard incognitoSpaces.contains(where: { $0.spaceId == spaceId }) else { return }
         incognitoSpaces.removeAll { $0.spaceId == spaceId }
+        MainActor.assumeIsolated { SpaceUndoCenter.shared.removeEntries(spaceId: spaceId) }
         claimedSpaceContent.removeValue(forKey: spaceId)
         clearThemeRecords(forSpaceId: spaceId)
         refreshIncognitoSpacePresence()
@@ -9153,6 +9263,8 @@ final class SpaceManager: ObservableObject {
 /// once.
 final class SpaceWindowSlot: ObservableObject {
 
+    @MainActor private(set) lazy var undoHistory = WindowUndoHistory()
+
     @MainActor private var storedMediaController: SidebarMediaController?
 
     @MainActor var sidebarMediaController: SidebarMediaController {
@@ -9195,30 +9307,15 @@ final class SpaceWindowSlot: ObservableObject {
     @Published private(set) var activeSpaceId: String?
 
     /// The Space pip being drag-reordered in this window's strip, shared by
-    /// every Space's strip (see `SpacesStripView.stripDraggingId`).
+    /// every Space's strip: a pip press switches Spaces at once, so a drag
+    /// that goes on from that press is sourced by the strip of the Space
+    /// just left and dropped on the strip of the Space now shown.
     @Published var stripReorderDraggingId: String?
-
-    /// Index of the first pip inside the strip's sliding viewport, shared by
-    /// every Space's strip in this window (see
-    /// `SpacesStripView.stripStartIndex`). Each hosted session keeps its own
-    /// strip resident in the shell; a switch shows the leaving one sliding and
-    /// then reveals the entering one, and the two can only line up at the
-    /// hand-over when they read the same viewport.
-    @Published var stripViewportStart: Int = 0
-    /// The pip row's width as last measured by a strip on screen, 0 before
-    /// any has been. Every strip computes `stripViewportStart` at this width
-    /// rather than its own, so a hidden strip laid out at some other width
-    /// can't move the viewport. Plain storage: the width changes every frame
-    /// of a divider drag and must not re-render the strips.
-    var stripViewportWidth: CGFloat = 0
 
     /// The reorder surface of the strip on screen — the presented session's
     /// — for a drag that began as a press in another Space's strip.
     func presentedSpacesStripReorderView() -> SpacesStripReorderView? {
-        guard let strip = visibleController?.mainSplitViewController.sidebarViewController.spacesStripRowView else {
-            return nil
-        }
-        return SpacesStripReorderView.first(in: strip)
+        activeStripRowView()?.reorderView
     }
 
     /// The last REGULAR Space (not agent, not Incognito) this slot surfaced.
@@ -9243,7 +9340,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// sidebar. The Spaces strip stays visible above the form for reference and
     /// observes this to disable pip clicks — switching Spaces would swap the
     /// form's window away — while keeping the hover info card live (see
-    /// `SpacesStripView.spacePip` / `isHoverCardPresented`).
+    /// `SpacesStripRowView`).
     @Published var isCreatingSpace: Bool = false
 
     /// Storage value (`IconPickerSelection.storageValue`) of the icon the
@@ -9265,7 +9362,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// menu-bar Spaces menu, and the sidebar's "…" overflow menu, which all
     /// share `activateSpaceFromMenu`. Cleared when the pointer leaves the pip
     /// in the visible window's strip, moves onto another pip, or re-enters the
-    /// clicked pip past the hand-off window (see `SpacesStripView` and
+    /// clicked pip past the hand-off window (see `SpacesStripRowView` and
     /// `isHoverCardSuppressionStale`).
     @Published var hoverCardSuppressedSpaceId: String?
 
@@ -9350,7 +9447,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// row is out of the hierarchy (or zero-width), and verifying hovers
     /// against it would veto genuine floating-strip hovers — so the floating
     /// panel's row is the authority then; the docked sidebar's row otherwise.
-    private func activeStripRowView() -> NSView? {
+    private func activeStripRowView() -> SpacesStripRowView? {
         guard let split = visibleController?.mainSplitViewController else { return nil }
         let webContent = split.webContentContainerViewController
         if let panel = webContent.floatingSidebarContainerView, panel.isHidden == false,
@@ -9512,6 +9609,16 @@ final class SpaceWindowSlot: ObservableObject {
     /// screen (a background Space's `beforeunload` prompt, or a vetoed
     /// cascade's survivor) to take that tree out.
     private var cascadeClosedPresented: SpaceSessionController?
+    /// Set while a close started by `shellRequestedClose` is in flight.
+    private var shellCloseTrace: ShellCloseTrace?
+    /// That close took the shell off screen before its sessions drained.
+    private var hidShellAheadOfTeardown = false
+    private var memberCountAtLastVetoPoll: Int?
+
+    /// The shell is off screen for a close whose sessions are still draining.
+    var isShellHiddenForClose: Bool {
+        hidShellAheadOfTeardown && shell?.window.isVisible == false
+    }
 
     /// True while a window-driven close is cascading this slot's windows
     /// shut. Read by `SpaceManager.handleSpacesUpdate`'s reconciliation so a
@@ -9983,16 +10090,16 @@ final class SpaceWindowSlot: ObservableObject {
         timing.target = SpaceManager.isIncognitoSpaceId(spaceId) ? "incognito" : "regular"
         timing.mark("activate.begin")
         defer { timing.mark("activate.return") }
-        weak var preparedStrip: SpacesStripHostingView?
+        weak var preparedStrip: SpacesStripRowView?
         let onActivationFailed: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("activation.failed_or_dropped")
             timing.presentationFinished = true
             timing.flush()
             failure?()
         }
         let onSwapSettled: (() -> Void)? = {
-            preparedStrip?.cancelSpacesChipFlight(toSpaceId: spaceId)
+            preparedStrip?.releaseHeldSelection(for: spaceId)
             timing.mark("switch.settled")
             timing.presentationFinished = true
             timing.flush()
@@ -10107,9 +10214,6 @@ final class SpaceWindowSlot: ObservableObject {
                                                              toSpaceId: spaceId)
             }
             activeSpaceId = spaceId
-            if animated, preparedStrip == nil, let previousSpaceId {
-                beginChipFlight(fromSpaceId: previousSpaceId, toSpaceId: spaceId)
-            }
             timing.mark("active_space.publish.end")
             manager.persistActiveSpaceId(spaceId)
             timing.mark("active_space.persist.end")
@@ -10120,7 +10224,7 @@ final class SpaceWindowSlot: ObservableObject {
             timing.mark("slot_snapshot.persist.end")
             if userInitiated {
                 PostHogSDK.shared.capture("space_switched", properties: [
-                    "total_spaces": manager.spaces.count,
+                    "total_spaces": manager.userSpaceCountForAnalytics,
                 ])
             }
         }
@@ -10426,13 +10530,75 @@ final class SpaceWindowSlot: ObservableObject {
         return NSRect(origin: origin, size: size)
     }
 
+    /// Why a closing shell stays on screen until its teardown is done: AppKit
+    /// owns the way out of a fullscreen Space, and a miniaturized shell is
+    /// not on screen to begin with.
+    private func earlyHideSkipReason(for shell: ShellWindowController) -> String? {
+        if shellFullScreenTransitionTarget != nil { return "fullscreen transition" }
+        if fullscreenTargetDisplayId != nil { return "display move" }
+        if shell.window.styleMask.contains(.fullScreen) { return "fullscreen" }
+        if shell.window.isMiniaturized { return "miniaturized" }
+        return nil
+    }
+
+    /// Takes the shell off screen once no member's close is waiting on the
+    /// user any more — each is past its beforeunload phase (`.unloading`) or
+    /// delete-scheduled (`.gone`) — rather than once the last of them has
+    /// been torn down. A member a prompt is holding is not there yet, so a
+    /// close that can still be vetoed keeps its shell.
+    private func hideShellIfCloseIsCommitted() {
+        guard let shellClose = shellCloseTrace, isCascadingSlotClose,
+              !hidShellAheadOfTeardown, !hasSpawnInFlight,
+              let shell, earlyHideSkipReason(for: shell) == nil,
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              !windowsBySpaceId.isEmpty else { return }
+        var unloading = 0
+        for controller in windowsBySpaceId.values {
+            switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
+            case .gone: break
+            case .unloading: unloading += 1
+            default: return
+            }
+        }
+        hidShellAheadOfTeardown = true
+        shell.hideAheadOfTeardown()
+        shellClose.log("early hide: no member waits on the user, remaining=\(windowsBySpaceId.count) unloading=\(unloading)")
+    }
+
+    /// The members answer their beforeunload round trips on their own time,
+    /// with nothing reported back, so the close asks again at this interval.
+    /// Past the duration only an unanswered prompt is left, and each member
+    /// that unregisters asks once more.
+    private static let earlyHideCheckInterval: TimeInterval = 0.015
+    private static let earlyHideCheckDuration: TimeInterval = 3
+
+    private func scheduleEarlyHideCheck(for closeId: String, until deadline: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.earlyHideCheckInterval) { [weak self] in
+            guard let self, self.shellCloseTrace?.id == closeId,
+                  !self.hidShellAheadOfTeardown,
+                  ProcessInfo.processInfo.systemUptime < deadline else { return }
+            self.hideShellIfCloseIsCommitted()
+            self.scheduleEarlyHideCheck(for: closeId, until: deadline)
+        }
+    }
+
     /// Closes the shell for good. Called when the slot leaves the registry;
     /// without a shell only the observers and dormant sessions are dropped.
-    func closeShellIfPresent() {
+    func closeShellIfPresent(hidingFirstFor shellClose: ShellCloseTrace? = nil) {
         // The sidebar-width subscription retains the shell's sidebar host
         // view, whose resident strips retain this slot: without the explicit
         // teardown neither is ever released.
         invalidate()
+        // A close the user asked for leaves the screen before the dormant
+        // trees are taken apart, not after.
+        if let shellClose, let shell, !isShellHiddenForClose {
+            if let reason = earlyHideSkipReason(for: shell) {
+                shellClose.log("early hide skipped: \(reason)")
+            } else {
+                shell.hideForTeardown()
+                shellClose.log("orderOut/flush returned")
+            }
+        }
         discardDormantSessions()
         guard let shell else { return }
         self.shell = nil
@@ -11389,6 +11555,10 @@ final class SpaceWindowSlot: ObservableObject {
         guard !isCascadingSlotClose else { return false }
         manager?.flushPendingSlotsSnapshotPersist()
         AppLogInfo("[SpaceWindowSlot] shell close requested; cascading \(windowsBySpaceId.count) session(s) via Chromium")
+        let trace = ShellCloseTrace()
+        shellCloseTrace = trace
+        let tabCount = windowsBySpaceId.values.reduce(0) { $0 + $1.browserState.tabs.count }
+        trace.log("begin live=\(windowsBySpaceId.count) tabs=\(tabCount) dormant=\(dormantSessionsBySpaceId.count)")
         isCascadingSlotClose = true
         windowCloseGhosts = SpaceManager.sendWindowCloseRecord(
             UUID().uuidString,
@@ -11396,7 +11566,13 @@ final class SpaceWindowSlot: ObservableObject {
             frontWindowId: visibleController?.windowId,
             parkedGhosts: manager?.windowCloseGhosts(for: self) ?? [],
             bridge: ChromiumLauncher.sharedInstance().bridge)
+        hidShellAheadOfTeardown = false
+        memberCountAtLastVetoPoll = nil
         cascadeCloseRemainingWindows()
+        hideShellIfCloseIsCommitted()
+        scheduleEarlyHideCheck(
+            for: trace.id,
+            until: ProcessInfo.processInfo.systemUptime + Self.earlyHideCheckDuration)
         scheduleCascadeVetoRecovery()
         return false
     }
@@ -11906,7 +12082,7 @@ final class SpaceWindowSlot: ObservableObject {
         private var swipeTimer: Timer?
         private var swipeObservers: [NSObjectProtocol] = []
         private var swipeAppearances: [(view: NSView, appearance: NSAppearance?)] = []
-        private weak var swipeStrip: SpacesStripHostingView?
+        private weak var swipeStrip: SpacesStripRowView?
         var isTrackingSwipe: Bool { interactive && !finished && !swipeSettling }
         var swipeStep: Int { enteringStartDx > 0 ? 1 : -1 }
         /// The slide is a Core Animation animation, not a timer: once its
@@ -12008,8 +12184,7 @@ final class SpaceWindowSlot: ObservableObject {
                 }
                 updateInteractiveChrome(p)
                 if let source = leaving?.spaceId {
-                    swipeStrip?.stripGeometry?.swipeSelection = .init(source: source,
-                        target: enteringSpaceId, progress: p)
+                    swipeStrip?.setSwipeSelection(source: source, target: enteringSpaceId, progress: p)
                 }
             }
             CATransaction.commit()
@@ -12117,7 +12292,7 @@ final class SpaceWindowSlot: ObservableObject {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                swipeStrip?.stripGeometry?.swipeSelection = nil
+                swipeStrip?.clearSwipeSelection()
                 if canCommit {
                     // The preview already travelled to its destination. The normal
                     // activation performs the one real hand-over without replaying.
@@ -12146,7 +12321,7 @@ final class SpaceWindowSlot: ObservableObject {
             slot?.shell?.split.floatingSidebarHost.beginSpaceSwitch()
             if interactive {
                 if let leaving, let slot {
-                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView as? SpacesStripHostingView
+                    swipeStrip = slot.spaceSwitchSurface(of: leaving).spacesStripRowView
                 }
                 if let window = slot?.shell?.window {
                     for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
@@ -12336,13 +12511,11 @@ final class SpaceWindowSlot: ObservableObject {
             controller.installPageTreeInShell()
             timing?.mark("page.install.end")
             CATransaction.commit()
-            // One turn later: the strip's SwiftUI update (the chip and
-            // viewport sliding to the new pip in the leaving sidebar's
-            // header) has been pending since the active Space flipped, and
-            // commits only when the main thread frees up. Starting the
-            // band's clock in the same turn puts the two motions on the same
-            // frames; started here, the band ran a few frames ahead and the
-            // landing cut the strip's slide short.
+            // One turn later. The hop was added so the SwiftUI strip's
+            // pending update and the band started on the same frames.
+            // `SpacesStripRowView` starts its motion with the active-Space
+            // flip and no longer needs it; it stays until the band's start
+            // is measured without it.
             DispatchQueue.main.async { [weak self, weak controller] in
                 guard let self, let controller, !self.finished else { return }
                 self.startMotion(controller)
@@ -12535,29 +12708,11 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    /// Flies the on-screen strip's glass chip to the new active pip, in the
-    /// same turn as the `activeSpaceId` flip that moves the SwiftUI chip.
-    /// The band slide can start a whole main-thread block later (a dormant
-    /// session's tree bind, a cold spawn); a flight started then restarted
-    /// from the source pip behind a chip that had already moved.
-    private func beginChipFlight(fromSpaceId: String, toSpaceId: String) {
-        guard !isCreatingSpace, let shell, shell.window.isVisible,
-              let leaving = visibleController, leaving.spaceId == fromSpaceId,
-              leaving.mainSplitViewController.isViewLoaded else { return }
-        let surface = spaceSwitchSurface(of: leaving)
-        guard surface.view.window === shell.window,
-              !surface.view.isHiddenOrHasHiddenAncestor else { return }
-        _ = surface.beginSpacesChipFlight(fromSpaceId: fromSpaceId,
-                                          toSpaceId: toSpaceId,
-                                          pipCount: presentedSpaces.count,
-                                          duration: Self.swapAnimationDuration)
-    }
-
     /// New Incognito Spaces have neither a rendered pip nor a ready Browser.
     /// Render their icon first and hold selection until the content slide
     /// starts. Existing Spaces keep the normal immediate-selection path.
     private func prepareNewIncognitoSelection(fromSpaceId: String,
-                                              toSpaceId: String) -> SpacesStripHostingView? {
+                                              toSpaceId: String) -> SpacesStripRowView? {
         guard SpaceManager.isIncognitoSpaceId(toSpaceId),
               windowsBySpaceId[toSpaceId] == nil, dormantSessionsBySpaceId[toSpaceId] == nil,
               !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional,
@@ -12569,9 +12724,8 @@ final class SpaceWindowSlot: ObservableObject {
         guard surface.view.window === shell.window,
               !surface.view.isHiddenOrHasHiddenAncestor,
               !surface.spaceSwitchBandFrame.isEmpty,
-              let strip = surface.spacesStripRowView as? SpacesStripHostingView,
-              strip.stripGeometry?.showsPagination == false else { return nil }
-        strip.prepareSpacesSelection(fromSpaceId: fromSpaceId, toSpaceId: toSpaceId)
+              let strip = surface.spacesStripRowView, !strip.showsPagination else { return nil }
+        strip.holdSelection(on: fromSpaceId, until: toSpaceId)
         return strip
     }
 
@@ -12637,15 +12791,12 @@ final class SpaceWindowSlot: ObservableObject {
                 prevThemeContext.setTheme(Self.interpolatedTheme(from: sourceTheme, to: targetTheme, progress: progress))
             },
             startLeavingChrome: { [weak self, weak prevSurface] in
-                (prevSurface?.spacesStripRowView as? SpacesStripHostingView)?
-                    .beginPreparedSpacesChipFlight(toSpaceId: enteringSpaceId,
-                                                   pipCount: self?.presentedSpaces.count ?? 0,
-                                                   duration: duration)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId, duration: duration)
                 self?.rampWindowTheme(prevThemeContext, from: sourceTheme, to: targetTheme, duration: duration)
                 prevSurface?.rampSpaceTint(fromHex: sourceColorHex, toHex: targetColorHex, duration: duration)
             },
             restoreLeavingTheme: { [weak self, weak prevSurface] in
-                prevSurface?.cancelSpacesChipFlight(toSpaceId: enteringSpaceId)
+                prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId)
                 self?.themeRampTimer?.invalidate()
                 self?.themeRampTimer = nil
                 prevThemeContext.setTheme(sourceTheme)
@@ -13289,10 +13440,17 @@ final class SpaceWindowSlot: ObservableObject {
             } else if controller.isHosted {
                 cascadeClosedPresented = controller
             }
+            shellCloseTrace?.log("session unregistered windowId=\(controller.windowId) remaining=\(windowsBySpaceId.count)")
             if windowsBySpaceId.isEmpty {
                 isCascadingSlotClose = false
                 cascadeClosedPresented = nil
-                manager?.removeSlot(self)
+                let shellClose = shellCloseTrace
+                shellCloseTrace = nil
+                manager?.removeSlot(self, shellClose: shellClose)
+                shellClose?.log("slot removed, outcome=drained")
+                manager?.answerReopenDeferredDuringHiddenClose()
+            } else {
+                hideShellIfCloseIsCommitted()
             }
             return
         }
@@ -13372,7 +13530,7 @@ final class SpaceWindowSlot: ObservableObject {
             if let bridge = ChromiumLauncher.sharedInstance().bridge {
                 for controller in self.windowsBySpaceId.values {
                     switch bridge.windowCloseState(forWindowId: Int64(controller.windowId)) {
-                    case .attemptingClose: attempting += 1
+                    case .attemptingClose, .unloading: attempting += 1
                     case .gone: gone += 1
                     case .notAttempting: kept += 1
                     @unknown default: attempting += 1
@@ -13385,7 +13543,17 @@ final class SpaceWindowSlot: ObservableObject {
                 attempting = self.windowsBySpaceId.count
             }
             guard attempting == 0, gone == 0 else {
-                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))")
+                let closeId = self.shellCloseTrace.map { " close=\($0.id)" } ?? ""
+                AppLogInfo("[SpaceWindowSlot] cascade close still in flight; re-polling (survivors=\(self.windowsBySpaceId.count) attempting=\(attempting) gone=\(gone) kept=\(kept))\(closeId)")
+                // No member left since the last poll: the wait goes back on
+                // screen, where it was before the early hide.
+                if self.isShellHiddenForClose,
+                   self.memberCountAtLastVetoPoll == self.windowsBySpaceId.count {
+                    self.shellCloseTrace?.log("early hide undone: no member left in \(Self.cascadeVetoRecoveryDelay)s")
+                    self.shell?.show()
+                    self.manager?.answerReopenDeferredDuringHiddenClose()
+                }
+                self.memberCountAtLastVetoPoll = self.windowsBySpaceId.count
                 self.scheduleCascadeVetoRecovery()
                 return
             }
@@ -13394,6 +13562,9 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     private func recoverFromVetoedCascade() {
+        shellCloseTrace?.log("outcome=vetoed survivors=\(windowsBySpaceId.count)")
+        shellCloseTrace = nil
+        hidShellAheadOfTeardown = false
         isCascadingSlotClose = false
         // The survivors no longer close with the Window that was announced;
         // a later close of one of them must come back on its own.
@@ -15241,5 +15412,59 @@ final class PairingResetResumeOnce<Value> {
         timer?.cancel()
         timer = nil
         continuation.resume(returning: value)
+    }
+}
+
+struct SpaceThemeRecords {
+    var themeId: String?
+    var palette: ThemePalette?
+    var overlayOpacities: [String: Double]?
+    var saturations: [String: Double]?
+    var pureSliderValue: Double?
+}
+
+extension SpaceManager {
+    /// What Undo needs to recreate a user Space that is about to be deleted.
+    @MainActor
+    func snapshot(ofSpace spaceId: String) -> SpaceSnapshot? {
+        let ordered = userSpaces
+        guard let index = ordered.firstIndex(where: { $0.spaceId == spaceId }),
+              let store = boundAccount?.localStorage else { return nil }
+        let space = ordered[index]
+        return SpaceSnapshot(space: space,
+                             afterSpaceId: index > 0 ? ordered[index - 1].spaceId : nil,
+                             theme: themeRecords(forSpaceId: spaceId),
+                             rules: rules(forSpaceId: spaceId),
+                             store: store)
+    }
+
+    /// Creates a new Space from `snapshot` and returns its id.
+    @MainActor
+    func recreateSpace(from snapshot: SpaceSnapshot) -> String? {
+        guard let store = boundAccount?.localStorage, store.identifier == snapshot.storeIdentifier,
+              let spaceId = createSpace(name: snapshot.name, colorHex: snapshot.colorHex,
+                                        iconName: snapshot.iconName, profileId: snapshot.profileId,
+                                        makeDefaultActive: false, afterSpaceId: snapshot.afterSpaceId) else {
+            return nil
+        }
+        if snapshot.afterSpaceId == nil {
+            reorder(spaceIds: [spaceId] + spaces.map(\.spaceId).filter { $0 != spaceId })
+        }
+        restoreThemeRecords(snapshot.theme, forSpaceId: spaceId)
+        snapshot.restoreContents(into: spaceId, store: store)
+        let rules = snapshot.rules.map {
+            LocalStore.URLRuleDraft(host: $0.host, pathPrefix: $0.pathPrefix, askBeforeRouting: $0.askBeforeRouting,
+                                    spaceId: spaceId, sortOrder: $0.sortOrder)
+        }
+        if !rules.isEmpty {
+            Task { @MainActor in
+                do {
+                    try await applyRuleEdits(upserts: rules, deletedIds: [])
+                } catch {
+                    AppLogError("[SpaceUndo] Failed to restore URL rules: \(error)")
+                }
+            }
+        }
+        return spaceId
     }
 }

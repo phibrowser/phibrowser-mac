@@ -52,7 +52,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     /// sidebar the row sits above it, so the bar's gap under the nav row
     /// becomes its gap under the row.
     static func spaceSwitchBandHeight(addressInSidebar: Bool) -> CGFloat {
-        let band = spaceSwitchTopOffset(addressInSidebar: addressInSidebar) + SpacesStripView.sidebarHeight
+        let band = spaceSwitchTopOffset(addressInSidebar: addressInSidebar) + SpacesStripRowView.height
         guard addressInSidebar else { return band }
         return band + addressViewTopOffsetBelowSpaceSwitch - addressViewTopOffset
     }
@@ -199,6 +199,9 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }()
     
     
+    private let navigationHistoryMenu = NavigationHistoryMenuPresenter()
+    private let reloadMenu = ReloadMenuPresenter()
+
     private lazy var backButton: HoverableButtonNSView = {
         let image = NSImage.configureSymbolImage(systemName: "chevron.left", pointSize: 13, weight: .regular, color: .black)
         let config = HoverableButtonConfig(image: .sidebarBackward,
@@ -208,6 +211,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                                            imageTintColor: .textPrimary,
                                            cornerRadius: 4)
         let button = HoverableButtonNSView(config: config, target: self, selector: #selector(backButtonClicked))
+        button.secondaryAction = { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.navigationHistoryMenu.show(forward: false, browserState: self.browserState, in: button)
+        }
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
         }
@@ -223,6 +230,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                                            imageTintColor: .textPrimary,
                                            cornerRadius: 4)
         let button = HoverableButtonNSView(config: config, target: self, selector: #selector(forwardButtonClicked))
+        button.secondaryAction = { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.navigationHistoryMenu.show(forward: true, browserState: self.browserState, in: button)
+        }
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
         }
@@ -246,6 +257,14 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         )
         button.snp.makeConstraints { make in
             make.size.equalTo(NSSize(width: 24, height: 24))
+        }
+        let secondaryClick = SecondaryClickPassthroughNSView()
+        secondaryClick.onSecondaryClick = { [weak self] in
+            self?.reloadMenu.show(browserState: self?.browserState)
+        }
+        button.addSubview(secondaryClick)
+        secondaryClick.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
         }
         return button
     }()
@@ -492,7 +511,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 make.leading.trailing.equalToSuperview()
                 spaceSwitchTopConstraint = make.top.equalTo(stackView.snp.bottom)
                     .offset(Self.spaceSwitchTopOffset(addressInSidebar: addressInSidebar)).constraint
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         } else {
             spaceSwitchControlRowLeading = nil
@@ -944,13 +963,13 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     @objc private func backButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        browserState?.focusingTab?.goBack()
+        browserState?.focusingTab?.goBack(forButtonClick: NSApp.currentEvent)
     }
 
     @objc private func forwardButtonClicked() {
         if browserState?.closePeekForBackForwardNavigation() == true { return }
         if browserState?.closeReaderOverlayForBackForwardNavigation() == true { return }
-        browserState?.focusingTab?.goForward()
+        browserState?.focusingTab?.goForward(forButtonClick: NSApp.currentEvent)
     }
     
     @objc private func refreshButtonClicked() {
@@ -1041,7 +1060,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 pinToLeadingEdge(make, inset: leading)
                 pinToTrailingEdge(make, inset: 0)
                 make.centerY.equalTo(sidebarButton)
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         } else {
             guard spaceSwitchSitsInControlRow else { return }
@@ -1050,7 +1069,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 make.leading.trailing.equalToSuperview()
                 spaceSwitchTopConstraint = make.top.equalTo(stackView.snp.bottom)
                     .offset(Self.spaceSwitchTopOffset(addressInSidebar: isSidebarLayout(layoutMode))).constraint
-                make.height.equalTo(SpacesStripView.sidebarHeight)
+                make.height.equalTo(SpacesStripRowView.height)
             }
         }
         setSpaceSwitchSitsInControlRow(inControlRow)

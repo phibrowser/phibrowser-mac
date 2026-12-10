@@ -10,6 +10,12 @@ import Cocoa
 /// without reparenting or redrawing them. A trailing centre instead puts them
 /// in the window's top-right corner in right-to-left order, close outermost.
 ///
+/// The titlebar's layout direction follows the side the lights are on, so
+/// AppKit orders them itself and anchors what it attaches to them to the same
+/// side: the window-sharing button shown while the window is captured covers
+/// the group from the close button inward, and runs past the window edge when
+/// the group is mirrored inside a left-to-right titlebar.
+///
 /// The placement is absolute, not an offset from AppKit's: the titlebar height
 /// Chromium reports is what AppKit centres the discs in, and anything that
 /// re-heights or re-tiles that titlebar mid-session would leave a remembered
@@ -92,6 +98,7 @@ final class TrafficLightPositioner: NSObject {
 
     func start() {
         guard let window else { return }
+        window.setTitlebarLayoutDirection(centerFromWindowTrailing == nil ? .leftToRight : .rightToLeft)
         window.layoutIfNeeded()
         let notifications: [Notification.Name] = [
             NSWindow.didBecomeKeyNotification,
@@ -426,5 +433,23 @@ final class TrafficLightPositioner: NSObject {
             )
         }
         NotificationCenter.default.removeObserver(self)
+    }
+}
+
+private extension NSWindow {
+    private static let setTitlebarLayoutDirectionSelector = NSSelectorFromString("setPhiTitlebarLayoutDirection:")
+
+    /// Sets the titlebar's layout direction on a window that takes one: the
+    /// shell window, or a Chromium browser window.
+    func setTitlebarLayoutDirection(_ direction: NSUserInterfaceLayoutDirection) {
+        let selector = Self.setTitlebarLayoutDirectionSelector
+        guard windowTitlebarLayoutDirection != direction, responds(to: selector) else { return }
+        perform(selector, with: NSNumber(value: direction.rawValue))
+        // A title visibility change is the only re-tile found that puts the
+        // buttons on the new side right away; both writes land before the
+        // next display, so the title is never drawn.
+        let visibility = titleVisibility
+        titleVisibility = visibility == .hidden ? .visible : .hidden
+        titleVisibility = visibility
     }
 }

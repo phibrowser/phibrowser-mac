@@ -5039,6 +5039,7 @@ extension TabStrip: TabStripDragDelegate {
                     return leftToken != nil && leftToken == rightToken
                 }()
 
+                let reorder = bookmarkJoinsGroup ? nil : browserState.tabReorderSnapshot([tab.guid])
                 browserState.moveNormalTabLocally(from: originalIndex, to: toIndex,
                                                   syncChromiumOrder: !bookmarkJoinsGroup)
 
@@ -5252,6 +5253,7 @@ extension TabStrip: TabStripDragDelegate {
                     browserState.applyOptimisticGroupMembership(
                         updates: joinUpdates)
                 }
+                browserState.recordTabReorder(since: reorder)
             }
         }
 
@@ -5345,6 +5347,7 @@ extension TabStrip: TabStripDragDelegate {
             }
         }
 
+        let reorder = browserState.tabReorderSnapshot(draggedIds)
         browserState.moveNormalTabsLocally(tabIds: draggedIds,
                                            to: toIndex,
                                            syncChromiumOrder: !membershipWillChange)
@@ -5373,6 +5376,7 @@ extension TabStrip: TabStripDragDelegate {
             browserState.applyOptimisticGroupMembership(updates: membershipUpdates)
             browserState.syncNormalTabsRelativeOrderToChromium(tabIds: draggedIds)
         }
+        browserState.recordTabReorder(since: reorder)
         browserState.clearMultiSelection()
         performFinalDragCommitLayout()
         clearDraggingPresentation(using: context, snapSourceToProxy: false)

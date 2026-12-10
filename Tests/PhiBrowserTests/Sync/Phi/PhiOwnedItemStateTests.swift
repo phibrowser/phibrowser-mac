@@ -66,6 +66,7 @@ final class PhiOwnedItemStateTests: XCTestCase {
         cursor.server = Data([0x02])
         cursor.ownerUuid = "su-1"
         cursor.pendingApply = Data([0x03])
+        cursor.pendingServer = Data([0x04])
         cursor.pendingOwnerUuid = "su-2"
         cursor.parkedForScope = true
         cursor.parkReason = .lineageExists
@@ -86,7 +87,7 @@ final class PhiOwnedItemStateTests: XCTestCase {
         let fieldCount = Mirror(reflecting: cursor).children.count
         let roundTripped = loaded.table
         let reportedLoss = loaded.reportedLoss
-        XCTAssertEqual(fieldCount, 16, "Every new cursor field needs a nondefault value in this test")
+        XCTAssertEqual(fieldCount, 17, "Every new cursor field needs a nondefault value in this test")
         XCTAssertEqual(roundTripped, table)
         XCTAssertEqual(roundTripped.cursors["bm-1"], cursor)
         XCTAssertFalse(reportedLoss, "Readable data is not lost")
@@ -103,6 +104,7 @@ final class PhiOwnedItemStateTests: XCTestCase {
           "server": "Ag==",
           "ownerUuid": "su-1",
           "pendingApply": "Aw==",
+          "pendingServer": "BA==",
           "pendingOwnerUuid": "su-2",
           "parkedForScope": true,
           "parkReason": "lineageExists",
@@ -118,7 +120,7 @@ final class PhiOwnedItemStateTests: XCTestCase {
 
         let fromLiteral = try JSONDecoder().decode(PhiOwnedItemCursor.self, from: literal)
 
-        XCTAssertEqual(fromLiteral, cursor, "All sixteen persisted keys must match this literal exactly")
+        XCTAssertEqual(fromLiteral, cursor, "All seventeen persisted keys must match this literal exactly")
     }
 
     /// CASE 3.1b: files written by the previous version remain readable (R-exec-13 / F-PK-2).
@@ -473,7 +475,7 @@ final class PhiOwnedItemStateTests: XCTestCase {
     func testTheSharedMarkerStateIsAccountScoped() {
         let all = Set(Mirror(reflecting: PhiSpaceSyncTable()).children.compactMap(\.label))
 
-        let marker = all.subtracting(["formatVersion", "cursors"])
+        let marker = all.subtracting(["formatVersion", "cursors", "profileCursors"])
 
         XCTAssertEqual(marker, [
             "drainInProgress",
@@ -491,6 +493,8 @@ final class PhiOwnedItemStateTests: XCTestCase {
             "pinsReplayedForEmptyTable",
             "urlRulesHadRecords",
             "urlRulesReplayedForEmptyTable",
+            "profilesReplayedForEmptyTable",
+            "unmatchedTombstones",
             "inboundAcceptanceVersion",
         ])
     }

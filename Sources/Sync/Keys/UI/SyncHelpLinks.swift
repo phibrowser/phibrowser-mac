@@ -40,6 +40,42 @@ enum SyncHelpLinks {
         open(forgotRecoveryCodeURL(), target: target())
     }
 
+    /// The anchor of the "Start over without the old data" section. Provisional until the
+    /// Help Center article is rewritten; change it here only.
+    static let startOverAnchor = "start-over-without-the-old-data"
+
+    /// The "Start over without the old data" article, in the language Phi's UI is currently
+    /// running in, under the same locale rule as `forgotRecoveryCodeURL`.
+    static func startOverURL(
+        for language: SupportedAppLanguage = PhiPreferences.GeneralSettings.activeProcessAppLanguage()
+    ) -> URL {
+        URL(string: helpRoot + localePathPrefix(for: language) + "sync/#" + startOverAnchor)!
+    }
+
+    /// Opens the start over article where it can be read while the setup window stays open.
+    static func openStartOver() {
+        open(startOverURL(), target: target())
+    }
+
+    /// The Phi account web page (password, signed-in devices) on this build's account host, the
+    /// host `APIClient` uses. Linked from the warning shown after declining a request to start
+    /// sync over that the user did not make.
+    static var accountPageURL: URL {
+        #if DEBUG
+        URL(string: AuthManager.useStagingAuth0 ? "https://account.stag.phibrowser.com/" : "https://account.phibrowser.com/")!
+        #elseif NIGHTLY_BUILD
+        URL(string: "https://account.stag.phibrowser.com/")!
+        #else
+        URL(string: "https://account.phibrowser.com/")!
+        #endif
+    }
+
+    /// Opens the account page in the default browser. Only called once the alert that offers it
+    /// has closed, so no modal window can hide a Phi tab.
+    static func openAccountPage() {
+        open(accountPageURL, target: .defaultBrowser)
+    }
+
     /// `.defaultBrowser` only when web links are handled by an application
     /// other than this one. When the default browser is this app, or cannot
     /// be determined, the article must not land behind the modal setup

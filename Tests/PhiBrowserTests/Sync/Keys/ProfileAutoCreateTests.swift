@@ -99,9 +99,31 @@ final class ProfileAutoCreateTests: XCTestCase {
         store.map = ["P1": "uuid-work"]
         creator.profiles = [(profileId: "P1", displayName: "Work")]
 
+        let suiteName = "ProfileAutoCreateTests.steadyState." + UUID().uuidString
+        let telemetryDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { telemetryDefaults.removePersistentDomain(forName: suiteName) }
+        controller.launchTelemetryDefaults = telemetryDefaults
+        // The app wires this observer where it builds the sync stack; it is what records a flag as
+        // read, so that the telemetry fill does not fetch the same envelope again next round.
+        controller.profileKeys.onDefaultFlag = {
+            SyncLaunchAnalytics.recordDefaultFlag(uuid: $0, isDefault: $1, defaults: telemetryDefaults)
+        }
+        func settleBackfills() async {
+            await controller.launchTelemetryTask?.value
+            await controller.defaultFlagBackfillTask?.value
+            // A flag a backfill read is recorded by an observer call queued to the main thread.
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
+
+        // The first unchanged round also starts the two one-time, best-effort backfills (launch
+        // telemetry and the default flag on this Mac's envelope). Steady state is what follows them.
+        _ = await controller.ensureLocalProfilesForAccount()
+        await settleBackfills()
+
         let listsBefore = api.listProfilesCalls
         let getsBefore = api.getProfileKeyCalls
         let outcome = await controller.ensureLocalProfilesForAccount()
+        await settleBackfills()
         XCTAssertEqual(outcome, .unchanged)
         XCTAssertEqual(api.listProfilesCalls - listsBefore, 1)
         XCTAssertEqual(api.getProfileKeyCalls - getsBefore, 0, "steady state is ONE small GET")

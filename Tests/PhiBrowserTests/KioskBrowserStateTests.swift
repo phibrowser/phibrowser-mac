@@ -5,6 +5,7 @@
 
 import AppKit
 import Combine
+import SwiftUI
 import XCTest
 @testable import Phi
 
@@ -428,8 +429,7 @@ final class KioskBrowserStateTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(request.anchorInScreen.x, -240.5)
-        XCTAssertEqual(request.anchorInScreen.y, 720.25)
+        XCTAssertEqual(request, .cursorZoom(NSPoint(x: -240.5, y: 720.25)))
         XCTAssertNil(
             KioskWindowPresentationRequest(
                 bridgeContext: [
@@ -439,6 +439,246 @@ final class KioskBrowserStateTests: XCTestCase {
                 ]
             )
         )
+    }
+
+    func testAuthenticationKioskShowsProfileMenuBesideReadOnlyOrigin() throws {
+        XCTAssertEqual(KioskWindowPresentationRequest(bridgeContext: ["kind": "webAuthenticationSession"]),
+                       .webAuthenticationSession)
+        let toolbar = KioskBrowserToolbar(state: try makeState(isWebAuthenticationSession: true))
+        XCTAssertTrue(toolbar.subviews.contains { $0.identifier?.rawValue == "authenticationProfileMenu" })
+        let info = TabSecurityInfo(dictionary: ["url": "blob:https://login.example.test:8443/id",
+                                                "committedOrigin": "https://login.example.test:8443"])
+        toolbar.updateAddress(with: nil, committedOrigin: info.locationOrigin)
+        let field = try XCTUnwrap(findTextField(in: toolbar))
+        XCTAssertEqual(field.stringValue, "https://login.example.test:8443")
+        XCTAssertFalse(field.isEditable)
+        toolbar.updateCanGoBack(true)
+        XCTAssertTrue(toolbar.addressBarAnchorView === field)
+        toolbar.configureActions(onProfileSelection: { _ in XCTFail("Unexpected profile switch") },
+                                 onSpaceSelection: { _ in XCTFail("Unexpected Space switch") },
+                                 onOmniBoxRequest: { XCTFail("Authentication location must be read-only") })
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+                                                     modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        field.mouseDown(with: click)
+        toolbar.updateAddress(with: "data:text/html,opaque", committedOrigin: "null")
+        XCTAssertEqual(field.stringValue, "null")
+        let pending = TabSecurityInfo(dictionary: ["url": "https://pending.example.test"])
+        XCTAssertNil(pending.locationOrigin)
+        toolbar.updateAddress(with: "https://pending.example.test", committedOrigin: pending.locationOrigin)
+        XCTAssertEqual(field.stringValue, "")
+    }
+
+    func testAuthenticationKioskConsumesLocationAndNewTabCommands() throws {
+        let state = try makeState()
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 640, height: 640))
+        let controller = KioskBrowserWindowController(
+            window: window,
+            windowId: state.windowId,
+            browserType: .kioskIncognito,
+            profileId: state.profileId,
+            presentationRequest: .webAuthenticationSession,
+            account: state.localStore.account
+        )
+        defer {
+            window.close()
+            withExtendedLifetime(controller) {}
+        }
+        XCTAssertTrue(controller.browserState.isIncognito)
+        XCTAssertTrue(controller.handleCommand(.IDC_FOCUS_LOCATION))
+        XCTAssertTrue(controller.handleCommand(.IDC_NEW_TAB))
+        controller.openLocationBar(nil)
+        controller.newBrowserTab(nil)
+        XCTAssertNil(controller.omniBoxContainerViewController)
+        XCTAssertTrue(controller.browserState.tabs.isEmpty)
+    }
+
+    func testAuthenticationAskInitiallySelectsTheRuleTarget() throws {
+        let items = ["personal", "work"].map { id in
+            SpaceChooserItem(id: id, name: id, iconName: "circle", isCurrent: id == "personal",
+                             startsSection: false, themeColor: .gray, textColor: .primary)
+        }
+        XCTAssertEqual(SpaceChooserView.initialSelection(in: items, defaultSpaceId: "work"), "work")
+        XCTAssertEqual(SpaceChooserView.initialSelection(in: items, defaultSpaceId: "removed"), "personal")
+    }
+
+    func testAuthenticationReadinessCancellationReleasesOnlyItsRequest() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let manager = SpaceManager.makeForTesting(boundTo: nil)
+        let first = UUID()
+        let second = UUID()
+        weak var firstReceipt: NSObject?
+        weak var secondReceipt: NSObject?
+        do {
+            let one = NSObject()
+            let two = NSObject()
+            firstReceipt = one
+            secondReceipt = two
+            coordinator.waitForAuthenticationReadiness(requestID: first, manager: manager) { [one] _ in
+                XCTFail("Unbound request completed: \(one)")
+            }
+            coordinator.waitForAuthenticationReadiness(requestID: second, manager: manager) { [two] _ in
+                XCTFail("Unbound request completed: \(two)")
+            }
+        }
+        XCTAssertNotNil(firstReceipt)
+        coordinator.cancelAuthenticationKioskSelection(first)
+        XCTAssertNil(firstReceipt)
+        XCTAssertNotNil(secondReceipt)
+        coordinator.cancelAuthenticationKioskSelection(second)
+        XCTAssertNil(secondReceipt)
+    }
+
+    func testAuthenticationReadinessExpires() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let manager = SpaceManager.makeForTesting(boundTo: nil)
+        let expired = expectation(description: "Readiness deadline")
+        coordinator.waitForAuthenticationReadiness(requestID: UUID(), manager: manager,
+                                                  timeout: .milliseconds(10)) { ready in
+            XCTAssertFalse(ready)
+            expired.fulfill()
+        }
+        wait(for: [expired], timeout: 2)
+    }
+
+    func testAuthenticationChooserRestoresMinimizedHost() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let state = try makeState()
+        let window = makeWindow(frame: NSRect(x: 120, y: 120, width: 640, height: 640))
+        let host = SpaceSessionControllersManager.shared.createWindowController(
+            window: window, windowId: state.windowId, browserType: .kiosk,
+            profileId: state.profileId, account: state.localStore.account)
+        let request = UUID()
+        defer {
+            coordinator.cancelAuthenticationKioskSelection(request)
+            window.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        let minimized = expectation(forNotification: NSWindow.didMiniaturizeNotification, object: window)
+        window.miniaturize(nil)
+        wait(for: [minimized], timeout: 3)
+        XCTAssertTrue(window.isMiniaturized)
+        let restored = expectation(forNotification: NSWindow.didDeminiaturizeNotification, object: window)
+        let url = try XCTUnwrap(URL(string: "https://user:password@login.test/sign-in?code=test"))
+        coordinator.presentAuthenticationChooser(candidates: [host], requestURL: url,
+                                                 defaultSpaceId: SpaceManager.kioskRuleTargetId,
+                                                 requestID: request) { _ in XCTFail("Unexpected choice") }
+        wait(for: [restored], timeout: 3)
+        XCTAssertFalse(window.isMiniaturized)
+        let overlay = try XCTUnwrap(window.childWindows?.first { $0 is SpaceChooserOverlayWindow && $0.isVisible })
+        let hosting = try XCTUnwrap(overlay.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertEqual(hosting.rootView.authenticationHost, "login.test")
+        XCTAssertFalse(hosting.rootView.isStandalone)
+        XCTAssertFalse(overlay.isOpaque)
+        XCTAssertFalse(overlay.hasShadow)
+    }
+
+    func testWindowlessAuthenticationChooserSurvivesQueuedCancellation() throws {
+        let coordinator = PhiChromiumCoordinator()
+        let first = UUID()
+        let second = UUID()
+        let third = UUID()
+        let fourth = UUID()
+        defer {
+            [first, second, third, fourth].forEach { coordinator.cancelAuthenticationKioskSelection($0) }
+        }
+        func visibleChoosers() -> [SpaceChooserOverlayWindow] {
+            NSApp.windows.compactMap { $0 as? SpaceChooserOverlayWindow }.filter { $0.isVisible && $0.parent == nil }
+        }
+        let target = SpaceManager.kioskRuleTargetId
+        var choices: [String?] = []
+        for (index, id) in [first, second, third, fourth].enumerated() {
+            let url = try XCTUnwrap(URL(string: "https://u:p@site-\(index).test/login?secret=value"))
+            coordinator.presentAuthenticationChooser(candidates: [], requestURL: url, defaultSpaceId: target, requestID: id) {
+                XCTAssertEqual(id, $0 == nil ? third : fourth)
+                choices.append($0)
+            }
+        }
+        XCTAssertEqual(visibleChoosers().count, 1)
+        let original = try XCTUnwrap(visibleChoosers().first)
+        XCTAssertEqual(original.level, .floating)
+        XCTAssertTrue(original.styleMask.contains(.closable))
+        XCTAssertFalse(original.title.isEmpty)
+        XCTAssertTrue(original.isOpaque)
+        XCTAssertTrue(original.hasShadow)
+        let initialView = try XCTUnwrap(original.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertTrue(initialView.rootView.isStandalone)
+        XCTAssertEqual(initialView.rootView.authenticationHost, "site-0.test")
+        coordinator.cancelAuthenticationKioskSelection(second)
+        XCTAssertTrue(visibleChoosers().first === original)
+        coordinator.cancelAuthenticationKioskSelection(first)
+        let next = try XCTUnwrap(visibleChoosers().first)
+        XCTAssertFalse(next === original)
+        let hosting = try XCTUnwrap(next.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertEqual(hosting.rootView.authenticationHost, "site-2.test")
+        next.performClose(nil)
+        let last = try XCTUnwrap(visibleChoosers().first)
+        let lastHosting = try XCTUnwrap(last.contentView as? NSHostingView<SpaceChooserView>)
+        XCTAssertEqual(lastHosting.rootView.authenticationHost, "site-3.test")
+        lastHosting.rootView.onChoose(target)
+        XCTAssertEqual(choices, [nil, target])
+        XCTAssertTrue(visibleChoosers().isEmpty)
+    }
+
+    func testOnlyHostedChooserDismissesOnMarginClick() throws {
+        let window = makeWindow(frame: NSRect(x: 120, y: 120, width: 360, height: 240))
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        NSApp.activate(ignoringOtherApps: true)
+        defer { window.close() }
+        let item = SpaceChooserItem(id: "work", name: "Work", iconName: "briefcase", isCurrent: false,
+                                    startsSection: false, themeColor: .gray, textColor: .primary)
+        var choices: [String?] = []
+        for standalone in [false, true] {
+            let view = SpaceChooserView(items: [item], defaultSpaceId: item.id, boxBackground: .gray,
+                                        isStandalone: standalone, authenticationHost: "login.test") { choices.append($0) }
+            window.contentView = NSHostingView(rootView: view)
+            try clickChooserMargin(in: window)
+            XCTAssertEqual(choices, standalone ? [] : [nil])
+            choices.removeAll()
+        }
+    }
+
+    private func clickChooserMargin(in window: NSWindow) throws {
+        let content = try XCTUnwrap(window.contentView)
+        window.makeKeyAndOrderFront(nil)
+        let deadline = Date().addingTimeInterval(1)
+        while !window.isKeyWindow, Date() < deadline {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01),
+                                          inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+        try XCTSkipUnless(window.isKeyWindow, "The window needs an active desktop to receive mouse gestures")
+        content.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let location = content.convert(NSPoint(x: 5, y: content.bounds.midY), to: nil)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                                                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: window.windowNumber, context: nil,
+                                                        eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+        drainThemeUpdates()
+    }
+
+    func testReboundAuthenticationKioskKeepsReadOnlyCommands() throws {
+        let state = try makeState()
+        let destination = try makeState()
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 640, height: 640))
+        let registry = SpaceSessionControllersManager.shared
+        let old = registry.createWindowController(
+            window: window, windowId: state.windowId, browserType: .kiosk,
+            profileId: state.profileId, account: state.localStore.account,
+            presentationRequest: .webAuthenticationSession)
+        defer { window.close() }
+        registry.rebindWindowControllerForTesting(old, to: destination.localStore.account, migrationReceipt: nil)
+        let replacement = try XCTUnwrap(registry.controller(for: state.windowId) as? KioskBrowserWindowController)
+        XCTAssertFalse(replacement === old)
+        XCTAssertEqual((replacement.browserState as? KioskBrowserState)?.isWebAuthenticationSession, true)
+        XCTAssertTrue(replacement.handleCommand(.IDC_FOCUS_LOCATION))
+        XCTAssertNil(replacement.omniBoxContainerViewController)
     }
 
     func testKioskCursorPresentationCentersAndConstrainsFinalFrame() {
@@ -985,7 +1225,8 @@ final class KioskBrowserStateTests: XCTestCase {
 
     private func makeState(
         profileId: String = LocalStore.defaultProfileId,
-        isIncognito: Bool = false
+        isIncognito: Bool = false,
+        isWebAuthenticationSession: Bool = false
     ) throws -> KioskBrowserState {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1004,7 +1245,8 @@ final class KioskBrowserStateTests: XCTestCase {
             windowId: 73,
             localStore: store,
             profileId: profileId,
-            isIncognito: isIncognito
+            isIncognito: isIncognito,
+            isWebAuthenticationSession: isWebAuthenticationSession
         )
     }
 
@@ -1080,6 +1322,13 @@ private final class KioskTestWebContentWrapper: NSObject, WebContentWrapper {
     func reloadBypassingCache() {}
     func goBack() {}
     func goForward() {}
+    func goBackInNewTab(foreground: Bool) {}
+    func goForwardInNewTab(foreground: Bool) {}
+    func reloadClearingCache() {}
+    var isDevToolsOpen: Bool { false }
+    func navigationHistoryEntries(forward: Bool) -> [any PhiNavigationHistoryEntry] { [] }
+    func goToNavigationHistoryEntry(uniqueId: Int) {}
+    func goToNavigationHistoryEntryInNewTab(uniqueId: Int, foreground: Bool) {}
     func stopLoading() {}
     func navigate(toURL urlString: String) {
         navigatedURLs.append(urlString)

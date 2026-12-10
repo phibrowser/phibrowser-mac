@@ -11,7 +11,7 @@ import XCTest
 final class PhiApplicationPictureInPictureTests: XCTestCase {
     func testKeepsOnlyTextEditingActions() {
         for name in ["cut:", "copy:", "paste:", "pasteAndMatchStyle:", "delete:", "selectAll:",
-                     "undo:", "redo:", "undoTabCleanupOrEdit:", "redoTabCleanupOrEdit:",
+                     "undo:", "redo:", "undoSpaceActionOrEdit:", "redoSpaceActionOrEdit:",
                      "orderFrontCharacterPalette:", "startDictation:"] {
             XCTAssertTrue(PhiApplication.pictureInPictureKeptMenuActions.contains(NSSelectorFromString(name)), name)
         }

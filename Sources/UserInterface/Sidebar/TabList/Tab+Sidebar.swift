@@ -437,10 +437,20 @@ extension Tab: ContextMenuRepresentable {
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
                 submenu.addItem(editItem)
-                let replace = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURL", value: "Replace Saved URL with Current", comment: "Pinned tab context menu - Save the open page URL as the pinned tab URL"), action: #selector(replaceSavedPinnedURL), keyEquivalent: "")
+                let page = contextMenuState?.replacementPageForPinnedTab(self)
+                let replace = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURL", value: "Replace URL with Current Page", comment: "Pinned tab context menu - Save the open page URL as the pinned tab URL"), action: #selector(replaceSavedPinnedURL), keyEquivalent: "")
                 replace.target = self
-                replace.isEnabled = contextMenuState?.replacementURLForPinnedTab(self) != nil
+                replace.isEnabled = page != nil
                 submenu.addItem(replace)
+                if page?.replacementTitle != nil {
+                    let replaceBoth = NSMenuItem(
+                        title: NSLocalizedString("sidebar.pinnedTabContextMenu.replaceSavedURLAndTitle", value: "Replace URL and Title with Current Page", comment: "Pinned tab context menu - Save both the address and title of the open page"),
+                        action: #selector(replaceSavedPinnedURLAndTitle),
+                        keyEquivalent: ""
+                    )
+                    replaceBoth.target = self
+                    submenu.addItem(replaceBoth)
+                }
                 parent.submenu = submenu
                 items.append(parent)
             } else {
@@ -665,7 +675,12 @@ extension Tab: ContextMenuRepresentable {
 
     @MainActor
     @objc private func replaceSavedPinnedURL() {
-        contextMenuState?.replaceSavedURLForPinnedTab(self)
+        Task { [contextMenuState] in await contextMenuState?.replaceSavedURLForPinnedTab(self) }
+    }
+
+    @MainActor
+    @objc private func replaceSavedPinnedURLAndTitle() {
+        Task { [contextMenuState] in await contextMenuState?.replaceSavedURLForPinnedTab(self, includingTitle: true) }
     }
 
     @MainActor
@@ -1033,6 +1048,7 @@ extension Tab: ContextMenuRepresentable {
         // Graduate any bookmark-backed member into a plain tab first, matching
         // the drag-into-group path.
         graduateBookmarkBackedMembers(tabIds, state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -1044,6 +1060,7 @@ extension Tab: ContextMenuRepresentable {
                     tabId: member.intValue, newToken: token)
             }
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
     }
 
     /// Move this (already-grouped) tab into a newly created group.
@@ -1060,6 +1077,7 @@ extension Tab: ContextMenuRepresentable {
         let state = SpaceSessionControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         let token = bridge.createGroupFromTabs(withWindowId: Int64(windowId),
                                                tabIds: tabIds,
                                                title: nil,
@@ -1071,6 +1089,7 @@ extension Tab: ContextMenuRepresentable {
                     tabId: member.intValue, newToken: token)
             }
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.groupTabs)
     }
 
     @MainActor
@@ -1086,6 +1105,7 @@ extension Tab: ContextMenuRepresentable {
         // Graduate any bookmark-opened member into a plain tab first; Chromium's
         // `addTabsToGroup` rejects the whole batch if any member is Phi-managed.
         graduateBookmarkBackedMembers(tabIds, state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         bridge.addTabsToGroup(withWindowId: Int64(windowId),
                               tabIds: tabIds,
                               tokenHex: token)
@@ -1094,6 +1114,7 @@ extension Tab: ContextMenuRepresentable {
             state?.applyOptimisticGroupMembership(
                 tabId: member.intValue, newToken: token)
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.addToGroup)
     }
 
     @MainActor
@@ -1105,6 +1126,7 @@ extension Tab: ContextMenuRepresentable {
         let state = SpaceSessionControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
+        let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
         bridge.removeTabsFromGroup(withWindowId: Int64(windowId),
                                    tabIds: tabIds)
         AppLogDebug("[TAB_GROUPS] removeFromTabGroup windowId=\(windowId) tabIds=\(tabIds)")
@@ -1112,6 +1134,7 @@ extension Tab: ContextMenuRepresentable {
             state?.applyOptimisticGroupMembership(
                 tabId: member.intValue, newToken: nil)
         }
+        state?.recordTabReorder(since: regroup, actionName: TabGroupActionName.removeFromGroup)
     }
 
     /// Duplicates a normal split like Duplicate Tabs; re-opens a pinned or

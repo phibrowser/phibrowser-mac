@@ -599,9 +599,7 @@ final class SpaceManager: ObservableObject {
         for spaceId in DataCoreSpaceRows.unpinned(storeSpaces.map(\.spaceId), themes: coreSpaceThemes,
                                                   skips: { agentSpaces.contains($0) }) {
             let previous = coreSpaceThemes[spaceId]
-            let palette = previous?.palette
-            var optimistic = (previous ?? .none).pinning(globalThemeId)
-            if let palette { optimistic = optimistic.presenting(.palette(palette)) }
+            let optimistic = (previous ?? .none).pinning(globalThemeId, keepingPalette: true)
             coreSpaceThemes[spaceId] = optimistic
             let hex = MainActor.assumeIsolated {
                 resolvedTheme(forSpaceId: spaceId)
@@ -609,16 +607,16 @@ final class SpaceManager: ObservableObject {
                     .hexRGBString
             }
             coreSpaceThemes[spaceId] = previous
-            pins.append((DataCoreLaunchPin(space: spaceId, resolvedColorHex: hex, palette: palette), optimistic))
+            pins.append((DataCoreLaunchPin(space: spaceId, resolvedColorHex: hex), optimistic))
         }
         sendLaunchPins(pins, themeId: globalThemeId)
     }
 
     /// Sends the launch's pins in one task, one Space after another
     /// (`DataCoreSpaceWriter.pinThemes`): writes of several Spaces sent at
-    /// once make each other stale, and a pin that was taken while its
-    /// palette's write gave up would cost the Space its palette for good,
-    /// since the next launch skips a pinned Space.
+    /// once make each other stale. Each pin is one write that keeps the
+    /// Space's palette, so a pin that is not taken costs nothing: the next
+    /// launch pins the Space again.
     private func sendLaunchPins(_ pins: [(pin: DataCoreLaunchPin, optimistic: DataCoreSpaceTheme)],
                                 themeId: String) {
         MainActor.assumeIsolated {

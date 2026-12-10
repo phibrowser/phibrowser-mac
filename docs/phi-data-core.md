@@ -367,16 +367,16 @@ same since the open-source slice ("The open-source build").
   Spaces skipped) to the global theme at the first delivery of a launch, now with
   `SetSpaceTheme`. A Space that has a palette and no pinned theme (its colours were
   tuned before it ever got a pin; an imported Space can be one) keeps the palette
-  through that pin, as with the legacy store, which wrote only the pin there:
-  `SetSpaceTheme` drops a palette, so the app writes the palette back as it was, its
-  text included, right after the pin, with the colour that the Space renders with.
-  The launch's pins go in one task, one Space after another
+  through that pin, as with the legacy store, which wrote only the pin there: the
+  pin is not a theme that the user chose, so the app sends `SetSpaceTheme` with
+  `keep_palette` (core ABI 1.66), and the core changes the theme and the colour (the
+  one that the Space renders with) and leaves the palette, its text included, in the
+  same transaction. A theme that the user chooses is sent without the flag and drops
+  the palette, as before. The launch's pins go in one task, one Space after another
   (`DataCoreSpaceWriter.pinThemes`): writes of several Spaces sent at once make each
-  other stale (`STALE_REVISION`), and a pin that was taken while its palette's write
-  gave up would cost the Space its palette for good, since the next launch skips a
-  pinned Space. A write that another writer still made stale is sent again, up to
-  eight times the write helper's attempts. The two writes of a Space are not one
-  transaction: a launch that ends between them leaves the pin without the palette.
+  other stale (`STALE_REVISION`). A write that another writer still made stale is
+  sent again, up to eight times the write helper's attempts; a pin that is still not
+  taken costs nothing, since the next launch pins the Space again.
 - **The defaults records:** `clearThemeRecords` writes nothing on this branch (the core
   drops a Space's appearance with the Space), and nothing reads or writes the records;
   they stay as the M6 reference. A relaunch finds whatever an earlier build left there

@@ -117,13 +117,37 @@ extension NSView {
 }
 
 /// The pane count a named split shows in place of its favicons.
+/// What a split shown as one tab shows in place of its panes.
+struct SplitOneTabLook: Equatable {
+    var title: String?
+    var icon: String?
+}
+
+/// Leads a split shown as one tab: the split's icon when it has one, else
+/// its pane count.
 final class SplitPaneCountBadge: NSView {
     static let size = CGSize(width: 16, height: 16)
+    private static let iconSize: CGFloat = 14
     private let label = NSTextField(labelWithString: "")
+    private let iconView = NSImageView()
 
     var count = 0 {
         didSet { label.stringValue = "\(count)" }
     }
+
+    /// An IconPicker storage value.
+    var icon: String? {
+        didSet {
+            guard icon != oldValue else { return }
+            let image = icon.flatMap { IconPickerSelection.fromStorageValue($0) }?.image(size: Self.iconSize)
+            iconView.image = image
+            iconView.isHidden = image == nil
+            label.isHidden = image != nil
+            needsDisplay = true
+        }
+    }
+
+    var showsIcon: Bool { !iconView.isHidden }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -137,6 +161,13 @@ final class SplitPaneCountBadge: NSView {
         label.snp.makeConstraints { make in
             make.center.equalToSuperview()
         }
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.isHidden = true
+        addSubview(iconView)
+        iconView.snp.makeConstraints { make in
+            make.center.equalToSuperview()
+            make.size.equalTo(Self.iconSize)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -147,7 +178,7 @@ final class SplitPaneCountBadge: NSView {
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+            layer?.backgroundColor = showsIcon ? nil : NSColor.quaternaryLabelColor.cgColor
         }
     }
 }
@@ -310,8 +341,16 @@ private final class SidebarTabHoverDeadZoneView: NSView {
 }
 
 // MARK: - Tab Cell View (reused from existing)
-class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
+/// A sidebar row whose icon a popover opened from its context menu points
+/// at, such as the icon picker.
+protocol SidebarIconAnchoring: NSView {
+    var iconAnchorView: NSView? { get }
+}
+
+class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, SidebarIconAnchoring {
     private var tabView: SideTabView!
+
+    var iconAnchorView: NSView? { tabView?.faviconAnchorView }
     private let hoverRegionView = SidebarTabHoverRegionView()
     private let hoverDeadZoneView = SidebarTabHoverDeadZoneView()
     private let viewModel = TabViewModel()
@@ -592,7 +631,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling {
 /// appears on cell hover. The whole cell becomes the solid selected pill
 /// when any pane's tab is focused; otherwise it stays at the cell-level
 /// hover tint.
-class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
+class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, SidebarIconAnchoring {
     private static let faviconSize: CGFloat = 16
     private static let faviconCornerRadius: CGFloat = 3
     private static let closeButtonSize: CGFloat = 24
@@ -727,6 +766,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private var nameLabelPaneTrailing: Constraint?
     private var nameLabelCloseTrailing: Constraint?
     private let nameEditor = InlineTitleEditor()
+    /// The name shown while the split shows as one tab, nil otherwise.
     private var splitTitle: String?
     private var isEditingName = false
     private var showsName: Bool { splitTitle != nil || isEditingName }
@@ -803,6 +843,12 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         segments.prefix(configuredPaneCount)
     }
 
+    /// The icon of a split shown as one tab, else its first pane's favicon,
+    /// where an icon would show.
+    var iconAnchorView: NSView? {
+        showsName ? paneCountBadge : visibleSegments.first?.iconView
+    }
+
     private var configuredPanes: [Tab] {
         visibleSegments.compactMap(\.tab)
     }
@@ -855,6 +901,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         configuredSplitId = nil
         nameEditor.reset()
         splitTitle = nil
+        paneCountBadge.icon = nil
         nameLabel.stringValue = ""
         endPaneLeaving()
         setPaneDropSlotHighlighted(nil)
@@ -959,8 +1006,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
         visibleSegments.firstIndex { $0.tab?.isActive == true } ?? 0
     }
 
-    /// Shows the name in place of the panes while the split has one or its
-    /// name field is open.
+    /// Shows the icon and name in place of the panes while the split has
+    /// either or its name field is open.
     private func updateNameMode() {
         let wasShowingName = !nameView.isHidden
         nameView.isHidden = !showsName
@@ -1001,11 +1048,15 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
 
     private func bindName(of splitId: String, in state: BrowserState) {
         state.$splits
-            .map { splits in splits.first { $0.id == splitId }?.title }
+            .map { splits -> SplitOneTabLook in
+                let group = splits.first { $0.id == splitId }
+                return SplitOneTabLook(title: group?.oneTabTitle, icon: group?.icon)
+            }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] title in
-                self?.splitTitle = title
+            .sink { [weak self] look in
+                self?.splitTitle = look.title
+                self?.paneCountBadge.icon = look.icon
                 self?.updateNameMode()
             }
             .store(in: &cancellables)
@@ -1722,6 +1773,9 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling {
 
     /// Test seam: whether the pane segments show.
     var showsPanes: Bool { visibleSegments.contains { !$0.pane.isHidden } }
+
+    /// Test seam: the split's icon leads its name in place of the pane count.
+    var showsSplitIcon: Bool { !nameView.isHidden && paneCountBadge.showsIcon }
 
     /// Test seam: the symbol the given pane's close button shows while it
     /// drops the pane, nil while it closes it.

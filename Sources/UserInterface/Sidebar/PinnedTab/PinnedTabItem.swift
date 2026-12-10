@@ -449,7 +449,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak tab] note in
                 guard let self, let tab, let popover = note.object as? NSPopover,
-                      popover === tab.pinnedIconPopover else { return }
+                      popover === tab.iconPopover else { return }
                 let isShowing = note.name == NSPopover.willShowNotification
                 if !isShowing {
                     // Picks up a pointer resting on the pin first, so the
@@ -475,7 +475,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
-        tab.$pinnedIcon
+        tab.$customIcon
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.setupFavicon() }
@@ -611,7 +611,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         faviconLoadHandle = nil
         self.isSelected = tab.isActive
 
-        if let icon = tab.pinnedIcon,
+        if let icon = tab.customIcon,
            let selection = IconPickerSelection.fromStorageValue(icon) {
             switch selection {
             case .phiIcon(let id):

@@ -108,7 +108,8 @@ final class TabItemView: NSView {
     private let backgroundLayer = TabBackgroundLayer()
     private let titleEditor = InlineTitleEditor()
     private var isEditingTitle = false
-    /// The split this merged cell stands for, and its name.
+    /// The split this merged cell stands for, and the name it shows while it
+    /// shows as one tab.
     private var splitId: String?
     private var splitTitle: String?
     private let paneCountBadge = SplitPaneCountBadge()
@@ -177,8 +178,8 @@ final class TabItemView: NSView {
     private var mergedPaneCount = 0
     private var mergedPanes: ArraySlice<MergedPaneViews> { mergedPanePool.prefix(mergedPaneCount) }
     private var isMergedSplitCell: Bool { mergedPaneCount > 0 }
-    /// A named split, or one whose name field is open, shows its pane count
-    /// and name in place of the panes.
+    /// A split with a name or an icon, or one whose name field is open,
+    /// shows its icon (else its pane count) and name in place of the panes.
     private var showsSplitName: Bool {
         isMergedSplitCell && splitId != nil && (splitTitle != nil || isEditingTitle)
     }
@@ -1206,18 +1207,25 @@ final class TabItemView: NSView {
         }
         splitId = nil
         splitTitle = nil
+        paneCountBadge.icon = nil
         if let tab = data.sourceTab, !data.isPinned, !data.mergedSplitPanes.isEmpty, let browserState,
            let group = browserState.splitGroup(forTabId: tab.guid), browserState.canRenameSplit(group.id) {
             let splitId = group.id
             self.splitId = splitId
-            splitTitle = group.title
+            splitTitle = group.oneTabTitle
+            paneCountBadge.icon = group.icon
             browserState.$splits
-                .map { splits in splits.first { $0.id == splitId }?.title }
+                .map { splits -> SplitOneTabLook in
+                    let group = splits.first { $0.id == splitId }
+                    return SplitOneTabLook(title: group?.oneTabTitle, icon: group?.icon)
+                }
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] title in
-                    guard let self, self.splitTitle != title else { return }
-                    self.splitTitle = title
+                .sink { [weak self] look in
+                    guard let self,
+                          self.splitTitle != look.title || self.paneCountBadge.icon != look.icon else { return }
+                    self.splitTitle = look.title
+                    self.paneCountBadge.icon = look.icon
                     self.updateTitleHostingToolTips()
                     self.layoutContent()
                 }
@@ -1396,6 +1404,9 @@ final class TabItemView: NSView {
 
     /// Test seam: whether the pane count badge shows.
     var showsPaneCountBadge: Bool { !paneCountBadge.isHidden }
+
+    /// Test seam: the split's icon leads its name in place of the pane count.
+    var showsSplitIcon: Bool { !paneCountBadge.isHidden && paneCountBadge.showsIcon }
 
     /// Test seam: the text in the open name field, nil while closed.
     var titleFieldText: String? {

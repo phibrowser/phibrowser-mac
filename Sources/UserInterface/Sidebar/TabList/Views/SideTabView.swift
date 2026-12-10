@@ -40,6 +40,8 @@ final class SideTabView: NSView {
     private let faviconView = SideTabFaviconView()
     private let muteButton = SideTabIconButton()
     private let titleView = SideTabTitleView()
+
+    var faviconAnchorView: NSView { faviconView }
     private let peekButton = SideTabPeekButton()
     private let closeButton = SideTabIconButton()
     private var shareInsteadButton: (offer: BrowserTabSharingState.ShareInsteadOffer, view: SideTabIconButton)?
@@ -569,7 +571,7 @@ final class SideTabFaviconView: SideTabPassthroughView {
     private var displayedSource: ImageSource?
 
     private enum ImageSource: Equatable {
-        case pinnedIcon(String)
+        case customIcon(String)
         case image(ObjectIdentifier)
         case remote(url: String?, revision: Int)
     }
@@ -680,8 +682,8 @@ final class SideTabFaviconView: SideTabPassthroughView {
     }
 
     private func renderImage(model: TabViewModel) {
-        if let icon = model.pinnedIcon, IconPickerSelection.fromStorageValue(icon) != nil {
-            show(.pinnedIcon(icon), image: nil)
+        if let icon = model.customIcon, IconPickerSelection.fromStorageValue(icon) != nil {
+            show(.customIcon(icon), image: nil)
         } else if let image = model.liveFaviconImage ?? model.profileFaviconImage {
             show(.image(ObjectIdentifier(image)), image: image)
         } else {
@@ -694,8 +696,8 @@ final class SideTabFaviconView: SideTabPassthroughView {
         displayedSource = source
         imageView.kf.cancelDownloadTask()
         switch source {
-        case .pinnedIcon(let icon):
-            imageView.image = IconPickerSelection.fromStorageValue(icon).flatMap(Self.image(for:))
+        case .customIcon(let icon):
+            imageView.image = IconPickerSelection.fromStorageValue(icon)?.image(size: Self.imageSize)
         case .image:
             imageView.image = image
         case .remote(let url, _):
@@ -703,25 +705,6 @@ final class SideTabFaviconView: SideTabPassthroughView {
                 for: url,
                 configuration: FaviconConfiguration(cornerRadius: Self.imageCornerRadius)
             )
-        }
-    }
-
-    private static func image(for selection: IconPickerSelection) -> NSImage? {
-        switch selection {
-        case .phiIcon(let id):
-            return NSImage(named: PhiIconCatalog.canonicalId(for: id) ?? id)
-        case .emoji(_, let text):
-            let size = NSSize(width: imageSize, height: imageSize)
-            return NSImage(size: size, flipped: false) { rect in
-                let string = NSAttributedString(
-                    string: text,
-                    attributes: [.font: NSFont.systemFont(ofSize: imageSize * 0.85)]
-                )
-                let textSize = string.size()
-                string.draw(at: NSPoint(x: rect.midX - textSize.width / 2,
-                                        y: rect.midY - textSize.height / 2))
-                return true
-            }
         }
     }
 
@@ -1050,5 +1033,26 @@ struct TabSplitDropPlaceholder: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.secondary.opacity(0.65))
             }
+    }
+}
+
+extension IconPickerSelection {
+    /// The icon for AppKit views; an emoji is drawn into a `size` square.
+    func image(size: CGFloat) -> NSImage? {
+        switch self {
+        case .phiIcon(let id):
+            return NSImage(named: PhiIconCatalog.canonicalId(for: id) ?? id)
+        case .emoji(_, let text):
+            return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+                let string = NSAttributedString(
+                    string: text,
+                    attributes: [.font: NSFont.systemFont(ofSize: size * 0.85)]
+                )
+                let textSize = string.size()
+                string.draw(at: NSPoint(x: rect.midX - textSize.width / 2,
+                                        y: rect.midY - textSize.height / 2))
+                return true
+            }
+        }
     }
 }

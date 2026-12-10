@@ -12,6 +12,7 @@ struct ClosedTabsSnapshot {
         let url: String
         let title: String
         let customTitle: String?
+        let customIcon: String?
         let group: String?
     }
     struct Group {
@@ -30,7 +31,7 @@ struct ClosedTabsSnapshot {
     init(tabs: [Tab], state: BrowserState) {
         pages = tabs.map {
             Page(id: $0.guid, url: $0.url ?? "about:blank", title: $0.title,
-                 customTitle: $0.storedTitle, group: $0.groupToken)
+                 customTitle: $0.storedTitle, customIcon: $0.customIcon, group: $0.groupToken)
         }
         order = state.normalTabs.map(\.guid)
         let tokens = Set(tabs.compactMap(\.groupToken))
@@ -97,6 +98,9 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
                 if let customTitle = page.customTitle, !customTitle.isEmpty {
                     entry["customTitle"] = customTitle
                 }
+                if let customIcon = page.customIcon {
+                    entry["customIcon"] = customIcon
+                }
                 return entry
             }
             // A neighbor an earlier undo brought back has a new id.
@@ -115,7 +119,7 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
             guard split.tabIds.allSatisfy({ pages[$0] != nil }) else { return nil }
             return ["keys": split.tabIds.map { String($0) },
                     "layout": split.layout.rawValue, "fractions": split.fractions,
-                    "title": split.title ?? ""]
+                    "title": split.title ?? "", "icon": split.icon ?? ""]
         }
 
         state.isRestoringClosedTabs = true

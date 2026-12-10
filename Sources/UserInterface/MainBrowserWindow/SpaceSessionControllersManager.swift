@@ -832,7 +832,9 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                 splitId: $0.id,
                 tabIds: $0.tabIds,
                 layout: $0.layout,
-                fractions: $0.fractions
+                fractions: $0.fractions,
+                title: $0.title,
+                icon: $0.icon
             )
         }
         newState.handleRestoredWindowSnapshot(

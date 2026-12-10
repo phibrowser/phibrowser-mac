@@ -123,26 +123,35 @@ struct SplitGroup: Equatable {
     /// The name the user gave the split; nil when it has none. Chromium keeps
     /// it with the split's session data.
     var title: String?
+    /// The icon the user gave the split, an IconPicker storage value; nil
+    /// when it has none. Kept like `title`.
+    var icon: String?
 
     init(id: String,
          tabIds: [Int],
          layout: SplitLayout,
          fractions: [Double],
          isPinned: Bool = false,
-         title: String? = nil) {
+         title: String? = nil,
+         icon: String? = nil) {
         self.id = id
         self.tabIds = tabIds
         self.layout = layout
         self.fractions = Self.normalizedFractions(fractions, paneCount: tabIds.count)
         self.isPinned = isPinned
-        self.title = Self.normalizedTitle(title)
+        self.title = Self.nonEmpty(title)
+        self.icon = Self.nonEmpty(icon)
     }
 
-    /// Chromium reports a split without a name as an empty title.
-    static func normalizedTitle(_ title: String?) -> String? {
-        guard let title, !title.isEmpty else { return nil }
-        return title
+    /// Chromium reports a split without a name or icon as an empty string.
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
+
+    /// A split with a name or an icon shows as one tab with them instead of
+    /// its panes.
+    var showsAsOneTab: Bool { title != nil || icon != nil }
 
     var paneCount: Int { tabIds.count }
     var isPair: Bool { tabIds.count == 2 }
@@ -488,7 +497,8 @@ extension BrowserState {
                             tabIds: [Int],
                             layout: SplitLayout,
                             fractions: [Double],
-                            title: String? = nil) {
+                            title: String? = nil,
+                            icon: String? = nil) {
         assert(Thread.isMainThread, "handleSplitCreated must run on the main thread")
         guard tabIds.count >= 2 else {
             AppLogError("[Split] created with \(tabIds.count) panes; ignoring \(splitId)")
@@ -513,7 +523,8 @@ extension BrowserState {
                                layout: layout,
                                fractions: fractions,
                                isPinned: pinnedFlag,
-                               title: title)
+                               title: title,
+                               icon: icon)
         if let index = splits.firstIndex(where: { $0.id == splitId }) {
             splits[index] = group
         } else {
@@ -665,13 +676,15 @@ extension BrowserState {
     func handleSplitVisualsChanged(splitId: String,
                                    layout: SplitLayout,
                                    fractions: [Double],
-                                   title: String? = nil) {
+                                   title: String? = nil,
+                                   icon: String? = nil) {
         guard let index = splits.firstIndex(where: { $0.id == splitId }) else { return }
         let layoutChanged = splits[index].layout != layout
         var group = splits[index]
         group.layout = layout
         group.fractions = SplitGroup.normalizedFractions(fractions, paneCount: group.paneCount)
-        group.title = SplitGroup.normalizedTitle(title)
+        group.title = SplitGroup.nonEmpty(title)
+        group.icon = SplitGroup.nonEmpty(icon)
         splits[index] = group
         notifyTravelBackSceneChanged(tabIds: splits[index].tabIds)
         // A divider drag reports the unchanged orientation; writing it would

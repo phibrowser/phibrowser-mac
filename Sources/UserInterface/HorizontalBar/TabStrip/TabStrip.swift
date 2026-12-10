@@ -1868,8 +1868,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             // ungrouped, or all in the same tab group) — a split straddling
             // a group boundary stays as separate cells.
             guard Set(panes.map(\.groupToken)).count == 1 else { continue }
-            // A named split shows one name, so it takes one tab's width.
-            if group.title == nil {
+            // A split shown as one tab takes one tab's width.
+            if !group.showsAsOneTab {
                 info.hostPaneCounts[indices[0]] = indices.count
             }
             info.collapsedIndices.formUnion(indices.dropFirst())

@@ -113,7 +113,7 @@ final class SplitSidebarItem: SidebarItem, ContextMenuRepresentable {
 
     var id: AnyHashable { "split:\(groupId)" }
     var title: String {
-        browserState?.splitGroup(forId: groupId)?.title ?? panes.map(\.title).joined(separator: " | ")
+        browserState?.splitGroup(forId: groupId)?.oneTabTitle ?? panes.map(\.title).joined(separator: " | ")
     }
     var url: String? { firstPane.url }
     var iconName: String? { nil }

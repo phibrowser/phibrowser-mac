@@ -987,7 +987,7 @@ class BrowserState {
     }
     
     private func syncPinnedTabMetadata(_ existing: Tab, from localTab: Tab) {
-        existing.pinnedIcon = localTab.pinnedIcon
+        existing.customIcon = localTab.customIcon
         existing.pinnedLineageId = localTab.pinnedLineageId
         existing.pinnedCreatedDate = localTab.pinnedCreatedDate
         let persistedURL = localTab.pinnedUrl ?? localTab.url
@@ -5880,7 +5880,7 @@ class BrowserState {
         // order-maintenance mode.
         for action in snapshot.splitActions {
             switch action {
-            case let .created(splitId, tabIds, layout, fractions, title):
+            case let .created(splitId, tabIds, layout, fractions, title, icon):
                 // Before the split lands, so it hides its panes behind the
                 // bookmark in this same transaction.
                 if isRestore { bindRestoredSplitToItsBookmark(splitId: splitId) }
@@ -5888,12 +5888,14 @@ class BrowserState {
                                    tabIds: tabIds,
                                    layout: layout,
                                    fractions: fractions,
-                                   title: title)
-            case let .visualsChanged(splitId, layout, fractions, title):
+                                   title: title,
+                                   icon: icon)
+            case let .visualsChanged(splitId, layout, fractions, title, icon):
                 handleSplitVisualsChanged(splitId: splitId,
                                           layout: layout,
                                           fractions: fractions,
-                                          title: title)
+                                          title: title,
+                                          icon: icon)
             case let .contentsChanged(splitId, tabIds):
                 handleSplitContentsChanged(splitId: splitId, tabIds: tabIds)
             case .removed(let splitId):
@@ -6794,10 +6796,12 @@ class BrowserState {
                     return
                 }
 
+                let record = pinnedTabs.first { $0.guidInLocalDB == opennedTab.guidInLocalDB }
                 MainActor.assumeIsolated {
-                    recordUnpin(of: opennedTab,
-                                record: pinnedTabs.first { $0.guidInLocalDB == opennedTab.guidInLocalDB },
-                                normalIndex: normalTabOrder.count)
+                    recordUnpin(of: opennedTab, record: record, normalIndex: normalTabOrder.count)
+                }
+                if let record {
+                    opennedTab.customIcon = record.customIcon
                 }
                 clearPinnedSplitPartnerReference(forPinnedGuid: opennedTab.guidInLocalDB)
                 localStore.removePinnedTab(opennedTab, profileId: profileId, spaceId: spaceId)
@@ -8838,6 +8842,7 @@ class BrowserState {
         // creating one. Hand it a stand-in that carries neither.
         let unbound = Tab(guid: -1, url: record?.url ?? tab.url, isActive: false, index: 0,
                           title: record?.title ?? tab.title, customGuid: nil)
+        unbound.customIcon = tab.customIcon
         localStore.moveOrCreatePinnedTab(unbound, after: afterGuid, profileId: profileId, spaceId: spaceId, newGuid: newGuid)
         setBinding(newGuid, for: tab)
         return newGuid
@@ -8935,6 +8940,7 @@ class BrowserState {
             if let storedTitle = pinnedTab.storedTitle {
                 normalTab.applyStoredTitle(storedTitle)
             }
+            normalTab.customIcon = pinnedTab.customIcon
 
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalIndex,
@@ -8986,6 +8992,7 @@ class BrowserState {
             if let storedTitle = pane.pinned.storedTitle {
                 pane.live.applyStoredTitle(storedTitle)
             }
+            pane.live.customIcon = pane.pinned.customIcon
         }
 
         // Clear the pinned flag on the live split so its toolbar/sidebar
@@ -9789,6 +9796,7 @@ class BrowserState {
             if let storedTitle = pinnedTab.storedTitle {
                 normalTab.applyStoredTitle(storedTitle)
             }
+            normalTab.customIcon = pinnedTab.customIcon
             applyOptimisticGroupMembership(tabId: normalTab.guid, newToken: tokenHex)
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalTabsIndex,

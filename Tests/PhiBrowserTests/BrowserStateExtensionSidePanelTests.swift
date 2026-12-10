@@ -711,6 +711,7 @@ private final class ExtensionSidePanelTestWebContentWrapper: NSObject, WebConten
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
     func updateTabCustomTitle(_ title: String) {}
+    func updateTabCustomIcon(_ icon: String) {}
     func updateTabCustomValue(_ customValue: String) {}
     func focus() {}
     func restoreFocus() {}

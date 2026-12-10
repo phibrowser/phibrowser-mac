@@ -193,22 +193,11 @@ extension Tab: ContextMenuRepresentable {
             items.append(copyUrlItem)
         }
 
-        if browserStateForMenu?.canRenameTitle(self) == true {
-            let renameItem = NSMenuItem(
-                title: NSLocalizedString("sidebar.tabContextMenu.renameAction", value: "Rename...",
-                    comment: "Tab context menu - Rename an ordinary tab in place"),
-                action: #selector(SpaceSessionController.renameTab(_:)),
-                keyEquivalent: "")
-            renameItem.representedObject = self
-            items.append(renameItem)
-            if customTitle != nil {
-                let restoreNameItem = NSMenuItem(
-                    title: NSLocalizedString("sidebar.tabContextMenu.restoreOriginalName", value: "Restore Original Name",
-                        comment: "Tab context menu - Drop the name the user gave a tab so it shows its page title again"),
-                    action: #selector(SpaceSessionController.restoreTabName(_:)),
-                    keyEquivalent: "")
-                restoreNameItem.representedObject = self
-                items.append(restoreNameItem)
+        if let state = browserStateForMenu {
+            let appearanceItems = makeNameAndIconItems(in: state)
+            if !appearanceItems.isEmpty {
+                items.append(.separator())
+                items.append(contentsOf: appearanceItems)
             }
         }
 
@@ -223,26 +212,6 @@ extension Tab: ContextMenuRepresentable {
                 let paneTabId = existingSplit.contains(tabId: guid)
                     ? guid
                     : (state.tabs.first { $0.guidInLocalDB == guidInLocalDB && existingSplit.contains(tabId: $0.guid) }?.guid ?? guid)
-                if state.canRenameSplit(existingSplit.id) {
-                    let renameSplitItem = NSMenuItem(
-                        title: NSLocalizedString("sidebar.tabContextMenu.renameSplit", value: "Rename Split...",
-                            comment: "Tab context menu - Name the split this tab belongs to; the sidebar then shows the name instead of every pane"),
-                        action: #selector(renameSplit(_:)),
-                        keyEquivalent: "")
-                    renameSplitItem.target = self
-                    renameSplitItem.representedObject = existingSplit.id
-                    items.append(renameSplitItem)
-                    if existingSplit.title != nil {
-                        let removeSplitNameItem = NSMenuItem(
-                            title: NSLocalizedString("sidebar.tabContextMenu.removeSplitName", value: "Remove Split Name",
-                                comment: "Tab context menu - Drop the name of the split this tab belongs to; the split shows every pane again"),
-                            action: #selector(removeSplitName(_:)),
-                            keyEquivalent: "")
-                        removeSplitNameItem.target = self
-                        removeSplitNameItem.representedObject = existingSplit.id
-                        items.append(removeSplitNameItem)
-                    }
-                }
                 // Pinned splits don't expose "Reverse Panes" / "Move Pane" /
                 // "Remove from Split" — those are normal-split affordances.
                 // Unpinning a pinned split (via the "Unpin Split" item above)
@@ -464,12 +433,8 @@ extension Tab: ContextMenuRepresentable {
         }
 
         if isPinned {
-            if !isPinnedSplitCell {
-                let iconItem = NSMenuItem(
-                    title: NSLocalizedString("sidebar.pinnedTabContextMenu.changeIcon", value: "Change Icon…", comment: "Pinned tab context menu - Open the emoji and icon picker"),
-                    action: #selector(changePinnedTabIcon), keyEquivalent: "")
-                iconItem.target = self
-                items.append(iconItem)
+            if !isPinnedSplitCell, browserStateForMenu?.canChangeIcon(self) == true {
+                items.append(makeChangeIconItem(splitId: nil))
             }
             let editItem = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.editAction", value: "Edit...", comment: "Pinned tab context menu - Edit pinned tab menu item"), action: #selector(editPinnedTab), keyEquivalent: "")
             editItem.target = self
@@ -537,13 +502,96 @@ extension Tab: ContextMenuRepresentable {
         contextMenuOwnerState ?? SpaceSessionControllersManager.shared.activeWindowController?.browserState
     }
 
+    /// Change Name…, Change Icon… and, once either is set, Reset Name and
+    /// Icon. A pane of a split changes the split's.
     @MainActor
-    @objc private func changePinnedTabIcon() {
+    private func makeNameAndIconItems(in state: BrowserState) -> [NSMenuItem] {
+        let splitId: String?
+        let hasNameOrIcon: Bool
+        if let split = state.splitGroup(forTabId: guid) {
+            guard state.canRenameSplit(split.id) else { return [] }
+            splitId = split.id
+            hasNameOrIcon = split.showsAsOneTab
+        } else {
+            guard state.canRenameTitle(self) else { return [] }
+            splitId = nil
+            hasNameOrIcon = customTitle != nil || customIcon != nil
+        }
+        let nameItem = NSMenuItem(
+            title: NSLocalizedString("sidebar.tabContextMenu.changeName", value: "Change Name…",
+                comment: "Tab context menu - Name a tab, or the split it is a pane of, in place"),
+            action: #selector(changeName(_:)), keyEquivalent: "")
+        nameItem.target = self
+        nameItem.representedObject = splitId
+        var items = [nameItem, makeChangeIconItem(splitId: splitId)]
+        if hasNameOrIcon {
+            let resetItem = NSMenuItem(
+                title: NSLocalizedString("sidebar.tabContextMenu.resetNameAndIcon", value: "Reset Name and Icon",
+                    comment: "Tab context menu - Drop the name and icon given to a tab, or the split it is a pane of, so it shows the page's own again"),
+                action: #selector(resetNameAndIcon(_:)), keyEquivalent: "")
+            resetItem.target = self
+            resetItem.representedObject = splitId
+            items.append(resetItem)
+        }
+        return items
+    }
+
+    /// `splitId` is set for a pane of a split, which changes the split's icon.
+    private func makeChangeIconItem(splitId: String?) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: NSLocalizedString("sidebar.pinnedTabContextMenu.changeIcon", value: "Change Icon…",
+                comment: "Tab context menu - Open the emoji and icon picker for a tab, pinned tab or split"),
+            action: #selector(changeIcon(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = splitId
+        return item
+    }
+
+    /// `representedObject` is the split id for a pane of a split.
+    @MainActor
+    @objc private func changeName(_ sender: NSMenuItem) {
+        guard let state = contextMenuState else { return }
+        if let splitId = sender.representedObject as? String {
+            guard state.canRenameSplit(splitId) else { return }
+            state.beginSplitTitleEditing(splitId)
+        } else if state.canRenameTitle(self) {
+            state.beginTitleEditing(for: self)
+        }
+    }
+
+    /// `representedObject` is the split id for a pane of a split.
+    @MainActor
+    @objc private func changeIcon(_ sender: NSMenuItem) {
+        guard let state = contextMenuState else { return }
+        if let splitId = sender.representedObject as? String {
+            guard state.canRenameSplit(splitId) else { return }
+            showIconPicker(selected: state.splitGroup(forId: splitId)?.icon) { state, icon in
+                state.setSplitIcon(splitId, to: icon)
+            }
+        } else if state.canChangeIcon(self) {
+            showIconPicker(selected: state.customIcon(of: self)) { [weak self] state, icon in
+                if let self { state.setTabIcon(self, to: icon) }
+            }
+        }
+    }
+
+    /// `representedObject` is the split id for a pane of a split.
+    @MainActor
+    @objc private func resetNameAndIcon(_ sender: NSMenuItem) {
+        guard let state = contextMenuState else { return }
+        if let splitId = sender.representedObject as? String {
+            state.resetSplitNameAndIcon(splitId)
+        } else {
+            state.resetNameAndIcon(of: self)
+        }
+    }
+
+    /// `onChange` gets nil for Reset.
+    @MainActor
+    private func showIconPicker(selected: String?, onChange: @escaping (BrowserState, String?) -> Void) {
         guard let window = contextMenuWindowController?.window,
               let anchor = window.contentView,
-              let guid = guidInLocalDB,
-              let state = contextMenuState,
-              state.pinnedTabs.contains(where: { $0.guidInLocalDB == guid }) else { return }
+              let state = contextMenuState else { return }
         let targetView = contextMenuAnchorView.flatMap { $0.window === window ? $0 : nil } ?? anchor
         let rect: NSRect
         if targetView === anchor {
@@ -556,39 +604,29 @@ extension Tab: ContextMenuRepresentable {
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 262, height: IconPicker.preferredHeight)
         popover.contentViewController = NSHostingController(rootView: IconPicker(
-            selected: pinnedIcon.flatMap { IconPickerSelection.fromStorageValue($0) },
+            selected: selected.flatMap { IconPickerSelection.fromStorageValue($0) },
             showsGroups: true,
-            onReset: { [weak self, weak state, weak popover] in
-                self?.setPinnedTabIcon("default", in: state)
+            onReset: { [weak state, weak popover] in
+                if let state { onChange(state, nil) }
                 popover?.performClose(nil)
             }
-        ) { [weak self, weak state, weak popover] selection in
-            self?.setPinnedTabIcon(selection.storageValue, in: state)
+        ) { [weak state, weak popover] selection in
+            if let state { onChange(state, selection.storageValue) }
             popover?.performClose(nil)
         })
-        pinnedIconPopover?.performClose(nil)
-        pinnedIconPopover = popover
+        iconPopover?.performClose(nil)
+        iconPopover = popover
         RunLoop.main.perform(inModes: [.default]) { [weak self, weak targetView, weak popover] in
-            guard self?.pinnedIconPopover === popover,
+            guard self?.iconPopover === popover,
                   let targetView, let popover else { return }
             // Keeps the window under the picker from reacting to hover; see
             // `HoverShield`.
             if let window = targetView.window {
                 HoverShield.cover(window, until: popover)
             }
-            popover.show(relativeTo: rect, of: targetView, preferredEdge: .maxY)
+            // Above the anchor, whichever way its coordinates run.
+            popover.show(relativeTo: rect, of: targetView, preferredEdge: targetView.isFlipped ? .minY : .maxY)
         }
-    }
-
-    @MainActor
-    private func setPinnedTabIcon(_ icon: String, in state: BrowserState?) {
-        guard let state, let guid = guidInLocalDB,
-              let pinnedTab = state.pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else { return }
-        state.localStore.updatePinnedTabIcon(
-            resolving: guid, profileId: state.profileId, spaceId: state.spaceId, icon: icon)
-        let value = icon == "default" ? nil : icon
-        pinnedTab.pinnedIcon = value
-        pinnedIcon = value
     }
 
     @MainActor private var contextMenuWindowController: SpaceSessionController? {
@@ -1278,21 +1316,6 @@ extension Tab: ContextMenuRepresentable {
         state.moveTabInSplit(tabId: tabId, toSlot: slot + 1)
     }
 
-    @MainActor
-    @objc private func renameSplit(_ sender: NSMenuItem) {
-        guard let state = contextMenuState,
-              let splitId = sender.representedObject as? String else { return }
-        state.beginSplitTitleEditing(splitId)
-    }
-
-    @MainActor
-    @objc private func removeSplitName(_ sender: NSMenuItem) {
-        guard let state = contextMenuState,
-              let splitId = sender.representedObject as? String,
-              state.canRenameSplit(splitId) else { return }
-        state.renameSplit(splitId, to: "")
-    }
-
     /// Closes every pane of the split. `representedObject` is the split id.
     @MainActor
     @objc private func closeSplit(_ sender: NSMenuItem) {
@@ -1348,10 +1371,10 @@ extension BrowserState {
         return true
     }
 
-    /// A named split reads as one tab, so double-click-to-close closes all
-    /// of it.
+    /// A split shown as one tab reads as one, so double-click-to-close
+    /// closes all of it.
     func closeNamedSplitOnDoubleClick(_ splitId: String, modifierFlags: NSEvent.ModifierFlags) -> Bool {
-        guard splitGroup(forId: splitId)?.title != nil,
+        guard splitGroup(forId: splitId)?.showsAsOneTab == true,
               PhiPreferences.GeneralSettings.doubleClickToCloseTabs.loadValue(),
               modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
         closeSplit(splitId)
@@ -1396,11 +1419,16 @@ extension BrowserState {
 }
 
 extension SplitGroup {
-    /// The text a split's name field starts with while it has no name.
+    /// The name a split without one shows and starts its name field with.
     static func defaultTitle(paneCount: Int) -> String {
         String(format: NSLocalizedString("sidebar.splitTab.defaultTitle", value: "%lld Tabs",
-                                         comment: "Sidebar split tab - Name field text of a split that has no name yet; %lld is the number of panes"),
+                                         comment: "Sidebar split tab - Name of a split shown as one tab that has no name, and its name field's starting text; %lld is the number of panes"),
                paneCount)
+    }
+
+    /// The name shown while the split shows as one tab, nil otherwise.
+    var oneTabTitle: String? {
+        showsAsOneTab ? (title ?? Self.defaultTitle(paneCount: paneCount)) : nil
     }
 }
 

@@ -143,16 +143,19 @@ struct SplitEvent: WindowEvent {
     enum SplitAction {
         /// `tabIds` are the panes in slot order (two to four); `fractions`
         /// each pane's share of the split axis in the same order.
-        /// `title` is the split's name, nil when it has none.
+        /// `title` and `icon` are the split's name and icon, nil when it has
+        /// none.
         case created(splitId: String,
                      tabIds: [Int],
                      layout: SplitLayout,
                      fractions: [Double],
-                     title: String? = nil)
+                     title: String? = nil,
+                     icon: String? = nil)
         case visualsChanged(splitId: String,
                             layout: SplitLayout,
                             fractions: [Double],
-                            title: String? = nil)
+                            title: String? = nil,
+                            icon: String? = nil)
         /// The panes in slot order after a reorder, or after a pane joined or
         /// left a split that stays up.
         case contentsChanged(splitId: String, tabIds: [Int])
@@ -300,17 +303,19 @@ class EventBus {
     @MainActor
     private func handleSplitEvent(_ event: SplitEvent, in state: BrowserState) {
         switch event.action {
-        case let .created(splitId, tabIds, layout, fractions, title):
+        case let .created(splitId, tabIds, layout, fractions, title, icon):
             state.handleSplitCreated(splitId: splitId,
                                      tabIds: tabIds,
                                      layout: layout,
                                      fractions: fractions,
-                                     title: title)
-        case let .visualsChanged(splitId, layout, fractions, title):
+                                     title: title,
+                                     icon: icon)
+        case let .visualsChanged(splitId, layout, fractions, title, icon):
             state.handleSplitVisualsChanged(splitId: splitId,
                                             layout: layout,
                                             fractions: fractions,
-                                            title: title)
+                                            title: title,
+                                            icon: icon)
         case let .contentsChanged(splitId, tabIds):
             state.handleSplitContentsChanged(splitId: splitId, tabIds: tabIds)
         case .removed(let splitId):

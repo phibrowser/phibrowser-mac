@@ -293,6 +293,7 @@
 		5DA16E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */; };
 		5DA16E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */; };
 		0030C990F8B560D80EF61471 /* SpaceUndo/RenameUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */; };
+		578F96CD637E5C59578C4241 /* SpaceUndo/TabIconUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8466B1ABD628E94AC4C0BDF /* SpaceUndo/TabIconUndoCommand.swift */; };
 		5DA36E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */; };
 		5DA1B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */; };
 		5EA17ABC0000000000000100 /* SearchTabsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA17ABC0000000000000110 /* SearchTabsModels.swift */; };
@@ -1222,6 +1223,7 @@
 		5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabReorderUndoCommand.swift; sourceTree = "<group>"; };
 		5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabGroupUndoCommands.swift; sourceTree = "<group>"; };
 		DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/RenameUndoCommands.swift; sourceTree = "<group>"; };
+		D8466B1ABD628E94AC4C0BDF /* SpaceUndo/TabIconUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/TabIconUndoCommand.swift; sourceTree = "<group>"; };
 		5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/SplitUndoCommands.swift; sourceTree = "<group>"; };
 		5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/CloseTabsUndoCommand.swift; sourceTree = "<group>"; };
 		5EA17ABC0000000000000110 /* SearchTabsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchTabsModels.swift; sourceTree = "<group>"; };
@@ -3419,6 +3421,7 @@
 				5DA06E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift */,
 				5DA06E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift */,
 				DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */,
+				D8466B1ABD628E94AC4C0BDF /* SpaceUndo/TabIconUndoCommand.swift */,
 				5DA26E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift */,
 				5DA05D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift */,
 				5DA0B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift */,
@@ -3978,6 +3981,7 @@
 				5DA16E0759126AC194418557 /* SpaceUndo/TabReorderUndoCommand.swift in Sources */,
 				5DA16E0859126AC194418557 /* SpaceUndo/TabGroupUndoCommands.swift in Sources */,
 				0030C990F8B560D80EF61471 /* SpaceUndo/RenameUndoCommands.swift in Sources */,
+				578F96CD637E5C59578C4241 /* SpaceUndo/TabIconUndoCommand.swift in Sources */,
 				5DA36E0859126AC194418557 /* SpaceUndo/SplitUndoCommands.swift in Sources */,
 				5DA15D3D11F7934D3D5EC4F9 /* SpaceUndo/BookmarkUndoCommands.swift in Sources */,
 				5DA1B51757E1EDEA14B0A07A /* SpaceUndo/CloseTabsUndoCommand.swift in Sources */,

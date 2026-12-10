@@ -1218,6 +1218,7 @@ extension LocalStore {
                                    profileId: String,
                                    spaceId: String,
                                    newGuid: String?,
+                                   icon: String? = nil,
                                    in context: ModelContext) throws {
         let scope = try pinnedTabScope(in: context)
         var activePins = try pinnedTabs(
@@ -1278,6 +1279,9 @@ extension LocalStore {
             tabToMove.dataType = .pinnedTab
             tabToMove.isCreatedByChromium = false
             tabToMove.pinLineageId = tabLineageId ?? tabToMove.guid
+            if let icon {
+                tabToMove.icon = icon
+            }
             context.insert(tabToMove)
             didCreateRow = true
             AppLogInfo("[LocalStore] Created new pinned tab with guid: \(String(tabGuid.prefix(8)))")

@@ -71,11 +71,8 @@ final class SplitRenameUndoCommand: SpaceUndoCommand {
 
     private func apply(redo: Bool, in context: SpaceUndoContext) -> SpaceUndoOutcome {
         guard let state = context.browserState else { return .failed }
-        let ids = SpaceUndoCenter.shared.ids
-        let split = state.splitGroup(forId: splitId) ?? paneIds.lazy
-            .compactMap { state.splitGroup(forTabId: Int(ids.resolve(String($0))) ?? $0) }
-            .first
-        guard let split, state.canRenameSplit(split.id), split.title == (redo ? from : to) else { return .invalid }
+        guard let split = state.splitForUndo(splitId: splitId, paneIds: paneIds),
+              state.canRenameSplit(split.id), split.title == (redo ? from : to) else { return .invalid }
         state.applySplitTitle(redo ? to : from, to: split.id)
         return .applied
     }
@@ -83,10 +80,19 @@ final class SplitRenameUndoCommand: SpaceUndoCommand {
 
 @MainActor
 extension BrowserState {
+    /// The split an undo entry was made for: by id, else the one holding any
+    /// of its panes, since Chromium can rebuild a split under a new id.
+    func splitForUndo(splitId: String, paneIds: [Int]) -> SplitGroup? {
+        let ids = SpaceUndoCenter.shared.ids
+        return splitGroup(forId: splitId) ?? paneIds.lazy
+            .compactMap { self.splitGroup(forTabId: Int(ids.resolve(String($0))) ?? $0) }
+            .first
+    }
+
     /// Names `tab` from its name field; an empty name goes back to the page
     /// title.
     func renameTab(_ tab: Tab, to newTitle: String) {
-        let title = SplitGroup.normalizedTitle(newTitle)
+        let title = SplitGroup.nonEmpty(newTitle)
         guard title != tab.customTitle else { return }
         if recordsSpaceUndo {
             SpaceUndoCenter.shared.record(
@@ -98,7 +104,7 @@ extension BrowserState {
     /// Names the split; an empty name clears it.
     func renameSplit(_ splitId: String, to rawTitle: String) {
         guard let group = splitGroup(forId: splitId) else { return }
-        let title = SplitGroup.normalizedTitle(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+        let title = SplitGroup.nonEmpty(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines))
         guard title != group.title else { return }
         if recordsSpaceUndo {
             SpaceUndoCenter.shared.record(

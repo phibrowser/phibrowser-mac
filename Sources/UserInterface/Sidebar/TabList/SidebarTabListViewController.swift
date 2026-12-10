@@ -5598,6 +5598,10 @@ extension SidebarTabListViewController: NSMenuDelegate {
         if item is Tab, TabMultiSelectionMenu.populateIfNeeded(menu, browserState: browserState) {
             return
         }
+        if let tab = (item as? Tab) ?? (item as? SplitSidebarItem)?.firstPane {
+            let cell = outlineView.view(atColumn: 0, row: clickedRow, makeIfNecessary: false)
+            tab.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
+        }
 
         if let sidebarItem = item as? SidebarItem,
            let bookmark = bookmark(from: sidebarItem) {

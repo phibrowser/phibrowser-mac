@@ -1005,6 +1005,7 @@ private final class PinnedEditWebContentWrapperSpy: NSObject, WebContentWrapper 
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
     func updateTabCustomTitle(_ title: String) {}
+    func updateTabCustomIcon(_ icon: String) {}
     func updateTabCustomValue(_ customValue: String) { customValues.append(customValue) }
     func focus() {}
     func restoreFocus() {}

@@ -216,8 +216,16 @@ class Tab: WebContentRepresentable {
     /// Stable logical identity retained when a pinned record is copied to a
     /// different scope and receives a new physical database guid.
     var pinnedLineageId: String?
-    @Published var pinnedIcon: String?
-    var pinnedIconPopover: NSPopover?
+    /// An IconPicker storage value shown in place of the favicon: a pinned
+    /// record's saved icon, or one the user gave the tab. Chromium keeps a
+    /// copy with the tab's session, like `storedTitle`.
+    @Published var customIcon: String? {
+        didSet {
+            guard customIcon != oldValue else { return }
+            webContentWrapper?.updateTabCustomIcon(customIcon ?? "")
+        }
+    }
+    var iconPopover: NSPopover?
     var profileId: String?
     /// Whether a profile-scoped repository result can update this tab's
     /// persisted favicon snapshot. App-scoped pinned rows have no profile
@@ -393,6 +401,9 @@ class Tab: WebContentRepresentable {
         pushKeepLoaded()
         if let storedTitle, !storedTitle.isEmpty {
             wrapper.updateTabCustomTitle(storedTitle)
+        }
+        if let customIcon {
+            wrapper.updateTabCustomIcon(customIcon)
         }
 
         // A change can come on whichever thread wrote it (the sync engine
@@ -1149,7 +1160,7 @@ extension Tab {
             dbModel.profile != nil || dbModel.profileId?.isEmpty == false
         self.storedTitle = dbModel.title
         if dbModel.dataType == .pinnedTab {
-            self.pinnedIcon = dbModel.icon == "default" ? nil : dbModel.icon
+            self.customIcon = dbModel.icon == "default" ? nil : dbModel.icon
             self.pinnedLineageId = dbModel.pinLineageId ?? dbModel.guid
             self.pinnedUrl = dbModel.url.absoluteString
             self.pinnedCreatedDate = dbModel.createdDate

@@ -72,13 +72,35 @@ verification:
 2. Discovers the legacy files, digests them and byte-copies them; it copies again
    until a copy's digest equals the digest taken just before it.
 3. Opens the copy with the kept schema models (an older store migrates on the
-   copy) and builds the export (`DataCoreLegacyExport`, unchanged from the
-   integration branch).
+   copy) and builds the export (`DataCoreLegacyExport`, the integration
+   branch's exporter; see "Rows left out of the export").
 4. Opens a core migration session on a control directory of its own, then
    begins, submits the manifest and chunks, builds the target and verifies it.
 5. Aborts the attempt, closes the session and deletes its directory.
 
 It never activates, mounts or writes a claim.
+
+### Rows left out of the export
+
+The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
+bookmark roots that the legacy client can no longer reach. Exported, each would
+refuse the whole store (`needs_repair`):
+
+| Leftover | How it arises | What the core answered |
+| --- | --- | --- |
+| The root of a Space under a former Profile, beside the Space's real root | The Space moved to another Profile. The bookmark list selects by the Space and its owning Profile, so the old root is never shown | `unplaced`, one per root |
+| The hidden root of a Profile that no longer has a row | The user deleted the Profile. `deleteProfileRowCascadeThrowing` removes the Profile's row and its rows without a Space; the root is stamped with the default Space and stays, its relationship emptied | `dangling_reference`, `wrong_kind` and `unplaced`, one of each per root |
+
+A row is left out only when it is a root folder as the legacy client makes it
+(no parent, the folder placeholder address, index 0), has no children, is not
+linked as a root by any Profile or Space, and was never synced or edited (no
+sync identity, no edit stamp, no override title). A leftover that holds
+anything is exported and refused as before, so nothing a user could want is
+dropped silently. The store itself is never changed, and `rows_tab` counts the
+exported rows.
+
+The first Canary reports (builds 1075 to 1080) showed both patterns; the
+second was found by reading the deletion's code, not a user's store.
 
 ### Files
 

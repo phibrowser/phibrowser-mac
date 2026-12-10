@@ -92,6 +92,7 @@ struct AdvancedSettingsView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 24) {
                 pageCard
+                SitePreviewSectionView()
                 tabActionsCard
                 browsingCard
                 mediaCard
@@ -409,6 +410,100 @@ struct AdvancedSettingsView: View {
             .activeWindowController?
             .browserState
             .createTab("chrome://settings")
+    }
+}
+
+/// Content aware tab preview: a master switch, which sites Phi checks for preview cards
+/// and sidebar activity, and whether pinned tabs show a dot for it.
+private struct SitePreviewSectionView: View {
+    private static let services: [SitePreviewService] = [.gmail, .googleCalendar, .linear, .notion]
+
+    @AppStorage(SitePreviewSiteSettings.enabledKey) private var isEnabled = true
+    @AppStorage(SitePreviewSiteSettings.showsDotKey) private var showsDot = true
+
+    var body: some View {
+        SettingsDetailCard {
+            toggleRow(
+                title: NSLocalizedString("settings.advanced.sitePreviews.title", value: "Content aware tab preview", comment: "Advanced settings - Master toggle for content aware tab previews; when on, the per-site toggles (Gmail, Google Calendar, Linear, Notion) appear below it"),
+                description: NSLocalizedString("settings.advanced.sitePreviews.description", value: "Show recent items from these sites in the sidebar, and in preview cards when “Show a preview card when hovering over a tab” is on. Phi uses the accounts you are signed in to and never checks a site that is turned off.", comment: "Advanced settings - Explanation under the Content aware tab preview toggle: where site activity shows, that preview cards also need the hover preview card toggle above, and that turning a site off stops all requests to it"),
+                isOn: $isEnabled
+            )
+            .onChange(of: isEnabled) {
+                SitePreviewSiteSettings.syncSitesAfterMasterChange(in: .standard)
+            }
+            if isEnabled {
+                ForEach(Self.services, id: \.self) { service in
+                    Divider()
+                    SitePreviewSiteToggle(service: service)
+                }
+                Divider()
+                toggleRow(
+                    title: NSLocalizedString("settings.advanced.sitePreviews.dotToggle", value: "Show activity dots on pinned tabs", comment: "Advanced settings - Toggle title for the red dot on Gmail and Google Calendar pinned tabs"),
+                    description: NSLocalizedString("settings.advanced.sitePreviews.dotDescription", value: "Gmail pinned tabs show a red dot for mail from the last hour, and Google Calendar pinned tabs for events in the next hour.", comment: "Advanced settings - Explains when Gmail and Google Calendar pinned tabs show the red activity dot"),
+                    isOn: $showsDot
+                )
+            }
+        }
+    }
+
+    private func toggleRow(title: String, description: String, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .themedForeground(.textPrimary)
+                Text(description)
+                    .font(.system(size: 11))
+                    .themedForeground(.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .themedTint(.themeColor)
+                .accessibilityLabel(title)
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SitePreviewSiteToggle: View {
+    let service: SitePreviewService
+    @AppStorage private var isOn: Bool
+
+    init(service: SitePreviewService) {
+        self.service = service
+        _isOn = AppStorage(wrappedValue: true, SitePreviewSiteSettings.fetchesKey(service))
+    }
+
+    var body: some View {
+        SettingsDetailRow(name) {
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .themedTint(.themeColor)
+                .accessibilityLabel(name)
+        }
+        .onChange(of: isOn) {
+            SitePreviewSiteSettings.syncMasterSwitchAfterSiteChange(in: .standard)
+        }
+    }
+
+    private var name: String {
+        switch service {
+        case .gmail:
+            NSLocalizedString("settings.advanced.sitePreviews.site.gmail", value: "Gmail", comment: "Advanced settings - Content aware tab preview site toggle title")
+        case .googleCalendar:
+            NSLocalizedString("settings.advanced.sitePreviews.site.googleCalendar", value: "Google Calendar", comment: "Advanced settings - Content aware tab preview site toggle title")
+        case .linear:
+            NSLocalizedString("settings.advanced.sitePreviews.site.linear", value: "Linear", comment: "Advanced settings - Content aware tab preview site toggle title")
+        case .notion:
+            NSLocalizedString("settings.advanced.sitePreviews.site.notion", value: "Notion", comment: "Advanced settings - Content aware tab preview site toggle title")
+        }
     }
 }
 

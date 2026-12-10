@@ -743,6 +743,21 @@ extension LocalStore {
         }
     }
 
+    /// `performBackgroundWrite(_:)` that rolls back everything the block wrote when it throws.
+    func performBackgroundWriteRollingBack(_ block: @escaping (ModelContext) throws -> Void,
+                                           onError: @escaping (Error) -> Void) {
+        guard let writeActor, let writeJobContinuation else { return }
+        postOmniboxNativeDataWillChange()
+        writeJobContinuation.yield {
+            await writeActor.beginOmniboxWriteJob()
+            do {
+                try await writeActor.performThrowing(block)
+            } catch {
+                onError(error)
+            }
+        }
+    }
+
     private func postOmniboxNativeDataWillChange() {
         NotificationCenter.default.post(name: Self.omniboxNativeDataWillChangeNotification, object: self)
     }

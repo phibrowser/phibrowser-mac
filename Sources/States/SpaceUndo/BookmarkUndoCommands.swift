@@ -126,6 +126,10 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
         }
     }
 
+    var removedFolderGuid: String? {
+        change == .removed && isFolder ? items.first?.guid : nil
+    }
+
     func isAddition(ofFolder guid: String, ids: UndoIdMap) -> Bool {
         change == .added && isFolder && items.count == 1 && ids.resolve(items[0].guid) == guid
     }

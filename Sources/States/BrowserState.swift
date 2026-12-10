@@ -323,6 +323,11 @@ class BrowserState {
                 MainActor.assumeIsolated {
                     AppController.shared?.tabArchiveCoordinator.noteUse(oldValue, in: self)
                     AppController.shared?.tabArchiveCoordinator.noteUse(focusingTab, in: self)
+                    // Incognito windows report the parent profile's id; their
+                    // tabs must not drive the regular profile's queries.
+                    if !isIncognito, let url = oldValue?.url {
+                        SitePreviewStore.shared.refreshWatched(leaving: url, profileID: profileId)
+                    }
                 }
                 clearMultiSelection()
             }
@@ -1494,10 +1499,19 @@ class BrowserState {
         }
     }
 
+    /// Closes the open tab of a pinned entry. For a pinned split this closes
+    /// every open pane, including when the clicked pane itself was already
+    /// closed.
     func closeOpenPinnedTab(_ tab: Tab) {
-        guard let guid = tab.guidInLocalDB,
-              let liveTab = tabs.first(where: { $0.guidInLocalDB == guid }) else { return }
-        liveTab.close()
+        guard let guid = tab.guidInLocalDB else { return }
+        let dbGuids = pinnedTabs.first { $0.guidInLocalDB == guid }
+            .flatMap { pinnedSplitDBGuids(forPinnedTab: $0) } ?? [guid]
+        let liveTabs = dbGuids.compactMap { db in tabs.first { $0.guidInLocalDB == db } }
+        if liveTabs.count > 1 {
+            closeTabs(liveTabs)
+        } else {
+            liveTabs.first?.close()
+        }
     }
 
     func navigatePinnedTabToOriginalURL(_ tab: Tab) {

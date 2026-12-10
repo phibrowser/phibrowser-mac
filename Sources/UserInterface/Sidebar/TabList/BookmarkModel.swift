@@ -354,10 +354,15 @@ class BookmarkManager: ObservableObject {
                     if self.hasSameSidebarTree(as: bookmarks) {
                         self.applyNonLayoutUpdates(from: bookmarks)
                     } else {
+                        let deletedFolder = self.latestUndoableFolderRemoval()
                         self.saveExpandedState()
                         let reused = self.mappedModels(from: bookmarkModels, reusingExistingBookmarks: true)
                         self.rootFolder = Bookmark(title: "Bookmarks", children: reused)
                         self.rebuildIndex()
+                        if let deletedFolder, self.bookmarkIndex[deletedFolder] == nil,
+                           let state = self.browserState {
+                            OverlayToastCenter.shared.showFolderDeletedConfirmation(in: state)
+                        }
                     }
                     self.browserState?.unbindRestoredSplitsWhoseBookmarkIsGone()
                     self.browserState?.syncAllBookmarksOpenedState()
@@ -830,6 +835,16 @@ class BookmarkManager: ObservableObject {
             guard browserState.recordsSpaceUndo, !SpaceUndoCenter.shared.isApplying else { return }
             SpaceUndoCenter.shared.record(makeCommand(spaceId), in: browserState, spaceId: spaceId)
         }
+    }
+
+    @MainActor
+    private func latestUndoableFolderRemoval() -> String? {
+        guard let browserState,
+              let entry = SpaceUndoCenter.shared.windowForState(browserState)?.undoHistory.undoStack.last,
+              entry.spaceId == scope.spaceId,
+              let command = entry.command as? BookmarkPresenceUndoCommand,
+              let guid = command.removedFolderGuid, bookmarkIndex[guid] != nil else { return nil }
+        return guid
     }
 
     /// The Add Folder entry keeps the title the folder has when it is undone.

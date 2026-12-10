@@ -198,6 +198,15 @@ extension DataCoreSpaceCommands {
     }
 }
 
+/// One Space of the launch's pins of the global theme
+/// (`DataCoreSpaceWriter.pinThemes`): the colour that the host resolved for
+/// it, and its palette, which the pin must not cost it.
+struct DataCoreLaunchPin: Equatable, Sendable {
+    let space: String
+    let resolvedColorHex: String
+    let palette: DataCoreSpaceTheme.Palette?
+}
+
 /// The creations of the bound account's Spaces that are in flight, so that a
 /// write that names a Space just created (its theme, set right after) goes
 /// after the creation. One per mount.
@@ -241,20 +250,52 @@ extension DataCoreSpaceWriter {
         })
     }
 
-    /// Pins a theme and keeps the Space's palette: `SetSpaceTheme` drops a
-    /// palette, as a theme that the user chooses must, so the palette is
-    /// written back as it was, its text included, right after the pin. For
-    /// the pin that the app makes by itself at a launch
-    /// (`migrateLegacyFollowGlobalPinsIfNeeded`), through which the legacy
-    /// store kept the palette. Answers the pin's outcome when the pin was not
-    /// taken, else the palette's.
-    func setThemeKeepingPalette(space: String, themeId: String, resolvedColorHex: String,
-                                palette: DataCoreSpaceTheme.Palette,
-                                creations: DataCoreSpaceCreations?) async throws -> Phi_Host_V1_Outcome? {
-        let pinned = try await setTheme(space: space, themeId: themeId, resolvedColorHex: resolvedColorHex,
-                                        creations: creations)
-        guard DataCoreSpaceWrites.taken(pinned) else { return pinned }
-        return try await setPresentation(space: space, .palette(palette), creations: creations)
+    /// How often a write of the launch's pins is sent again while the store
+    /// answers `STALE_REVISION`; each sending is the write helper's attempts.
+    static let launchPinRounds = 8
+
+    /// The launch's pins of one theme (`migrateLegacyFollowGlobalPinsIfNeeded`),
+    /// one Space after another, so that they do not make each other stale.
+    /// A Space's palette is kept: `SetSpaceTheme` drops a palette, as a theme
+    /// that the user chooses must, so the palette is written back as it was,
+    /// its text included, right after the Space's pin; the legacy store kept
+    /// it through this pin. A write that another writer made stale is sent
+    /// again (`launchPinRounds`): a pin that was taken must not lose its
+    /// palette to a busy store. Answers the Spaces that were not settled, a
+    /// pin or a palette that was not taken.
+    func pinThemes(_ pins: [DataCoreLaunchPin], themeId: String,
+                   creations: DataCoreSpaceCreations?) async -> [String] {
+        var unsettled: [String] = []
+        for pin in pins {
+            let pinned = await Self.whileStale {
+                try await setTheme(space: pin.space, themeId: themeId, resolvedColorHex: pin.resolvedColorHex,
+                                   creations: creations)
+            }
+            guard DataCoreSpaceWrites.taken(pinned) else {
+                unsettled.append(pin.space)
+                continue
+            }
+            guard let palette = pin.palette else { continue }
+            let kept = await Self.whileStale {
+                try await setPresentation(space: pin.space, .palette(palette), creations: creations)
+            }
+            if !DataCoreSpaceWrites.taken(kept) { unsettled.append(pin.space) }
+        }
+        return unsettled
+    }
+
+    /// Sends a write again while its answer is the rejection `STALE_REVISION`,
+    /// at most `rounds` times. A write that throws is not taken.
+    static func whileStale(rounds: Int = launchPinRounds,
+                           _ send: () async throws -> Phi_Host_V1_Outcome?) async -> Phi_Host_V1_Outcome? {
+        var outcome: Phi_Host_V1_Outcome?
+        for _ in 0..<max(1, rounds) {
+            outcome = try? await send()
+            guard case .rejected(let rejection)? = outcome?.kind, rejection.code == .staleRevision else {
+                return outcome
+            }
+        }
+        return outcome
     }
 
     /// One appearance edit through the write path, after a creation of the

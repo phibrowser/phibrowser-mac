@@ -592,36 +592,48 @@ final class SpaceManager: ObservableObject {
         _ = account
         let agentSpaces = Set(storeSpaces.filter(\.isAgentSpace).map(\.spaceId))
         let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
+        // Each Space's value after its pin (a palette is kept, as with the
+        // legacy store, which wrote only the pin here) and the colour that it
+        // then renders with.
+        var pins: [(pin: DataCoreLaunchPin, optimistic: DataCoreSpaceTheme)] = []
         for spaceId in DataCoreSpaceRows.unpinned(storeSpaces.map(\.spaceId), themes: coreSpaceThemes,
                                                   skips: { agentSpaces.contains($0) }) {
-            if let palette = coreSpaceThemes[spaceId]?.palette {
-                pinTheme(globalThemeId, keeping: palette, forSpaceId: spaceId)
-            } else {
-                setTheme(forSpaceId: spaceId, themeId: globalThemeId)
+            let previous = coreSpaceThemes[spaceId]
+            let palette = previous?.palette
+            var optimistic = (previous ?? .none).pinning(globalThemeId)
+            if let palette { optimistic = optimistic.presenting(.palette(palette)) }
+            coreSpaceThemes[spaceId] = optimistic
+            let hex = MainActor.assumeIsolated {
+                resolvedTheme(forSpaceId: spaceId)
+                    .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
+                    .hexRGBString
             }
+            coreSpaceThemes[spaceId] = previous
+            pins.append((DataCoreLaunchPin(space: spaceId, resolvedColorHex: hex, palette: palette), optimistic))
         }
+        sendLaunchPins(pins, themeId: globalThemeId)
     }
 
-    /// The launch's pin for a Space that has a palette and no pinned theme (a
-    /// Space whose colours were tuned before it ever got a pin, an imported
-    /// one among them). The legacy store wrote only the pin there and left the
-    /// palette; `SetSpaceTheme` drops it, so the palette is written back after
-    /// the pin, and the Space's colour is the one it renders with, palette
-    /// applied.
-    private func pinTheme(_ themeId: String, keeping palette: DataCoreSpaceTheme.Palette,
-                          forSpaceId spaceId: String) {
-        let previous = coreSpaceThemes[spaceId]
-        let optimistic = (previous ?? .none).pinning(themeId).presenting(.palette(palette))
-        coreSpaceThemes[spaceId] = optimistic
-        let hex = MainActor.assumeIsolated {
-            resolvedTheme(forSpaceId: spaceId)
-                .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
-                .hexRGBString
-        }
-        coreSpaceThemes[spaceId] = previous
-        sendCoreThemeWrite(spaceId, optimistic: optimistic) { writer, creations in
-            try await writer.setThemeKeepingPalette(space: spaceId, themeId: themeId, resolvedColorHex: hex,
-                                                    palette: palette, creations: creations)
+    /// Sends the launch's pins in one task, one Space after another
+    /// (`DataCoreSpaceWriter.pinThemes`): writes of several Spaces sent at
+    /// once make each other stale, and a pin that was taken while its
+    /// palette's write gave up would cost the Space its palette for good,
+    /// since the next launch skips a pinned Space.
+    private func sendLaunchPins(_ pins: [(pin: DataCoreLaunchPin, optimistic: DataCoreSpaceTheme)],
+                                themeId: String) {
+        MainActor.assumeIsolated {
+            guard !pins.isEmpty, let writer = coreSpaceWriter() else { return }
+            for entry in pins {
+                coreSpaceThemes[entry.pin.space] = entry.optimistic
+                themeDidChange(entry.pin.space)
+            }
+            let creations = coreSpaceCreations
+            Task { @MainActor [weak self] in
+                let unsettled = await writer.pinThemes(pins.map(\.pin), themeId: themeId, creations: creations)
+                guard !unsettled.isEmpty else { return }
+                AppLogWarn("[SpaceManager] launch pin of the global theme not settled for Spaces \(unsettled)")
+                self?.republishCoreSpaces()
+            }
         }
     }
 

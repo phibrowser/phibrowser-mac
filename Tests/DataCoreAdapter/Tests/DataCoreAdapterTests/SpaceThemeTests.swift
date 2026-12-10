@@ -93,39 +93,95 @@ final class SpaceThemeTests: XCTestCase {
         await store.close()
     }
 
-    /// The launch's pin of the global theme keeps the palette of a Space that
-    /// has one and no pinned theme, its text included; a plain pin drops it.
-    func testTheLaunchPinKeepsAPaletteThatAPlainPinDrops() async throws {
+    /// Five Spaces with a palette each and no pinned theme, and the palettes.
+    private func tunedSpaces(_ store: TemporaryStore, _ model: DataCoreReadModel,
+                             _ writer: DataCoreSpaceWriter) async throws -> [(String, DataCoreSpaceTheme.Palette)] {
+        var tuned: [(String, DataCoreSpaceTheme.Palette)] = []
+        for number in 1...5 {
+            let made = try await store.session.execute(operation: UUID(), createSpace("Space \(number)"))
+            guard case .spaceCreated(let space)? = made.kind else {
+                XCTFail("\(made)")
+                continue
+            }
+            await eventually { self.theme(model, space.id) != nil }
+            var palette = DataCoreSpaceTheme.Palette(hue: Double(number) / 8, saturation: 0.5, brightness: 0.75,
+                                                     harmony: .analogous)
+            palette.macJSON = #"{"version":7,"hue":\#(Double(number) / 8),"saturation":0.5,"brightness":0.75,"harmony":"analogous","colorCount":3,"opacity":0.23}"#
+            let outcome = try await writer.setPresentation(space: space.id, .palette(palette), creations: nil)
+            XCTAssertTrue(DataCoreSpaceWrites.taken(outcome))
+            await eventually { self.theme(model, space.id)?.palette == palette }
+            XCTAssertNil(theme(model, space.id)?.themeId)
+            tuned.append((space.id, palette))
+        }
+        return tuned
+    }
+
+    /// The launch's pins of the global theme keep the palette of every Space
+    /// that has one and no pinned theme, its text included, and pin a Space
+    /// without a palette; a theme that the user chooses drops the palette.
+    func testTheLaunchPinsKeepPalettesThatAPlainPinDrops() async throws {
         let store = try await TemporaryStore()
         try await store.writeFirstRows()
         let model = await started(store)
         let writer = DataCoreSpaceWriter(model: model, session: store.session)
-        var palette = DataCoreSpaceTheme.Palette(hue: 0.25, saturation: 0.5, brightness: 0.75, harmony: .analogous)
-        palette.macJSON = #"{"version":7,"hue":0.25,"saturation":0.5,"brightness":0.75,"harmony":"analogous","colorCount":3,"opacity":0.23}"#
-        let space = "default-space"
-        let tuned = try await writer.setPresentation(space: space, .palette(palette), creations: nil)
-        XCTAssertTrue(DataCoreSpaceWrites.taken(tuned))
-        await eventually { self.theme(model, space)?.palette == palette }
-        XCTAssertNil(theme(model, space)?.themeId)
-        XCTAssertEqual(DataCoreSpaceRows.unpinned([space], themes: [space: try XCTUnwrap(theme(model, space))],
-                                                  skips: { _ in false }), [space])
+        let tuned = try await tunedSpaces(store, model, writer)
+        let themes = try XCTUnwrap(DataCoreSpaceRows.themes(model.spaces))
+        let spaces = ["default-space"] + tuned.map(\.0)
+        XCTAssertEqual(DataCoreSpaceRows.unpinned(spaces, themes: themes, skips: { _ in false }), spaces)
 
-        let expected = try XCTUnwrap(theme(model, space)).pinning("ocean").presenting(.palette(palette))
-        let kept = try await writer.setThemeKeepingPalette(space: space, themeId: "ocean",
-                                                           resolvedColorHex: "#3366AA", palette: palette,
-                                                           creations: nil)
-        XCTAssertTrue(DataCoreSpaceWrites.taken(kept))
-        await eventually { self.theme(model, space) == expected }
-        XCTAssertEqual(theme(model, space)?.themeId, "ocean")
-        XCTAssertEqual(theme(model, space)?.palette, palette)
-        XCTAssertEqual(DataCoreSpaceRows.unpinned([space], themes: [space: expected], skips: { _ in false }), [])
+        let pins = [DataCoreLaunchPin(space: "default-space", resolvedColorHex: "#3366AA", palette: nil)]
+            + tuned.map { DataCoreLaunchPin(space: $0.0, resolvedColorHex: "#3366AA", palette: $0.1) }
+        let unsettled = await writer.pinThemes(pins, themeId: "ocean", creations: nil)
+        XCTAssertEqual(unsettled, [])
+        // The last delivery of each Space is the one after its palette's write.
+        await eventually {
+            tuned.allSatisfy { self.theme(model, $0.0) == DataCoreSpaceTheme(themeId: "ocean", palette: $0.1) }
+                && self.theme(model, "default-space")?.themeId == "ocean"
+        }
+        for (space, palette) in tuned {
+            XCTAssertEqual(theme(model, space), DataCoreSpaceTheme(themeId: "ocean", palette: palette))
+        }
+        XCTAssertEqual(theme(model, "default-space"), DataCoreSpaceTheme(themeId: "ocean"))
+        XCTAssertEqual(DataCoreSpaceRows.unpinned(spaces, themes: try XCTUnwrap(DataCoreSpaceRows.themes(model.spaces)),
+                                                  skips: { _ in false }), [])
 
         // The control: a theme that the user chooses drops the palette.
-        let chosen = try await writer.setTheme(space: space, themeId: "forest", resolvedColorHex: "#225533",
+        let chosen = try await writer.setTheme(space: tuned[0].0, themeId: "forest", resolvedColorHex: "#225533",
                                                creations: nil)
         XCTAssertTrue(DataCoreSpaceWrites.taken(chosen))
-        await eventually { self.theme(model, space)?.themeId == "forest" }
-        XCTAssertNil(theme(model, space)?.palette)
+        await eventually { self.theme(model, tuned[0].0)?.themeId == "forest" }
+        XCTAssertNil(theme(model, tuned[0].0)?.palette)
+        model.end()
+        await store.close()
+    }
+
+    /// Pins of five Spaces sent at once make each other stale; each is sent
+    /// again until the store takes it, so no Space is left pinned without its
+    /// palette. With one round (the write helper's attempts alone) a busy
+    /// store leaves writes untaken, which the count of rounds is there for.
+    func testLaunchPinsSentAtOnceAllSettleWithTheirPalettes() async throws {
+        let store = try await TemporaryStore()
+        try await store.writeFirstRows()
+        let model = await started(store)
+        let writer = DataCoreSpaceWriter(model: model, session: store.session)
+        let tuned = try await tunedSpaces(store, model, writer)
+        let unsettled = await withTaskGroup(of: [String].self) { group in
+            for (space, palette) in tuned {
+                group.addTask { @MainActor in
+                    await writer.pinThemes([DataCoreLaunchPin(space: space, resolvedColorHex: "#3366AA",
+                                                              palette: palette)],
+                                           themeId: "ocean", creations: nil)
+                }
+            }
+            return await group.reduce(into: [String]()) { $0 += $1 }
+        }
+        XCTAssertEqual(unsettled, [])
+        await eventually {
+            tuned.allSatisfy { self.theme(model, $0.0) == DataCoreSpaceTheme(themeId: "ocean", palette: $0.1) }
+        }
+        for (space, palette) in tuned {
+            XCTAssertEqual(theme(model, space), DataCoreSpaceTheme(themeId: "ocean", palette: palette))
+        }
         model.end()
         await store.close()
     }

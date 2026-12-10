@@ -174,6 +174,12 @@ import PhiDataCore
         if isPostHogConfigured {
             observeProfileSpaceCountsForAnalytics()
         }
+        #if PHI_DATA_CORE_IMPORT_CHECK
+        // The background check of whether the signed-in account's legacy
+        // store would import into the data core; it reports only through
+        // PostHog (docs/data-core-import-check.md).
+        DataCoreImportCheckScheduler.shared.start(postHogConfigured: isPostHogConfigured)
+        #endif
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         

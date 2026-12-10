@@ -91,6 +91,7 @@ Feature flag payloads are resolved through `ExperimentConfigProvider`. The live 
 | Flag key | Payload keys | Defaults | Allowed range | Consumer |
 | --- | --- | --- | --- | --- |
 | `auth0-refresh-timing` | `refresh_check_interval_seconds`, `refresh_urgent_window_seconds` | `3600`, `3600` | check interval: `300...86400`; urgent window: `300...604800` | `AuthManager` refresh timer and renew preflight |
+| `data-core-import-check` | none (boolean) | off: in a release build an unknown, unloaded or disabled flag keeps the check from running; the Canary build runs the check without asking the flag | — | `DataCoreImportCheckScheduler`; an operational switch, not an experiment, so it is read with `isFeatureEnabled(_:sendFeatureFlagEvent: false)` and records no exposure ([Data core import check](data-core-import-check.md)) |
 
 ## Events
 
@@ -148,6 +149,7 @@ are out of scope.
 | `sync_attention_entered` | A sync Needs attention problem has been present for 60 seconds; once per problem, persisted across launches. Properties `sync_context` (`phi` / `chromium` / `helper`), `sync_kind` (a `SyncKind` raw value or `none`), `sync_reason` (a `SyncAttentionReason` raw value) and `held_count`. Not sent on the data core's integration branch, which removed the reporter with the legacy engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
 | `sync_attention_snapshot` | An entered problem is still present 24 hours after entry or the last snapshot; the entry properties plus `age_seconds` since entry. Not sent on the data core's integration branch, which removed the reporter with the legacy engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
 | `sync_attention_cleared` | An entered problem has been absent for 60 seconds; the entry properties plus `duration_seconds` since entry and `cleared_by` (`resolved` / `upgrade`). Not sent on the data core's integration branch, which removed the reporter with the legacy engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
+| `data_core_import_check_finished` | Builds with `PHI_DATA_CORE_IMPORT_CHECK` only: the background check of whether the signed-in account's legacy store would import into the data core ended, was skipped, or an earlier run never finished; at most once per account, app build and core revision. See [Data core import check](#data-core-import-check). Not sent on the data core's integration branch, where no configuration compiles the check (`docs/data-core-import-check.md`) | `Sources/DataCore/ImportCheck/DataCoreImportCheck.swift` |
 | *Framework-originated events* | Received through the bridge delegate; see [Framework-originated events](#framework-originated-events) | `Sources/ChromiumBridge/ChromiumAnalyticsRelay.swift` |
 
 For `highlight_link_copied`, the fraction of events with `is_short_link = true`
@@ -199,6 +201,34 @@ name, identifier, URL or account. Their dedupe rules and the reasons that also r
 macOS System Settings is not observable as a user action inside the running
 process; the next launch's `user_defaults_snapshot.app_language` reports the
 language actually active for that process.
+
+## Data core import check
+
+`data_core_import_check_finished` reports one run of the
+[data core import check](data-core-import-check.md). It carries enum tags and
+counts only: never a title, address, name, identifier, path or account. Users
+with metrics reporting off are reported anonymously, as for every native event.
+
+| Property | When | Values |
+| --- | --- | --- |
+| `outcome` | always | `would_import`, `needs_repair`, `would_not_mount`, `source_unreadable`, `failed`, `store_busy`, `timed_out`, `no_legacy_data`, `skipped`, `interrupted` |
+| `check_version` | always | `1`; raised when the check's logic or this event changes |
+| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.63`) |
+| `store_size_bucket` | not `interrupted` | `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
+| `skip_reason` | `skipped` | `low_disk_space`, `store_too_large` |
+| `duration_seconds` | a run | Seconds, one decimal |
+| `copy_attempts` | a run | Copies of the source taken until one held |
+| `refusal_<class>`, `refusal_total` | `needs_repair` | Count per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`) |
+| `mount_refusal` | `would_not_mount` | `invalid_data`, `unsupported_state`, `other` |
+| `source_problem`, `source_error_type` | `source_unreadable` | `no_store`, `two_stores`, `unreadable_store`; the error's type name |
+| `failed_step`, `failure` | `failed`, `timed_out` | The step (`prepare` … `verify`) and a closed tag such as `verification_failed`, `invalid_export`, `empty_export` |
+| `export_problem` | `invalid_export` | The core's export problem class |
+| `mismatch_total`, `mismatch_fields` | `verification_failed` | The count, and up to 20 schema names `Entity.property` |
+| `store_format` | the store's compatibility record was read | The legacy store format (15 on this line) |
+| `rows_profile`, `rows_space`, `rows_tab`, `rows_url_rule`, `rows_data_settings`, `rows_file_part`, `rows_default` | the export was built | Records by kind |
+| `rows_tab_archive`, `rows_tab_archive_preference`, `rows_tab_archive_activity` | the store was read | Rows that the import does not carry |
+| `other_sync_entries`, `has_sync_state` | the source was discovered | `sync/` entries outside the export's list; whether listed sync files exist |
+| `settings_proven`, `device_seal_source` | the defaults were sealed | Whether the device's settings name this account; `simulated_trusted`, `simulated_untrusted` or `existing_file` |
 
 Naming rule: **don't reuse PostHog-reserved names** (anything starting with `$`, or that collides with SDK-auto events like "app installed"). For features that could be ambiguous with app-level concepts (e.g. downloads), prefix with the feature scope (`file_download_*`, not `download_*`).
 

@@ -32,6 +32,7 @@ final class SpaceUndoBookmarkTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        if let state { OverlayToastCenter.shared.clearWindow(windowId: state.windowId) }
         TestUndoWindow.uninstall()
         undoWindow = nil
         state = nil
@@ -94,6 +95,11 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         await settle()
         XCTAssertEqual(titles, ["Before", "After"])
         XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Delete Bookmark")
+
+        let toast = try XCTUnwrap(OverlayToastCenter.shared.visibleToasts(for: state.windowId).first)
+        XCTAssertEqual(toast.message, "Folder deleted. Use ⌘Z to undo.")
+        XCTAssertEqual(toast.messageKeycap, "⌘Z")
+        XCTAssertEqual(toast.placement, .topTrailing)
 
         await undo()
         XCTAssertEqual(titles, ["Before", "Folder", "After"])

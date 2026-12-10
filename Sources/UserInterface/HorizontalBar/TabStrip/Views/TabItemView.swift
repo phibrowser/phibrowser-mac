@@ -1325,7 +1325,7 @@ final class TabItemView: NSView {
         guard let target = mergedPane(at: point)?.tab ?? sourceTab else { return }
         if isPinned {
             browserState?.closeOpenPinnedTab(target)
-        } else {
+        } else if browserState?.closeSplitSavedInSidebar(containingTabId: target.guid) != true {
             target.close()
         }
     }

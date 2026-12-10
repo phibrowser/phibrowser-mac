@@ -178,6 +178,13 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
 
     @discardableResult
     func submit(_ write: BookmarkWrite) -> BookmarkWriteTicket {
+        if case .copy(let rows, _, _, _) = write {
+            guard !rows.isEmpty else { return .settled(.refused(.notFound)) }
+            // Decision D: a copy of more than 1,000 rows is refused.
+            guard rows.count <= BookmarkTree.cloneLimit else {
+                return .settled(.refused(.tooManyRows(limit: BookmarkTree.cloneLimit)))
+            }
+        }
         var dropped = false
         let creation = creationFill(write, dropped: &dropped)
         if dropped {
@@ -220,6 +227,10 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         case .importBookmarks(let chunk, let destination):
             return DataCoreBookmarkCommands.importChunk(
                 chunk, at: owners.destination(destination.owner, destination.parent))
+        case .copy(let rows, let source, let destination, let index):
+            return DataCoreBookmarkCommands.clone(
+                rows, source: owners.spaceOwner(source),
+                destination: owners.destination(destination.owner, destination.parent), index: index)
         default:
             return nil
         }
@@ -421,7 +432,7 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
                 return Answer(outcome: .refused(.failed(String(describing: error))))
             }
 
-        case .createFolder, .createBookmark, .createFolderWithBookmarks, .importBookmarks:
+        case .createFolder, .createBookmark, .createFolderWithBookmarks, .importBookmarks, .copy:
             // Planned at submission; a plan that failed was answered there.
             return Answer(outcome: .refused(.storeUnavailable))
         }

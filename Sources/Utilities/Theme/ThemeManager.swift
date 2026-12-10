@@ -391,7 +391,7 @@ public final class ThemeManager: NSObject, ThemeSource {
             action(self.currentTheme, self.currentAppearance)
         }
         
-        return CompoundObservation([themeObservation, notificationObserver as AnyObject])
+        return CompoundObservation([themeObservation, NotificationObservation(notificationObserver)])
     }
     
     // MARK: - Private Methods
@@ -437,6 +437,20 @@ public final class CompoundObservation {
     
     public init(_ observations: [AnyObject]) {
         self.observations = observations
+    }
+}
+
+/// Removes a block-based NotificationCenter observer when released; the center
+/// keeps such observers registered until they are removed explicitly.
+private final class NotificationObservation {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
     }
 }
 

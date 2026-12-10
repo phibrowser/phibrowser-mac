@@ -11,3 +11,23 @@ CR_PRODUCT_DIR_NAME = ${PRODUCT_BUNDLE_IDENTIFIER}
 URL_SCHEME = https:/
 // Note: ${APPCAST_PATH} is defined in each configuration file and will be expanded when SUFEED_URL is used
 SUFEED_URL = ${URL_SCHEME}/ota.phibrowser.com/${APPCAST_PATH}/PhiBrowserMacUpdate.xml
+
+// Phi data core import check (docs/data-core-import-check.md). A configuration
+// that sets PHI_DATA_CORE_IMPORT_CHECK = YES compiles the check, runs the
+// "Check Phi Data Core Pin" phase and needs the core checkout beside this one.
+// Otherwise the check's sources are excluded and no code names the core.
+// `xcodebuild ... PHI_DATA_CORE_IMPORT_CHECK=YES` turns it on for any
+// configuration but OpenSource, which pins the effective value to NO.
+// On the data core's integration branch the core is the app's store and the
+// branch imports the legacy store for real, so no configuration compiles the
+// check: the effective value is pinned to NO here, and the exporter, which the
+// real import uses, is never excluded (docs/phi-data-core.md, "The merge of the
+// Mac dev line at `f7025995`").
+PHI_DATA_CORE_IMPORT_CHECK = NO
+PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO
+PHI_DATA_CORE_IMPORT_CHECK_EXCLUDED_NO = DataCoreImportCheck*.swift
+PHI_DATA_CORE_IMPORT_CHECK_EXCLUDED_YES =
+PHI_DATA_CORE_IMPORT_CHECK_CONDITION_NO =
+PHI_DATA_CORE_IMPORT_CHECK_CONDITION_YES = PHI_DATA_CORE_IMPORT_CHECK
+EXCLUDED_SOURCE_FILE_NAMES = $(inherited) $(PHI_DATA_CORE_IMPORT_CHECK_EXCLUDED_$(PHI_DATA_CORE_IMPORT_CHECK_ENABLED))
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PHI_DATA_CORE_IMPORT_CHECK_CONDITION_$(PHI_DATA_CORE_IMPORT_CHECK_ENABLED))

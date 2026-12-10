@@ -530,6 +530,83 @@ extension BrowserState {
         return .init(url: url, title: page.title, savedTitle: bookmark.title)
     }
 
+    /// Adds a copy right below a bookmark, taking each open page's URL and
+    /// title when the bookmark (or its split) is open. A folder is copied with
+    /// everything in it as saved. Focus stays where it is.
+    func duplicateBookmark(guid: String) {
+        guard let bookmark = bookmarkManager.bookmark(withGuid: guid) else { return }
+        let parent = bookmark.parent ?? bookmarkManager.rootFolder
+        let index = parent.children.firstIndex(where: { $0.guid == guid }).map { $0 + 1 }
+
+        if bookmark.isFolder {
+            // One copy of the folder with every row in it, all or nothing; the
+            // store plans the copies' IDs at submission, the folder's first.
+            let store = localStore.bookmarkStore
+            let rows = store.tree(of: bookmarkOwner).cloneRows(for: [guid])
+            let ticket = store.submit(.copy(rows: rows, from: bookmarkOwner,
+                                            to: bookmarkDestination(forParentGuid: parent.guid), index: index))
+            guard let newFolderGuid = ticket.ids.first else {
+                AppLogError("[BookmarkDuplicate] Failed to duplicate folder \(guid)")
+                return
+            }
+            bookmarkManager.recordAddition(guid: newFolderGuid, parentGuid: parent.guid, index: index,
+                                           isFolder: true, childCount: bookmark.children.count)
+            return
+        }
+
+        guard let savedURL = bookmark.url, !savedURL.isEmpty else { return }
+        func latest(_ live: String?, or saved: String) -> String {
+            guard let live, !live.isEmpty else { return saved }
+            return live
+        }
+
+        guard let secondaryURL = bookmark.secondaryUrl, !secondaryURL.isEmpty else {
+            let page = bookmark.isOpened
+                ? tabs.first(where: { $0.guid == bookmark.chromiumTabGuid && $0.guidInLocalDB == guid })?.webContentWrapper
+                : nil
+            bookmarkManager.addBookmark(title: latest(page?.title, or: bookmark.title),
+                                        url: latest(page?.urlString, or: savedURL),
+                                        to: parent,
+                                        targetIndex: index)
+            return
+        }
+
+        let savedPanes: [(url: String, title: String)] = [(savedURL, bookmark.title),
+                                                           (secondaryURL, bookmark.secondaryTitle ?? "")]
+            + bookmark.splitExtraPanes.map { ($0.url, $0.title ?? "") }
+        let group = splitBookmarkBindings[guid].flatMap { splitId in splits.first(where: { $0.id == splitId }) }
+        let liveTabs: [Tab?] = group?.tabIds.map { tabId in tabs.first(where: { $0.guid == tabId }) } ?? []
+        // Slots line up only when the live split still has the saved pane
+        // count; a split that gained or lost panes is copied as it is now.
+        let panes: [(url: String?, title: String)]
+        if liveTabs.count == savedPanes.count {
+            panes = zip(liveTabs, savedPanes).map { tab, saved in
+                let page = tab?.webContentWrapper
+                return (latest(page?.urlString, or: saved.url), latest(page?.title, or: saved.title))
+            }
+        } else if !liveTabs.isEmpty, liveTabs.allSatisfy({ $0 != nil }) {
+            panes = liveTabs.compactMap { $0 }.map { tab in
+                let page = tab.webContentWrapper
+                return (latest(page?.urlString, or: tab.url ?? ""), latest(page?.title, or: tab.title))
+            }
+        } else {
+            panes = savedPanes.map { ($0.url, $0.title) }
+        }
+        guard let fields = SplitBookmarkFields(panes: panes) else { return }
+        let content = BookmarkContent(
+            url: fields.url, title: fields.title,
+            secondaryUrl: fields.secondaryUrl, secondaryTitle: fields.secondaryTitle,
+            extraPanes: fields.extraPanes,
+            layout: (group?.layout ?? bookmark.layout ?? .vertical).rawValue,
+            favicon: liveTabs.first?.flatMap { $0.liveFaviconData ?? $0.cachedFaviconData } ?? bookmark.cachedFaviconData)
+        // The store answers the new row's ID at once; Undo records it.
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            content, at: bookmarkDestination(forParentGuid: parent.guid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return }
+        bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parent.guid,
+                                       index: index, isFolder: false)
+    }
+
     func replaceSavedURLForBookmark(guid: String, includingTitle: Bool = false) async {
         guard let page = replacementPageForBookmark(guid: guid) else { return }
         await ReplaceSavedPageUndoCommand.replace(.bookmark, guid: guid, page: page, includingTitle: includingTitle, in: self)

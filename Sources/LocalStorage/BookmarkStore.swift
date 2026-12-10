@@ -247,7 +247,7 @@ struct BookmarkTree: Equatable, Sendable {
 
     /// A row of a copy in the core's form (`CloneBookmarks`): the source rows
     /// in pre-order, a folder copied with every descendant marked `whole`.
-    struct ClonedRow: Equatable {
+    struct ClonedRow: Equatable, Sendable {
         let id: String
         let whole: Bool
     }
@@ -333,6 +333,13 @@ enum BookmarkWrite: Equatable, Sendable {
     /// `CloneBookmarks` to the end of another owner's root. Answers the
     /// copies' IDs where the store knows them.
     case clone(ids: [String], from: BookmarkOwner, to: BookmarkOwner)
+    /// `CloneBookmarks` of the rows that the caller listed from the source
+    /// tree (`BookmarkTree.cloneRows`) to a folder at `index` (nil appends),
+    /// planned at submission like a creation. Answers one ID for each listed
+    /// row, in order, so the first is the copy of the first row. A list that
+    /// is empty or longer than `BookmarkTree.cloneLimit` is refused. The
+    /// sidebar's Duplicate of a folder sends it.
+    case copy(rows: [BookmarkTree.ClonedRow], from: BookmarkOwner, to: BookmarkDestination, index: Int?)
     /// The work `MarkRowSeen`.
     case markSeen(id: String, at: Date)
     /// The work `SetRowImages` for the primary pane. `expectedURL` limits the

@@ -409,8 +409,9 @@ enum DataCoreBookmarkCommands {
     }
 
     static func clone(_ rows: [BookmarkTree.ClonedRow], source: Phi_Host_V1_SpaceOwner,
-                      destination: Phi_Host_V1_BookmarkDestination) -> Fill {
-        AccountSession.copyBookmarks(rows.map { ($0.id, $0.whole) }, source: source, destination: destination)
+                      destination: Phi_Host_V1_BookmarkDestination, index: Int? = nil) -> Fill {
+        AccountSession.copyBookmarks(rows.map { ($0.id, $0.whole) }, source: source, destination: destination,
+                                     index: Self.index(index))
     }
 }
 

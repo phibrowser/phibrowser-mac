@@ -6,7 +6,8 @@ coordinated delivery of both clients (milestone M7 of `phi-data-core`). No produ
 account uses the new store before that. Since 2026-12-08 the branch is pushed to
 `origin`, on the owner's instruction, so that colleagues can build and try it
 ("Trying this branch"); before that it was local only. Its last merge of `dev` is at
-`d19373f7` (2026-12-08; see "The merge of the Mac dev line at `d19373f7`").
+`f7025995` (2026-12-10; see "The merge of the Mac dev line at `f7025995`"), the one
+before at `d19373f7` (2026-12-08).
 
 ## What the core is
 
@@ -64,7 +65,7 @@ For a colleague who builds the branch to look at it. Every build of it is a pre-
 | The core | `sh scripts/download_phi_data_core.sh` ("Dependency"): it installs the pinned public release beside this checkout as `../phi-data-core`. Nothing else may be at that path |
 | The account | Sign in with a test account only, not with the account that holds everyday data; the setup says so itself. Canary and Nightly builds, and DEBUG builds with the staging sign-in, talk to the staging service |
 | The data on the Mac | Use a Mac, a macOS user or a virtual machine without everyday Phi data. The branch imports an account's legacy data at the bind ("The import of legacy data"), no long-used legacy store has been imported so far, and browser data cannot be backed up, imported or restored from Phi's Time Machine on this branch ("The data folder guards") |
-| The baseline | Changes of `dev` after `d19373f7` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, Auto Archive once the core holds the account, a palette of three analogous colours) is listed in "The merge of the Mac dev line at `d19373f7`" |
+| The baseline | Changes of `dev` after `f7025995` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, Auto Archive once the core holds the account, a palette of three analogous colours, the data core import check) is listed in "The merge of the Mac dev line at `d19373f7`" and "The merge of the Mac dev line at `f7025995`" |
 
 ## Rules for code on this branch
 
@@ -2534,6 +2535,7 @@ before it runs answers `storeUnavailable`.
 | `moveToSpace` | `MoveBookmarkSelection(SPACE_BATCH)` with the source Space | `notFound` for a missing folder or a destination without a root |
 | `delete` | `DeleteBookmarks` of the rows that are of the owner, there, not a root, once each | Nothing left: `notFound` without sending, as before |
 | `clone` | `CloneBookmarks` of `BookmarkTree.cloneRows` to the end of the target's root | More than 1,000 rows: `tooManyRows(limit: 1000)` before sending (decision D); no IDs on the ticket, as before |
+| `copy` (since the merge of `f7025995`; Duplicate of a folder) | `CloneBookmarks` of the rows that the caller listed (`BookmarkTree.cloneRows`) to a folder at an index, planned at submission like a creation | One planned ID per listed row, in order; an empty list `notFound` and more than 1,000 rows `tooManyRows(limit: 1000)` at submission |
 | `importBookmarks` (one chunk) | `ImportBookmarks` | One planned ID per row, skipped or not; `skipped` from the rows that the answer marks skipped; a second page dropped by the core is not reported (the facade has no member for it) |
 | `reorderImportedFolders` | One `MoveBookmarks` of the root's folders, in the legacy order, to index 0 (`DataCoreImportedFolders`, below); nothing when the order holds | Taken |
 | `markSeen` | Work `MarkRowSeen` | `marked` and `unchanged` taken; a folder or a row that is not a bookmark `notFound` without sending |
@@ -3146,6 +3148,44 @@ the harness does not compile; it passed with 34 tests before the merge),
 `test-page-screenshots` (148 tests, one failure, also before the merge) and `test-sidebar-footer`
 (does not compile, also before the merge). `test-sidebar-media-ui` was not run: it needs a
 server on `127.0.0.1:8766`.
+
+## The merge of the Mac dev line at `f7025995`
+
+On 2026-12-10 this branch merged the Mac dev line at `f7025995` (19 commits after the
+previous merge at `d19373f7`, 17 of them not merges). The rules of this page hold after it, as
+after the merge before. The choices below are the coordinator's, given to the implementer with
+the merge; how they are realised is the implementer's.
+
+| Dev change | On this branch |
+| --- | --- |
+| The data core import check (`55e63040`, `f7025995`; [Data core import check](data-core-import-check.md)): official builds of dev export the live legacy store and run the core's import in a temporary directory, then report an analytics event | **Not compiled in any configuration.** This branch imports the legacy store for real at the bind ("The import of legacy data"), so the check would repeat it and report from builds of another kind. Dev's files stay in the tree byte for byte (`Sources/DataCore/ImportCheck`, `Tests/DataCoreImportCheck`, `build-scripts/test-data-core-import-check.sh`, `scripts/check_data_core_import_check_debug_only.py`, the two pin input lists, the `#if PHI_DATA_CORE_IMPORT_CHECK` start in `AppController`), so that later merges of dev stay quiet. `Configs/Shared.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO` for every configuration, where dev derives it from `PHI_DATA_CORE_IMPORT_CHECK`; `Release.xcconfig` and `Release-Canary.xcconfig` keep dev's `PHI_DATA_CORE_IMPORT_CHECK = YES`, which then changes nothing, and so does the same setting on the command line. The exclusion list for `NO` names `DataCoreImportCheck*.swift` only: dev also excludes `DataCoreLegacyExport.swift`, which this branch's import uses |
+| The conditional `PhiDataCore` package of dev's `PackageCollection/Package.swift` (named only when the build's environment holds `PHI_DATA_CORE_IMPORT_CHECK=YES`) | Not taken: the manifest names the package for every build, as before ("Dependency") |
+| Dev's pin check build phase (it checks only in builds with the check, reads its inputs from `scripts/data-core-pin-inputs-YES.xcfilelist` or the empty `-NO` list, and compares `DataCoreImportCheck.pinnedCoreRevision` with the pin) | Not taken: the branch's phase (same object in the project) runs in every build with its own inputs and checks the pin only. The two input lists are in the tree and named by nothing. `DataCoreImportCheck.pinnedCoreRevision` names dev's core `v0.2.0`; nothing here compares it |
+| Dev's pin `v0.2.0` and its copies of `scripts/check_phi_data_core.py`, `scripts/download_phi_data_core.sh` and their two tests | The branch's: the pin stays `v0.4.0`. The branch's four scripts were dev's plus `source_only` pins (`--pin-source`); `PHI_DATA_CORE_DIR` and the asset record were on both. Nothing of dev's is lost |
+| Dev's copy of `Sources/DataCore/LegacyExport/DataCoreLegacyExport.swift` (the same row filter, a linear chunking) | Taken as dev has it, byte for byte: it differed from the branch's only in comments and in the chunking, and the branch's import uses it unchanged. One exporter serves both lines |
+| The hostless package `Tests/DataCoreImportCheck` | Runs here against the pinned release: it exercises the shared exporter. One file is added to the package on this branch, a link to `Sources/LocalStorage/BookmarkStore.swift`, because `SplitBookmarkExtraPane`, which dev declares in `TabDataModel.swift`, lives in the facade's file on this branch |
+| Duplicate for bookmarks and folders (`af7e1d2c`) | Through the bookmark facade. A folder: the facade's new write `copy`, the core's `CloneBookmarks` of the folder listed whole (`BookmarkTree.cloneRows`) to its parent right after it, all or nothing; the facade plans the copies' IDs at submission like a creation, and Undo records the folder's. A split bookmark: the facade's `createBookmark` with the panes of the open split or the saved ones, as dev chooses them. A single bookmark: `BookmarkManager.addBookmark`, as on dev, which is the facade's. Dev's legacy writers `duplicateBookmarkFolder` and `performBackgroundWriteRollingBack` are not taken. Hostless witness: `BookmarkAdapterTests.testACopyOfAFolderRightAfterItNamesTheCopiesAtOnce` |
+| The undo hint after deleting a bookmark folder (`c55d63c5`) | Taken as dev has it: the hint runs in `BookmarkManager.bindStore` when a delivered tree drops the folder of the last Undo entry, and on this branch those deliveries are the facade's trees of the core |
+| Site previews for items in unopened Spaces (`c430c78d`), the Site previews settings (`255349e3`, `ff0e4122`), the settings in the launch snapshot (`2bf84835`), the theme observer fix (`79f70a48`), screenshot and Space switcher analytics (`98224717`), the middle-click close of a pinned or bookmark split (`9ac76ba3`), and the other interface work and strings | Taken as dev has it; none of it writes a moved family. The launch snapshot's `tab_auto_archive_enabled` mirrors the tab archive's preferences, which are rows of the legacy-format shell ("The merge of the Mac dev line at `d19373f7`", the History page), so for an account that the core holds it reports what those rows hold, where Auto Archive cannot be turned on, and nothing while they cannot be read |
+| `project.pbxproj`, `docs/analytics.md`, `docs/open-source-build.md`, `PackageCollection/README.md` | Merged by object and by row: the import check's files and group are in the target (excluded by the build setting), the exporter's and the migration driver's entries are kept once; the analytics row of `data_core_import_check_finished` and the open-source page's row say that this branch does not compile the check |
+
+Verified (logs of the implementer's scratchpad, never launched):
+
+| Check | Before | After |
+| --- | --- | --- |
+| Hostless suite (`build-scripts/test-data-core-adapter.sh`, against the installed release `v0.4.0`) | 337 tests, 0 failures | 338 tests, 0 failures (one new: the folder copy) |
+| Hostless import-check suite (`build-scripts/test-data-core-import-check.sh`, against `v0.4.0`) | Not on this branch | 38 tests, 0 failures; its pin and download controls and the DEBUG-only source check pass |
+| Pin check against the installed release | `v0.4.0`, ABI 1.65 | Unchanged |
+| Call-site gate | 701 files, 94 allowlisted hits, 0 violations | 706 files, 94 allowlisted hits, 0 violations; no new allowlist entry |
+| Build settings of the five configurations (`-showBuildSettings`) | | `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO` and `DataCoreImportCheck*.swift` excluded in Debug, Debug-Canary, Release, Release-Canary and OpenSource; no configuration has the condition `PHI_DATA_CORE_IMPORT_CHECK` |
+| `PhiBrowser-canary`, Debug-Canary, and `PhiBrowser-OpenSource`, OpenSource, built against a temporary source pin of the sibling checkout (same source as `v0.4.0`) | Succeeded | Succeeded; no file of the check is compiled and no product names it, the exporter is compiled |
+| `build-for-testing` of `PhiBrowser-canary`, Debug-Canary | Succeeded | Succeeded; dev's new app-hosted tests compile (not run) |
+| Test functions of the app's test target | 4599 | 4609 |
+| The twelve harnesses that passed at the merge of `d19373f7` (`test-agent-avatar`, `test-im-channels`, `test-native-tab-order`, the six `test-omnibox-*`, `test-sidebar-media`, `test-sidebar-native-menu`, `test-sync-profile-pause`) | Passed | Passed. The five that failed then, and `test-sidebar-media-ui`, were not run |
+
+Not verified: nothing here ran in the app. Duplicate, the folder hint and dev's interface work
+were not seen on a device; the app-hosted tests that dev changed (`SpaceUndoBookmarkTests`,
+`SitePreviewTests`, `ThemeManagerSubscriptionTests`) compile and did not run.
 
 ## The open-source build
 

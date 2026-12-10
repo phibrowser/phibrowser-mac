@@ -8,8 +8,57 @@ import Foundation
 // Wire types of the Site Preview protocol. Mirror of Mirage's
 // `src/site-preview/protocol.ts`; see Mirage `docs/site-preview.md`.
 
-enum SitePreviewService: String, Decodable {
+enum SitePreviewService: String, Decodable, CaseIterable {
     case gmail, notion, linear, googleCalendar
+}
+
+/// The Site Previews switches in Advanced settings: a master switch, one per
+/// site, and one for the pinned tab dot of every site. All default to on.
+enum SitePreviewSiteSettings {
+    static let enabledKey = "sitePreview.enabled"
+    static let showsDotKey = "sitePreview.showsDot"
+
+    static func fetchesKey(_ service: SitePreviewService) -> String {
+        "sitePreview.\(service.rawValue).fetches"
+    }
+
+    /// Sites whose data is queried at all: watched, polled, and shown on hover.
+    static func fetchingServices(in defaults: UserDefaults) -> Set<SitePreviewService> {
+        guard isEnabled(in: defaults) else { return [] }
+        return Set(SitePreviewService.allCases.filter { isSiteOn($0, in: defaults) })
+    }
+
+    /// Turning every site off turns the master switch off too.
+    static func syncMasterSwitchAfterSiteChange(in defaults: UserDefaults) {
+        if allSitesOff(in: defaults) {
+            defaults.set(false, forKey: enabledKey)
+        }
+    }
+
+    /// Turning the master switch on while every site is off turns them all on,
+    /// so it does not switch itself off again.
+    static func syncSitesAfterMasterChange(in defaults: UserDefaults) {
+        guard isEnabled(in: defaults), allSitesOff(in: defaults) else { return }
+        for service in SitePreviewService.allCases {
+            defaults.set(true, forKey: fetchesKey(service))
+        }
+    }
+
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    private static func isSiteOn(_ service: SitePreviewService, in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: fetchesKey(service)) as? Bool ?? true
+    }
+
+    private static func allSitesOff(in defaults: UserDefaults) -> Bool {
+        !SitePreviewService.allCases.contains { isSiteOn($0, in: defaults) }
+    }
+
+    static func showsDot(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: showsDotKey) as? Bool ?? true
+    }
 }
 
 struct SitePreviewURLRule: Decodable, Equatable {

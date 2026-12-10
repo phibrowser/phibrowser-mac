@@ -700,6 +700,20 @@ allowlist, and by the compiler, which fails on every removed legacy type and wri
 | `AccountDeletionLocalDataRemoval.swift` | Deletes the shared device item | Not carried with the shared device item |
 | `SpaceManager.coreHarmony` | (No change; dev added `ThemePalette.Harmony.analogousThree`) | Sent as `analogous`: the core's palette has no such harmony |
 
+### The merge of the dev line at `f7025995` (2026-12-10)
+
+Dev's 19 commits after `d19373f7`
+([the integration page](phi-data-core.md#the-merge-of-the-mac-dev-line-at-f7025995)). Found as
+before: the call-site gate on the merged tree and the compiler.
+
+| Site (after the merge) | Dev | Now |
+| --- | --- | --- |
+| `BrowserState+Bookmark.swift` `duplicateBookmark` (a folder) | `LocalStore.duplicateBookmarkFolder`, a new legacy writer that copies the folder's subtree in one rolling-back transaction (`performBackgroundWriteRollingBack`), with a folder ID the app mints | Bookmark facade `copy` (the core's `CloneBookmarks` of the folder listed whole by `BookmarkTree.cloneRows`, to its parent right after it); the facade plans the copies' IDs at submission and Undo records the first. The two legacy writers are not taken |
+| `BrowserState+Bookmark.swift` `duplicateBookmark` (a split bookmark) | `LocalStore.createBookmark` with an ID the app mints | Bookmark facade `createBookmark` with the ID its ticket answers |
+| `BrowserState+Bookmark.swift` `duplicateBookmark` (a single bookmark) | `BookmarkManager.addBookmark` | The same; it goes through the facade on this branch |
+| `BookmarkModel.swift` `bindStore`, `latestUndoableFolderRemoval` (the folder deleted hint) | The hint after the legacy tree's reload | Unchanged: on this branch the same code runs on the facade's tree deliveries |
+| `TabArchive/TabArchiveCoordinator.swift` (the Auto Archive mirror of the launch snapshot) | Reads the archive's preferences from the legacy store | Unchanged: the archive's rows are the device-local rows of the legacy-format shell (allowlisted below) |
+
 ## Order of work
 
 1. An `AccountSession` owner in `Account` beside the legacy store, opened on bind
@@ -747,7 +761,8 @@ Per family, every reader (R) and writer (W) of the app's built code by file and 
 reader or writer of a family goes around these paths, except the legacy paths in the next table.
 The tables are from the audit of 2026-11-22. The readers and writers that the merge of
 `d19373f7` added (Space Undo, the tab archive, agent-only Profiles) are listed in "The merge of
-the dev line at `d19373f7`" above; they go through the same paths.
+the dev line at `d19373f7`" above, and those of `f7025995` (Duplicate) in "The merge of the dev
+line at `f7025995`"; they go through the same paths.
 
 #### Profiles
 

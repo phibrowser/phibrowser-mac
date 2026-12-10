@@ -70,6 +70,7 @@ The flag currently changes these parts of the application:
 | Native crash reporting | `SentryService.setup()` is compiled out, and the Sentry framework is removed from the final app bundle. |
 | Product analytics | PostHog setup and its launch-time snapshot are compiled out, and the PostHog resource bundle is removed from the final app bundle. |
 | Phi data | The same data core as every build, always the guest's store, which never syncs: the build mounts no account's store (`DataCoreAdmission.admits`), its endpoint has no host and no token, and nothing starts the core's sync. The legacy store's paths that this build used before 2026-11-20 are gone. |
+| Data core import check | Not compiled. `OpenSource.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO`, as on `dev`, and on the data core's integration branch `Shared.xcconfig` pins it to `NO` for every configuration, so the check's sources are excluded ([Data core import check](data-core-import-check.md)). The pin check phase runs as in every build of this branch, because the core is the app's store (above). |
 
 The flag defines startup and capability behavior; it does not promise that
 every source reference to an unavailable SDK is absent. Artifact requirements

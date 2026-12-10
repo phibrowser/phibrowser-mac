@@ -454,6 +454,9 @@ class SpaceSessionController: NSWindowController {
             mirrorFrameToChromiumWindow()
             pushPresentedToChromium(true)
             pushShellFullscreenToChromium(window.styleMask.contains(.fullScreen))
+            // Items only this Space watches had no Browser to query through
+            // when it was presented.
+            SitePreviewStore.shared.refreshWatched(inWindow: windowId)
         }
         if browserType == .normal || browserType == .incognitoSpace || browserType == .agentSpace {
             slot?.registerWindow(self, for: spaceId)
@@ -1184,6 +1187,7 @@ class SpaceSessionController: NSWindowController {
         guard isPresented else { return }
         applyWindowChrome()
         shellSplit?.presentToastOverlay(for: browserState)
+        SitePreviewStore.shared.refreshWatched(inWindow: windowId)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isPresented, self.window?.isKeyWindow == true else { return }
             self.mainSplitViewController.webContentContainerViewController.restoreFocusAfterPresentation()

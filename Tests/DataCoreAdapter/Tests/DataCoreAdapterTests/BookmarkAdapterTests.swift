@@ -338,6 +338,41 @@ final class BookmarkAdapterTests: XCTestCase {
         await harness.close()
     }
 
+    /// The sidebar's Duplicate of a folder (dev `af7e1d2c`): one copy of the
+    /// folder with every row in it, right after the original, with the
+    /// copies' IDs planned at submission so that Undo can record the folder.
+    func testACopyOfAFolderRightAfterItNamesTheCopiesAtOnce() async throws {
+        let harness = try await Harness()
+        let adapter = harness.adapter
+        let before = await harness.bookmark("https://before.example", "Before")
+        let folder = await harness.folder("F")
+        let inner = await harness.folder("Inner", at: harness.into(folder))
+        let a = await harness.bookmark("https://a.example", "a", at: harness.into(folder))
+        let b = await harness.bookmark("https://b.example", "b", at: harness.into(inner))
+        let after = await harness.bookmark("https://after.example", "After")
+        let rows = harness.tree.cloneRows(for: [folder])
+        XCTAssertEqual(rows.map(\.id), [folder, inner, b, a])
+        let ticket = adapter.submit(.copy(rows: rows, from: harness.owner, to: harness.root, index: 2))
+        XCTAssertEqual(ticket.ids.count, 4)
+        XCTAssertNil(ticket.settledAnswer)
+        let answer = await ticket.answer()
+        XCTAssertTrue(answer.isTaken, "\(answer)")
+        XCTAssertEqual(answer.ids, ticket.ids)
+        let copy = ticket.ids[0]
+        await harness.shows { $0.children(of: nil).map(\.id) == [before, folder, copy, after] }
+        XCTAssertEqual(harness.tree.record(copy)?.title, "F")
+        XCTAssertEqual(harness.tree.children(of: copy).map(\.id), [ticket.ids[1], ticket.ids[3]])
+        XCTAssertEqual(harness.tree.children(of: ticket.ids[1]).map(\.url), ["https://b.example"])
+        XCTAssertEqual(harness.tree.children(of: folder).map(\.id), [inner, a])
+        // An empty list and one over the limit are refused at submission.
+        let empty = adapter.submit(.copy(rows: [], from: harness.owner, to: harness.root, index: nil))
+        XCTAssertEqual(empty.settledAnswer?.outcome, .refused(.notFound))
+        let many = Array(repeating: BookmarkTree.ClonedRow(id: a, whole: false), count: BookmarkTree.cloneLimit + 1)
+        let tooMany = adapter.submit(.copy(rows: many, from: harness.owner, to: harness.root, index: nil))
+        XCTAssertEqual(tooMany.settledAnswer?.outcome, .refused(.tooManyRows(limit: BookmarkTree.cloneLimit)))
+        await harness.close()
+    }
+
     func testLastSeenAndImagesWithTheExactUrlGuard() async throws {
         let harness = try await Harness()
         let adapter = harness.adapter

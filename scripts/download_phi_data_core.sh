@@ -53,11 +53,6 @@ print(value)' "$pin" "$1"
 }
 
 revision=$(pinned core_revision)
-tag=$(pinned release.tag)
-asset_url=${PHI_DATA_CORE_ASSET_URL:-$(pinned release.asset)}
-expected_sha256=$(pinned release.sha256)
-repository=${PHI_DATA_CORE_REPOSITORY:-"https://github.com/phibrowser/phi-data-core.git"}
-
 # The revision that the unpacked library's manifest names, or nothing.
 framework_revision() {
     /usr/bin/python3 -c 'import json, sys
@@ -86,6 +81,19 @@ clean_clone_of_pin() {
     [ "$(/usr/bin/git -C "$1" rev-parse HEAD 2>/dev/null)" = "$revision" ] || return 1
     [ -z "$(/usr/bin/git -C "$1" status --porcelain 2>/dev/null)" ] || return 1
 }
+
+if [ "$(pinned source_only 2>/dev/null || true)" = "True" ]; then
+    if ! clean_clone_of_pin "$destination"; then
+        echo "error: this pin needs a clean local source checkout of $revision at $destination" >&2
+        exit 1
+    fi
+    exec /usr/bin/python3 "$root/scripts/check_phi_data_core.py"
+fi
+
+tag=$(pinned release.tag)
+asset_url=${PHI_DATA_CORE_ASSET_URL:-$(pinned release.asset)}
+expected_sha256=$(pinned release.sha256)
+repository=${PHI_DATA_CORE_REPOSITORY:-"https://github.com/phibrowser/phi-data-core.git"}
 
 work=""
 cleanup() {

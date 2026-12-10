@@ -23,6 +23,7 @@ struct DataCoreSpaceTheme: Equatable, Sendable {
         var saturation: Double
         var brightness: Double
         var harmony: Phi_Host_V1_PaletteHarmony
+        var macJSON: String?
     }
 
     static let none = DataCoreSpaceTheme()
@@ -51,7 +52,8 @@ struct DataCoreSpaceTheme: Equatable, Sendable {
             pureThemeSlider: appearance.hasPureThemeSlider ? appearance.pureThemeSlider : nil,
             palette: appearance.hasPalette
                 ? Palette(hue: appearance.palette.hue, saturation: appearance.palette.saturation,
-                          brightness: appearance.palette.brightness, harmony: appearance.palette.harmony)
+                          brightness: appearance.palette.brightness, harmony: appearance.palette.harmony,
+                          macJSON: appearance.palette.hasMacJson ? appearance.palette.macJson : nil)
                 : nil)
     }
 
@@ -79,10 +81,12 @@ struct DataCoreSpaceTheme: Equatable, Sendable {
         switch value {
         case .palette(let palette):
             next.palette = Palette(hue: Self.hue(palette.hue), saturation: Self.unit(palette.saturation),
-                                   brightness: Self.unit(palette.brightness), harmony: palette.harmony)
+                                   brightness: Self.unit(palette.brightness), harmony: palette.harmony, macJSON: palette.macJSON)
         case .pureThemeSlider(let slider):
             if var palette = next.palette {
-                palette.brightness = Self.unit(1 - slider / 100)
+                let brightness = Self.unit(1 - slider / 100)
+                if palette.brightness != brightness { palette.macJSON = nil }
+                palette.brightness = brightness
                 next.palette = palette
             } else {
                 let clamped = min(max(slider, 0), 100)
@@ -91,7 +95,9 @@ struct DataCoreSpaceTheme: Equatable, Sendable {
         case .overlayLightSaturation(let saturation), .overlayDarkSaturation(let saturation):
             let clamped = min(max(saturation, 0.1), 0.9)
             if var palette = next.palette {
-                palette.saturation = Self.unit((clamped - 0.1) / (0.9 - 0.1) * 100 / 100)
+                let position = Self.unit((clamped - 0.1) / (0.9 - 0.1) * 100 / 100)
+                if palette.saturation != position { palette.macJSON = nil }
+                palette.saturation = position
                 next.palette = palette
             } else if case .overlayLightSaturation = value {
                 next.overlayLightSaturation = clamped
@@ -185,6 +191,7 @@ extension DataCoreSpaceCommands {
                 palette.saturation = p.saturation
                 palette.brightness = p.brightness
                 palette.harmony = p.harmony
+                if let json = p.macJSON { palette.macJson = json }
                 command.setSpacePresentation.themePalette = palette
             }
         }

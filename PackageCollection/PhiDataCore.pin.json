@@ -1,8 +1,8 @@
 {
   "abi_major": 1,
-  "abi_minor": 64,
+  "abi_minor": 65,
   "architecture": "arm64",
-  "core_revision": "580d488dd41ceb1126e48f1d0bc0267ff8430832",
+  "core_revision": "b8de1a08e2edd1036c542e6f30ea451ebafb0b12",
   "crypto": {
     "aes-gcm": "0.11.1",
     "chacha20": "0.10.2",
@@ -21,9 +21,9 @@
   "deployment_target": "14.0",
   "host_schema": 1,
   "release": {
-    "asset": "https://github.com/phibrowser/phi-data-core/releases/download/v0.3.0/PhiCore.xcframework.zip",
-    "sha256": "cb8f6a8a2afc7bd3e3823a555c00891e283cee301f647d27057837f633328c01",
-    "tag": "v0.3.0"
+    "asset": "https://github.com/phibrowser/phi-data-core/releases/download/v0.4.0/PhiCore.xcframework.zip",
+    "sha256": "cec078be0c0be40edc18ec31bd0e32de8fb1979b88bdf839b1ff163d367a072c",
+    "tag": "v0.4.0"
   },
   "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
   "source_baseline": "157f6ddabd1f13de7d9bf8bcd68c88609732e460e95d6a84e11d632bf239557b",

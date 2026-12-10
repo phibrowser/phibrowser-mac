@@ -131,6 +131,13 @@ def main():
         assert run(tree).returncode != 0, "not refused: a pin without the build keys"
         pin.write_text(json.dumps(full))
         assert run(tree).returncode == 0
+        assert run(tree, "--pin-source").returncode == 0 and run(tree).returncode == 0
+        source = json.loads(pin.read_text())
+        assert source["source_only"] is True and "release" not in source
+        pin.write_text(json.dumps(dict(source, release=full["release"])))
+        assert run(tree).returncode != 0, "a pin must select one origin"
+        pin.write_text(json.dumps(source))
+        assert run(tree, "--release", "v1.2.3", "d" * 64).returncode == 0 and run(tree).returncode == 0
         print(f"check_phi_data_core: {len(controls) + len(files) + len(releases) + 5} negative controls refused, the pinned tree passes")
 
 

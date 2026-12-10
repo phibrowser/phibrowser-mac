@@ -21,8 +21,8 @@ the authority: `README.md`, `docs/architecture.md`, `docs/migration.md` and
 | --- | --- |
 | Package | `PhiDataCore`, the Swift binding at `bindings/swift` of the sibling checkout `../phi-data-core`, a clone of the public repository `https://github.com/phibrowser/phi-data-core` |
 | Declared in | `PackageCollection/Package.swift`, as a local path package and a product of the `Dependencies` target |
-| Binary | `PhiCore.xcframework` inside the binding package. It is the prebuilt asset `PhiCore.xcframework.zip` of the core's public release, not a file of this repository |
-| Pinned revision | `PackageCollection/PhiDataCore.pin.json`: the public revision, and under `release` the tag, the asset's URL and the asset's SHA-256 |
+| Binary | `PhiCore.xcframework` inside the binding package, built from the pinned source or unpacked from its release asset |
+| Pinned revision | `PackageCollection/PhiDataCore.pin.json` records the core commit and build metadata. A release pin includes the asset URL and SHA-256. An unreleased commit uses `source_only: true` |
 
 Install the core before the first client build, and again after the pin moves:
 
@@ -32,23 +32,19 @@ Install the core before the first client build, and again after the pin moves:
 sh scripts/download_phi_data_core.sh
 ```
 
-Since 2026-12-08 the pin names the core's public release (`v0.3.0`, public revision
-`580d488`, the code of the internal `c58b29a` with the version set to 0.3.0), so a build
-needs neither the core's internal repository nor a Rust toolchain. The script is the one
-of the development line's data core import check, file for file, with its test
-(`scripts/test_download_phi_data_core.py`): it leaves an installation of the pinned
-revision alone only when its library came from the pinned asset, and it refuses a sibling
-directory that is not a clean clone of the pinned revision, which it asks to be moved
-away. A core that is built locally instead (`bash scripts/setup_host_tools.sh` once and
-`bash scripts/test-swift-binding.sh` in a checkout of the pinned revision) passes the pin
-check as before; moving the pin to a revision that has no release yet is
-`python3 scripts/check_phi_data_core.py --pin` and, once it is released,
-`--release TAG SHA256`.
+Since 2026-12-09 the pin names the core's public release `v0.4.0` (public revision
+`b8de1a0`, ABI 1.65), which holds the Space palette fix; the release before it was
+`v0.3.0` (`580d488`, ABI 1.64). A build needs neither the core's internal repository
+nor a Rust toolchain. An existing sibling must be a clean clone of the pinned commit;
+the script asks for anything else to be moved away.
 
-`scripts/check_phi_data_core.py` fails when the binary is missing, when it was built
-from a tree with uncommitted changes, or when its revision or one of its versions
-(ABI, host schema, data schema) differs from the pin, and when the pin does not name its
-release (tag, asset and SHA-256) in the expected form. Since the core's manifest of
+A commit of the core that has no release yet can be pinned from a local build: in a
+clean sibling checkout at that commit run `bash scripts/setup_host_tools.sh` once and
+`bash scripts/test-swift-binding.sh`, then here
+`python3 scripts/check_phi_data_core.py --pin-source`, which writes a pin with
+`source_only: true`; the download script then only verifies the local installation.
+Once that commit is released, `--release TAG SHA256` records the release asset.
+The check verifies the manifest and files for both kinds of pin. Since the core's manifest of
 2026-12-01 it also compares, each against the pin, the architecture, the deployment
 target and the compiler of the binary, the digest of the core's source baseline and the
 pins of SQLite and of the cryptographic crates, and it compares the manifest's hashes
@@ -1274,6 +1270,23 @@ settings with their sidecars from the seal of the device's defaults (since M6-4,
 them for a proven account and keeps them as evidence otherwise); the parked device registration is never
 read. Handles are the entity's
 letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
+
+The Mac exporter omits a stale hidden bookmark root when a non-default Space already
+has a valid root and the empty placeholder belongs to a different Profile. The old
+bookmark list selects both the Space and its owning Profile, so that placeholder was
+unreachable. The filter applies before assigning export handles, including the
+Profile's tab list. Linked roots, child folders, folders with children, and folders
+with sync identities or edit stamps remain subject to the normal import checks.
+The original store stays intact. A changed app build retries an earlier refusal.
+
+The exporter also omits the empty hidden root of a Profile that no longer has a row.
+The legacy deletion of a Profile (`deleteProfileRowCascadeThrowing`) removes the
+Profile's row and its rows without a Space; the Profile's root is stamped with the
+default Space, so it stays, with its relationship emptied. Exported, each such root is
+refused three times (`dangling_reference`, `wrong_kind`, `unplaced`). The same
+conditions apply as above: no children, no link, no sync identity, no edit stamp. Both
+cases share `DataCoreLegacyExport.tabsForExport`, which the development line's import
+check uses as well.
 
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
@@ -3092,7 +3105,7 @@ brought and what this branch does with it (choices of the implementer, not the o
 | Replace the saved address of a bookmark or Pin with the open page's, optionally with its title (`68ff87a9`) | Kept. Dev checked the expected values and wrote them in one legacy transaction; here the check reads the facade's record on the main actor and the write is the facade's `edit`, awaited. A refused write makes the Undo entry invalid, as a failed check does on dev |
 | The native History page with Auto Archive and Archived Tabs (`52a6f6e2`; [Tab archive](architecture/tab-archive.md)) | The History page is kept as dev has it. The tab archive's three models are new rows of the legacy store (schema V15), device-local and not synced; the core has no place for them. The archive reads its Spaces from the core's read model. **Gap:** once the core has claimed the account the legacy-format shell refuses every write, so turning Auto Archive on for a Profile is not saved and it stays off; an archive write is refused before its tab closes, so the tab stays open; a deleted Profile's archive rows stay. Nothing is lost; the feature does not work for an account that the core holds. Where device-local data of the account lives once the core holds it is an owner decision |
 | Agent-only Profiles hidden from the user's lists (`80c25622`, `0ce782af`) | Kept. An agent-only Profile is made on the device (`createProfile(agentOnly:)`); a user's Profile still goes through `addProfile`. The device-only mark that the app gives the core ("Device-only Profiles") now follows `isAgentProfile`, which covers every agent Profile, instead of the fallback Profile alone (`isAgentFallbackProfile`, which dev removed) |
-| A palette of three analogous colours (`ThemePalette.Harmony.analogousThree`, `d8af0a95`) | **Gap:** the core's palette has no such harmony, so it is sent as `analogous` (`SpaceManager.coreHarmony`). A Space with that palette shows it on this device and is restored with two analogous colours. Needs a core change |
+| A palette of three analogous colours (`ThemePalette.Harmony.analogousThree`, `d8af0a95`) | The Mac reads and writes the full versioned palette alongside the compact harmony. It restores three analogous colours, opacity and preset tuning. At first mount, ABI 1.65 recovers the versioned palette for an imported Space still at its import revision. Spaces already edited keep their stored appearance |
 | The key layer's start-over requests, their journal and approval, the verification code before a Mac joins, the device naming from the phi key, the device epoch (about 40 commits) | The legacy code is not taken: the legacy key layer and sync engine are removed on this branch and the views that showed them are deleted. The behaviour is the branch's own through the core, built against the development line at `3d5863f2`, and `dev` changed none of it after that commit (its fourteen later commits are interface work): "The join by approval, the asking Mac" and "Starting sync over", which names what is not built (the app-wide "Was that you?" alert); the device names come from the core's key state (the pin of `9e8d36a`) |
 | The shared Keychain item that Athena reads (`478009f8`, `01ea5d03`, `9b1ca95a`) and its removal at account deletion | **Not carried.** It is published by the legacy sync layer. On this branch Athena finds no item. Carrying it needs a source of the device identity and setup state from the core, which is a core or owner decision |
 | Sync telemetry: launch calls on the main thread (`812441bc`, `e8968d4e`, `a9c5b42c`, `fc1ab7d3`), Spaces hidden by sync left out of the counts (`6f8a8f18`, `cb072a23`, `f84812c6`) | The thread fixes went with the removed legacy files; the branch's `DataCoreLaunchAnalytics` takes no lock. The Profile and Space snapshot reports are kept; the hidden set is not, as the read model lists only the Spaces the account shows (`userSpaceCountForAnalytics`, `PhiChromiumCoordinator.initApplication`) |

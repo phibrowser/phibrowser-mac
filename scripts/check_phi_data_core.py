@@ -24,6 +24,7 @@ unpacked and removed, which the download script verifies before unpacking.
     python3 scripts/check_phi_data_core.py                         check
     python3 scripts/check_phi_data_core.py --pin                   write the pin from the binary,
                                                                    keeping the pinned release
+    python3 scripts/check_phi_data_core.py --pin-source            pin a local source build without a release
     python3 scripts/check_phi_data_core.py --release TAG SHA256    name the release in the pin
 """
 import hashlib
@@ -114,6 +115,7 @@ def main():
         if not PIN.is_file():
             fail(f"{PIN} is missing")
         pin = json.loads(PIN.read_text())
+        pin.pop("source_only", None)
         pin["release"] = {"tag": arguments[1], "asset": asset_url(arguments[1]), "sha256": arguments[2]}
         problem = release_problem(pin["release"])
         if problem:
@@ -123,6 +125,10 @@ def main():
         return
     built = manifest()
     files(built)
+    if arguments == ["--pin-source"]:
+        write_pin({**{key: built[key] for key in KEYS + BUILD_KEYS}, "source_only": True})
+        print(f"Pinned local source build {built['core_revision'][:12]}")
+        return
     if arguments == ["--pin"]:
         pin = {key: built[key] for key in KEYS + BUILD_KEYS}
         kept = json.loads(PIN.read_text()).get("release") if PIN.is_file() else None
@@ -133,20 +139,24 @@ def main():
               + ("" if kept is not None else "; name its release with --release TAG SHA256"))
         return
     if arguments:
-        fail("usage: check_phi_data_core.py [--pin | --release TAG SHA256]")
+        fail("usage: check_phi_data_core.py [--pin | --pin-source | --release TAG SHA256]")
     if not PIN.is_file():
         fail(f"{PIN} is missing")
     pin = json.loads(PIN.read_text())
-    if sorted(pin) != sorted(KEYS + BUILD_KEYS + ["release"]):
+    source_only = pin.get("source_only") is True
+    origin = "source_only" if source_only else "release"
+    if sorted(pin) != sorted(KEYS + BUILD_KEYS + [origin]):
         fail("the pin does not name exactly the expected keys")
-    problem = release_problem(pin["release"])
-    if problem:
-        fail(problem)
+    if not source_only:
+        problem = release_problem(pin["release"])
+        if problem:
+            fail(problem)
+    label = "local source" if source_only else pin["release"]["tag"]
     for key in KEYS + BUILD_KEYS:
         if built.get(key) != pin[key]:
             fail(f"{key} is {built.get(key)} in the binary and {pin[key]} in the pin")
     print(
-        f"Phi data core {pin['core_revision'][:12]} ({pin['release']['tag']}): ABI {pin['abi_major']}.{pin['abi_minor']}, "
+        f"Phi data core {pin['core_revision'][:12]} ({label}): ABI {pin['abi_major']}.{pin['abi_minor']}, "
         f"host schema {pin['host_schema']}, data schema {pin['data_schema']}"
     )
 

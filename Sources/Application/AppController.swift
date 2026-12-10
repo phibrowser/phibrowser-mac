@@ -367,7 +367,9 @@ import PostHog
             }
             guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive else { return }
             let preparation = Task.detached(priority: .userInitiated) {
-                try await AthenaCanaryInstaller.prepare { build in
+                try await AthenaCanaryInstaller.prepare(runningInstance: {
+                    await self.runningTrialAthena()
+                }) { build in
                     try await self.stopTrialAthena(olderThan: build)
                 }
             }
@@ -401,6 +403,21 @@ import PostHog
                 reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
             }
         }
+    }
+
+    /// The bundle of an Athena that runs and passes the signing requirement,
+    /// wherever it runs from.
+    @MainActor
+    private func runningTrialAthena() async -> URL? {
+        let id = AthenaCanaryInstaller.identifier
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) where !app.isTerminated {
+            let pid = app.processIdentifier
+            guard let url = app.bundleURL, await Task.detached(priority: .utility, operation: {
+                AgentPeerIdentity.verifiesRunningCompanion(pid: pid, identifier: id)
+            }).value else { continue }
+            return url
+        }
+        return nil
     }
 
     @MainActor

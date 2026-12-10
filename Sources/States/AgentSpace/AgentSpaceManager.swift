@@ -407,6 +407,8 @@ final class AgentSpaceManager: ObservableObject {
     /// Dock-bounce request shown with the handoff prompt, cancelled with it —
     /// an auto-dismissed prompt (hand-back, completion) must not keep bouncing.
     private var handoffPromptAttentionRequest: Int?
+    /// Keeps the handoff panel's appearance in step with its theme source.
+    private var handoffPromptAppearanceSubscription: AnyObject?
 
     private init() {
         // The operating mask's in-page recolor differs between light and dark
@@ -1046,13 +1048,20 @@ final class AgentSpaceManager: ObservableObject {
                 self?.dismissHandoffPrompt()
             })
 
-        let hosting = NSHostingView(rootView: view)
-        hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
+        // Themed from the browser window the prompt centers on, like a sheet
+        // `PhiAlert` takes its window's theme; Phi's global theme without one.
+        let slot = SpaceManager.shared.keySlot ?? SpaceManager.shared.slots.first
+        let anchorWindow = slot?.visibleController?.window
+        let themeProvider = anchorWindow?.themeStateProvider ?? ThemeManager.shared
+        let hosting = ThemedHostingController(rootView: view, themeSource: themeProvider)
+        let size = hosting.sizeThatFits(in: CGSize(width: PhiAlertLayout.width,
+                                                   height: .greatestFiniteMagnitude))
         let panel = HandoffPromptPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
+        panel.appearance = themeProvider.currentAppearance.nsAppearance
+        panel.animationBehavior = .alertPanel
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.isOpaque = false
@@ -1061,12 +1070,17 @@ final class AgentSpaceManager: ObservableObject {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true
-        panel.contentView = hosting
+        panel.contentViewController = hosting
+        panel.setContentSize(size)
+        handoffPromptAppearanceSubscription = themeProvider.subscribe { [weak panel] _, appearance in
+            DispatchQueue.main.async {
+                panel?.appearance = appearance.nsAppearance
+            }
+        }
 
         // Dead center of the browser window the user is looking at; the
         // screen's center when no browser window is up.
-        let slot = SpaceManager.shared.keySlot ?? SpaceManager.shared.slots.first
-        let anchor = slot?.visibleController?.window?.frame
+        let anchor = anchorWindow?.frame
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         panel.setFrameOrigin(NSPoint(x: anchor.midX - size.width / 2,
@@ -1091,6 +1105,7 @@ final class AgentSpaceManager: ObservableObject {
             NSApp.cancelUserAttentionRequest(request)
             handoffPromptAttentionRequest = nil
         }
+        handoffPromptAppearanceSubscription = nil
         handoffPromptPanel?.close()
         handoffPromptPanel = nil
         handoffPromptSpaceId = nil
@@ -1591,8 +1606,8 @@ private final class HandoffPromptPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-/// Content of the handoff prompt: the agent's message and the two choices,
-/// styled like a system alert but hosted in the floating panel above.
+/// Content of the handoff prompt: the agent's message and the two choices in
+/// the shared `PhiAlert` design, hosted in the floating panel above.
 private struct HandoffPromptView: View {
     let title: String
     let message: String
@@ -1601,38 +1616,25 @@ private struct HandoffPromptView: View {
     let onSwitch: () -> Void
     let onLater: () -> Void
 
+    @Environment(\.phiAppearance) private var appearance
+
     var body: some View {
-        VStack(spacing: 14) {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .multilineTextAlignment(.center)
+        PhiAlert(title: title) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(appearance.isLight ? Color.black : Color.white)
+        } content: {
             Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 8) {
-                Button(action: onSwitch) {
-                    Text(switchTitle).frame(maxWidth: .infinity)
-                }
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-                Button(action: onLater) {
-                    Text(laterTitle).frame(maxWidth: .infinity)
-                }
-                .keyboardShortcut(.cancelAction)
-                .controlSize(.large)
-                .buttonStyle(.bordered)
+        } actions: {
+            PhiAlertActions {
+                PhiAlertButton(laterTitle, action: onLater)
+                    .keyboardShortcut(.cancelAction)
+            } primaryAction: {
+                // The label outgrows the standard width in most locales.
+                PhiAlertButton(switchTitle, role: .primary, fitsLabel: true, action: onSwitch)
+                    .keyboardShortcut(.defaultAction)
             }
-        }
-        .padding(20)
-        .frame(width: 320)
-        .background(.regularMaterial,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1))
         }
     }
 }

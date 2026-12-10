@@ -375,8 +375,15 @@ struct PhiAlertAppKitConfiguration {
 
 /// The default 130-by-36 alert button. Callers can place any other button view
 /// in `PhiAlertActions` when a flow needs different styling or behavior.
+///
+/// `fitsLabel` keeps 130 as the minimum but widens the button to its label
+/// instead of truncating it, for labels whose translations outgrow the
+/// standard width.
 struct PhiAlertButton<Label: View>: View {
+    static var standardWidth: CGFloat { 130 }
+
     let role: PhiAlertButtonRole
+    let fitsLabel: Bool
     let action: () -> Void
     @ViewBuilder let label: Label
 
@@ -384,10 +391,12 @@ struct PhiAlertButton<Label: View>: View {
 
     init(
         role: PhiAlertButtonRole = .secondary,
+        fitsLabel: Bool = false,
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) {
         self.role = role
+        self.fitsLabel = fitsLabel
         self.action = action
         self.label = label()
     }
@@ -399,10 +408,18 @@ struct PhiAlertButton<Label: View>: View {
                 .truncationMode(.tail)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(
+                    minWidth: fitsLabel ? Self.standardWidth : nil,
+                    maxWidth: .infinity,
+                    maxHeight: .infinity
+                )
         }
         .buttonStyle(PhiAlertButtonStyle(role: role, isHovered: isHovered))
-        .frame(width: 130, height: PhiAlertLayout.actionHeight)
+        .fixedSize(horizontal: fitsLabel, vertical: false)
+        .frame(
+            width: fitsLabel ? nil : Self.standardWidth,
+            height: PhiAlertLayout.actionHeight
+        )
         .onHover { hovered in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovered
@@ -415,9 +432,10 @@ extension PhiAlertButton where Label == Text {
     init(
         _ title: String,
         role: PhiAlertButtonRole = .secondary,
+        fitsLabel: Bool = false,
         action: @escaping () -> Void
     ) {
-        self.init(role: role, action: action) {
+        self.init(role: role, fitsLabel: fitsLabel, action: action) {
             Text(title)
         }
     }

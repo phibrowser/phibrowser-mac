@@ -62,11 +62,11 @@ final class KioskBrowserStateTests: XCTestCase {
         wait(for: [drained], timeout: 1)
     }
 
-    func testExternalLinksInKioskDefaultsOff() {
+    func testKioskLinkDefaults() {
         XCTAssertFalse(
             PhiPreferences.GeneralSettings.openExternalLinksInKiosk.defaultValue
         )
-        XCTAssertFalse(
+        XCTAssertTrue(
             PhiPreferences.GeneralSettings.openKioskOnCommandOptionClick.defaultValue
         )
     }

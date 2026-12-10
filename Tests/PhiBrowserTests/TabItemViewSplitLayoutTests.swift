@@ -62,7 +62,7 @@ final class TabItemViewSplitLayoutTests: XCTestCase {
         XCTAssertEqual(frames[1], CGRect(x: 51, y: 8, width: faviconSize.width, height: faviconSize.height))
     }
 
-    func test_openPinnedSplitPlacesIndicatorBelowCenteredFaviconPair() throws {
+    func test_openPinnedSplitPlacesIndicatorBelowCenteredFaviconPair() async throws {
         let defaults = UserDefaults.standard
         let key = PhiPreferences.GeneralSettings.showUnloadedTabIndicators.rawValue
         let originalValue = defaults.object(forKey: key)
@@ -147,7 +147,7 @@ final class TabItemViewSplitLayoutTests: XCTestCase {
             predicate: NSPredicate { _, _ in faviconGap() == 7 },
             object: nil
         )
-        wait(for: [separated], timeout: 2)
+        await fulfillment(of: [separated], timeout: 2)
         XCTAssertEqual(indicator.frame.midX, view.bounds.midX)
 
         defaults.set(false, forKey: key)
@@ -156,7 +156,7 @@ final class TabItemViewSplitLayoutTests: XCTestCase {
             predicate: NSPredicate { _, _ in indicator.alphaValue == 1 && faviconGap() == 2 },
             object: nil
         )
-        wait(for: [undimmed], timeout: 2)
+        await fulfillment(of: [undimmed], timeout: 2)
 
         defaults.set(true, forKey: key)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
@@ -166,14 +166,14 @@ final class TabItemViewSplitLayoutTests: XCTestCase {
             },
             object: nil
         )
-        wait(for: [dimmed], timeout: 2)
+        await fulfillment(of: [dimmed], timeout: 2)
 
         partnerWrapper.isDiscarded = false
         let singleOutline = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in faviconGap() == 2 },
             object: nil
         )
-        wait(for: [singleOutline], timeout: 2)
+        await fulfillment(of: [singleOutline], timeout: 2)
         XCTAssertEqual(indicator.frame.midX, view.bounds.midX)
     }
 
@@ -447,8 +447,12 @@ final class SplitViewLayoutTests: XCTestCase {
                                                             fractions: [0.25, 0.25, 0.5],
                                                             slot: 1)
 
-        XCTAssertEqual(preview.panes.map(\.width), [336, 0, 668])
-        XCTAssertEqual(preview.panes[2].minX, 340)
+        let remainingWidth = total.width - SplitPaneHostView.dividerThickness
+        XCTAssertEqual(preview.panes.count, 3)
+        XCTAssertEqual(preview.panes[0].width, remainingWidth / 3, accuracy: 0.0001)
+        XCTAssertEqual(preview.panes[1].width, 0)
+        XCTAssertEqual(preview.panes[2].width, 2 * remainingWidth / 3, accuracy: 0.0001)
+        XCTAssertEqual(preview.panes[2].minX, remainingWidth / 3 + SplitPaneHostView.dividerThickness, accuracy: 0.0001)
         XCTAssertEqual(preview.dividers.count, 2)
         XCTAssertEqual(preview.dividers[1], .zero)
     }
@@ -511,8 +515,12 @@ final class SplitViewLayoutTests: XCTestCase {
                                                               fractions: [0.5, 0.5],
                                                               slot: 1)
 
-        XCTAssertEqual(preview.panes.map(\.width), [400, 400])
-        XCTAssertEqual(preview.opened, CGRect(x: 404, y: 0, width: 400, height: 100))
+        XCTAssertEqual(preview.panes.count, 2)
+        for pane in preview.panes { XCTAssertEqual(pane.width, 400, accuracy: 0.0001) }
+        XCTAssertEqual(preview.opened.minX, 404, accuracy: 0.0001)
+        XCTAssertEqual(preview.opened.minY, 0)
+        XCTAssertEqual(preview.opened.width, 400, accuracy: 0.0001)
+        XCTAssertEqual(preview.opened.height, 100)
         XCTAssertEqual(preview.dividers.count, 1)
     }
 
@@ -672,9 +680,10 @@ final class SplitViewLayoutTests: XCTestCase {
             dragPoint: nil
         )
 
-        XCTAssertEqual(active.width, base.width * 1.3, accuracy: 0.0001)
-        XCTAssertEqual(active.height, base.height * 1.3, accuracy: 0.0001)
-        XCTAssertEqual(active, CGRect(x: 0, y: 45.5, width: 208, height: 598))
+        XCTAssertEqual(active.width, base.width * 1.1, accuracy: 0.0001)
+        XCTAssertEqual(active.height, base.height * 1.1, accuracy: 0.0001)
+        XCTAssertEqual(active.midX, base.midX, accuracy: 0.0001)
+        XCTAssertEqual(active.midY, area.midY, accuracy: 0.0001)
     }
 
     func testApproachingCreateDropHintMovesMonotonicallyAsPointerConverges() throws {
@@ -709,9 +718,12 @@ final class SplitViewLayoutTests: XCTestCase {
             approachRects.append(presentedRect)
         }
 
-        XCTAssertEqual(approachRects[0].midX, 242.5, accuracy: 0.0001)
-        XCTAssertEqual(approachRects[1].midX, 242.5, accuracy: 0.0001)
-        XCTAssertEqual(approachRects[2].midX, 242.5, accuracy: 0.0001)
+        // The first target reaches the travel boundary. The converging pointer
+        // must not pull the approach back toward its original position.
+        XCTAssertGreaterThan(approachRects[0].midX, base.midX)
+        XCTAssertEqual(approachRects[0].midX, 132.625, accuracy: 0.0001)
+        XCTAssertEqual(approachRects[1].midX, approachRects[0].midX, accuracy: 0.0001)
+        XCTAssertEqual(approachRects[2].midX, approachRects[0].midX, accuracy: 0.0001)
         XCTAssertTrue(zip(approachRects, approachRects.dropFirst()).allSatisfy {
             $0.1.midX >= $0.0.midX
         })
@@ -734,8 +746,8 @@ final class SplitViewLayoutTests: XCTestCase {
 
         XCTAssertEqual(entered.maxX, entryRect.maxX, accuracy: 0.0001)
         XCTAssertEqual(entered.midY, entryRect.midY, accuracy: 0.0001)
-        XCTAssertEqual(entered.width, base.width * 1.3, accuracy: 0.0001)
-        XCTAssertEqual(entered.height, base.height * 1.3, accuracy: 0.0001)
+        XCTAssertEqual(entered.width, base.width * 1.1, accuracy: 0.0001)
+        XCTAssertEqual(entered.height, base.height * 1.1, accuracy: 0.0001)
         XCTAssertFalse(SplitTabDropContainer.shouldExpandCreateDropHint(
             presentedRect: approachRects[0],
             wasExpandedInCurrentZone: false,
@@ -946,26 +958,27 @@ final class SplitViewLayoutTests: XCTestCase {
 
     func testExpandedCreateDropHintDampsPointerMotionFromEntryAnchor() throws {
         let area = CGRect(x: 0, y: 0, width: 1290, height: 689)
-        let leftEntryPoint = CGPoint(x: 200, y: area.midY)
-        let leftEntryCenter = CGPoint(x: 150, y: area.midY)
+        // Keep both anchors inside the travel range to measure the gain before clamping.
+        let leftEntryPoint = CGPoint(x: 105, y: area.midY)
+        let leftEntryCenter = CGPoint(x: 100, y: area.midY)
         let movingLeft = SplitTabDropContainer.createDropHintRect(
             for: .left,
             in: area,
             isActive: true,
-            dragPoint: CGPoint(x: 300, y: area.midY + 40),
+            dragPoint: CGPoint(x: 145, y: area.midY + 40),
             followDragAnchor: leftEntryPoint,
             followCenterAnchor: leftEntryCenter
         )
-        XCTAssertEqual(movingLeft.midX, leftEntryCenter.x + 30, accuracy: 0.0001)
+        XCTAssertEqual(movingLeft.midX, leftEntryCenter.x + 12, accuracy: 0.0001)
         XCTAssertEqual(movingLeft.midY, leftEntryCenter.y + 4, accuracy: 0.0001)
 
-        let topEntryPoint = CGPoint(x: area.midX, y: 600)
-        let topEntryCenter = CGPoint(x: area.midX, y: 600)
+        let topEntryPoint = CGPoint(x: area.midX, y: 620)
+        let topEntryCenter = CGPoint(x: area.midX, y: 620)
         let movingTop = SplitTabDropContainer.createDropHintRect(
             for: .top,
             in: area,
             isActive: true,
-            dragPoint: CGPoint(x: area.midX + 40, y: 590),
+            dragPoint: CGPoint(x: area.midX + 40, y: 610),
             followDragAnchor: topEntryPoint,
             followCenterAnchor: topEntryCenter
         )

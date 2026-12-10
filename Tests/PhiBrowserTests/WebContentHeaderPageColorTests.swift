@@ -233,7 +233,7 @@ final class WebContentHeaderPageColorTests: XCTestCase {
         assertBackground(bookmarkBar, .white)
     }
 
-    func testTabStripInheritsWhileReaderIsPresentedAndRestoresLatestPageColor() throws {
+    func testTabStripInheritsWhileReaderIsPresentedAndRestoresLatestPageColor() async throws {
         let key = PhiPreferences.GeneralSettings.layoutModeKey
         let originalMode = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.set(LayoutMode.comfortable.rawValue, forKey: key)
@@ -269,7 +269,7 @@ final class WebContentHeaderPageColorTests: XCTestCase {
         XCTAssertEqual(presentation, .inherited)
 
         wrapper.pageColor = .white
-        drainPageColorUpdates()
+        await fulfillment(of: [pageColorUpdateDrainExpectation()], timeout: 5)
         XCTAssertEqual(presentation, .inherited)
         assertBackground(header, .white)
         var initialPresentation: WebContentHeaderPageColorPresentation?
@@ -289,7 +289,7 @@ final class WebContentHeaderPageColorTests: XCTestCase {
         XCTAssertEqual(controller.tabStripPageColorPresentation, presentation)
     }
 
-    func testTabStripInheritsWhileExtensionSidePanelIsOpenAndRestoresLatestPageColor() throws {
+    func testTabStripInheritsWhileExtensionSidePanelIsOpenAndRestoresLatestPageColor() async throws {
         let key = PhiPreferences.GeneralSettings.layoutModeKey
         let originalMode = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.set(LayoutMode.comfortable.rawValue, forKey: key)
@@ -314,13 +314,13 @@ final class WebContentHeaderPageColorTests: XCTestCase {
             wrapper: PageColorTestWebContentWrapper(urlString: "chrome-extension://test/panel.html")
         ))
         // The page card separates on the next turn; the tab strip follows it.
-        drainPageColorUpdates()
+        await fulfillment(of: [pageColorUpdateDrainExpectation()], timeout: 5)
         XCTAssertEqual(presentation, .inherited)
         XCTAssertEqual(controller.tabStripPageColorPresentation, .inherited)
         assertBackground(header, .black)
 
         wrapper.pageColor = .white
-        drainPageColorUpdates()
+        await fulfillment(of: [pageColorUpdateDrainExpectation()], timeout: 5)
         XCTAssertEqual(presentation, .inherited)
         assertBackground(header, .white)
         var openPresentation: WebContentHeaderPageColorPresentation?
@@ -330,7 +330,7 @@ final class WebContentHeaderPageColorTests: XCTestCase {
         XCTAssertEqual(openPresentation, .inherited)
 
         state.updateExtensionSidePanel(nil)
-        drainPageColorUpdates()
+        await fulfillment(of: [pageColorUpdateDrainExpectation()], timeout: 5)
         XCTAssertEqual(presentation, header.pageColorPresentation)
         XCTAssertEqual(controller.tabStripPageColorPresentation, presentation)
         XCTAssertEqual(presentation.appearance, .light)

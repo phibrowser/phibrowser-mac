@@ -93,6 +93,7 @@ final class SpaceTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 120),
                       "Main window did not appear (Phi cold start + session restore can be slow)")
         app.activate()
+        window.assertBrowserWindowIsPastNamePrompt()
         app.typeKey(.escape, modifierFlags: [])
 
         // Proves the feature flag took effect: with Spaces disabled the

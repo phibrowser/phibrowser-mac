@@ -268,7 +268,8 @@ final class ServiceBrokerChannelStoreTests: XCTestCase {
         )
         let opened = try await store.openWebSocket(
             owner: owner, path: "/ws/phi-agent/execute", headers: [:])
-        for sequence in 0..<128 {
+        let frameCount = 128
+        for sequence in 0..<frameCount {
             socket.receive(.frame(
                 sequence: UInt64(sequence),
                 BrokerWebSocketFrame(kind: .text, data: Data([UInt8(sequence % 255)]))
@@ -276,9 +277,10 @@ final class ServiceBrokerChannelStoreTests: XCTestCase {
         }
         socket.receive(.close(code: 1000, reason: "done"))
 
-        let drained = try await drainUntilTerminal(store, channelID: opened.channelID)
+        let drained = try await drainUntilTerminal(
+            store, channelID: opened.channelID, maximumPulls: frameCount + 1)
 
-        XCTAssertEqual(drained.count, 129)
+        XCTAssertEqual(drained.count, frameCount + 1)
         XCTAssertEqual(drained.last, .close(code: 1000, reason: "done"))
     }
 

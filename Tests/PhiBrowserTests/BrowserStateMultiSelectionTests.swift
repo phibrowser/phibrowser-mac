@@ -545,12 +545,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
         let soloBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e3.example/"
+            $0.url.absoluteString == "https://e3.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertNil(soloBookmark.secondaryUrl)
         XCTAssertFalse(state.multiSelection.isActive)
         XCTAssertEqual(state.splits.map(\.id), ["split-1-2"])
@@ -577,11 +577,11 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         XCTAssertEqual(Set(bookmarks.map { $0.url.absoluteString }),
-                       ["https://e1.example/", "https://e3.example/"])
+                       ["https://e1.example", "https://e3.example"])
         let splitBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertFalse(state.multiSelection.isActive)
         XCTAssertEqual(state.splits.map(\.id), ["split-1-2"])
     }
@@ -614,12 +614,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let children = state.localStore.fetchBookmarks(parentId: folder.guid,
                                                        profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(children.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
         let soloBookmark = try XCTUnwrap(children.first {
-            $0.url.absoluteString == "https://e3.example/"
+            $0.url.absoluteString == "https://e3.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertNil(soloBookmark.secondaryUrl)
         XCTAssertFalse(state.multiSelection.isActive)
     }
@@ -769,9 +769,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
             .sorted { $0.index < $1.index }
         guard bookmarks.count == 3 else { return }
         XCTAssertEqual(bookmarks.map { $0.url.absoluteString },
-                       ["https://e1.example/", "https://e2.example/", "https://e4.example/"])
+                       ["https://e1.example", "https://e2.example", "https://e4.example"])
         XCTAssertEqual(bookmarks[1].secondaryUrl?.absoluteString,
-                       "https://e3.example/")
+                       "https://e3.example")
     }
 
     func testMoveNormalTabsToBookmarksReportsSplitAsSingleRecord() throws {
@@ -2213,6 +2213,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     }
 
     func testActiveSplitBookmarkCanCrossSelectNormalTabOrSplitPair() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let originalLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(originalLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         let bookmarkGuid = "split-bookmark-1"
         state.localStore.createBookmark(url: "https://e1.example",

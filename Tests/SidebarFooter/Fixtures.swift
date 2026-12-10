@@ -4,6 +4,14 @@ import AppKit
 import SwiftUI
 import Combine
 
+enum SidebarPosition { static let isOnRight = false }
+enum PhiPreferences {
+    enum GeneralSettings: String {
+        case sidebarBottomBarShowsProfile, sidebarBottomBarShowsDownloads
+        case sidebarBottomBarShowsMemory, sidebarBottomBarShowsFeedback
+        var defaultValue: Bool { true }
+    }
+}
 class ApplicationState { static let shared = ApplicationState(); let isGuest = false }
 class DownloadButtonViewModel: ObservableObject { let downloadsManager: Int? = nil }
 class NotificationCardManager: ObservableObject { @Published var latestCard: Int? = 1 }

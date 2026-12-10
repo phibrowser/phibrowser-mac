@@ -276,13 +276,18 @@ final class TabKeepLoadedTests: XCTestCase {
 
 @MainActor
 func drainPageColorUpdates() {
+    XCTAssertEqual(XCTWaiter.wait(for: [pageColorUpdateDrainExpectation()], timeout: 5), .completed)
+}
+
+@MainActor
+func pageColorUpdateDrainExpectation() -> XCTestExpectation {
     let drained = XCTestExpectation(description: "Tab and header main-queue updates completed")
     DispatchQueue.main.async {
         DispatchQueue.main.async {
             DispatchQueue.main.async { drained.fulfill() }
         }
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [drained], timeout: 5), .completed)
+    return drained
 }
 
 final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {

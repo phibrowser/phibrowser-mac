@@ -103,6 +103,7 @@ final class SplitViewComfortableTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 120),
                       "Main window did not appear (Phi cold start + session restore can be slow)")
         app.activate()
+        window.assertBrowserWindowIsPastNamePrompt()
         // Dismiss any context menu / address field a prior failed test left open.
         app.typeKey(.escape, modifierFlags: [])
 

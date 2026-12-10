@@ -8,6 +8,18 @@ from pathlib import Path
 import re
 import sys
 root, output = map(Path, sys.argv[1:])
+custom = (root / 'Sources/UserInterface/Preferences/Shortcuts/Shortcuts+Custom.swift').read_text()
+start = custom.index('extension ShortcutsKey {')
+display = custom[start:custom.index('\n}', start) + 2]
+allow = custom.index('    func allowsShortcut(')
+policy = custom[allow:custom.index('\n    }', allow) + 6]
+(output / 'ShortcutDependencies.swift').write_text('import AppKit\n' + display +
+    '\nextension CommandWrapper {\n' + policy + '\n}\n' + """
+enum PhiPreferences { enum GeneralSettings { case openKioskWithGlobalShortcut; func loadValue() -> Bool { false } } }
+extension Shortcuts { static func key(for command: CommandWrapper) -> ShortcutsKey? { nil } }
+extension Notification.Name { static let shortcutsDidChange = Self("shortcutsDidChange") }
+func AppLogError(_ message: String) { print(message) }
+""")
 classes = ['ShortcutConfigurationTests', 'ShortcutInventoryTests']
 count = sum(len(re.findall(r'^    func test\w+\(', (root / 'Tests/PhiBrowserTests' / (name + '.swift')).read_text(), re.M)) for name in classes)
 assert count > 0
@@ -31,6 +43,8 @@ xcrun swiftc -swift-version 5 -D SHORTCUTS_HOSTLESS_TESTS \
   "$task_root/Sources/UserInterface/Preferences/Shortcuts/Shortcuts.swift" \
   "$task_root/Sources/UserInterface/Preferences/Shortcuts/ShortcutConfiguration.swift" \
   "$task_root/Sources/UserInterface/Preferences/Shortcuts/ShortcutInventory.swift" \
+  "$task_root/Sources/Application/KioskGlobalShortcutRegistrar.swift" \
+  "$task_build/ShortcutDependencies.swift" \
   "$task_root/Tests/PhiBrowserTests/ShortcutConfigurationTests.swift" \
   "$task_root/Tests/PhiBrowserTests/ShortcutInventoryTests.swift" \
   "$task_build/main.swift" -o "$task_build/tests"

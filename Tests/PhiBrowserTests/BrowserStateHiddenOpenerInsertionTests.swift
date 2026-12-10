@@ -194,6 +194,10 @@ final class BrowserStateHiddenOpenerInsertionTests: XCTestCase {
     }
 
     func testNewTabFromHiddenBookmarkOpenerUsesPinnedStyleStartInsertion() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let originalLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(originalLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         seedNormalTabs(state)
 

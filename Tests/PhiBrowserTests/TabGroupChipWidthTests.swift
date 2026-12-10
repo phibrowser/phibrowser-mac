@@ -36,10 +36,9 @@ final class TabGroupChipWidthTests: XCTestCase {
             memberCount: 5,
             isCollapsed: true
         )
-        // Both have a "thing" between label and chevron. The mosaic
-        // is fixed 18pt; the count badge for a single-digit count is
-        // ~17pt. They should be within ±8pt of each other.
-        XCTAssertEqual(collapsed, expanded, accuracy: 8)
+        let countWidth = ceil(("5" as NSString).size(withAttributes: [.font: TabGroupChipView.countFont]).width)
+            + 2 * TabGroupChipView.countHorizontalPadding
+        XCTAssertEqual(collapsed - expanded, TabGroupChipMosaicView.mosaicSize - countWidth, accuracy: 0.01)
     }
 
     func test_unnamed_expanded_skipsBadge() {

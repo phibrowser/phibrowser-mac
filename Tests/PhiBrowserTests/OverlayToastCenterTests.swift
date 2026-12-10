@@ -164,14 +164,26 @@ final class OverlayToastCenterTests: XCTestCase {
         XCTAssertEqual(kioskModel.genericToasts.first?.shareURLs, [url])
         XCTAssertNotNil(shareButton(in: kioskOverlay))
 
+        let manager = SpaceManager(observeAccountChanges: false)
+        let slot = SpaceWindowSlot(manager: manager, initialSpaceId: "peek")
+        slot.ensureShell(initialFrame: window.frame)
+        defer { slot.closeShellIfPresent() }
+        let peekWindow = try XCTUnwrap(slot.shell?.window)
+        let peekState = BrowserState(windowId: 987655, localStore: store,
+                                     profileId: state.profileId, spaceId: "peek")
+        let session = SpaceSessionController(window: peekWindow, windowId: peekState.windowId,
+            profileId: peekState.profileId, spaceId: "peek", account: store.account,
+            slot: slot, browserState: peekState, dormant: true)
+        slot.registerWindow(session, for: "peek")
+        let content = session.mainSplitViewController.webContentContainerViewController.view
         let peek = PeekPanelController(
-            browserState: state, parentWindow: window, anchorView: kiosk.view,
-            cardViewProvider: { kiosk.view }, headerViewProvider: { nil }, originTracker: nil)
+            browserState: peekState, parentWindow: peekWindow, anchorView: content,
+            cardViewProvider: { content }, headerViewProvider: { nil }, originTracker: nil)
         defer { peek.dismiss() }
         let tab = PreviewTab(guid: 10, url: url.absoluteString, isActive: false, index: 0)
         peek.present(tab: tab, flyIn: false)
-        let peekWindow = try XCTUnwrap(window.childWindows?.first)
-        let peekOverlay = try XCTUnwrap(overlay(in: try XCTUnwrap(peekWindow.contentView)))
+        let panel = try XCTUnwrap(content.subviews.compactMap { $0 as? PageOverlayView }.first)
+        let peekOverlay = try XCTUnwrap(overlay(in: panel))
         let peekModel = try XCTUnwrap(peekOverlay.viewModel)
         XCTAssertFalse(peekModel.toastCenter === kioskModel.toastCenter)
         XCTAssertEqual(peekModel.genericToastTopOffset, 16)
@@ -183,20 +195,20 @@ final class OverlayToastCenterTests: XCTestCase {
         XCTAssertEqual(peekModel.genericToasts.first?.shareURLs, [url])
         XCTAssertNotNil(shareButton(in: peekOverlay))
         peek.showHighlightLinkCopyConfirmation(url: url, tabId: 999)
-        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: state.windowId).first?.id, originalID)
+        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: peekState.windowId).first?.id, originalID)
 
         let nextTab = PreviewTab(guid: 11, url: url.absoluteString, isActive: false, index: 1)
         peek.present(tab: nextTab, flyIn: false)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         peek.showHighlightLinkCopyConfirmation(url: url, tabId: tab.guid)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         peek.showHighlightLinkCopyConfirmation(url: url, tabId: nextTab.guid)
-        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: state.windowId).count, 1)
-        peekModel.toastCenter.clearWindow(windowId: state.windowId)
+        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: peekState.windowId).count, 1)
+        peekModel.toastCenter.clearWindow(windowId: peekState.windowId)
         peek.showToast(id: UUID(), message: "Link copied", shareURLs: [url], duration: 4, tabId: tab.guid)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         peek.showToast(id: UUID(), message: "Link copied", shareURLs: [url], duration: 4, tabId: nextTab.guid)
-        let linkToast = try XCTUnwrap(peekModel.toastCenter.visibleToasts(for: state.windowId).first)
+        let linkToast = try XCTUnwrap(peekModel.toastCenter.visibleToasts(for: peekState.windowId).first)
         XCTAssertEqual(linkToast.placement, .topTrailing)
         XCTAssertEqual(linkToast.shareURLs, [url])
         drainUpdates()
@@ -205,7 +217,7 @@ final class OverlayToastCenterTests: XCTestCase {
         let noticeID = UUID()
         XCTAssertTrue(peek.showToast(id: noticeID, message: "Image copied", shareURLs: [], duration: 4, tabId: nextTab.guid))
         peek.dismissToast(id: linkToast.id)
-        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: state.windowId).first?.id, noticeID)
+        XCTAssertEqual(peekModel.toastCenter.visibleToasts(for: peekState.windowId).first?.id, noticeID)
         drainUpdates()
         peekWindow.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(peekModel.genericToasts.first?.title, "Image copied")
@@ -214,12 +226,12 @@ final class OverlayToastCenterTests: XCTestCase {
             predicate: NSPredicate { _, _ in shareButton(in: peekOverlay) == nil }, object: nil)
         wait(for: [shareButtonRemoved], timeout: 2)
         peek.dismissToast(id: noticeID)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         peek.hide()
         peek.showToast(id: UUID(), message: "Link copied", shareURLs: [url], duration: 4, tabId: nextTab.guid)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         peek.showHighlightLinkCopyConfirmation(url: url, tabId: nextTab.guid)
-        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: state.windowId).isEmpty)
+        XCTAssertTrue(peekModel.toastCenter.visibleToasts(for: peekState.windowId).isEmpty)
         XCTAssertEqual(OverlayToastCenter.shared.visibleToasts(for: state.windowId).count, 1)
     }
 

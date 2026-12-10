@@ -39,27 +39,27 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
         tempDirectories.removeAll()
     }
 
-    func testWritingAnotherDefaultDoesNotRelayOutThePageArea() throws {
-        let tabStripBar = try makeContainerTabStripBar()
+    func testWritingAnotherDefaultDoesNotRelayOutThePageArea() async throws {
+        let tabStripBar = try await makeContainerTabStripBar()
         XCTAssertTrue(tabStripBar.isHidden, "precondition: performance hides the tab strip")
 
         // Undo the layout by hand; only a relayout puts it back.
         tabStripBar.isHidden = false
         UserDefaults.standard.set(UUID().uuidString, forKey: Self.unrelatedKey)
-        drainMainQueue()
+        await drainMainQueue()
 
         XCTAssertFalse(tabStripBar.isHidden, "a write to another default relaid out the page area")
     }
 
-    func testChangingTheLayoutModeRelaysOutThePageArea() throws {
-        let tabStripBar = try makeContainerTabStripBar()
+    func testChangingTheLayoutModeRelaysOutThePageArea() async throws {
+        let tabStripBar = try await makeContainerTabStripBar()
 
         PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
-        drainMainQueue()
+        await drainMainQueue()
         XCTAssertFalse(tabStripBar.isHidden, "comfortable shows the tab strip")
 
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
-        drainMainQueue()
+        await drainMainQueue()
         XCTAssertTrue(tabStripBar.isHidden, "performance hides it again")
     }
 
@@ -67,7 +67,7 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
 
     /// A page container with no tabs, shown in a window; returns the view of
     /// its tab strip bar, which only the comfortable layout shows.
-    private func makeContainerTabStripBar() throws -> NSView {
+    private func makeContainerTabStripBar() async throws -> NSView {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory,
@@ -88,7 +88,7 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
         window.contentViewController = container
         window.orderFront(nil)
         // The sidebar-collapse subscription relays out once, asynchronously.
-        drainMainQueue()
+        await drainMainQueue()
 
         let tabStripBar = container.children.lazy
             .compactMap { $0 as? TabStripBarController }
@@ -96,16 +96,16 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
         return try XCTUnwrap(tabStripBar, "the container built no tab strip bar").view
     }
 
-    /// The container learns of a new mode on the main queue. Runs the loop
+    /// The container learns of a new mode on the main queue. Yields the main actor
     /// until everything queued on it so far has run, a few rounds deep for
     /// chained hops: a fixed wait fell short while earlier tests' teardown
     /// was still draining. A round that does not drain within 2 s fails the
     /// test, or the negative case would pass on a relayout that never ran.
-    private func drainMainQueue() {
+    private func drainMainQueue() async {
         for _ in 0..<3 {
             let drained = expectation(description: "Main queue drained")
             DispatchQueue.main.async { drained.fulfill() }
-            wait(for: [drained], timeout: 2)
+            await fulfillment(of: [drained], timeout: 2)
         }
     }
 }

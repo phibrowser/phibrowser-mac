@@ -150,6 +150,10 @@ final class BrowserStateSplitPanesTests: XCTestCase {
     }
 
     func testMakeSplitNormalOpenedReleasesABookmarkBoundSplit() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let originalLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(originalLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         seed(state, guids: [1, 2, 3, 4])
         state.splits = [SplitGroup(id: "s", tabIds: [1, 2, 3], layout: .vertical,

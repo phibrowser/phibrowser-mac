@@ -64,7 +64,7 @@ import Foundation
         let archivePage = try await archives.archives(query, cursor: nil, limit: 150)
         check(archivePage.items.count == 150 && archivePage.next != nil, "archive pagination")
         let split = archivePage.items.first { $0.isSplit }!
-        _ = try await archives.restore(split, targetSpace: "Research")
+        _ = try await archives.restore([split], targetSpace: "Research")
         let kept = await archives.existing([split.id], profileID: split.profileID)
         check(kept.isEmpty, "a complete restore removes the archive")
         let unknown = MockHistoryProvider(now: now, scenario: .unknownDelete, delay: .zero)
@@ -86,13 +86,15 @@ import Foundation
         check(Set((d1.items + d2.items + d3.items).map(\.id)).count == 120, "same timestamp keeps stable distinct visit identities")
         let dual = MockArchiveProvider(now: now, scenario: .partialRestore, delay: .zero)
         let dualItem = try await dual.archives(query, cursor: nil, limit: 150).items.first { $0.isSplit }!
-        let partial = try await dual.restore(dualItem, targetSpace: "Research")
-        do {
-            _ = try await dual.restore(dualItem, targetSpace: "Reading")
-            preconditionFailure("partial restore changed its destination")
-        } catch HistoryFailure.restoreDestinationChanged { check(true, "partial restore destination is pinned") }
-        let retry = try await dual.restore(dualItem, targetSpace: "Research")
-        check(!partial.complete && retry.complete && retry.message.contains("1 page(s)"), "split retry creates only the missing pane")
+        let partial = try await dual.restore([dualItem], targetSpace: "Research")
+        let redirected = try await dual.restore([dualItem], targetSpace: "Reading")
+        check(redirected.restored.isEmpty &&
+              redirected.messages == ["Failed: \(HistoryFailure.restoreDestinationChanged.localizedDescription)"],
+              "partial restore destination is pinned")
+        let retry = try await dual.restore([dualItem], targetSpace: "Research")
+        check(partial.restored.isEmpty && retry.restored == [dualItem.id] &&
+              retry.messages.count == 1 && retry.messages[0].contains("1 page(s)"),
+              "split retry creates only the missing pane")
         var archiveFilter = HistoryFilter(); archiveFilter.host = "docs.example.com"
         let aq = try HistoryQuery(profileID: "demo-work", filter: archiveFilter, now: now)
         let archiveMatches = try await archives.archives(aq, cursor: nil, limit: 150)

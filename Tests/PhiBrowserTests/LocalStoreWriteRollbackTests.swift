@@ -14,90 +14,41 @@ import XCTest
 /// every subsequent write, not just the failed operation.
 @MainActor
 final class LocalStoreWriteRollbackTests: XCTestCase {
-    private var tempDirectories: [URL] = []
-
-    override func tearDownWithError() throws {
-        for directory in tempDirectories {
-            try? FileManager.default.removeItem(at: directory)
-        }
-        tempDirectories.removeAll()
-    }
-
-    /// A normal write must still persist after a previous save failure.
-    /// perform's catch formerly logged without rollback, unlike performThrowing. Invalid
-    /// changes remained in the shared context and caused every subsequent save to fail
-    /// until a throwing write happened to roll them back. On Mac B, 2026-09-14, this lasted
-    /// 19 seconds, silently losing two unpins and causing a Space application to fail.
-    ///
-    /// Reproduce the invalid shape by setting profile on a TabDataModel before insertion.
-    /// Through the ProfileModel.tabs inverse, SwiftData registers a placeholder with six
-    /// empty required columns; the whole save fails validation (NSCocoaErrorDomain 1560).
-    ///
-    /// This is a characterization test, not a guaranteed pre-fix failure probe. It verifies
-    /// that subsequent writes remain possible only if step ① actually fails. Investigation
-    /// §6 did not identify when placeholders materialize in Core Data; the incident began
-    /// about 100 seconds after a successful migration save. If ① succeeds, the test passes
-    /// without exercising rollback. Assertion ② carries the test; the empty-guid check is
-    /// a fallback, since investigation found placeholders could not persist in either outcome.
     func testAFailedWriteDoesNotPoisonTheNextWrite() async throws {
-        let store = try makeStore()
-
-        // ① Invalid write. perform logs rather than throws, so it has no result to assert; step ② carries the test.
-        await store.performBackgroundWriteAndWait { context in
-            let profiles = (try? context.fetch(FetchDescriptor<ProfileModel>())) ?? []
-            guard let profile = profiles.first else { return }
-            let orphan = TabDataModel(
-                title: "Orphan",
-                guid: "orphan",
-                index: 0,
-                url: URL(string: "https://orphan.example")!,
-                favicon: nil,
-                createdDate: Date(timeIntervalSince1970: 1_000),
-                updatedDate: Date(timeIntervalSince1970: 1_000)
-            )
-            orphan.dataType = .pinnedTab
-            // Deliberately set the relationship without ever inserting; the inverse registers a blank placeholder.
-            orphan.profile = profile
-        }
-
-        // ② A normal write must succeed. Without rollback, the placeholder left by ①
-        // makes this entire save fail too, preventing the row from persisting.
-        await store.performBackgroundWriteAndWait { context in
-            let model = TabDataModel(
-                title: "Healthy",
-                guid: "healthy",
-                index: 0,
-                url: URL(string: "https://healthy.example")!,
-                favicon: nil,
-                createdDate: Date(timeIntervalSince1970: 2_000),
-                updatedDate: Date(timeIntervalSince1970: 2_000)
-            )
-            model.dataType = .pinnedTab
-            context.insert(model)
-        }
-
-        XCTAssertEqual(store.getTab(by: "healthy")?.title, "Healthy",
-                      "The previous failure must not make this write fail")
-        XCTAssertNil(store.getTab(by: "orphan"), "The invalid write must not persist")
-        XCTAssertTrue(store.getAllTabs().allSatisfy { !$0.guid.isEmpty },
-                      "No blank placeholders persisted")
-    }
-
-    // MARK: - Fixtures
-
-    private func makeStore() throws -> LocalStore {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        tempDirectories.append(directory)
-        let store = LocalStore(
-            account: Account(userID: UUID().uuidString),
-            storeDirectoryURL: directory,
-            presentsCompatibilityAlerts: false
-        )
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: "Default"))
-        try context.save()
-        return store
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+
+        let schema = Schema([TabArchivePreferenceModel.self, BrowserDataSettingsModel.self])
+        func openContainer(allowsPreferenceWrites: Bool) throws -> ModelContainer {
+            let preferences = ModelConfiguration("Preferences", schema: Schema([TabArchivePreferenceModel.self]),
+                url: directory.appendingPathComponent("preferences.sqlite"), allowsSave: allowsPreferenceWrites)
+            let settings = ModelConfiguration("Settings", schema: Schema([BrowserDataSettingsModel.self]),
+                url: directory.appendingPathComponent("settings.sqlite"))
+            return try ModelContainer(for: schema, configurations: [preferences, settings])
+        }
+
+        // Create the store on disk before reopening it read-only. Both stores
+        // share the writer's ModelContext so a pending failed insert would
+        // be retried alongside the healthy write.
+        do {
+            let container = try openContainer(allowsPreferenceWrites: true)
+            let context = ModelContext(container)
+            context.insert(TabArchivePreferenceModel(profileId: "original"))
+            try context.save()
+        }
+
+        let container = try openContainer(allowsPreferenceWrites: false)
+        let writer = LocalStoreActor(modelContainer: container)
+        await writer.perform { context in
+            context.insert(TabArchivePreferenceModel(profileId: "rejected"))
+        }
+        await writer.perform { context in
+            context.insert(BrowserDataSettingsModel(id: "healthy"))
+        }
+
+        let reader = ModelContext(container)
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<TabArchivePreferenceModel>()).map(\.profileId), ["original"])
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<BrowserDataSettingsModel>()).map(\.id), ["healthy"])
     }
 }

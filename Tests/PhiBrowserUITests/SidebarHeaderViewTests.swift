@@ -151,6 +151,7 @@ final class SidebarHeaderViewTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 120),
                       "Main window did not appear")
         app.activate()
+        window.assertBrowserWindowIsPastNamePrompt()
 
         if layoutMode != .comfortable {
             try ensureSidebarExpanded()

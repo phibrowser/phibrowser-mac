@@ -206,6 +206,7 @@ final class SidebarTrafficLightsTests: XCTestCase {
         slot.registerWindow(session, for: "first")
         XCTAssertTrue(session.isPresented, "precondition: the Space is presented")
         slot.shell?.window.orderFront(nil)
+        session.mainSplitViewController.webContentContainerViewController.mountActiveTabForRestore()
         let deadline = Date().addingTimeInterval(2)
         while webView.window == nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))

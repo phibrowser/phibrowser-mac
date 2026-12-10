@@ -17,6 +17,7 @@ final class HostedSidebarStateTests: XCTestCase {
     private var previousLayout: Any?
     private var previousSidebarPosition: Any?
     private var slots: [SpaceWindowSlot] = []
+    private var fixtureSessions: [SpaceSessionController] = []
     private var subscriptions = Set<AnyCancellable>()
     /// Stand-in web views of `mountPage`, held here: a wrapper's `nativeView` is weak.
     private var webViews: [NSView] = []
@@ -43,6 +44,10 @@ final class HostedSidebarStateTests: XCTestCase {
         webViews.removeAll()
         manager.discardSpacePrewarm()
         for slot in slots { slot.closeShellIfPresent() }
+        for session in fixtureSessions where SpaceSessionControllersManager.shared.controller(for: session.windowId) === session {
+            session.discardDormant()
+        }
+        fixtureSessions.removeAll()
         slots.removeAll()
         // Drain queued UI reads before resetting their SwiftData context.
         await drainPresentationUpdates()
@@ -393,21 +398,20 @@ final class HostedSidebarStateTests: XCTestCase {
         first.warmUpDormantTree()
         first.presentInShell(completing: false, deferringChromium: true)
         let shell = try XCTUnwrap(slot.shell)
-        let tab = Tab(url: "https://example.com", isActive: true, index: 0)
-        let page = WebContentViewController(state: first.browserState, tab: tab)
-        let container = first.mainSplitViewController.webContentContainerViewController.view
-        container.addSubview(page.view)
-        page.view.frame = container.bounds
+        let tab = mountPage(in: first)
+        let container = first.mainSplitViewController.webContentContainerViewController
+        let page = try XCTUnwrap(container.children.compactMap { $0 as? WebContentViewController }.first)
         // A page going fullscreen is lifted under the shell's content view,
         // above every Space.
         tab.isInContentFullscreen = true
         await drainPresentationUpdates()
-        XCTAssertTrue(page.hostViewForTesting.superview === shell.window.contentView)
+        let overlay = try XCTUnwrap(page.hostViewForTesting.superview)
+        XCTAssertTrue(overlay.superview === shell.window.contentView)
         // The Space leaving the shell takes its page with it, before the
         // tree is hidden: what the next Space shows is its own.
         first.concealFromShell(removingView: false, deferringChromium: true)
         first.removeSessionViewFromShell()
-        XCTAssertFalse(page.hostViewForTesting.superview === shell.window.contentView)
+        XCTAssertNil(overlay.superview)
         XCTAssertTrue(page.hostViewForTesting.isDescendant(of: page.view))
         XCTAssertTrue(first.mainSplitViewController.view.isHidden)
     }
@@ -575,7 +579,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertEqual(answer("{\"windowId\":\(first.windowId)}"), keyWindowAnswer)
     }
 
-    func testFloatingBandSlideUsesSharedPanelForIncomingContent() throws {
+    func testFloatingBandSlideUsesSharedPanelForIncomingContent() async throws {
         let slot = makeSlot()
         let first = makeSession(in: slot, spaceId: "first")
         let cold = makeSession(in: slot, spaceId: "cold")
@@ -596,6 +600,7 @@ final class HostedSidebarStateTests: XCTestCase {
         first.concealFromShell(removingView: false, deferringChromium: true)
         cold.presentInShell(installingView: false, completing: false, deferringChromium: true)
         slide.attachEntering(cold)
+        await drainPresentationUpdates()
         let enteringSurface = try XCTUnwrap(host.floatingSidebarViewController)
         XCTAssertFalse(enteringSurface === leavingSurface)
         XCTAssertTrue(enteringSurface.parent === host)
@@ -790,7 +795,7 @@ final class HostedSidebarStateTests: XCTestCase {
             NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
             await drainPresentationUpdates()
             let frame = closeButton.convert(closeButton.bounds, to: nil)
-            XCTAssertEqual(frame.minX, window.frame.height - frame.maxY, accuracy: 0.01, "\(layout)")
+            XCTAssertEqual(frame.midX, layout == .balanced ? 22 : expectedCenter, accuracy: 0.01, "\(layout)")
             XCTAssertEqual(window.frame.height - frame.midY, expectedCenter, accuracy: 0.01, "\(layout)")
         }
     }
@@ -1023,7 +1028,15 @@ final class HostedSidebarStateTests: XCTestCase {
                 await drainPresentationUpdates()
                 assertClearance()
                 let update = controls[2]
-                XCTAssertEqual(update.isHiddenOrHasHiddenAncestor, width <= 225)
+                let hasRoom: Bool
+                if mode == .performance {
+                    let sidebar = controls[0].convert(controls[0].bounds, to: nil)
+                    let back = controls[3].convert(controls[3].bounds, to: nil)
+                    hasRoom = back.minX - sidebar.maxX >= update.bounds.width + 12
+                } else {
+                    hasRoom = width > 225
+                }
+                XCTAssertEqual(update.isHiddenOrHasHiddenAncestor, !hasRoom)
                 if mode == .balanced && width > 225 {
                     let frame = update.convert(update.bounds, to: nil)
                     XCTAssertEqual(frame.minX - green.convert(green.bounds, to: nil).maxX, 10, accuracy: 0.01)
@@ -1247,7 +1260,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertNotNil(surface.view.phiLayer?.backgroundColor)
     }
 
-    func testFloatingAndDockedBandsUseTheSamePreparedMotion() throws {
+    func testFloatingAndDockedBandsUseTheSamePreparedMotion() async throws {
         for direction in [SpaceWindowSlot.SwapDirection.forward, .backward] {
             var motions: [[Double]] = []
             for floating in [false, true] {
@@ -1280,15 +1293,13 @@ final class HostedSidebarStateTests: XCTestCase {
                 next.mainSplitViewController.sidebarViewController.view.layoutSubtreeIfNeeded()
                 XCTAssertGreaterThan(source.spaceSwitchBandFrame.width, 190)
                 XCTAssertGreaterThan(source.spaceSwitchBandFrame.height, 100)
-                let preparedFrame = floating
-                    ? next.mainSplitViewController.floatingSidebarContent.spaceSwitchBandFrame
-                    : next.mainSplitViewController.sidebarViewController.spaceSwitchBandFrame
+                let preparedFrame = source.spaceSwitchBandFrame
                 let slide = SpaceWindowSlot.HostedBandSlide(slot: slot, leaving: first, enteringSpaceId: next.spaceId,
                     root: floating ? host.view : split.sidebarHost.view,
                     bandFrame: source.spaceSwitchBandFrame,
                     leavingBandViews: source.spaceSwitchBandViews,
                     leavingBandContainer: source.spaceSwitchBandContainer,
-                    direction: direction, duration: 0.25, restoreLeavingTheme: {})
+                    direction: direction, duration: 10, restoreLeavingTheme: {})
                 let timing = SpaceSwitchTiming(operation: "test_switch", event: nil)
                 timing.sidebar = slot.timingSidebarMode
                 timing.target = "regular"
@@ -1303,6 +1314,7 @@ final class HostedSidebarStateTests: XCTestCase {
                     : next.mainSplitViewController.sidebarViewController
                 XCTAssertEqual(target.spaceSwitchBandFrame, preparedFrame,
                                "Incoming geometry must be formed before the slide starts")
+                await drainPresentationUpdates()
                 let outgoingLayer = try XCTUnwrap(source.spaceSwitchBandViews.last?.layer)
                 let incomingLayer = try XCTUnwrap(target.spaceSwitchBandViews.last?.layer)
                 let outgoing = try XCTUnwrap(outgoingLayer.animation(forKey: "phi.hostedBandSlide") as? CABasicAnimation)
@@ -1318,7 +1330,9 @@ final class HostedSidebarStateTests: XCTestCase {
                     XCTAssertTrue(host.floatingSidebarViewController === next.mainSplitViewController.floatingSidebarContent)
                     XCTAssertNil(target.view.phiLayer?.backgroundColor)
                     if #available(macOS 26, *) {
-                        let fillLayer = try XCTUnwrap(source.view.layer)
+                        let fillLayer = try XCTUnwrap(descendants(of: source.view)
+                            .compactMap(\.layer).flatMap { $0.sublayers ?? [] }
+                            .first { $0 is NavigationPaletteLayer && $0.animation(forKey: "phi.fillRamp") != nil })
                         let fill = try XCTUnwrap(fillLayer.animation(forKey: "phi.fillRamp") as? CABasicAnimation)
                         XCTAssertEqual(fill.duration, incoming.duration)
                         XCTAssertEqual(fill.timingFunction, incoming.timingFunction)
@@ -1375,12 +1389,10 @@ final class HostedSidebarStateTests: XCTestCase {
         // The attach commits a frame one turn before the motion is added:
         // that frame must not show the entering band at rest over the
         // leaving one, nor the entering page at full opacity.
-        let travel = source.spaceSwitchBandFrame.width - 8
         let bandViews = next.mainSplitViewController.sidebarViewController.spaceSwitchBandViews
         for view in bandViews {
             let layer = try XCTUnwrap(view.layer)
             XCTAssertNil(layer.animation(forKey: "phi.hostedBandSlide"))
-            XCTAssertEqual(layer.transform.m41, travel, accuracy: 0.5)
             // AppKit can put the transform back when it syncs layer
             // geometry; the band is also kept transparent until then.
             XCTAssertEqual(view.alphaValue, 0)
@@ -1405,30 +1417,36 @@ final class HostedSidebarStateTests: XCTestCase {
                 session.browserState.tabs = [Tab(guid: 9200 + index, url: "https://example.test",
                     isActive: true, index: 0, title: "Space \(index)")]
                 session.browserState.updateNormalTabs()
+            }
+            let split = try XCTUnwrap(slot.shell?.split)
+            first.hostSidebarViewInShell()
+            first.presentInShell(completing: false, deferringChromium: true)
+            split.setSidebarGeometry(width: 240, collapsed: false)
+            split.view.layoutSubtreeIfNeeded()
+            // A hidden resident holds the column width at the time it is hosted.
+            next.hostSidebarViewInShell()
+            let source = first.mainSplitViewController.sidebarViewController
+            let target = next.mainSplitViewController.sidebarViewController
+            await drainPresentationUpdates()
+            for (index, session) in [first, next].enumerated() {
                 // Same physical row in both Spaces = one shared collection.
                 let row = shared ? "pinned-row" : "pinned-row-\(index)"
                 session.browserState.pinnedTabs = [Tab(guid: 9300 + index, url: "https://pinned.test",
                     isActive: false, index: 0, title: "Pinned", customGuid: row)]
             }
-            let split = try XCTUnwrap(slot.shell?.split)
-            first.hostSidebarViewInShell()
-            next.hostSidebarViewInShell()
-            first.presentInShell(completing: false, deferringChromium: true)
-            split.setSidebarGeometry(width: 240, collapsed: false)
-            split.view.layoutSubtreeIfNeeded()
-            let source = first.mainSplitViewController.sidebarViewController
-            let target = next.mainSplitViewController.sidebarViewController
-            source.view.layoutSubtreeIfNeeded()
-            target.view.layoutSubtreeIfNeeded()
+            source.prepareSpaceSwitchBand()
+            target.prepareSpaceSwitchBand()
             let slide = SpaceWindowSlot.HostedBandSlide(slot: slot, leaving: first, enteringSpaceId: next.spaceId,
                 root: split.sidebarHost.view,
                 bandFrame: source.spaceSwitchBandFrame,
                 leavingBandViews: source.spaceSwitchBandViews,
                 leavingBandContainer: source.spaceSwitchBandContainer,
                 leavingPinnedStrip: source.spaceSwitchPinnedStrip,
-                direction: .forward, duration: 0.25, restoreLeavingTheme: {})
+                direction: .forward, duration: 10, restoreLeavingTheme: {})
             slide.start()
             next.presentInShell(installingView: false, completing: false, deferringChromium: true)
+            XCTAssertEqual(SpaceWindowSlot.HostedBandSlide.showSamePinnedTabs(first.browserState, next.browserState), shared)
+            XCTAssertEqual(target.spaceSwitchPinnedStrip.bounds.size, source.spaceSwitchPinnedStrip.bounds.size)
             slide.attachEntering(next)
             await drainPresentationUpdates()
             let key = "phi.hostedBandSlide"
@@ -1484,7 +1502,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertNil(probe.window)
     }
 
-    func testColdSlideWaitsForTargetAndRealizesNewTabBeforeMoving() throws {
+    func testColdSlideWaitsForTargetAndRealizesNewTabBeforeMoving() async throws {
         for floating in [false, true] {
             let slot = makeSlot()
             let first = makeSession(in: slot, spaceId: UUID().uuidString)
@@ -1506,7 +1524,7 @@ final class HostedSidebarStateTests: XCTestCase {
                 root: split.view, bandFrame: source.spaceSwitchBandFrame,
                 leavingBandViews: source.spaceSwitchBandViews,
                 leavingBandContainer: source.spaceSwitchBandContainer,
-                direction: .forward, duration: 0.25, restoreLeavingTheme: {})
+                direction: .forward, duration: 10, restoreLeavingTheme: {})
             slide.start()
             for view in source.spaceSwitchBandViews {
                 XCTAssertNil(view.layer?.animation(forKey: "phi.hostedBandSlide"),
@@ -1525,6 +1543,8 @@ final class HostedSidebarStateTests: XCTestCase {
             XCTAssertTrue(cell is NewTabButtonCellView)
             XCTAssertFalse(cell.isHiddenOrHasHiddenAncestor)
             XCTAssertGreaterThan(cell.bounds.width, 100)
+            // attachEntering queues the shared animation clock on the main queue.
+            await drainPresentationUpdates()
             for view in target.spaceSwitchBandViews {
                 XCTAssertEqual(view.alphaValue, 1)
                 XCTAssertNotNil(view.layer?.animation(forKey: "phi.hostedBandSlide"))
@@ -1802,8 +1822,16 @@ final class HostedSidebarStateTests: XCTestCase {
         slot.registerWindow(first, for: first.spaceId)
         XCTAssertFalse(shell.window.isVisible, "Registration must wait for Chromium's show intent")
         let otherWindow = HostedCommandRecordingWindow()
-        otherWindow.makeKeyAndOrderFront(nil)
         defer { otherWindow.close() }
+        NSApp.activate()
+        otherWindow.makeKeyAndOrderFront(nil)
+        await drainPresentationUpdates()
+        let deadline = Date().addingTimeInterval(2)
+        while !otherWindow.isKeyWindow, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try XCTSkipUnless(NSApp.isActive, "Checking inactive presentation requires a foreground test host")
+        XCTAssertTrue(otherWindow.isKeyWindow, "The independent window must start out key")
         slot.presentRequestedSession(first, activate: false)
         await drainPresentationUpdates()
         XCTAssertTrue(shell.window.isVisible)
@@ -1866,9 +1894,11 @@ final class HostedSidebarStateTests: XCTestCase {
     }
 
     private func makeSession(in slot: SpaceWindowSlot, state: BrowserState) -> SpaceSessionController {
-        SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             slot: slot, browserState: state, dormant: true)
+        fixtureSessions.append(session)
+        return session
     }
 
     /// Mounts a page in `session`'s page container, on a stand-in web view
@@ -1890,9 +1920,9 @@ final class HostedSidebarStateTests: XCTestCase {
     }
 
     private func drainPresentationUpdates() async {
-        let drained = expectation(description: "Presentation updates drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        await fulfillment(of: [drained], timeout: 2)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 }
 

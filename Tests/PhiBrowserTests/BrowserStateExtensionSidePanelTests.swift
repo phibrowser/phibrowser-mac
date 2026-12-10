@@ -480,16 +480,23 @@ final class WebContentPanelSeparationStyleTests: XCTestCase {
 
     private func assertPanelSeparatesPageCard(
         mode: LayoutMode, file: StaticString = #filePath, line: UInt = #line
-    ) throws {
+    ) async throws {
         PhiPreferences.GeneralSettings.saveLayoutMode(mode)
         let (state, controller) = try makeController()
         let pageCard = controller.leftContainerViewForTesting
         let pageContainer = controller.pageCardView
         XCTAssertEqual(pageCard.layer?.borderWidth, 0, file: file, line: line)
 
+        func waitForBorderWidth(_ width: CGFloat) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while pageCard.layer?.borderWidth != width, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            controller.view.layoutSubtreeIfNeeded()
+        }
+
         state.updateExtensionSidePanel(makePanel())
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        controller.view.layoutSubtreeIfNeeded()
+        try await waitForBorderWidth(1)
 
         XCTAssertEqual(pageCard.layer?.borderWidth, 1, file: file, line: line)
         let wrapperBounds = try XCTUnwrap(pageCard.superview, file: file, line: line).bounds
@@ -500,8 +507,7 @@ final class WebContentPanelSeparationStyleTests: XCTestCase {
                        file: file, line: line)
 
         state.updateExtensionSidePanel(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        controller.view.layoutSubtreeIfNeeded()
+        try await waitForBorderWidth(0)
 
         XCTAssertEqual(pageCard.layer?.borderWidth, 0, file: file, line: line)
         XCTAssertEqual(pageCard.frame,
@@ -511,16 +517,16 @@ final class WebContentPanelSeparationStyleTests: XCTestCase {
                        file: file, line: line)
     }
 
-    func testBalancedPanelOpenSeparatesPageCard() throws {
-        try assertPanelSeparatesPageCard(mode: .balanced)
+    func testBalancedPanelOpenSeparatesPageCard() async throws {
+        try await assertPanelSeparatesPageCard(mode: .balanced)
     }
 
-    func testComfortablePanelOpenSeparatesPageCard() throws {
-        try assertPanelSeparatesPageCard(mode: .comfortable)
+    func testComfortablePanelOpenSeparatesPageCard() async throws {
+        try await assertPanelSeparatesPageCard(mode: .comfortable)
     }
 
-    func testPerformancePanelOpenSeparatesPageCard() throws {
-        try assertPanelSeparatesPageCard(mode: .performance)
+    func testPerformancePanelOpenSeparatesPageCard() async throws {
+        try await assertPanelSeparatesPageCard(mode: .performance)
     }
 }
 

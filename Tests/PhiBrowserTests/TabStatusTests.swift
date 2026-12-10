@@ -116,7 +116,7 @@ final class TabStatusTests: XCTestCase {
     }
 
     @MainActor
-    func testFaviconScalingPreservesSlotsAndTracksPaneRebindingAndPreference() throws {
+    func testFaviconScalingPreservesSlotsAndTracksPaneRebindingAndPreference() async throws {
         let defaults = UserDefaults.standard
         let key = PhiPreferences.GeneralSettings.showUnloadedTabIndicators.rawValue
         let originalValue = defaults.object(forKey: key)
@@ -153,37 +153,37 @@ final class TabStatusTests: XCTestCase {
         leftView.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
         rightView.frame = leftView.frame
 
-        func waitForWidths(_ left: CGFloat, _ right: CGFloat) {
+        func waitForWidths(_ left: CGFloat, _ right: CGFloat) async {
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 leftView.layoutSubtreeIfNeeded()
                 rightView.layoutSubtreeIfNeeded()
                 return abs(leftImage.frame.width - left) < 0.001
                     && abs(rightImage.frame.width - right) < 0.001
             }, object: nil)
-            wait(for: [updated], timeout: 2)
+            await fulfillment(of: [updated], timeout: 2)
         }
 
-        waitForWidths(12.8, 16)
+        await waitForWidths(12.8, 16)
         rightWrapper.isDiscarded = true
-        waitForWidths(12.8, 12.8)
+        await waitForWidths(12.8, 12.8)
         leftWrapper.isUnloaded = false
-        waitForWidths(16, 12.8)
+        await waitForWidths(16, 12.8)
 
         // Rebind the same pane views when the split order changes.
         leftModel.configure(with: rightTab)
         rightModel.configure(with: leftTab)
-        waitForWidths(12.8, 16)
+        await waitForWidths(12.8, 16)
 
         defaults.set(false, forKey: key)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
-        waitForWidths(16, 16)
+        await waitForWidths(16, 16)
         defaults.set(true, forKey: key)
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
-        waitForWidths(12.8, 16)
+        await waitForWidths(12.8, 16)
 
         leftModel.prepareForReuse()
         rightModel.prepareForReuse()
-        waitForWidths(16, 16)
+        await waitForWidths(16, 16)
     }
 
     func testOpenIndicatorOnlyShowsForInactiveOpenTabs() {

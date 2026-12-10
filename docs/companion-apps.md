@@ -202,6 +202,14 @@ verifies the signed companion, then atomically installs it at
 `~/Applications/Athena Canary.app`. Upgrades only replace a verified bundle
 at this user path. Both first install and upgrade work offline.
 
+A browser built without the ZIP and its digest, such as a developer's Debug
+build with `ATHENA_CANARY_TRIAL`, has no build to require and installs
+nothing. It uses a running Athena Canary that passes the signing requirement,
+wherever that runs from (Athena's own `./dev run` build, for one), else the
+first verified installation, and reports a failure only when there is
+neither. A bundle that carries only one of the two is still refused as
+corrupt.
+
 Before switching builds, Phi asks any running, signed older Athena Canary
 (including a translocated copy) to quit and waits for it to exit. A refused
 or timed-out quit defers installation until the next preparation. A previously

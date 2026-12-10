@@ -13,12 +13,6 @@ import Foundation
 // open-source build moved to the core. Nothing here names SwiftData or the
 // core, so the hostless adapter package and the harnesses compile it as it is.
 
-/// A split bookmark's pane after `url` and `secondaryUrl`.
-struct SplitBookmarkExtraPane: Codable, Equatable, Hashable, Sendable {
-    var url: String
-    var title: String?
-}
-
 /// The owner of one bookmark tree: a Space of a Profile. `spaceId` is the
 /// legacy `default-space` for the Profile's default tree, which the core
 /// names `SpaceRef.default_space`.

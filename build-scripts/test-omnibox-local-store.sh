@@ -37,6 +37,7 @@ xcrun swiftc -Onone -swift-version 5 -parse-as-library -Xfrontend -disable-sandb
     "$repo_root/Sources/LocalStorage/TabDataModel/TabDataModelSchemaV14.swift" \
     "$repo_root/Sources/ChromiumBridge/OmniboxNativeSearchAuthority.swift" \
     "$repo_root/Sources/LocalStorage/BookmarkStore.swift" \
+    "$repo_root/Sources/LocalStorage/TabDataModel/SplitBookmarkExtraPane.swift" \
     "$repo_root/Sources/LocalStorage/OmniboxNativeSearchSnapshot.swift" \
     "$repo_root/Sources/LocalStorage/LocalStore+Omnibox.swift" \
     "$test_dir/main.swift" -o "$test_dir/store-tests"

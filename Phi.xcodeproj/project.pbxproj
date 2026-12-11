@@ -526,6 +526,7 @@
 		181700000000000000000023 /* OmniboxLearningStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181700000000000000000022 /* OmniboxLearningStore.swift */; };
 		181700000000000000000006 /* LocalStore+Omnibox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181700000000000000000005 /* LocalStore+Omnibox.swift */; };
 		CC2708A62E7A65E500B65AB8 /* TabDataModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2708A32E7A65E500B65AB8 /* TabDataModel.swift */; };
+		E7B3C1A92F1A000100000002 /* SplitBookmarkExtraPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3C1A92F1A000100000001 /* SplitBookmarkExtraPane.swift */; };
 		CC2708A92E7A675C00B65AB8 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2708A72E7A675C00B65AB8 /* Account.swift */; };
 		CC288A692E4F12CB004A6C1C /* SidebarViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC288A662E4F12CB004A6C1C /* SidebarViewController.swift */; };
 		CC288A6B2E4F12EC004A6C1C /* SidebarHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC288A6A2E4F12EC004A6C1C /* SidebarHeaderView.swift */; };
@@ -1422,6 +1423,7 @@
 		181700000000000000000022 /* OmniboxLearningStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniboxLearningStore.swift; sourceTree = "<group>"; };
 		181700000000000000000005 /* LocalStore+Omnibox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalStore+Omnibox.swift"; sourceTree = "<group>"; };
 		CC2708A32E7A65E500B65AB8 /* TabDataModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabDataModel.swift; sourceTree = "<group>"; };
+		E7B3C1A92F1A000100000001 /* SplitBookmarkExtraPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitBookmarkExtraPane.swift; sourceTree = "<group>"; };
 		CC2708A72E7A675C00B65AB8 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
 		CC288A662E4F12CB004A6C1C /* SidebarViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarViewController.swift; sourceTree = "<group>"; };
 		CC288A6A2E4F12EC004A6C1C /* SidebarHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarHeaderView.swift; sourceTree = "<group>"; };
@@ -2110,6 +2112,7 @@
 			isa = PBXGroup;
 			children = (
 				CC2708A32E7A65E500B65AB8 /* TabDataModel.swift */,
+				E7B3C1A92F1A000100000001 /* SplitBookmarkExtraPane.swift */,
 				37DEB3392F63F0F500129429 /* TabDataModelSchemaV1.swift */,
 				37DEB33D2F63F13700129429 /* TabDataModelSchemaV2.swift */,
 				37DEB42E2F67C0F000129429 /* TabDataModelSchemaV3.swift */,
@@ -4145,6 +4148,7 @@
 				CC99096D2EBC86940046BC81 /* PhiPreferences.swift in Sources */,
 				CC99096F3000000000000001 /* PhiPreferences+AppLanguage.swift in Sources */,
 				CC2708A62E7A65E500B65AB8 /* TabDataModel.swift in Sources */,
+				E7B3C1A92F1A000100000002 /* SplitBookmarkExtraPane.swift in Sources */,
 				CC6335F92E4DF65700A176DA /* PhiLogFormatter.swift in Sources */,
 				8E486A752F3ED68600078DEC /* StatusURLView.swift in Sources */,
 				37C1B2A42EE162EE00DD4496 /* DownloadItemRow.swift in Sources */,

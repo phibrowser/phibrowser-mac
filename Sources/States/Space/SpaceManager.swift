@@ -118,7 +118,7 @@ struct ShellCloseTrace {
 /// App-scoped owner of the Space list and per-window-group active-space
 /// selection.
 ///
-/// Each Space is backed at runtime by one `SpaceSessionController` *per
+/// Each Space is backed at runtime by one `SpaceSessionWindowController` *per
 /// slot*. A slot (`SpaceWindowSlot`) is a user-perceived browser window — its
 /// own active Space, its own set of dedicated Chromium NSWindows (one per
 /// Space ever surfaced from this slot), its own swap animation. Multiple
@@ -311,7 +311,7 @@ final class SpaceManager: ObservableObject {
     @MainActor
     @discardableResult
     private func adoptPrewarmedContent(spaceId: String, in slot: SpaceWindowSlot,
-                                       browserType: ChromiumBrowserType) -> SpaceSessionController? {
+                                       browserType: ChromiumBrowserType) -> SpaceSessionWindowController? {
         guard let claimed = claimedSpaceContent.removeValue(forKey: spaceId),
               let account = boundAccount, acceptsStoreAction(),
               claimed.content.state.localStore === account.localStorage,
@@ -329,7 +329,7 @@ final class SpaceManager: ObservableObject {
         slot.ensureShell(initialFrame: nil)
         guard let shell = slot.shell else { return nil }
         timing?.mark("spare.shell.end")
-        let session = SpaceSessionController(window: shell.window,
+        let session = SpaceSessionWindowController(window: shell.window,
             windowId: content.state.windowId, browserType: browserType,
             profileId: content.state.profileId, spaceId: spaceId, account: account,
             slot: slot, browserState: content.state, dormant: true, prewarmedContent: content)
@@ -346,7 +346,7 @@ final class SpaceManager: ObservableObject {
     }
 
     @MainActor
-    func adoptPrewarmedAgentContent(spaceId: String, in slot: SpaceWindowSlot) -> SpaceSessionController? {
+    func adoptPrewarmedAgentContent(spaceId: String, in slot: SpaceWindowSlot) -> SpaceSessionWindowController? {
         guard let profileId = spaces.first(where: { $0.spaceId == spaceId })?.profileId,
               PhiPreferences.AgentSpaces.isProfileAgentSpaceAllowed(profileId) else {
             discardClaimedSpaceContent(spaceId: spaceId)
@@ -715,7 +715,7 @@ final class SpaceManager: ObservableObject {
         isStoreBindingSuspended = true
         if let account = boundAccount {
             MainActor.assumeIsolated {
-                SpaceSessionControllersManager.shared.revokeOmniboxContexts(reason: "context_changed", account: account)
+                BrowserWindowControllersManager.shared.revokeOmniboxContexts(reason: "context_changed", account: account)
             }
         }
         discardSpacePrewarm()
@@ -1327,7 +1327,7 @@ final class SpaceManager: ObservableObject {
     // MARK: - Public — slot lifecycle
 
     /// Creates a new slot. Caller is responsible for handing the slot to a
-    /// `SpaceSessionController` that will register itself. If
+    /// `SpaceSessionWindowController` that will register itself. If
     /// `initialSpaceId` is nil, the slot starts on the persisted default
     /// (or the first known Space).
     /// `callerFile`/`callerLine` default to the CALL SITE: a slot that never
@@ -1357,7 +1357,7 @@ final class SpaceManager: ObservableObject {
 
     /// Drops a slot from the registry. Reached three ways: the slot itself when
     /// its last controller closes (see `SpaceWindowSlot.unregisterWindow`),
-    /// `SpaceSessionControllersManager.removeEmptyDanglingSlots`, and
+    /// `BrowserWindowControllersManager.removeEmptyDanglingSlots`, and
     /// `reclaimMintedSlot` below when a mint's window never arrived.
     func removeSlot(_ slot: SpaceWindowSlot, shellClose: ShellCloseTrace? = nil) {
         // Resolved before the reattach binding below is dropped — it is the
@@ -1732,8 +1732,8 @@ final class SpaceManager: ObservableObject {
     /// — the one thing that line exists to say.
     private var liveNonShadowWindowCount: Int { liveNonShadowWindows.count }
 
-    private var liveNonShadowWindows: [SpaceSessionController] {
-        SpaceSessionControllersManager.shared.getAllWindows()
+    private var liveNonShadowWindows: [BrowserWindowController] {
+        BrowserWindowControllersManager.shared.getAllWindows()
             .filter {
                 $0.browserType != .shadow
                     && $0.browserType != .kiosk
@@ -2748,7 +2748,7 @@ final class SpaceManager: ObservableObject {
         let windowless = isWindowlessWithHostedSlots
         // The promotion flag lies inside the interaction block in the login
         // flow; it stays as a backstop for any path that sets it alone.
-        let guestTransition = SpaceSessionControllersManager.shared
+        let guestTransition = BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked
             || ApplicationState.shared.isGuestAccountPromotionInProgress
         let mayForward = Self.mayForwardExternalOpenWithoutWindow(
@@ -5960,7 +5960,8 @@ final class SpaceManager: ObservableObject {
     /// while a session restore is replaying windows, and for restored
     /// siblings the user has not surfaced yet.
     func presentHostedWindow(windowId: Int, activate: Bool = true) {
-        guard let controller = SpaceSessionControllersManager.shared.controller(for: windowId),
+        guard let controller = BrowserWindowControllersManager.shared.controller(for: windowId)
+                as? SpaceSessionWindowController,
               controller.isHosted, let slot = controller.slot else { return }
         // Restore presents its own windows; a shell still waiting for its
         // first Chromium Show has no other way to appear, so that one passes.
@@ -6178,7 +6179,7 @@ final class SpaceManager: ObservableObject {
         let materializesGhost = activate
             && parkedGhostWindowId(forSpaceId: spaceId, in: slot) != nil
         AppLogInfo("[SpaceManager] openWindow(\(spaceId)) activate=\(activate) minted=\(minted) ghost=\(materializesGhost)")
-        let finish: (SpaceSessionController?) -> Void = { [weak self, weak slot] registered in
+        let finish: (SpaceSessionWindowController?) -> Void = { [weak self, weak slot] registered in
             guard let registered else {
                 if minted, let self, let slot {
                     _ = self.reclaimMintedSlot(slot, mintedForThisAttempt: true)
@@ -6279,7 +6280,7 @@ final class SpaceManager: ObservableObject {
     /// still closing when the restore settles passes it, and the move acts on
     /// a tab already detached and moves nothing.
     func moveTab(_ tab: Tab, toSpaceId targetSpaceId: String) {
-        guard SpaceSessionControllersManager.shared
+        guard BrowserWindowControllersManager.shared
                 .getBrowserState(for: tab.windowId)?.isKioskWindow == true else {
             moveTabPastRestoreGate(tab, toSpaceId: targetSpaceId)
             return
@@ -6292,7 +6293,7 @@ final class SpaceManager: ObservableObject {
     }
 
     private func moveTabPastRestoreGate(_ tab: Tab, toSpaceId targetSpaceId: String) {
-        guard let sourceState = SpaceSessionControllersManager.shared
+        guard let sourceState = BrowserWindowControllersManager.shared
                 .getBrowserState(for: tab.windowId) else {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
             return
@@ -7113,7 +7114,7 @@ final class SpaceManager: ObservableObject {
         }
         return await waitForPairingReset(timeout: timeout) { [weak self] in
             guard let self else { return false }
-            let stale = SpaceSessionControllersManager.shared.getAllWindows().contains {
+            let stale = BrowserWindowControllersManager.shared.getAllWindows().contains {
                 $0.spaceId == spaceId && $0.profileId != profileId
             }
             let replaced = replacedSlots.allSatisfy { slot in
@@ -7128,7 +7129,7 @@ final class SpaceManager: ObservableObject {
     /// settle).
     @MainActor
     func defaultSpaceWindowProfileIdsForPairingReset() -> Set<String> {
-        Set(SpaceSessionControllersManager.shared.getAllWindows()
+        Set(BrowserWindowControllersManager.shared.getAllWindows()
             .filter { $0.spaceId == LocalStore.defaultSpaceId }.map(\.profileId))
     }
 
@@ -7138,7 +7139,7 @@ final class SpaceManager: ObservableObject {
     func profilesWithLiveWindowsForPairingReset(_ profileIds: Set<String>,
                                                 timeout: Duration = SpaceManager.pairingResetWindowTimeout) async -> Set<String> {
         func bound() -> Set<String> {
-            Set(SpaceSessionControllersManager.shared.getAllWindows().map(\.profileId)).intersection(profileIds)
+            Set(BrowserWindowControllersManager.shared.getAllWindows().map(\.profileId)).intersection(profileIds)
         }
         guard !profileIds.isEmpty else { return [] }
         _ = await waitForPairingReset(timeout: timeout) { bound().isEmpty }
@@ -8166,14 +8167,14 @@ final class SpaceManager: ObservableObject {
                     BrowserState.reportOrdinaryTabOpenFailure()
                 }
             } else {
-                SpaceSessionControllersManager.shared.getBrowserState(for: Int(windowId))?
+                BrowserWindowControllersManager.shared.getBrowserState(for: Int(windowId))?
                     .claimNextCreatedTabForNewTabPosition()
                 bridge.openTabBypassingSpaceRouting(
                     withUrl: urlString, windowId: windowId, activateWindow: activateWindow)
             }
         }
 
-        let sourceController = SpaceSessionControllersManager.shared
+        let sourceController = BrowserWindowControllersManager.shared
             .controller(for: Int(sourceWindowId))
         let currentSpaceId = sourceController?.spaceId
         // An incognito target — the rules' generic Incognito id, or a Space
@@ -8246,7 +8247,7 @@ final class SpaceManager: ObservableObject {
         // (the stray window the user sees over the fullscreen). Asserting key
         // focus first mirrors the path that already works.
         if slot?.windowController(for: spaceId) == nil,
-           let sourceWindow = SpaceSessionControllersManager.shared
+           let sourceWindow = BrowserWindowControllersManager.shared
                .controller(for: Int(sourceWindowId))?.window {
             sourceWindow.makeKey()
         }
@@ -8417,8 +8418,8 @@ final class SpaceManager: ObservableObject {
     func refreshActiveNewTab(inWindow windowId: Int64) {
         // Gate here too: the auto-route C++ callback can fire for a non-NTP
         // source, and only a stranded new tab should be reset.
-        guard let controller = SpaceSessionControllersManager.shared
-                .controller(for: Int(windowId)),
+        guard let controller = BrowserWindowControllersManager.shared
+                .controller(for: Int(windowId)) as? SpaceSessionWindowController,
               let tab = controller.browserState.focusingTab,
               Self.isStrandedNewTab(tab) else { return }
         controller.mainSplitViewController.webContentContainerViewController
@@ -8461,7 +8462,7 @@ final class SpaceManager: ObservableObject {
 
     /// Applied by `SpaceWindowSlot.registerWindow` so a freshly-spawned
     /// controller adopts its Space's theme before first paint.
-    func applyPersistedTheme(to controller: SpaceSessionController, spaceId: String) {
+    func applyPersistedTheme(to controller: SpaceSessionWindowController, spaceId: String) {
         // Only touch the context when the Space has something persisted —
         // leaving the default `mirrorsSharedTheme = true` (and an Incognito
         // window's fixed incognito theme) alone otherwise.
@@ -8556,7 +8557,7 @@ final class SpaceManager: ObservableObject {
     /// is on main already (UI menu actions, slot.registerWindow from
     /// `NSWindowController` init), so we assume main isolation rather than
     /// propagating the annotation through the whole call chain.
-    fileprivate func applyResolvedTheme(forSpaceId spaceId: String, to controller: SpaceSessionController) {
+    fileprivate func applyResolvedTheme(forSpaceId spaceId: String, to controller: SpaceSessionWindowController) {
         MainActor.assumeIsolated {
             let context = controller.browserState.themeContext
             if hasThemeCustomization(forSpaceId: spaceId) {
@@ -9284,7 +9285,7 @@ final class SpaceManager: ObservableObject {
 
 /// Per-window-group container: one slot per user-perceived browser window.
 ///
-/// Each slot owns a private set of `SpaceSessionController`s — one per
+/// Each slot owns a private set of `SpaceSessionWindowController`s — one per
 /// Space ever surfaced from this slot (lazy: the controller is only spawned
 /// the first time the slot activates that Space). Exactly one of the slot's
 /// controllers is on-screen at a time, the rest are kept around but hidden;
@@ -9496,7 +9497,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// up (the docked sidebar is collapsed then, so its band is zero-sized),
     /// its page of the docked sidebar otherwise. Same pointer-vs-presenting
     /// reasoning as `activeStripRowView`.
-    fileprivate func spaceSwitchSurface(of controller: SpaceSessionController) -> any SpaceSwitchBandSurface {
+    fileprivate func spaceSwitchSurface(of controller: SpaceSessionWindowController) -> any SpaceSwitchBandSurface {
         let webContent = controller.mainSplitViewController.webContentContainerViewController
         if let panel = webContent.floatingSidebarContainerView, panel.isHidden == false,
            webContent.floatingSidebarViewController != nil {
@@ -9570,25 +9571,25 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// spaceId → controller dedicated to this slot for that Space.
     /// Populated lazily by `activate`'s spawn path and `registerWindow`.
-    private(set) var windowsBySpaceId: [String: SpaceSessionController] = [:] {
+    private(set) var windowsBySpaceId: [String: SpaceSessionWindowController] = [:] {
         didSet { MainActor.assumeIsolated { reconcileMediaSessions() } }
     }
 
     /// Hosted mode: sessions built ahead of their Browser, one per user
     /// Space this slot presents but has not visited (see
-    /// `SpaceSessionController.isDormant`). Kept apart from
+    /// `SpaceSessionWindowController.isDormant`). Kept apart from
     /// `windowsBySpaceId`, which means "has a Chromium window": nothing that
     /// routes on window ids, persists the layout, or cascades closes sees a
     /// dormant session. `reconcileDormantSessions` keeps the map in step
     /// with the Space list; `activateHosted` presents one on the first
     /// switch and the Browser it spawns attaches to it.
-    private(set) var dormantSessionsBySpaceId: [String: SpaceSessionController] = [:]
+    private(set) var dormantSessionsBySpaceId: [String: SpaceSessionWindowController] = [:]
 
     /// Hosted-window mode: the slot's one visible window. Created by the first
     /// session that registers (`ensureShell`), closed when the slot empties
     /// (`closeShellIfPresent`). Every session's `window` is this shell; the
     /// sessions' Chromium windows stay hidden behind it.
-    private(set) var shell: ShellWindowController?
+    private(set) var shell: ShellWindowCoordinator?
 
     /// Hosted mode: Spaces whose session arrived as a restored sibling and has
     /// not been presented yet. A Chromium presentation request for one of
@@ -9604,7 +9605,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// `observeFrameChanges`).
     /// Weak-var auto-nil-out does NOT trigger didSet, so cleanup also runs
     /// from `deinit`.
-    private(set) weak var visibleController: SpaceSessionController? {
+    private(set) weak var visibleController: SpaceSessionWindowController? {
         didSet {
             guard oldValue !== visibleController else { return }
             MainActor.assumeIsolated { reconcileMediaSessions() }
@@ -9642,7 +9643,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// is held here — `visibleController` is weak — for whoever replaces it on
     /// screen (a background Space's `beforeunload` prompt, or a vetoed
     /// cascade's survivor) to take that tree out.
-    private var cascadeClosedPresented: SpaceSessionController?
+    private var cascadeClosedPresented: SpaceSessionWindowController?
     /// Set while a close started by `shellRequestedClose` is in flight.
     private var shellCloseTrace: ShellCloseTrace?
     /// That close took the shell off screen before its sessions drained.
@@ -9807,7 +9808,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// later because registration runs inside Chromium's synchronous
     /// window-created callback, where closing a Browser re-entrantly is
     /// unsafe. See `respawnWindow(forSpaceId:)`.
-    private var pendingCloseOnReplacementBySpaceId: [String: SpaceSessionController] = [:]
+    private var pendingCloseOnReplacementBySpaceId: [String: SpaceSessionWindowController] = [:]
 
     /// How long after a suppressed spurious key the fallout guard above stays
     /// armed. Observed fallout lands within ~100ms; the margin covers busy
@@ -10066,7 +10067,7 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// A native preview may prepare a dormant tree, but never starts or
     /// presents its Chromium Browser until the user commits the gesture.
-    private func nativeSessionForSwipe(spaceId: String) -> SpaceSessionController? {
+    private func nativeSessionForSwipe(spaceId: String) -> SpaceSessionWindowController? {
         if let session = windowsBySpaceId[spaceId] ?? dormantSessionsBySpaceId[spaceId] { return session }
         guard manager != nil, let shell,
               let space = presentedSpaces.first(where: { $0.spaceId == spaceId }),
@@ -10076,7 +10077,7 @@ final class SpaceWindowSlot: ObservableObject {
         let reserved = Int(bridge.reserveWindowId())
         guard reserved > 0 else { return nil }
         let session = MainActor.assumeIsolated {
-            SpaceSessionControllersManager.shared.createWindowController(
+            SpaceSessionWindowController(
                 window: shell.window, windowId: reserved,
                 browserType: SpaceManager.isIncognitoSpaceId(spaceId) ? .incognitoSpace : .normal,
                 profileId: space.profileId, spaceId: spaceId, slot: self, dormant: true)
@@ -10529,11 +10530,11 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     @discardableResult
-    func ensureShell(initialFrame: NSRect?, chromiumFrame: NSRect? = nil) -> ShellWindowController {
+    func ensureShell(initialFrame: NSRect?, chromiumFrame: NSRect? = nil) -> ShellWindowCoordinator {
         if let shell { return shell }
         // Validate saved placement, but preserve an explicit creation frame.
         let frame = Self.plausibleShellFrame(initialFrame ?? lastKnownFrame) ?? chromiumFrame
-        let controller = ShellWindowController(slot: self, frame: frame)
+        let controller = ShellWindowCoordinator(slot: self, frame: frame)
         shell = controller
         AppLogInfo("[SpaceWindowSlot] shell created frame=\(controller.window.frame)")
         return controller
@@ -10542,7 +10543,7 @@ final class SpaceWindowSlot: ObservableObject {
     private(set) var awaitsInitialChromiumShow = false
 
     func prepareShellForChromiumWindow(windowId: Int, frame: NSRect,
-                                       waitsForShow: Bool) -> ShellWindowController {
+                                       waitsForShow: Bool) -> ShellWindowCoordinator {
         if visibleController == nil, waitsForShow {
             awaitsInitialChromiumShow = true
         }
@@ -10558,11 +10559,11 @@ final class SpaceWindowSlot: ObservableObject {
         guard let frame else { return nil }
         let minimum = NSSize(width: 640, height: 480)
         guard frame.width < minimum.width || frame.height < minimum.height else { return frame }
-        var size = ShellWindowController.defaultContentSize
+        var size = ShellWindowCoordinator.defaultContentSize
         var origin = frame.origin
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
-            size = ShellWindowController.fittedDefaultSize(in: visible)
+            size = ShellWindowCoordinator.fittedDefaultSize(in: visible)
             origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
             origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
         }
@@ -10572,7 +10573,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Why a closing shell stays on screen until its teardown is done: AppKit
     /// owns the way out of a fullscreen Space, and a miniaturized shell is
     /// not on screen to begin with.
-    private func earlyHideSkipReason(for shell: ShellWindowController) -> String? {
+    private func earlyHideSkipReason(for shell: ShellWindowCoordinator) -> String? {
         if shellFullScreenTransitionTarget != nil { return "fullscreen transition" }
         if fullscreenTargetDisplayId != nil { return "display move" }
         if shell.window.styleMask.contains(.fullScreen) { return "fullscreen" }
@@ -10648,7 +10649,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// decides whether the session is the one the user is about to see,
     /// and presents it — or, for a restored
     /// sibling, keeps its selected tab's load deferred until it is presented.
-    private func registerHostedSession(_ controller: SpaceSessionController,
+    private func registerHostedSession(_ controller: SpaceSessionWindowController,
                                        spaceId: String) {
         let timing = hostedSpawnTimings[spaceId]
         timing?.mark("session.register.begin")
@@ -10714,7 +10715,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Browser yet, and in placeholder mode Chromium leaves the closed last
     /// tab's title on the window. `inPlaceholderMode` is passed in because
     /// `BrowserState` publishes that flag before it changes.
-    func retitleShell(presenting controller: SpaceSessionController, inPlaceholderMode: Bool) {
+    func retitleShell(presenting controller: SpaceSessionWindowController, inPlaceholderMode: Bool) {
         guard let window = shell?.window else { return }
         let title = (inPlaceholderMode ? nil : controller.hostedChromiumWindow?.title)
             ?? manager?.spaces.first(where: { $0.spaceId == controller.spaceId })?.name ?? "Phi"
@@ -10726,7 +10727,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Puts `controller`'s content in the shell and makes it the slot's
     /// visible session. The previous session is concealed first so its
     /// window-level surfaces are gone before the entering one takes them.
-    private func presentHostedSession(_ controller: SpaceSessionController,
+    private func presentHostedSession(_ controller: SpaceSessionWindowController,
                                       transition: HostedTransition? = nil) {
         let timing = timingForSpaceSwitch(spaceId: controller.spaceId)
         timing?.mark("presentation.begin")
@@ -11060,7 +11061,7 @@ final class SpaceWindowSlot: ObservableObject {
             awaitsInitialChromiumShow = true
         }
         // Only an agent spawn can take the prewarmed agent spare.
-        let preparedSession: SpaceSessionController? = browserType == .agentSpace
+        let preparedSession: SpaceSessionWindowController? = browserType == .agentSpace
             ? MainActor.assumeIsolated { manager.adoptPrewarmedAgentContent(spaceId: spaceId, in: self) }
             : nil
         let failSpawn: () -> Void = { [weak self, weak preparedSession] in
@@ -11200,7 +11201,7 @@ final class SpaceWindowSlot: ObservableObject {
                                     reservedWindowId: Int = 0,
                                     timing: SpaceSwitchTiming? = nil,
                                     onActivationFailed failure: (() -> Void)?,
-                                    onSpawned completion: @escaping (SpaceSessionController) -> Void) {
+                                    onSpawned completion: @escaping (SpaceSessionWindowController) -> Void) {
         timing?.mark("spawn.deferred_entry")
         let finishTiming = { [weak self] in
             if self?.hostedSpawnTimings[spaceId] === timing {
@@ -11213,7 +11214,7 @@ final class SpaceWindowSlot: ObservableObject {
             finishTiming()
             failure?()
         }
-        let onSpawned: (SpaceSessionController) -> Void = { controller in
+        let onSpawned: (SpaceSessionWindowController) -> Void = { controller in
             timing?.mark("spawn.complete")
             completion(controller)
             finishTiming()
@@ -11381,7 +11382,7 @@ final class SpaceWindowSlot: ObservableObject {
 
     // MARK: - Dormant sessions
 
-    func registerDormantSession(_ controller: SpaceSessionController, for spaceId: String) {
+    func registerDormantSession(_ controller: SpaceSessionWindowController, for spaceId: String) {
         if let existing = dormantSessionsBySpaceId[spaceId], existing !== controller {
             existing.discardDormant()
         }
@@ -11390,7 +11391,7 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// The dormant session whose reserved window id a spawned Browser
     /// carries, if any.
-    func dormantSession(forWindowId windowId: Int) -> SpaceSessionController? {
+    func dormantSession(forWindowId windowId: Int) -> SpaceSessionWindowController? {
         dormantSessionsBySpaceId.values.first { $0.windowId == windowId }
     }
 
@@ -11462,7 +11463,7 @@ final class SpaceWindowSlot: ObservableObject {
             let reserved = Int(bridge.reserveWindowId())
             guard reserved > 0 else { continue }
             let session = MainActor.assumeIsolated {
-                SpaceSessionControllersManager.shared.createWindowController(
+                SpaceSessionWindowController(
                     window: shell.window,
                     windowId: reserved,
                     browserType: .normal,
@@ -11494,7 +11495,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// tab): every other session is closed through Chromium and the shell goes
     /// with the last one. A tab-driven close with a viable sibling hands off
     /// to it instead. A background session closing is just dropped.
-    private func unregisterHostedSession(_ controller: SpaceSessionController,
+    private func unregisterHostedSession(_ controller: SpaceSessionWindowController,
                                          spaceId: String,
                                          wasVisible: Bool,
                                          isTabDriven: Bool) {
@@ -11536,7 +11537,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Chromium asked for `controller`'s window on screen. Switches to its
     /// Space when it is a background session, then fronts the shell and the
     /// app — what an activating Show() of a real window did.
-    func presentRequestedSession(_ controller: SpaceSessionController, activate shouldActivate: Bool = true) {
+    func presentRequestedSession(_ controller: SpaceSessionWindowController, activate shouldActivate: Bool = true) {
         guard windowsBySpaceId[controller.spaceId] === controller else { return }
         if restoredSiblingsAwaitingPresent.contains(controller.spaceId) {
             AppLogInfo("[SpaceWindowSlot] presentRequestedSession(\(controller.spaceId)) dropped: restored sibling not yet surfaced")
@@ -11662,7 +11663,7 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     /// Key left the shell's group — the shell and its child windows — for
-    /// somewhere outside it (see `ShellWindowController.reconcileKeyGroup`).
+    /// somewhere outside it (see `ShellWindowCoordinator.reconcileKeyGroup`).
     func shellDidResignKey() {
         visibleController?.pushActiveToChromium(false)
     }
@@ -11777,13 +11778,13 @@ final class SpaceWindowSlot: ObservableObject {
     /// the user did. Chromium asks to leave fullscreen with a Space only
     /// when that Space's tab brought it (`IsFullscreenCausedByTab`), and the
     /// shell follows its owner's exit even from the background.
-    private weak var shellFullscreenOwner: SpaceSessionController?
+    private weak var shellFullscreenOwner: SpaceSessionWindowController?
     /// The owner left fullscreen while a transition ran: the shell follows
     /// once it settles. Kept apart from `deferredShellFullscreen`, which the
     /// presented session's echo of the same enter overwrites.
     private var releasesShellFullscreenAfterTransition = false
     private var fullscreenTargetDisplayId: Int64?
-    private weak var fullscreenRequestSession: SpaceSessionController?
+    private weak var fullscreenRequestSession: SpaceSessionWindowController?
     private var fullscreenReturnFrame: NSRect?
     private var windowedFrameBeforeFullscreen: NSRect?
     /// Stand in for AppKit in tests, which cannot put the shell's style mask
@@ -11865,7 +11866,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// from a fullscreen page; the shell follows that, though the Space is
     /// in the background by then. The user's own fullscreen (the green
     /// button, View > Enter Full Screen, Ctrl-Cmd-F) has no owner and stays.
-    func sessionRequestedShellFullscreen(_ controller: SpaceSessionController,
+    func sessionRequestedShellFullscreen(_ controller: SpaceSessionWindowController,
                                          fullscreen: Bool, targetDisplayId: Int64 = -1) {
         // `isPresented` as well as `visibleController`: a session being
         // concealed has already withdrawn (`concealFromShell`) when Chromium
@@ -11940,7 +11941,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// session owning the shell's fullscreen that changes what the restore
     /// record says (`snapshotIsFullScreen`), and nothing else writes it
     /// before the shell's next transition.
-    func sessionContentFullscreenDidChange(_ controller: SpaceSessionController) {
+    func sessionContentFullscreenDidChange(_ controller: SpaceSessionWindowController) {
         guard controller === shellFullscreenOwner else { return }
         manager?.persistSlotsSnapshot()
     }
@@ -11978,8 +11979,8 @@ final class SpaceWindowSlot: ObservableObject {
     /// while the leaving view slides out the other way, both painting live
     /// (video keeps playing, spinners keep turning). No snapshot is taken.
     /// The leaving view is removed from the shell when the slide lands.
-    private func performHostedTwoViewSlide(entering: SpaceSessionController,
-                                           leaving: SpaceSessionController,
+    private func performHostedTwoViewSlide(entering: SpaceSessionWindowController,
+                                           leaving: SpaceSessionWindowController,
                                            direction: SwapDirection,
                                            onSwapSettled: (() -> Void)?) {
         windowSlideCancel?()
@@ -12094,8 +12095,8 @@ final class SpaceWindowSlot: ObservableObject {
     /// those immediately. Neither path slides an empty destination in.
     final class HostedBandSlide {
         private weak var slot: SpaceWindowSlot?
-        private weak var leaving: SpaceSessionController?
-        private weak var entering: SpaceSessionController?
+        private weak var leaving: SpaceSessionWindowController?
+        private weak var entering: SpaceSessionWindowController?
         /// The entering surface whose backdrop is hidden for the slide.
         private weak var enteringSurface: (any SpaceSwitchBandSurface)?
         private weak var leavingFloatingSurface: FloatingSidebarViewController?
@@ -12174,7 +12175,7 @@ final class SpaceWindowSlot: ObservableObject {
         var onSwapSettled: (() -> Void)?
 
         init(slot: SpaceWindowSlot,
-             leaving: SpaceSessionController,
+             leaving: SpaceSessionWindowController,
              enteringSpaceId: String,
              root: NSView,
              bandFrame: NSRect,
@@ -12475,12 +12476,12 @@ final class SpaceWindowSlot: ObservableObject {
         }
 
         /// Whether `controller` is the session this slide is waiting for.
-        func accepts(_ controller: SpaceSessionController) -> Bool {
+        func accepts(_ controller: SpaceSessionWindowController) -> Bool {
             !finished && entering == nil && controller.spaceId == enteringSpaceId
         }
 
         /// Whether `controller` is the session this slide lands on.
-        func carries(_ controller: SpaceSessionController) -> Bool {
+        func carries(_ controller: SpaceSessionWindowController) -> Bool {
             (reversed ? leaving : entering) === controller
         }
 
@@ -12493,7 +12494,7 @@ final class SpaceWindowSlot: ObservableObject {
 
         /// Whether presenting `controller` is going back to the Space this
         /// slide is leaving, which it can do by turning around.
-        func canReverse(to controller: SpaceSessionController) -> Bool {
+        func canReverse(to controller: SpaceSessionWindowController) -> Bool {
             isInterruptible && !reversed && entering != nil && leaving === controller
         }
 
@@ -12550,7 +12551,7 @@ final class SpaceWindowSlot: ObservableObject {
 
         /// The entering tree is ready (warm: at once; cold: once seeded).
         /// Both bands begin together after its native rows have been formed.
-        func attachEntering(_ controller: SpaceSessionController) {
+        func attachEntering(_ controller: SpaceSessionWindowController) {
             guard !finished, entering == nil else { return }
             entering = controller
             timing?.mark("animation.attach.begin")
@@ -12561,7 +12562,7 @@ final class SpaceWindowSlot: ObservableObject {
             beginEntering(controller)
         }
 
-        private func beginEntering(_ controller: SpaceSessionController) {
+        private func beginEntering(_ controller: SpaceSessionWindowController) {
             if interactive {
                 for session in [leaving, controller].compactMap({ $0 }) {
                     let main = session.mainSplitViewController
@@ -12675,7 +12676,7 @@ final class SpaceWindowSlot: ObservableObject {
         /// Puts every side of the slide in motion in one transaction, so on
         /// one clock: the leaving band out, the entering band in, and the
         /// backdrops.
-        private func startMotion(_ controller: SpaceSessionController) {
+        private func startMotion(_ controller: SpaceSessionWindowController) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             timing?.mark("animation.commit.begin")
@@ -12706,7 +12707,7 @@ final class SpaceWindowSlot: ObservableObject {
 
         /// Ramps the shell's backdrops to `controller`'s look from what they
         /// show now.
-        private func rampBackdrops(to controller: SpaceSessionController) {
+        private func rampBackdrops(to controller: SpaceSessionWindowController) {
             guard let split = slot?.shell?.split else { return }
             for backdrop in [split.sidebarHost.backdrop, split.contentHost.backdrop] {
                 let from = backdrop.presentedFill
@@ -12897,7 +12898,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Starts the band slide on the leaving session's sidebar. Returns nil
     /// when nothing can animate (no band, zero duration, shell not on
     /// screen), in which case the caller presents instantly.
-    private func beginHostedBandSlide(leaving: SpaceSessionController,
+    private func beginHostedBandSlide(leaving: SpaceSessionWindowController,
                                       enteringSpaceId: String,
                                       direction: SwapDirection,
                                       onSwapSettled: (() -> Void)?,
@@ -13129,7 +13130,7 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// Adds or removes `.moveToActiveSpace` across every window in this slot in
     /// response to its visible window entering/leaving native fullscreen.
-    /// Forwarded from `SpaceSessionController`'s will-enter / will-exit
+    /// Forwarded from `SpaceSessionWindowController`'s will-enter / will-exit
     /// fullscreen notifications.
     ///
     /// `.moveToActiveSpace` (armed on hidden slot windows — see
@@ -13258,7 +13259,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// user window was open. The shell goes on screen behind whatever the
     /// user is looking at, never key and without activating the app; a
     /// later switch to the Space fronts it through the normal path.
-    func orderBackSpawnedWindow(_ controller: SpaceSessionController) {
+    func orderBackSpawnedWindow(_ controller: SpaceSessionWindowController) {
         guard let shell else { return }
         awaitsInitialChromiumShow = false
         if !shell.window.isVisible {
@@ -13352,7 +13353,7 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    // MARK: - Registration (called by SpaceManager / SpaceSessionController)
+    // MARK: - Registration (called by SpaceManager / SpaceSessionWindowController)
 
     /// Registers (or replaces) the controller hosting `spaceId` in this slot.
     /// Idempotent. Window controllers call this from `init` once their slot
@@ -13369,7 +13370,7 @@ final class SpaceWindowSlot: ObservableObject {
     ///    for a key event.
     ///  - Applies any persisted per-Space theme override so the new window
     ///    adopts it on first paint.
-    func registerWindow(_ controller: SpaceSessionController, for spaceId: String) {
+    func registerWindow(_ controller: SpaceSessionWindowController, for spaceId: String) {
         // Defense in depth against a double-spawn for one (slot, Space): if a
         // live, DIFFERENT controller is already registered here, don't silently
         // overwrite it — that orphans a window the slot's sweeps and cascade
@@ -13516,7 +13517,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// because the user has already decided to close the window; a
     /// sibling Space's delegate (e.g. an unload prompt) shouldn't be
     /// allowed to veto.
-    func unregisterWindow(_ controller: SpaceSessionController, for spaceId: String) {
+    func unregisterWindow(_ controller: SpaceSessionWindowController, for spaceId: String) {
         // Identity check, not just a key lookup: `changeProfile` evicts a
         // window from the registry before closing it, and by the time the
         // asynchronous teardown reaches `windowWillClose` the Space's
@@ -13800,7 +13801,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Hosted mode: the prompting Space has no window of its own to surface, so
     /// it is presented in the shell — without a slide, so its Browser is the
     /// presented one before Chromium parents the dialog to it.
-    private func adoptSessionForDisplayDuringCascade(_ controller: SpaceSessionController) {
+    private func adoptSessionForDisplayDuringCascade(_ controller: SpaceSessionWindowController) {
         guard isCascadingSlotClose,
               windowsBySpaceId[controller.spaceId] === controller,
               visibleController !== controller else { return }
@@ -13830,7 +13831,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// the slot off to a sibling Space. Eviction makes the respawn a
     /// guaranteed spawn and the late unregister a no-op (identity check).
     @discardableResult
-    func evictWindow(for spaceId: String, removeSlotIfEmpty: Bool = true) -> SpaceSessionController? {
+    func evictWindow(for spaceId: String, removeSlotIfEmpty: Bool = true) -> SpaceSessionWindowController? {
         if activeHostedBandSlide?.enteringSpaceId == spaceId || activeSpaceId == spaceId {
             activeHostedBandSlide?.cancelInteractive()
         }
@@ -13859,7 +13860,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// synchronously after this returns, using `destinationSpaceId`.
     @discardableResult
     func prepareAccountTransitionWindowReplacement(
-        _ controller: SpaceSessionController,
+        _ controller: SpaceSessionWindowController,
         from sourceSpaceId: String,
         to destinationSpaceId: String
     ) -> Bool {
@@ -14033,7 +14034,7 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// Returns the controller this slot has registered for `spaceId`, or
     /// nil. Used by theme application across slots.
-    func windowController(for spaceId: String) -> SpaceSessionController? {
+    func windowController(for spaceId: String) -> SpaceSessionWindowController? {
         windowsBySpaceId[spaceId]
     }
 
@@ -14204,7 +14205,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// hidden sibling, whose key event would then be adopted as an external
     /// switch and yank the user onto a Space they never chose (observed when
     /// a completed agent task's window closed while the user was watching it).
-    func closeRetiredWindow(_ controller: SpaceSessionController) {
+    func closeRetiredWindow(_ controller: SpaceSessionWindowController) {
         controller.closeChromiumWindow()
     }
 
@@ -14212,7 +14213,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// remembered geometry follows the window currently visible to the user.
     /// Switch and spawn paths apply that geometry when another Space surfaces;
     /// grouped windows continue to share geometry through AppKit.
-    private func observeFrameChanges(on controller: SpaceSessionController?) {
+    private func observeFrameChanges(on controller: SpaceSessionWindowController?) {
         for token in visibleFrameObservers {
             NotificationCenter.default.removeObserver(token)
         }
@@ -14347,7 +14348,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// presented session is not a resize. The seed goes through
     /// `snapshotSidebarWidth`'s filter so a not-yet-laid-out window cannot
     /// donate its initial zero.
-    private func observeSidebarWidth(on controller: SpaceSessionController?) {
+    private func observeSidebarWidth(on controller: SpaceSessionWindowController?) {
         visibleSidebarWidthObserver = nil
         guard controller != nil, let split = shell?.split else { return }
         _ = snapshotSidebarWidth()
@@ -14410,7 +14411,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// window closed during the profile load, a tab-driven hand-off from a
     /// window mid-close). Returns nil only before the slot has ever had a
     /// positioned window.
-    private func resolveInheritedFrame(from source: SpaceSessionController?) -> NSRect? {
+    private func resolveInheritedFrame(from source: SpaceSessionWindowController?) -> NSRect? {
         if let frame = source?.window?.frame, !frame.isEmpty {
             lastKnownFrame = frame
         }
@@ -14830,7 +14831,7 @@ final class ReopenLoadingWindow: NSWindow {
         // never a background of its own.
         //
         // The value is the literal one
-        // `SpaceSessionController.setupWindow` gives the browser window,
+        // `BrowserWindowController.adoptOwnWindow` gives the browser window,
         // so the rect held here is already the colour the restored window
         // arrives in. Light and dark cannot diverge between the two either:
         // both resolve it against one app-wide preference —
@@ -15293,7 +15294,7 @@ final class ReopenLoadingWindow: NSWindow {
     /// The other thing that could put the two sets out of step is the restored
     /// window hiding its own lights, which it does when the sidebar is
     /// collapsed in a non-traditional layout
-    /// (`SpaceSessionController.setupContentView`) — the sidebar's
+    /// (`SpaceSessionWindowController.setupContentView`) — the sidebar's
     /// floating pair is drawn instead, at its own metrics. That would not be a
     /// four-point step, it would be three discs moving and changing size, so it
     /// matters more than the correction above.

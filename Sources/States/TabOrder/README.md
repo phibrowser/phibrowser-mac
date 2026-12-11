@@ -48,7 +48,7 @@ Visible order is a projection, not a second physical strip. Phi mirrors normal-t
 | `PhiChromiumBridgeHeader.h` | Bridge protocol: snapshot callback, `createQuickLookupTab` |
 | `EventBus.swift` | Events: `.newTabWithContext`, `.updateTabRelationships` |
 | `Tab.swift` | `close()` calls `prepareForActiveTabClose` before sending `IDC_CLOSE_TAB` |
-| `SpaceSessionController+Actions.swift` | Cmd+T routed to `createQuickLookupTab` |
+| `BrowserWindowController+Actions.swift` | Cmd+T routed to `createQuickLookupTab` |
 
 ## 3. Chromium Integration Design
 

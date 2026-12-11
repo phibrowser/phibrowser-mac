@@ -9,7 +9,7 @@ import Cocoa
 ///
 /// In hosted-window mode (`SpaceManager.isHostedWindowMode`) Chromium never
 /// shows a browser window of its own. The slot owns this shell, and each Space
-/// it has surfaced is a `SpaceSessionController` session whose split
+/// it has surfaced is a `SpaceSessionWindowController` session whose split
 /// view is installed as the shell's content while that Space is presented.
 /// Switching Space swaps the content view controller; the hidden Chromium
 /// windows behind the sessions only carry the Browser's lifecycle and mirror
@@ -21,10 +21,10 @@ import Cocoa
 /// session's Chromium window, so the existing pipeline (Chromium's
 /// CommandDispatcher → PhiCommandHandler → `PhiChromiumCoordinator`
 /// → `CommandDispatcher`) runs unchanged and resolves back to the presented
-/// session through `SpaceSessionControllersManager.findControllerWith`.
+/// session through `BrowserWindowControllersManager.findControllerWith`.
 final class ShellWindow: NSWindow {
     /// The presented session's hidden Chromium window, which owns the
-    /// command pipeline. Set by `SpaceSessionController.presentInShell`; nil
+    /// command pipeline. Set by `SpaceSessionWindowController.presentInShell`; nil
     /// while a dormant session is presented ahead of its Browser.
     weak var commandTargetWindow: NSWindow? {
         didSet { replayPendingCommands() }
@@ -32,7 +32,7 @@ final class ShellWindow: NSWindow {
 
     /// The controller that owns this window (sessions reach the shell's
     /// window-level state, such as the traffic-light positioner, through it).
-    weak var shellController: ShellWindowController?
+    weak var shellController: ShellWindowCoordinator?
 
     /// Commands dispatched while the presented session had no Chromium window
     /// yet (a dormant session presented ahead of its spawn). Replayed on the
@@ -43,7 +43,7 @@ final class ShellWindow: NSWindow {
 
     /// True while the presented session is waiting for its Browser.
     private var presentedSessionIsDormant: Bool {
-        (windowController as? SpaceSessionController)?.isDormant == true
+        (windowController as? SpaceSessionWindowController)?.isDormant == true
     }
 
     override var canBecomeKey: Bool { true }
@@ -80,7 +80,7 @@ final class ShellWindow: NSWindow {
 
     private func forwardCommand(_ selector: Selector, sender: Any?) {
         guard let target = commandTargetWindow else {
-            if let session = windowController as? SpaceSessionController,
+            if let session = windowController as? SpaceSessionWindowController,
                session.isDormant, pendingCommands.count < Self.pendingCommandLimit,
                !Self.isRepeatedNewTabOrWindow(sender) {
                 pendingCommands.append((session.windowId, selector, sender))
@@ -105,7 +105,7 @@ final class ShellWindow: NSWindow {
 
     private func replayPendingCommands() {
         guard let target = commandTargetWindow,
-              let session = windowController as? SpaceSessionController,
+              let session = windowController as? SpaceSessionWindowController,
               !pendingCommands.isEmpty else { return }
         let sessionId = session.windowId
         let commands = pendingCommands.filter { $0.sessionId == sessionId }
@@ -158,7 +158,7 @@ final class ShellWindow: NSWindow {
     /// forward.
     private var pictureInPictureIsKeyOverThisShell: Bool {
         guard let key = NSApp.keyWindow, key !== self,
-              SpaceSessionControllersManager.shared.activeWindowController?.window === self else {
+              BrowserWindowControllersManager.shared.activeWindowController?.window === self else {
             return false
         }
         return ChromiumLauncher.sharedInstance().bridge?.isPictureInPictureWindow?(
@@ -204,7 +204,7 @@ final class ShellWindow: NSWindow {
     /// Session window id of the Space this shell presents, or nil while a
     /// dormant session has no Browser yet.
     private var presentedWindowId: Int? {
-        (windowController as? SpaceSessionController)?.windowId
+        (windowController as? SpaceSessionWindowController)?.windowId
     }
 
     /// Logs every shell key change with its caller. A long-running 2.12.0
@@ -445,14 +445,14 @@ final class ShellWindow: NSWindow {
             // them. Let AppKit run the menu action instead (Cmd+W becomes
             // Close Window when no tabs remain). Plain keys still reach the
             // placeholder page.
-            if (windowController as? SpaceSessionController)?.browserState.isInPlaceholderMode == true {
+            if (windowController as? SpaceSessionWindowController)?.browserState.isInPlaceholderMode == true {
                 return false
             }
         }
         // Chromium reserves browser commands and checks extension accelerators
         // before web content. Run only that first pass on the backing browser;
         // AppKit still sends unhandled shortcuts to the real responder here.
-        guard let session = windowController as? SpaceSessionController else {
+        guard let session = windowController as? SpaceSessionWindowController else {
             return super.performKeyEquivalent(with: event)
         }
         switch session.preHandleKeyEquivalent(event) {
@@ -480,9 +480,9 @@ final class ShellWindow: NSWindow {
 /// fullscreen, frame changes, close — to the slot. Deliberately not an
 /// `NSWindowController`: the presented session's controller takes the
 /// window's `windowController` role so the responder chain and
-/// `SpaceSessionControllersManager` resolve to the Space on screen.
-final class ShellWindowController: NSObject, NSWindowDelegate {
-    static let defaultContentSize = SpaceSessionController.defaultWindowSize
+/// `BrowserWindowControllersManager` resolve to the Space on screen.
+final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
+    static let defaultContentSize = SpaceSessionWindowController.defaultWindowSize
 
     let window: ShellWindow
     private(set) weak var slot: SpaceWindowSlot?
@@ -555,7 +555,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             // actions read (Toggle Sidebar, Bookmark This Tab) has to move
             // to this shell's presented session here as well.
             AppLogDebug("[ShellWindow] key regained through child window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")")
-            SpaceSessionControllersManager.shared.noteWindowBecameKey(window)
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
             slot?.shellGroupDidGainKey()
         } else {
             AppLogDebug("[ShellWindow] key left the shell group for: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")")
@@ -579,7 +579,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             trafficLightLayout = nil
             return
         }
-        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionController)?.browserState)
+        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionWindowController)?.browserState)
         guard trafficLightLayout != layout || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)
         let positioner = TrafficLightPositioner(window: window, layout: layout)
@@ -611,14 +611,14 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         window.animationBehavior = .none
         // Chromium owns session restore and the slot owns frame continuity,
         // exactly as for the adopted Chromium windows (see
-        // `SpaceSessionController.setupWindow`).
+        // `BrowserWindowController.adoptOwnWindow`).
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.minSize = NSSize(width: 400, height: 300)
         // The window's one split — sidebar column | page area — which every
         // presented session contributes its views to; see
-        // `SpaceSessionController.presentInShell`.
+        // `SpaceSessionWindowController.presentInShell`.
         split = ShellSplitViewController()
         // Sized before it becomes the content view controller: AppKit takes
         // the window's content size from the controller's view.
@@ -705,7 +705,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        SpaceSessionControllersManager.shared.noteWindowBecameKey(window)
+        BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
         // The shell itself becoming key re-presents (and so activates) the
         // session synchronously; the group observer then has nothing to add.
         groupOwnedKey = true

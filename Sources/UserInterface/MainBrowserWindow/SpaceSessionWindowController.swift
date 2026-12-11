@@ -7,27 +7,39 @@ import Cocoa
 import Combine
 import SnapKit
 import SwiftUI
-class SpaceSessionController: NSWindowController {
-    static let defaultWindowSize = NSSize(width: 1280, height: 860)
-    
-    let mainSplitViewController: MainSplitViewController
-    
-    let account: Account
-    let browserType: ChromiumBrowserType
-    let profileId: String
-    let spaceId: String
-    /// The window-group this controller belongs to. Set by the caller
-    /// (`PhiChromiumCoordinator.mainBrowserWindowCreated`,
-    /// `SpaceSessionControllersManager.processDanglingWindow`) right
-    /// after construction. Weak so the controller doesn't pin a slot the
-    /// manager has already dropped from its registry.
-    weak var slot: SpaceWindowSlot?
 
-    /// Hosted-window mode (`SpaceManager.isHostedWindowMode`): the hidden
-    /// Chromium window whose Browser backs this session. `window` is then the
-    /// slot's shared `ShellWindow`, which every session of the slot presents
-    /// into in turn. nil in legacy mode, where `window` IS the Chromium window.
-    private(set) var hostedChromiumWindow: NSWindow?
+/// A Space's Browser: its page tree and sidebar pages
+/// (`MainSplitViewController`) and, in hosted mode, its place in the slot's
+/// shell window, whose `windowController` is the presented one while the
+/// Browser's own window stays hidden (`hostedChromiumWindow`). A standalone
+/// Incognito window is one too, shown in its own window.
+class SpaceSessionWindowController: BrowserWindowController {
+    let mainSplitViewController: MainSplitViewController
+
+    /// Where the session shows.
+    private enum Placement {
+        /// In its own window: a standalone Incognito window.
+        case standalone
+        /// In the slot's shell; `chromiumWindow` is the Browser's own,
+        /// hidden.
+        case hosted(chromiumWindow: NSWindow)
+        /// In the slot's shell ahead of its Browser.
+        case dormant
+    }
+
+    private var placement: Placement
+
+    required init?(coder: NSCoder) {
+        fatalError("not support")
+    }
+
+    /// Hosted mode: the hidden Chromium window whose Browser backs this
+    /// session. `window` is then the slot's shared `ShellWindow`, which every
+    /// session of the slot presents into in turn.
+    override var hostedChromiumWindow: NSWindow? {
+        if case .hosted(let chromiumWindow) = placement { return chromiumWindow }
+        return nil
+    }
     /// Hosted mode: hands the hidden Chromium window's title on to the shell
     /// while this session is presented; see `observeChromiumWindowTitle()`.
     private var chromiumTitleObservation: NSKeyValueObservation?
@@ -37,30 +49,30 @@ class SpaceSessionController: NSWindowController {
     /// sidebar, pinned tabs, bookmarks, strip — exists before the Space is
     /// first visited. The first switch spawns the Browser under that id and
     /// `attachChromiumWindow` turns this into an ordinary hosted session.
-    private(set) var isDormant = false
-    var isHosted: Bool { hostedChromiumWindow != nil || isDormant }
+    override var isDormant: Bool {
+        if case .dormant = placement { return true }
+        return false
+    }
+    override var isHosted: Bool {
+        if case .standalone = placement { return false }
+        return true
+    }
     /// The window whose close ends this controller's life: the Chromium window
     /// in hosted mode (the shell outlives its sessions), `window` otherwise.
     /// A dormant session has none yet.
-    var lifecycleWindow: NSWindow? {
+    override var lifecycleWindow: NSWindow? {
         if isDormant { return nil }
         return hostedChromiumWindow ?? window
     }
     /// Hosted mode: whether this session's split view is installed in the
     /// shell right now.
-    private(set) var isPresented = false
+    private var presentedInShell = false
+    override var isPresented: Bool { presentedInShell }
     /// True when the user sees this controller's content through `window`:
     /// always in legacy mode, only while presented in hosted mode. Gates every
     /// window-level side effect (panels, traffic lights, overlays) that a
     /// background session of the shared shell must not perform.
-    var isPresentedOrLegacy: Bool { !isHosted || isPresented }
-    
-    var omniBoxContainerViewController: OmniBoxContainerViewController?
-    /// Omnibox "New tab behavior": the window entered placeholder mode while
-    /// not on screen (a Space spawned empty, a new window before its reveal),
-    /// so the omnibox it owes opens once the session is presented. See
-    /// `openOmniBoxForEmptyWindowIfConfigured`.
-    var omniBoxOwedForEmptyWindow = false
+    override var isPresentedOrLegacy: Bool { !isHosted || isPresented }
     
     var searchTabsContainerViewController: SearchTabsContainerViewController?
     
@@ -126,43 +138,38 @@ class SpaceSessionController: NSWindowController {
     private var readerPanelControllers: [Int: ReaderPanelController] = [:]
     var readerPanelControllersIfLoaded: [ReaderPanelController] { Array(readerPanelControllers.values) }
 
-    var centeredOmniBoxHorizontalInset: CGFloat { 0 }
-
-    /// Both backdrops draw above the floating sidebar they can open from and
+    /// Draws above the floating sidebar tab search can open from and
     /// overlap (`WebContentContainerViewController.LayerZIndex.windowOverlay`).
-    lazy var omnibackgroundView: EventBlockBgView = {
-        let view = EventBlockBgView()
-        view.layer?.zPosition = WebContentContainerViewController.LayerZIndex.windowOverlay
-        return view
-    }()
-
     lazy var searchTabsBackgroundView: EventBlockBgView = {
         let view = EventBlockBgView()
         view.layer?.zPosition = WebContentContainerViewController.LayerZIndex.windowOverlay
         return view
     }()
     
-    private var originalContentView: NSView?
     /// Holds the native traffic lights on the chrome row beside them;
     /// see `updateTrafficLightPlacement(fullScreen:)`.
     private var trafficLightPositioner: TrafficLightPositioner?
     /// The layout the live positioner was built for, so the titlebar is
     /// only handed back and re-shifted when the layout actually changes.
     private var trafficLightLayout: WebContentLayout?
-    private var kioskContentViewController: KioskBrowserContentViewController?
-    lazy var cancellables = Set<AnyCancellable>()
-    private var multiSelectionEscapeMonitor: Any?
-    private(set) var windowId = 0
-    @Published private(set) var browserState: BrowserState
-    var tabStripView: TabStrip? {
-        guard !browserState.isKioskWindow else { return nil }
-        return mainSplitViewController.webContentContainerViewController.tabStripView
+    override var tabStripView: TabStrip? {
+        mainSplitViewController.webContentContainerViewController.tabStripView
     }
-    
-    required init?(coder: NSCoder) {
-        fatalError("not support")
+
+    override var addressBarAnchorView: NSView? {
+        mainSplitViewController.webContentContainerViewController.addressBarAnchorView
     }
-    
+
+    override var omniBoxHostView: NSView? {
+        isHosted ? shellSplit?.view : super.omniBoxHostView
+    }
+
+    override func hideOverlaysForOmniBox() {
+        if searchTabsContainerViewController?.hasShown ?? false {
+            searchTabsContainerViewController?.hideSearchTabs()
+        }
+    }
+
     init(window: NSWindow,
          windowId: Int,
          browserType: ChromiumBrowserType = .normal,
@@ -174,50 +181,42 @@ class SpaceSessionController: NSWindowController {
          chromiumWindow: NSWindow? = nil,
          dormant: Bool = false,
          prewarmedContent: MainSplitViewController? = nil) {
-        self.hostedChromiumWindow = chromiumWindow
-        self.isDormant = dormant && chromiumWindow == nil
+        if let chromiumWindow {
+            placement = .hosted(chromiumWindow: chromiumWindow)
+        } else {
+            placement = dormant ? .dormant : .standalone
+        }
         let state = suppliedBrowserState ?? BrowserState(
             windowId: windowId,
             localStore: account.localStorage,
             profileId: profileId,
             spaceId: spaceId,
-            isIncognito: browserType == .incognito
-                || browserType == .incognitoSpace
-                || browserType == .kioskIncognito,
+            isIncognito: browserType == .incognito || browserType == .incognitoSpace,
             isIncognitoSpace: browserType == .incognitoSpace,
             isAgentSpace: browserType == .agentSpace
         )
-        self.browserState = state
-        self.windowId = windowId
-        self.account = account
-        self.browserType = browserType
-        self.profileId = profileId
-        self.spaceId = spaceId
-        // Adopt the Space's persisted theme BEFORE any view reads the theme
-        // context: the register-time apply below runs after the view
-        // hierarchy is built, and its corrective update is deferred behind a
-        // busy main queue during session restore — the restored window's
-        // first paint would show the default theme and repaint later. No-op
-        // for Spaces without persisted customization (shared mirroring stays
-        // as configured) and for incognito windows, whose fixed incognito
-        // theme must survive the real Space id they are created with.
-        SpaceManager.shared.seedPersistedTheme(into: state, spaceId: spaceId)
         assert(prewarmedContent == nil || (dormant && prewarmedContent?.state === state))
         self.mainSplitViewController = prewarmedContent ?? MainSplitViewController(
             state: state,
-            hosted: chromiumWindow != nil || (dormant && chromiumWindow == nil),
+            hosted: chromiumWindow != nil || dormant,
             mediaController: slot?.sidebarMediaController)
-        super.init(window: window)
+        super.init(window: window, windowId: windowId, browserType: browserType,
+                   profileId: profileId, spaceId: spaceId, account: account, browserState: state)
         self.slot = slot
         if let slot, prewarmedContent != nil {
             mainSplitViewController.useMediaController(slot.sidebarMediaController)
         }
-        browserState.windowController = self
-        if isDormant {
+        switch placement {
+        case .standalone:
+            adoptOwnWindow(content: mainSplitViewController) {
+                setupContentView()
+                observeBlockingOverlayVisibility()
+            }
+        case .dormant:
             // The Browser-bound wiring waits for `attachChromiumWindow`.
             setupHostedSession()
             installMultiSelectionEscapeMonitor()
-            SpaceSessionControllersManager.shared.retainDormantSession(self)
+            BrowserWindowControllersManager.shared.retainDormantSession(self)
             slot?.registerDormantSession(self, for: spaceId)
             // `NSWindowController.init(window:)` made this dormant session the
             // shell's window controller; the responder chain, menu validation
@@ -227,112 +226,31 @@ class SpaceSessionController: NSWindowController {
             if let visible = slot?.visibleController, visible !== self {
                 window.windowController = visible
             }
-            return
-        }
-        // The shell is bound before the mouse-down ownership is set: the
-        // page view reads the flag off the window that contains it, which in
-        // hosted mode is the shell, and the bridge mirrors the flag onto the
-        // shell only once it knows which shell that is.
-        if isHosted {
+        case .hosted:
+            // The shell is bound before the mouse-down ownership is set: the
+            // page view reads the flag off the window that contains it, which
+            // in hosted mode is the shell, and the bridge mirrors the flag onto
+            // the shell only once it knows which shell that is.
             Self.setPresentationHostIfSupported(window, windowId: windowId)
-        }
-        ChromiumLauncher.sharedInstance().bridge?
-            .setWebContentsOwnsMouseDown(
-                true,
-                windowId: Int64(windowId)
-            )
-        if isHosted {
+            claimMouseDownForWebContents()
             setupHostedSession()
-        } else {
-            setupWindow()
-        }
-        installMultiSelectionEscapeMonitor()
-        SpaceSessionControllersManager.shared.retainWindowControllerUntilWindowClosed(self)
-        // Normal, Incognito Space, and agent-Space windows participate in the
-        // Space mapping; standalone incognito and shadow windows are orthogonal
-        // to Spaces. Agent-Space windows are hidden TYPE_NORMAL windows the user
-        // can switch to, so they must register too — otherwise the Space has no
-        // `windowsBySpaceId[spaceId]` entry, its seed tab is never created, and
-        // surfacing the pip shows an empty Space even though the Chromium window
-        // has live tabs. The slot was resolved by the caller
-        // (PhiChromiumCoordinator / SpaceSessionControllersManager), which
-        // treats `.normal`, `.incognitoSpace`, and `.agentSpace` identically.
-        if browserType == .normal || browserType == .incognitoSpace || browserType == .agentSpace {
-            slot?.registerWindow(self, for: spaceId)
-        }
-
-        NotificationCenter.default.post(name: .mainBrowserWindowCreated, object: window)
-    }
-
-    deinit {
-        removeMultiSelectionEscapeMonitor()
-    }
-    
-    override var windowNibName: NSNib.Name? { "" }
-
-    /// The controller ends the shell's responder chain. A key that no native
-    /// responder handles (a letter typed with the sidebar list focused) lands
-    /// here, and AppKit's default beeps. Chromium's `BridgedContentView`
-    /// swallowed such keys before hosted mode; drop them the same way.
-    override func noResponder(for eventSelector: Selector) {
-        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
-        super.noResponder(for: eventSelector)
-    }
-
-    private func installMultiSelectionEscapeMonitor() {
-        guard multiSelectionEscapeMonitor == nil else { return }
-        multiSelectionEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            [weak self] event in
-            guard let self, let window = self.window, self.isPresentedOrLegacy else { return event }
-            return Self.handleMultiSelectionEscape(
-                event,
-                in: window,
-                browserState: self.browserState
-            )
-        }
-    }
-
-    private func removeMultiSelectionEscapeMonitor() {
-        guard let multiSelectionEscapeMonitor else { return }
-        NSEvent.removeMonitor(multiSelectionEscapeMonitor)
-        self.multiSelectionEscapeMonitor = nil
-    }
-
-    @MainActor
-    static func handleMultiSelectionEscape(
-        _ event: NSEvent,
-        in window: NSWindow,
-        browserState: BrowserState
-    ) -> NSEvent? {
-        if event.type == .keyDown,
-           event.window === window,
-           SpaceSessionControllersManager.shared
-            .isGuestTransitionInteractionBlocked {
-            let modifiers = event.modifierFlags.intersection([
-                .command,
-                .option,
-                .shift,
-                .control,
-            ])
-            if modifiers == [.command],
-               event.charactersIgnoringModifiers?.lowercased() == "q" {
-                return event
+            installMultiSelectionEscapeMonitor()
+            BrowserWindowControllersManager.shared.retainWindowControllerUntilWindowClosed(self)
+            // Normal, Incognito Space, and agent-Space windows participate in
+            // the Space mapping. Agent-Space windows are hidden TYPE_NORMAL
+            // windows the user can switch to, so they must register too —
+            // otherwise the Space has no `windowsBySpaceId[spaceId]` entry, its
+            // seed tab is never created, and surfacing the pip shows an empty
+            // Space even though the Chromium window has live tabs.
+            if browserType == .normal || browserType == .incognitoSpace || browserType == .agentSpace {
+                slot?.registerWindow(self, for: spaceId)
             }
-            return nil
+            NotificationCenter.default.post(name: .mainBrowserWindowCreated, object: window)
         }
-
-        guard event.type == .keyDown,
-              event.keyCode == 53,
-              event.window === window,
-              browserState.multiSelection.isActive else {
-            return event
-        }
-        browserState.clearMultiSelection()
-        return nil
     }
-    
-    /// Hosted-mode counterpart of `setupWindow()`. The shell is dressed by
-    /// `ShellWindowController`; this session only wires what is its own —
+
+    /// Hosted-mode counterpart of `adoptOwnWindow`. The shell is dressed by
+    /// `ShellWindowCoordinator`; this session only wires what is its own —
     /// teardown on ITS Chromium window's close, theme following while
     /// presented, and the content tree, which `presentInShell()` installs.
     private func setupHostedSession() {
@@ -362,7 +280,7 @@ class SpaceSessionController: NSWindowController {
     private func observeChromiumWindowClose() {
         guard let chromiumWindow = hostedChromiumWindow else { return }
         NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowWillClose(_:)),
+                                               selector: #selector(browserWindowWillClose(_:)),
                                                name: NSWindow.willCloseNotification,
                                                object: chromiumWindow)
     }
@@ -397,28 +315,6 @@ class SpaceSessionController: NSWindowController {
         slot?.retitleShell(presenting: self, inPlaceholderMode: inPlaceholderMode)
     }
 
-    /// Placeholder mode under the Omnibox "New tab behavior" means the window
-    /// has nothing in it on purpose — no tab was auto-created — so the omnibox
-    /// opens over it. Both setup paths install this once; `cancellables` dies
-    /// with the controller.
-    private func observePlaceholderModeForOmniBox() {
-        browserState.$isInPlaceholderMode
-            .removeDuplicates()
-            .sink { [weak self] inPlaceholderMode in
-                guard let self else { return }
-                if inPlaceholderMode {
-                    // `@Published` emits from willSet: the property still reads
-                    // false inside this sink, so act once the write has landed.
-                    DispatchQueue.main.async { [weak self] in
-                        self?.openOmniBoxForEmptyWindowIfConfigured()
-                    }
-                } else {
-                    self.omniBoxOwedForEmptyWindow = false
-                }
-            }
-            .store(in: &cancellables)
-    }
-
     /// Builds and hosts the dormant session's tree hidden, so a first switch
     /// into its Space has nothing left to construct or attach. `presentInShell` would
     /// otherwise load it on the switch.
@@ -439,16 +335,14 @@ class SpaceSessionController: NSWindowController {
     /// live hosted session. If the session is presented already (the switch
     /// showed it ahead of the spawn), Chromium learns that now.
     func attachChromiumWindow(_ chromiumWindow: NSWindow) {
-        guard isDormant, hostedChromiumWindow == nil, let window = self.window else { return }
-        isDormant = false
-        hostedChromiumWindow = chromiumWindow
+        guard isDormant, let window = self.window else { return }
+        placement = .hosted(chromiumWindow: chromiumWindow)
         // Shell first, then the flag it mirrors — as in `init`.
         Self.setPresentationHostIfSupported(window, windowId: windowId)
-        ChromiumLauncher.sharedInstance().bridge?
-            .setWebContentsOwnsMouseDown(true, windowId: Int64(windowId))
+        claimMouseDownForWebContents()
         observeChromiumWindowClose()
         observeChromiumWindowTitle()
-        SpaceSessionControllersManager.shared.noteChromiumWindowAttached(self)
+        BrowserWindowControllersManager.shared.noteChromiumWindowAttached(self)
         if isPresented {
             (window as? ShellWindow)?.commandTargetWindow = chromiumWindow
             mirrorFrameToChromiumWindow()
@@ -473,13 +367,13 @@ class SpaceSessionController: NSWindowController {
     private static let pendingBrowserCallLimit = 8
 
     /// Runs `call` now, or once the Browser arrives if the session is dormant.
-    func performWithBrowser(_ call: @escaping () -> Void) {
+    override func performWithBrowser(_ call: @escaping () -> Void) {
         guard isDormant else {
             call()
             return
         }
         guard pendingBrowserCalls.count < Self.pendingBrowserCallLimit else {
-            AppLogWarn("[SpaceSessionController] dropping a bridge call for dormant session \(windowId): queue full")
+            AppLogWarn("[SpaceSessionWindowController] dropping a bridge call for dormant session \(windowId): queue full")
             return
         }
         pendingBrowserCalls.append(call)
@@ -507,146 +401,14 @@ class SpaceSessionController: NSWindowController {
         removeMultiSelectionEscapeMonitor()
         cancellables.removeAll()
         WindowThemeMessageRouter.shared.stopObservingWindow(windowId: windowId)
-        SpaceSessionControllersManager.shared.releaseDormantSession(self)
+        BrowserWindowControllersManager.shared.releaseDormantSession(self)
     }
 
-    private func setupWindow() {
-        guard let window = self.window else { return }
-        observePlaceholderModeForOmniBox()
-        
-        window.contentView?.removeFromSuperview()
-        
-        originalContentView = window.contentView
-        
-        window.backgroundColor = NSColor.windowBackgroundColor
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        // See `ShellWindowController.init`: keeps sidebar rows from each
-        // forcing an extra layout to rebuild the key view loop.
-        window.autorecalculatesKeyViewLoop = true
-        window.animationBehavior = .none
-        // Do NOT let AppKit secure-state restoration bring these windows back in
-        // fullscreen. On a slot that owned several Space windows in one
-        // fullscreen Space at quit, AppKit re-applies the persisted `.fullScreen`
-        // styleMask per window on cold launch; combined with Chromium's own
-        // session restore recreating the windows, that leaves an orphaned, empty
-        // fullscreen Space (the blank desktop in Mission Control). Chromium owns
-        // session restore (tabs/content) and `SpaceWindowSlot` owns frame/Space
-        // continuity, so AppKit window restoration is redundant here — turning it
-        // off makes restored windows come back as normal windows.
-        window.isRestorable = false
-        //        window.delegate = self
-        // No frame autosave name. Chromium owns window placement (CreateParams
-        // override bounds / WindowSizer / saved-placement prefs /
-        // --window-size/--window-position), and a shared "mainBrowserWindow"
-        // autosave slot would clobber that for every windows.create window:
-        // AppKit re-applies one window's saved frame to sister windows when
-        // they're shown — including across the hidden-then-surfaced Space-switch
-        // swap, which makes the window jump to the last position any sibling was
-        // dragged to. Frame continuity across Space switches is instead owned by
-        // `SpaceWindowSlot` (inheritedFrame in `activate`, `pendingFrameByWindowId`
-        // in the spawn path). The not-logged-in/dangling window is hidden then
-        // force-sized on restore, so it never depended on this autosave either.
-        let frameToRestore = window.frame
-        // Pin the window's appearance before the content tree exists, so the
-        // split view's first layout already resolves against the final theme
-        // instead of repainting once the theme lands (same reasoning as the
-        // `seedPersistedTheme` call in `init`). Only the window and the
-        // outgoing Chromium content view are reachable here: the guards inside
-        // stop this call from force-loading the split view, so the tree is
-        // built by `setupContentView()` below instead of as a side effect of
-        // setting an appearance. `MainSplitViewController.viewDidLoad`
-        // therefore runs after the observers registered below — safe, because
-        // none of them fire during this function and `viewDidLoad` neither
-        // mutates `browserState` nor posts notifications.
-        applyThemeAppearance(to: window)
-
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowWillEnterFullScreen),
-                                               name: NSWindow.willEnterFullScreenNotification,
-                                               object: window)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowWillExitFullScreen),
-                                               name: NSWindow.willExitFullScreenNotification,
-                                               object: window)
-        // The will-hooks above flip the slot's fullscreen flag optimistically;
-        // a transition can settle differently than promised (a failed or
-        // cancelled enter fires neither did-enter nor will-exit). At did-time
-        // the styleMask is authoritative — let the slot re-derive from it.
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowDidEnterFullScreen),
-                                               name: NSWindow.didEnterFullScreenNotification,
-                                               object: window)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowDidExitFullScreen),
-                                               name: NSWindow.didExitFullScreenNotification,
-                                               object: window)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(myWindowWillClose(_:)),
-                                               name: NSWindow.willCloseNotification,
-                                               object: window)
-        // A window created minimized never runs its content view-appearance
-        // lifecycle; restore it when the window is deminiaturized from the Dock.
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(handleWindowDidDeminiaturize(_:)),
-                                               name: NSWindow.didDeminiaturizeNotification,
-                                               object: window)
-        browserState.themeContext.themeAppearancePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _ in
-                guard let self, let window = self.window else { return }
-                self.applyThemeAppearance(to: window)
-            }
-            .store(in: &cancellables)
-        WindowThemeMessageRouter.shared.observeWindow(browserState)
-        NotificationCenter.default.publisher(for: .appearanceDidChange, object: ThemeManager.shared)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self, let window = self.window else { return }
-                guard self.browserState.themeContext.hasFixedWindowAppearance else { return }
-                self.applyThemeAppearance(to: window)
-            }
-            .store(in: &cancellables)
-        setupContentView()
-        observeBlockingOverlayVisibility()
-        // Not a repeat of the call above: that one ran before the split view
-        // existed, so this is the only one that reaches the content tree.
-        applyThemeAppearance(to: window)
-        window.setFrame(frameToRestore, display: true)
-    }
-
-    /// A window created minimized never runs its content view-appearance
-    /// lifecycle (AppKit doesn't run appearance for a Dock/off-screen window),
-    /// and deminiaturizing doesn't re-trigger it — leaving the restored window
-    /// blank. Drive the content setup now that the window is visible again.
-    @objc private func handleWindowDidDeminiaturize(_ note: Notification) {
-        guard !browserState.isKioskWindow else { return }
+    override func windowDidDeminiaturize() {
         mainSplitViewController.phiHandleRestoreFromMinimized()
     }
 
-    /// Applies the window's theme appearance without dragging the content view
-    /// hierarchy into existence.
-    ///
-    /// Reading `.view` on a not-yet-loaded `NSViewController` forces
-    /// `loadView`/`viewDidLoad`. Without the `isViewLoaded` guards below, the
-    /// first call from `setupWindow()` pulled the whole split-view tree
-    /// (sidebar, split items, web content container) into window
-    /// initialization purely to assign an appearance — and in the default
-    /// "follow the system" case the value being assigned is `nil`.
-    ///
-    /// Because of those guards, an appearance change that arrives while the
-    /// views are unloaded is **dropped, not queued**. Any code that defers
-    /// building the hierarchy must therefore re-run a full
-    /// `applyThemeAppearance(to:)` once it materializes the views, or the
-    /// window shows up wearing the theme it had when it was deferred.
-    private func applyThemeAppearance(to window: NSWindow) {
-        let appearance = browserState.themeContext.windowAppearance
-        window.appearance = appearance
-        window.contentView?.appearance = appearance
-        if let contentViewController, contentViewController.isViewLoaded {
-            contentViewController.view.appearance = appearance
-        }
+    override func applyThemeAppearanceToContent(_ appearance: NSAppearance?) {
         if mainSplitViewController.isViewLoaded {
             mainSplitViewController.view.appearance = appearance
             if isHosted {
@@ -688,23 +450,12 @@ class SpaceSessionController: NSWindowController {
         return context.windowAppearance ?? context.currentAppearance.nsAppearance
     }
     
+    /// The page tree's overlays and the window-level state that follows it.
+    /// A standalone window's content view controller is the page tree
+    /// already; a hosted one installs it in the shell when presented.
     private func setupContentView() {
         guard let _ = self.window else { return }
 
-        if let kioskState = browserState as? KioskBrowserState {
-            let controller = KioskBrowserContentViewController(state: kioskState)
-            kioskContentViewController = controller
-            contentViewController = controller
-            window?.standardWindowButton(.closeButton)?.isHidden = false
-            window?.standardWindowButton(.miniaturizeButton)?.isHidden = false
-            window?.standardWindowButton(.zoomButton)?.isHidden = false
-            return
-        }
-        
-        if !isHosted {
-            self.contentViewController = mainSplitViewController
-        }
-        
         let sidebarExpansionFinished = mainSplitViewController.sidebarExpansionDidFinish
         $browserState.compactMap { $0 }
             .flatMap { state in
@@ -735,7 +486,6 @@ class SpaceSessionController: NSWindowController {
             updateTrafficLightPlacement(
                 fullScreen: browserState.isInFullScreenMode
             )
-            self.contentViewController = mainSplitViewController
         }
 
         // A hosted Space shows its toasts in the shell's shared overlay
@@ -999,7 +749,7 @@ class SpaceSessionController: NSWindowController {
 
     /// Installs this session's content in the slot's shell and makes it the
     /// window's controller, so the responder chain, menu validation and
-    /// `SpaceSessionControllersManager.findControllerWith` resolve to
+    /// `BrowserWindowControllersManager.findControllerWith` resolve to
     /// the Space on screen. The previous session's content leaves the window
     /// with the content-view-controller swap, which is what takes its tab's
     /// native view out of the window and lets Chromium mark it hidden.
@@ -1016,12 +766,12 @@ class SpaceSessionController: NSWindowController {
                         completing: Bool = true,
                         deferringChromium: Bool = false) {
         guard isHosted, let window = self.window else { return }
-        isPresented = true
+        presentedInShell = true
         window.windowController = self
         (window as? ShellWindow)?.commandTargetWindow = hostedChromiumWindow
         // The shell stays key across a Space switch, so no key notification
         // tells the manager that the active controller changed.
-        SpaceSessionControllersManager.shared.notePresentedInShell(self)
+        BrowserWindowControllersManager.shared.notePresentedInShell(self)
         // A freshly built tree would otherwise show the default sidebar width
         // for one tick and then jump to the saved one.
         mainSplitViewController.adoptAutosavedSplitPositionNow()
@@ -1063,7 +813,7 @@ class SpaceSessionController: NSWindowController {
               let bridge = ChromiumLauncher.sharedInstance().bridge,
               bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setHostedActive(_:forWindowId:)))
         else { return }
-        AppLogDebug("[SpaceSessionController] hosted \(windowId) active=\(active)")
+        AppLogDebug("[SpaceSessionWindowController] hosted \(windowId) active=\(active)")
         bridge.setHostedActive(active, forWindowId: Int64(windowId))
     }
 
@@ -1087,17 +837,17 @@ class SpaceSessionController: NSWindowController {
         // Same deferral as `pushPresentedToChromium`: a fullscreen state
         // change runs Chromium's transition callbacks, not something to do
         // from inside Browser::Create.
-        if SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback {
+        if BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isPresented, self.hostedChromiumWindow != nil,
                       let window = self.window,
                       window.styleMask.contains(.fullScreen) == fullscreen else { return }
-                AppLogDebug("[SpaceSessionController] hosted \(windowId) fullscreen=\(fullscreen) (deferred)")
+                AppLogDebug("[SpaceSessionWindowController] hosted \(windowId) fullscreen=\(fullscreen) (deferred)")
                 bridge.setHostedFullscreen(fullscreen, forWindowId: windowId)
             }
             return
         }
-        AppLogDebug("[SpaceSessionController] hosted \(windowId) fullscreen=\(fullscreen)")
+        AppLogDebug("[SpaceSessionWindowController] hosted \(windowId) fullscreen=\(fullscreen)")
         bridge.setHostedFullscreen(fullscreen, forWindowId: windowId)
     }
 
@@ -1150,7 +900,7 @@ class SpaceSessionController: NSWindowController {
         guard isHosted, let split = shellSplit else { return }
         let t0 = CACurrentMediaTime()
         split.contentHost.install(mainSplitViewController.view)
-        AppLogDebug("[SpaceSessionController] page tree installed in \(Int((CACurrentMediaTime() - t0) * 1000))ms (dormant=\(isDormant))")
+        AppLogDebug("[SpaceSessionWindowController] page tree installed in \(Int((CACurrentMediaTime() - t0) * 1000))ms (dormant=\(isDormant))")
     }
 
     /// Makes this session's page tree and its page of the window's sidebar
@@ -1232,7 +982,7 @@ class SpaceSessionController: NSWindowController {
     /// a page leaving fullscreen inside a window the user had fullscreened.
     /// The slot's restore record leaves a page's fullscreen out, so it is
     /// rewritten here (`SpaceWindowSlot.snapshotIsFullScreen`).
-    func handleTabContentFullscreen(isFullscreen: Bool) {
+    override func handleTabContentFullscreen(isFullscreen: Bool) {
         slot?.sessionContentFullscreenDidChange(self)
     }
 
@@ -1298,7 +1048,7 @@ class SpaceSessionController: NSWindowController {
     func concealFromShell(removingView: Bool = true, deferringChromium: Bool = false) {
         guard isHosted, isPresented else { return }
         browserState.omniboxNativeSearchAdapter?.beginContextTransition(reason: "surface_hidden")
-        isPresented = false
+        presentedInShell = false
         if removingView {
             removeSessionViewFromShell(evictingSidebar: true)
         }
@@ -1393,16 +1143,6 @@ class SpaceSessionController: NSWindowController {
         }
     }
 
-    /// Closes the window whose close ends this controller: the Chromium
-    /// window (through Chromium's own Browser close) in hosted mode, the
-    /// adopted window otherwise. Callers that retire a Space's window must
-    /// use this rather than `window?.close()`, which in hosted mode would
-    /// close the whole shell.
-    func closeChromiumWindow() {
-        browserState.omniboxNativeSearchAdapter?.close(reason: "window_closed")
-        lifecycleWindow?.close()
-    }
-
     private static func setPresentationHostIfSupported(_ shell: NSWindow?, windowId: Int) {
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setPresentationHost(_:forWindowId:)))
@@ -1425,7 +1165,7 @@ class SpaceSessionController: NSWindowController {
               bridge.responds(to: #selector(PhiChromiumBridgeProtocol.setPresented(_:forWindowId:)))
         else { return }
         let windowId = Int64(self.windowId)
-        if SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback {
+        if BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isPresented == presented,
                       self.hostedChromiumWindow != nil else { return }
@@ -1468,8 +1208,8 @@ class SpaceSessionController: NSWindowController {
     }
 
     /// Reconciles the native buttons with the current sidebar.
-    func refreshTrafficLightVisibility() {
-        guard isPresentedOrLegacy, !browserState.isKioskWindow else { return }
+    override func refreshTrafficLightVisibility() {
+        guard isPresentedOrLegacy else { return }
         applyTrafficLightVisibility(collapsed: browserState.sidebarCollapsed,
                                     fullScreen: browserState.isInFullScreenMode)
     }
@@ -1535,52 +1275,13 @@ class SpaceSessionController: NSWindowController {
         positioner.start()
     }
 
-    @objc private func myWindowWillEnterFullScreen(_ noti: Notification) {
-        if noti.object as? NSWindow === self.window {
-            browserState.toggleFullScreenMode(true)
-            // Drop `.moveToActiveSpace` before macOS finalizes this window's
-            // own fullscreen Space, so a second slot entering fullscreen can't
-            // drag it back out and leave a blank desktop in Mission Control.
-            slot?.windowFullScreenStateChanged(isFullScreen: true)
-        }
-    }
-
-    @objc private func myWindowWillExitFullScreen(_ noti: Notification) {
-        if noti.object as? NSWindow === self.window {
-            browserState.toggleFullScreenMode(false)
-            // Back to a normal window — restore the sibling-follow behavior.
-            slot?.windowFullScreenStateChanged(isFullScreen: false)
-        }
-    }
-
-    @objc private func myWindowDidEnterFullScreen(_ noti: Notification) {
-        if noti.object as? NSWindow === self.window {
-            slot?.reconcileFullScreenWithWindowState()
-            // The titlebar has moved into the full-screen bar, or back.
-            refreshTrafficLightVisibility()
-        }
-    }
-
-    @objc private func myWindowDidExitFullScreen(_ noti: Notification) {
-        if noti.object as? NSWindow === self.window {
-            slot?.reconcileFullScreenWithWindowState()
-            refreshTrafficLightVisibility()
-        }
-    }
-
-    @objc private func myWindowWillClose(_ notification: Notification) {
-        browserState.omniboxNativeSearchAdapter?.close(reason: "window_closed")
+    override func tearDownForWindowClose() {
         // Before the Library leaves: its Folio pane closes the pane tab when
         // it leaves its window, and the tab is torn down with the strip.
         browserState.teardownLibraryPaneForWindowClose()
         libraryWindowController?.close()
         libraryWindowController = nil
-        // Defensive teardown for placeholder mode. In practice Chromium's
-        // Browser::~Browser → HidePlaceholder fires first and clears state,
-        // making this a no-op; kept as a backstop in case the destruction
-        // order ever shifts. See spec §9.1 / §9.4.
         libraryOverlayController?.dismiss(animated: false, restoreFocus: false)
-        browserState.exitPlaceholderMode()
         // Drop peek bookkeeping and the panel; the peek tab itself is torn
         // down by Chromium together with the window's tab strip.
         browserState.teardownPeekForWindowClose()
@@ -1593,7 +1294,7 @@ class SpaceSessionController: NSWindowController {
 
     /// Restore and show a window that was previously hidden (e.g., dangling window after login)
     /// This restores the window to normal state and makes it visible
-    func restoreAndShowWindow() {
+    override func restoreAndShowWindow() {
         guard let window = self.window else { return }
 
         if isHosted {
@@ -1613,34 +1314,9 @@ class SpaceSessionController: NSWindowController {
             AppLogInfo("🪟 [WindowController] Hosted dangling session restored - windowId: \(windowId) presented: \(isPresented)")
             return
         }
-        
-        window.level = .normal
-        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-            let chrome = window.frameRect(forContentRect: .zero).size
-            window.setContentSize(
-                ShellWindowController.fittedDefaultSize(in: visible, chrome: chrome))
-        } else {
-            window.setContentSize(Self.defaultWindowSize)
-        }
-        window.alphaValue = 1.0
-        window.setIsVisible(true)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        
-        // Ensure the app is activated
-        NSApp.activate(ignoringOtherApps: true)
-
-        AppLogInfo("🪟 [WindowController] Window restored and displayed - windowId: \(windowId)")
+        super.restoreAndShowWindow()
     }
 
-    /// Rubber-band nudge for traditional layout, played when a swipe-to-switch
-    /// can't proceed because the active Space is already the first or last one.
-    /// Mirrors the horizontal window slide's motion — the live window content
-    /// shifts a short distance in the swipe's push direction and springs back —
-    /// without swapping windows. `forward` follows the swap convention:
-    /// next-Space swipes push the content left, previous-Space swipes push it
-    /// right. The window clips the overshoot and the traffic lights live in the
-    /// titlebar (outside contentView), so they stay put as in a real slide.
     func bounceContentForSpaceSwitchEdge(forward: Bool) {
         guard let subviews = window?.contentView?.subviews, !subviews.isEmpty else { return }
         let offset: CGFloat = forward ? -32 : 32
@@ -1659,8 +1335,7 @@ class SpaceSessionController: NSWindowController {
         }
     }
 
-    func containsTabDragBoundary(at screenLocation: CGPoint) -> Bool {
-        guard !browserState.isKioskWindow else { return false }
+    override func containsTabDragBoundary(at screenLocation: CGPoint) -> Bool {
         if tabStripView?.containsScreenLocation(screenLocation) == true {
             return true
         }
@@ -1668,21 +1343,10 @@ class SpaceSessionController: NSWindowController {
     }
 
     // =========================================================================
-    // Tab first paint
-    // =========================================================================
-
-    /// Called when a tab has completed its first visually non-empty paint.
-    /// Only Kiosk's content uses it: the page container mounts a tab
-    /// without waiting for its first paint (mac ADR 0011).
-    func handleTabReadyToDisplay(tabId: Int) {
-        kioskContentViewController?.handleTabReadyToDisplay(tabId: tabId)
-    }
-
-    // =========================================================================
     // DevTools embedding
     // =========================================================================
 
-    func handleDevToolsDidAttach(tabId: Int, devToolsView: NSView) {
+    override func handleDevToolsDidAttach(tabId: Int, devToolsView: NSView) {
         if let (tab, host) = pageOverlayDevToolsTarget(tabId: tabId) {
             PageOverlayDevToolsDock.attach(devToolsView, to: tab, in: host)
             return
@@ -1691,7 +1355,7 @@ class SpaceSessionController: NSWindowController {
             .handleDevToolsDidAttach(tabId: tabId, devToolsView: devToolsView)
     }
 
-    func handleDevToolsDidDetach(tabId: Int) {
+    override func handleDevToolsDidDetach(tabId: Int) {
         if let (tab, host) = pageOverlayDevToolsTarget(tabId: tabId) {
             PageOverlayDevToolsDock.detach(tab, in: host)
             return
@@ -1700,7 +1364,7 @@ class SpaceSessionController: NSWindowController {
             .handleDevToolsDidDetach(tabId: tabId)
     }
 
-    func handleUpdateInspectedPageBounds(tabId: Int, bounds: CGRect, hide: Bool) {
+    override func handleUpdateInspectedPageBounds(tabId: Int, bounds: CGRect, hide: Bool) {
         if let (tab, host) = pageOverlayDevToolsTarget(tabId: tabId) {
             PageOverlayDevToolsDock.updateInspectedPageBounds(bounds, hide: hide,
                                                               for: tab, in: host)
@@ -1726,9 +1390,6 @@ class SpaceSessionController: NSWindowController {
 
 }
 
-extension NSNotification.Name {
-    static let mainBrowserWindowCreated = NSNotification.Name("MainBrowserWindowCreated")
-}
 
 extension NSView {
     func containsScreenLocation(_ screenLocation: CGPoint) -> Bool {

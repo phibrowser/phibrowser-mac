@@ -181,7 +181,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     /// Follows the active Space of the slot this sidebar belongs to. Falls
     /// back to the key window's slot so the gradient still resolves
-    /// before SpaceSessionController has wired up its slot — a prewarmed
+    /// before BrowserWindowController has wired up its slot — a prewarmed
     /// spare is built before it has one — and re-binds once it has, since the
     /// key window's slot it fell back to may be another window's.
     private func bindSpaceTintToSlot() {

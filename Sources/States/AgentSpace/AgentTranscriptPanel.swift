@@ -258,7 +258,7 @@ final class AgentTranscriptPanelController: NSObject {
     @objc private nonisolated func handleWindowDidBecomeKey(_ notification: Notification) {
         MainActor.assumeIsolated {
             guard (notification.object as? NSWindow)?.windowController
-                    is SpaceSessionController else { return }
+                    is BrowserWindowController else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     AgentTranscriptPanelController.shared.reconcileFrontWindow()
@@ -622,7 +622,7 @@ private struct TranscriptTextFeed: NSViewRepresentable {
                 url = nil
             }
             guard let url else { return false }
-            SpaceSessionControllersManager.shared.activeWindowController?
+            BrowserWindowControllersManager.shared.activeWindowController?
                 .browserState.openTab(url.absoluteString)
             return true
         }

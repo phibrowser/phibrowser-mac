@@ -281,7 +281,7 @@ public final class BrowserThemeContext: NSObject, ThemeStateProvider {
 public extension NSWindow {
     var browserThemeContext: BrowserThemeContext? {
         // Child panels have no browser controller of their own and follow their parent.
-        (windowController as? SpaceSessionController)?.browserState.themeContext
+        (windowController as? BrowserWindowController)?.browserState.themeContext
             ?? parent?.browserThemeContext
     }
     

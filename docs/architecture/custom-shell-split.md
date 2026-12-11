@@ -28,7 +28,7 @@ Width and window width
   the floating panel's width and the stored frames all took it, so a relaunch
   in a wide window opened the sidebar at the squeezed width.
 - The split's constraints stopped a programmatic resize at 393 (expanded) or
-  200 (collapsed). `ShellWindowController` separately sets `minSize.width = 400`.
+  200 (collapsed). `ShellWindowCoordinator` separately sets `minSize.width = 400`.
 - Expanding where the page cannot give the column its width widened the window
   by the whole column (449 → 699 for a 250 column). At 450 it did not.
 - The floating panel's width was `lastExpandedSidebarWidth`, whatever the
@@ -193,7 +193,7 @@ turn of the main queue.
 
 `sidebarCollapsedPublisher` is not coalesced: its consumers have to see the
 state at the start of the toggle it belongs to. They are the traffic lights
-(`SpaceSessionController`, already delivered on the next main-queue turn),
+(`BrowserWindowController`, already delivered on the next main-queue turn),
 the floating host's availability, the sidebar header, the page header's
 borrowed buttons, the placeholder shell, the side address bar, the sidebar
 and floating sidebar controllers, and the page tree's sidebar-side inset

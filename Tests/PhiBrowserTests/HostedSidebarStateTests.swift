@@ -17,7 +17,7 @@ final class HostedSidebarStateTests: XCTestCase {
     private var previousLayout: Any?
     private var previousSidebarPosition: Any?
     private var slots: [SpaceWindowSlot] = []
-    private var fixtureSessions: [SpaceSessionController] = []
+    private var fixtureSessions: [SpaceSessionWindowController] = []
     private var subscriptions = Set<AnyCancellable>()
     /// Stand-in web views of `mountPage`, held here: a wrapper's `nativeView` is weak.
     private var webViews: [NSView] = []
@@ -44,7 +44,7 @@ final class HostedSidebarStateTests: XCTestCase {
         webViews.removeAll()
         manager.discardSpacePrewarm()
         for slot in slots { slot.closeShellIfPresent() }
-        for session in fixtureSessions where SpaceSessionControllersManager.shared.controller(for: session.windowId) === session {
+        for session in fixtureSessions where BrowserWindowControllersManager.shared.controller(for: session.windowId) === session {
             session.discardDormant()
         }
         fixtureSessions.removeAll()
@@ -209,7 +209,7 @@ final class HostedSidebarStateTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let controller = SpaceSessionController(window: window, windowId: state.windowId,
+        let controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
             browserType: .incognito, profileId: state.profileId, account: store.account, browserState: state)
         defer { window.close(); withExtendedLifetime(controller) {} }
         var changes: [Bool] = []
@@ -1623,7 +1623,7 @@ final class HostedSidebarStateTests: XCTestCase {
         let slot = makeSlot()
         let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
         let spaceIds = manager.spaces.map(\.spaceId)
-        let active = SpaceSessionControllersManager.shared.activeWindowController
+        let active = BrowserWindowControllersManager.shared.activeWindowController
         manager.prewarmIncognitoContent(windowId: 123456790, localStore: store,
             size: NSSize(width: 1000, height: 700))
         let prepared = try XCTUnwrap(manager.prewarmedIncognitoContent)
@@ -1641,8 +1641,8 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertTrue(prepared.state.tabs.isEmpty)
         XCTAssertEqual(Set(NSApp.windows.map(ObjectIdentifier.init)), windows)
         XCTAssertEqual(manager.spaces.map(\.spaceId), spaceIds)
-        XCTAssertTrue(SpaceSessionControllersManager.shared.activeWindowController === active)
-        XCTAssertNil(SpaceSessionControllersManager.shared.controller(for: prepared.state.windowId))
+        XCTAssertTrue(BrowserWindowControllersManager.shared.activeWindowController === active)
+        XCTAssertNil(BrowserWindowControllersManager.shared.controller(for: prepared.state.windowId))
         XCTAssertTrue(slot.dormantSessionsBySpaceId.isEmpty)
         XCTAssertTrue(slot.windowsBySpaceId.isEmpty)
         XCTAssertFalse(store.getAllSpaces().contains { $0.spaceId == prepared.state.spaceId })
@@ -1741,7 +1741,7 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertEqual(Set(NSApp.windows.map(ObjectIdentifier.init)), windows)
         XCTAssertEqual(manager.spaces.map(\.spaceId), spaceIds)
         XCTAssertEqual(Set(AgentSpaceManager.shared.tasksBySpaceId.keys), taskIds)
-        XCTAssertNil(SpaceSessionControllersManager.shared.controller(for: prepared.state.windowId))
+        XCTAssertNil(BrowserWindowControllersManager.shared.controller(for: prepared.state.windowId))
         XCTAssertFalse(store.getAllSpaces().contains { $0.spaceId == prepared.state.spaceId })
         let profile = "agent-prewarm-profile-\(UUID().uuidString)"
         let claimedId = try XCTUnwrap(manager.claimPrewarmedAgentContent(profileId: profile))
@@ -1955,12 +1955,12 @@ final class HostedSidebarStateTests: XCTestCase {
         return BrowserState(windowId: nextWindowId, localStore: store, profileId: "Default", spaceId: spaceId)
     }
 
-    private func makeSession(in slot: SpaceWindowSlot, spaceId: String) -> SpaceSessionController {
+    private func makeSession(in slot: SpaceWindowSlot, spaceId: String) -> SpaceSessionWindowController {
         makeSession(in: slot, state: makeState(spaceId: spaceId))
     }
 
-    private func makeSession(in slot: SpaceWindowSlot, state: BrowserState) -> SpaceSessionController {
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+    private func makeSession(in slot: SpaceWindowSlot, state: BrowserState) -> SpaceSessionWindowController {
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             slot: slot, browserState: state, dormant: true)
         fixtureSessions.append(session)
@@ -1970,7 +1970,7 @@ final class HostedSidebarStateTests: XCTestCase {
     /// Mounts a page in `session`'s page container, on a stand-in web view
     /// the fixture holds (a wrapper's `nativeView` is weak). Returns its tab.
     @discardableResult
-    private func mountPage(in session: SpaceSessionController) -> Tab {
+    private func mountPage(in session: SpaceSessionWindowController) -> Tab {
         let webView = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         webViews.append(webView)
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://example.test/")

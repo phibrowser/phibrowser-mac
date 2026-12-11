@@ -337,7 +337,7 @@ final class WebContentAddressBarMenuPresenter {
             return
         }
         guard let docWindow =
-                SpaceSessionControllersManager.shared.activeWindowController?.window
+                BrowserWindowControllersManager.shared.activeWindowController?.window
                 ?? NSApp.keyWindow else {
             return
         }

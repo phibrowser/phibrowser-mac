@@ -7,9 +7,8 @@ import Cocoa
 import SwiftUI
 import SwiftData
 
-extension SpaceSessionController {
+extension SpaceSessionWindowController {
     @IBAction func newBrowserTab(_ sender: Any?) {
-        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         // While the agent controls this Space, the watching user can't add tabs
         // to its workspace. This is the choke point for every New Tab affordance
         // — the sidebar "+" cell and floating button, the horizontal strip, and
@@ -35,35 +34,6 @@ extension SpaceSessionController {
             toggleOmniBox(fromAddressBar: false)
         }
     }
-    
-    /// Omnibox "New tab behavior": a window with nothing in it gets no
-    /// auto-created tab — Chromium puts it in placeholder mode instead, whether
-    /// the last tab just closed, a Space was opened empty, or ⌘N opened a new
-    /// window — and this opens the omnibox over the placeholder, as ⌘T would.
-    /// Under New Tab Page nothing happens here: those windows get a tab.
-    /// A window not yet on screen (a spawn before its reveal) owes the open
-    /// until `completePresentationInShell` or the first key-window pass.
-    func openOmniBoxForEmptyWindowIfConfigured() {
-        guard browserState.isInPlaceholderMode,
-              !PhiPreferences.GeneralSettings.openNewTabPageOnCmdT.loadValue(),
-              !MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(browserState.spaceId) }) else {
-            omniBoxOwedForEmptyWindow = false
-            return
-        }
-        guard isPresentedOrLegacy, window?.isVisible == true else {
-            omniBoxOwedForEmptyWindow = true
-            return
-        }
-        omniBoxOwedForEmptyWindow = false
-        // One turn later: placeholder entry is delivered inside Chromium's
-        // strip mutation (or the spawn's synchronous bridge call), and the
-        // omnibox must not mount mid-callback.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.browserState.isInPlaceholderMode, self.isPresentedOrLegacy,
-                  self.omniBoxContainerViewController?.hasShown != true else { return }
-            self.toggleOmniBox(fromAddressBar: false)
-        }
-    }
 
     func handleCloseTab() -> Bool {
         if dismissLibraryIfVisible() { return true }
@@ -84,31 +54,7 @@ extension SpaceSessionController {
         return false
     }
     
-    @IBAction func sharePage(_ sender: Any?) {
-        guard let url = PageSharingPresenter.shareableURL(for: browserState.pageCommandTarget),
-              let contentView = window?.contentView else {
-            return
-        }
-        // The header's address bar anchor only exists in layouts that show
-        // navigation at the top. The performance layout has no header, and
-        // an anchor left over from a previous layout is off-window — the
-        // picker would silently not appear — so drop down from the top of
-        // the content view there instead.
-        let headerAnchor = mainSplitViewController.webContentContainerViewController.addressBarAnchorView
-        let headerAnchorUsable = PhiPreferences.GeneralSettings.loadLayoutMode().showsNavigationAtTop
-            && headerAnchor?.window === window
-        if headerAnchorUsable, let headerAnchor {
-            PageSharingPresenter.share(url: url, anchorView: headerAnchor)
-        } else {
-            // A 1×1 rect just inside the top edge: a rect outside the view's
-            // bounds is not a valid popover anchor.
-            let topCenter = NSRect(x: contentView.bounds.midX - 0.5, y: contentView.bounds.maxY - 1, width: 1, height: 1)
-            PageSharingPresenter.share(url: url, anchorView: contentView, relativeTo: topCenter)
-        }
-    }
-
     @IBAction func openLocationBar(_ sender: Any?) {
-        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
         var addressView = sender as? NSView
         if addressView == nil,
            PhiPreferences.GeneralSettings.loadLayoutMode() != .performance {
@@ -127,108 +73,6 @@ extension SpaceSessionController {
         }
         if omniBoxContainerViewController?.hasShown != true {
             browserState.endSplitPreview()
-        }
-    }
-
-    @IBAction func selectTabWithIndex(_ index: Int) {
-        browserState.selectTabWithIndex(index)
-    }
-    
-    @objc func toggleOmniBox(fromAddressBar: Bool, addressView: NSView? = nil) {
-        guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
-        if searchTabsContainerViewController?.hasShown ?? false {
-            searchTabsContainerViewController?.hideSearchTabs()
-        }
-
-        if omniBoxContainerViewController?.hasShown ?? false == false {
-            if omniBoxContainerViewController == nil {
-                omniBoxContainerViewController = OmniBoxContainerViewController(
-                    browserState: browserState,
-                    superView: omnibackgroundView,
-                    centeredHorizontalInset: centeredOmniBoxHorizontalInset
-                )
-            }
-            omniBoxContainerViewController?.omniBoxController?.beginOpenTrace(
-                trigger: fromAddressBar ? "address-bar" : "omnibox",
-                addressViewPresent: addressView != nil
-            )
-            
-            // The omnibox lives in the window's own tree, like tab search and
-            // the Peek and Reader overlays it can open above. Its backdrop
-            // owns nothing but the box: a click anywhere else lands on the
-            // real control and dismisses the omnibox at the same time.
-            omnibackgroundView.clickThroughOutside = { [weak self] in
-                self?.omniBoxContainerViewController?.omniBoxController?.view
-            }
-            omnibackgroundView.clickedThroughOutside = { [weak self] in
-                // One turn later: the click is mid-dispatch to the view
-                // beneath, and the overlay must not leave the hierarchy
-                // under it.
-                DispatchQueue.main.async {
-                    guard let container = self?.omniBoxContainerViewController,
-                          container.hasShown else { return }
-                    container.hideOmniBox()
-                }
-            }
-            guard let hostView = isHosted ? shellSplit?.view : contentViewController?.view else {
-                AppLogWarn("[Omnibox] cannot present without a host for window \(windowId)")
-                return
-            }
-            // Resolve the shell and address-bar geometry before mounting
-            // the overlay or asking its text field to become first responder.
-            hostView.layoutSubtreeIfNeeded()
-            omnibackgroundView.frame = hostView.bounds
-            hostView.addSubview(omnibackgroundView)
-            omnibackgroundView.snp.remakeConstraints { make in
-                make.edges.equalToSuperview()
-            }
-
-            // Add omniBox container to background view
-            if let containerView = omniBoxContainerViewController?.view {
-                containerView.frame = omnibackgroundView.bounds
-                omnibackgroundView.addSubview(containerView)
-                containerView.snp.remakeConstraints { make in
-                    make.edges.equalToSuperview()
-                }
-            }
-            hostView.layoutSubtreeIfNeeded()
-            if fromAddressBar {
-                if browserState.groupOverviewState != nil {
-                    omniBoxContainerViewController?.omniBoxController?
-                        .updateStatusForGroupOverview()
-                } else if let tab = browserState.pageCommandTarget {
-                    // The page in front of the user — the peek when one is
-                    // up, else the focused tab: Cmd+L shows, selects and
-                    // copies its URL, and a submission navigates it.
-                    omniBoxContainerViewController?.omniBoxController?.updateStatus(
-                        with: tab,
-                        suppressAutomaticSearch: true
-                    )
-                }
-            }
-            omniBoxContainerViewController?.showOmniBox(fromAddressBar: fromAddressBar, addressView: addressView)
-        } else if omniBoxContainerViewController?.omniBoxController?.openningFromCurrenTab == false,
-                  fromAddressBar,
-                  addressView == nil {
-            // `Cmd+L` while already open should refill the current tab state.
-            omniBoxContainerViewController?.omniBoxController?.beginOpenTrace(
-                trigger: "address-bar-refill",
-                addressViewPresent: false
-            )
-            if browserState.groupOverviewState != nil {
-                omniBoxContainerViewController?.omniBoxController?
-                    .updateStatusForGroupOverview()
-                omniBoxContainerViewController?.omniBoxController?.requestAtonce(source: .manualRefresh)
-            } else if let tab = browserState.pageCommandTarget {
-                omniBoxContainerViewController?.omniBoxController?.updateStatus(
-                    with: tab,
-                    suppressAutomaticSearch: true
-                )
-                omniBoxContainerViewController?.omniBoxController?.requestAtonce(source: .manualRefresh)
-            }
-        } else {
-            // Already showing, just hide it
-            omniBoxContainerViewController?.hideOmniBox(fromAddressBar: fromAddressBar)
         }
     }
 
@@ -333,29 +177,6 @@ extension SpaceSessionController {
         }
     }
     
-    @IBAction func reload(_ sender: Any) {
-        browserState.pageCommandTarget?.reload()
-    }
-    
-    /// will be called by PhiApplication.sendEvent
-    @IBAction func goBack(_ sender: Any?) {
-        guard !AgentAnimationManager.shared.isActive(for: browserState.focusingTab?.guid ?? 0) else {
-            return
-        }
-        if browserState.closePeekForBackForwardNavigation() { return }
-        if browserState.closeReaderOverlayForBackForwardNavigation() { return }
-        browserState.focusingTab?.goBack()
-    }
-
-    @IBAction func goForward(_ sender: Any?) {
-        guard !AgentAnimationManager.shared.isActive(for: browserState.focusingTab?.guid ?? 0) else {
-            return
-        }
-        if browserState.closePeekForBackForwardNavigation() { return }
-        if browserState.closeReaderOverlayForBackForwardNavigation() { return }
-        browserState.focusingTab?.goForward()
-    }
-
     private func presentBookmarkEditor(for bookmark: Bookmark) {
         let state = browserState
         let bookmarkGuid = bookmark.guid
@@ -587,9 +408,9 @@ extension BrowserState {
     }
 }
 
-extension SpaceSessionController: NSMenuItemValidation {
+extension SpaceSessionWindowController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked {
             return false
         }
@@ -702,154 +523,5 @@ extension SpaceSessionController: NSMenuItemValidation {
         }
         browserState.unpinClosedPinnedSplit(dbGuids: dbGuids, insertionIndex: browserState.newTabPositionIndex)
     }
-    
-    
-    @discardableResult
-    func showFeedbackWindow(
-        crashContextTab: Tab? = nil,
-        previousSessionCrash: PreviousSessionCrashContext? = nil
-    ) -> Bool {
-        let identifier = NSUserInterfaceItemIdentifier("Phi Feedback Window")
-        // Check if about window already exists
-        if let existingWindow = NSApp.windows.first(where: { $0.identifier == identifier }) {
-            // The feedback window is app-global; rebind it to the window now
-            // reopening it so the report's window-scoped context (Chromium system
-            // logs, focusingTab fallback) follows the current window, then refresh
-            // the crash context (else it keeps the previously-shown tab's url/title).
-            if let fvc = existingWindow.contentViewController as? FeedbackViewController {
-                if let previousSessionCrash {
-                    guard !existingWindow.isVisible, !existingWindow.isMiniaturized,
-                          fvc.setPreviousSessionCrash(previousSessionCrash) else { return false }
-                }
-                fvc.rebindHost(self)
-                fvc.setCrashContextTab(crashContextTab)
-            }
-            existingWindow.makeKeyAndOrderFront(nil)
-            return true
-        }
 
-        let vc = FeedbackViewController(host: self)
-        if let previousSessionCrash {
-            vc.setPreviousSessionCrash(previousSessionCrash)
-        }
-        vc.setCrashContextTab(crashContextTab)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 580),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        window.identifier = identifier
-        window.center()
-        window.isReleasedWhenClosed = false
-        window.title = NSLocalizedString("app.feedback.windowTitle", value: "Send Feedback to Phi", comment: "Feedback window - Window title for feedback submission")
-        window.contentViewController = vc
-        window.delegate = vc
-        window.makeKeyAndOrderFront(nil)
-        return true
-    }
-    
-    /// The import window is a singleton and is not released when it closes, so
-    /// this identifier is how its re-invocation path finds it again.
-    static let importWindowIdentifier =
-        NSUserInterfaceItemIdentifier("Phi Import Data Window")
-
-    /// The import window is on screen, or an import it started is still going
-    /// with the window closed. Read by `BrowserDataActivity`, which greys the
-    /// Migration menu item out for as long as it is true. A miniaturised
-    /// window reports itself invisible but is still the user's open window, so
-    /// neither test answers this on its own.
-    @MainActor
-    static var importIsInFlight: Bool {
-        guard let window = NSApp.windows.first(where: {
-            $0.identifier == importWindowIdentifier
-        }) else { return false }
-        return window.isVisible || window.isMiniaturized
-            || (window.contentViewController
-                as? ImportFromOtherBrowserViewController)?.isImporting == true
-    }
-
-    /// Stable key for associating the long-lived import view controller with its
-    /// window, so a re-invocation can retarget it (see `objc_setAssociatedObject`).
-    private static var importVCAssociationKey: UInt8 = 0
-
-    /// Shown when "Import from Another Browser..." is invoked from an
-    /// off-the-record window: import writes into a Space's profile, which
-    /// neither a standalone incognito window nor the Incognito Space has.
-    func presentImportUnavailableInIncognitoAlert() {
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("app.importBrowserData.unavailableInIncognito.title", value: "Can't Import Browser Data",
-            comment: "Import browser data - Alert title when import is invoked from an incognito window or the Incognito Space"
-        )
-        alert.informativeText = NSLocalizedString("app.importBrowserData.unavailableInIncognito.message", value: "Browser data can't be imported into Incognito. Switch to a regular Space or window, then try again.",
-            comment: "Import browser data - Alert body explaining import is unavailable off-the-record"
-        )
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: NSLocalizedString("app.importBrowserData.unavailableInIncognito.dismissButton", value: "OK", comment: "Import browser data - Unavailable-in-Incognito alert dismiss button"))
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
-    }
-
-    func showImportDataWindow() {
-        let identifier = Self.importWindowIdentifier
-        BrowserImportAnalytics().captureMenuPresentation()
-        // The import window is a singleton. Re-invoking import from another Space
-        // retargets the existing window to the current context — unless an import
-        // is already running, in which case it is only brought forward so the
-        // in-flight import keeps its destination — rather than opening a second
-        // window, which would let two imports race over shared bookmark staging.
-        if let existingWindow = NSApp.windows.first(where: { $0.identifier == identifier }) {
-            if let vc = objc_getAssociatedObject(existingWindow, &SpaceSessionController.importVCAssociationKey) as? ImportFromOtherBrowserViewController {
-                // Reopening a CLOSED singleton reuses the same VC; clear the previous
-                // import's stale selection/status so it starts fresh. A MINIATURIZED
-                // window also reports isVisible == false but is a restore, not a reopen,
-                // so preserve its in-progress work and just deminiaturize it below.
-                // (resetForReuse also no-ops internally while an import is in flight.)
-                if !existingWindow.isVisible && !existingWindow.isMiniaturized {
-                    vc.resetForReuse()
-                }
-                vc.rebindTarget(
-                    profileId: browserState.profileId,
-                    spaceId: browserState.spaceId,
-                    windowId: browserState.windowId
-                )
-            }
-            if existingWindow.isMiniaturized {
-                existingWindow.deminiaturize(nil)
-            }
-            existingWindow.makeKeyAndOrderFront(nil)
-            return
-        }
-        
-        let vc = ImportFromOtherBrowserViewController(
-            displayMode: .normal,
-            targetProfileId: browserState.profileId,
-            targetSpaceId: browserState.spaceId,
-            targetWindowId: browserState.windowId
-        )
-        vc.onCompletion = { [weak vc] in
-            vc?.view.window?.close()
-        }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 760),
-            styleMask: [.titled,.closable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.identifier = identifier
-        window.center()
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.contentViewController = vc
-        window.makeKeyAndOrderFront(nil)
-
-        // Keep vc alive and discoverable for the window's lifetime: the singleton
-        // re-invocation path looks it up via this associated object to rebindTarget.
-        objc_setAssociatedObject(window, &SpaceSessionController.importVCAssociationKey, vc, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
 }

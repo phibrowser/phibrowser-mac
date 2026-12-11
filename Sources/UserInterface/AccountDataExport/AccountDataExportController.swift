@@ -184,7 +184,7 @@ final class AccountDataExportController {
     }
 
     private var alertParentWindow: NSWindow? {
-        SpaceSessionControllersManager.shared.activeWindowController?.window
+        BrowserWindowControllersManager.shared.activeWindowController?.window
             ?? NSApp.keyWindow
     }
 

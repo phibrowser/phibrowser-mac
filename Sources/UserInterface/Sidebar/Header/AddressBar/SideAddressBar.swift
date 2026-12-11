@@ -652,7 +652,7 @@ class SideAddressBar: NSView {
    
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        (sessionBrowserState?.windowController ?? unsafeBrowserWindowController)?.openLocationBar(containerView)
+        (sessionBrowserState?.sessionWindowController ?? unsafeSessionWindowController)?.openLocationBar(containerView)
     }
     
     private func setupContainerView() {

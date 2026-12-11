@@ -164,8 +164,8 @@ report blocked prerequisites separately from behavior failures.
 
 Source entry points:
 
-- [Shell window](../Sources/UserInterface/MainBrowserWindow/ShellWindowController.swift)
-- [Space session](../Sources/UserInterface/MainBrowserWindow/SpaceSessionController.swift)
-- [Session actions](../Sources/UserInterface/MainBrowserWindow/SpaceSessionController+Actions.swift)
+- [Shell window](../Sources/UserInterface/MainBrowserWindow/ShellWindowCoordinator.swift)
+- [Space session](../Sources/UserInterface/MainBrowserWindow/BrowserWindowController.swift)
+- [Session actions](../Sources/UserInterface/MainBrowserWindow/BrowserWindowController+Actions.swift)
 - [Window slots and Space routing](../Sources/States/Space/SpaceManager.swift)
 - [Content surface hosting](../Sources/UserInterface/WebContent/ContentSurfaceHosting.swift)

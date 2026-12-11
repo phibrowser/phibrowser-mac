@@ -137,7 +137,7 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
     func testPageCommandsDoNotClaimSettingsOrOtherNonBrowserWindows() throws {
         let window = makeWindow()
         defer { window.close() }
-        XCTAssertNil(SpaceSessionControllersManager.shared.findControllerWith(window: window))
+        XCTAssertNil(BrowserWindowControllersManager.shared.findControllerWith(window: window))
         for command in [CommandWrapper.PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
                         .PHI_CAPTURE_FULL_PAGE, .PHI_CAPTURE_AREA] {
             assignInspectKey(to: command)
@@ -243,26 +243,26 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
     }
 
     private func withController(kiosk: Bool = false,
-                                _ body: (SpaceSessionController, NSWindow) throws -> Void) throws {
+                                _ body: (BrowserWindowController, NSWindow) throws -> Void) throws {
         let window = makeWindow()
-        let controller: SpaceSessionController
+        let controller: BrowserWindowController
         if kiosk {
             controller = KioskBrowserWindowController(window: window, windowId: 987654322,
                 browserType: .kiosk, profileId: LocalStore.defaultProfileId, account: store.account)
         } else {
             let state = BrowserState(windowId: 987654322, localStore: store,
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString)
-            controller = SpaceSessionController(window: window, windowId: state.windowId,
+            controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: state.spaceId, account: store.account,
                 browserState: state, dormant: true)
         }
         defer {
             OverlayToastCenter.shared.clearWindow(windowId: controller.windowId)
-            if !kiosk { controller.discardDormant() }
+            (controller as? SpaceSessionWindowController)?.discardDormant()
             window.close()
             withExtendedLifetime(controller) {}
         }
-        XCTAssertTrue(SpaceSessionControllersManager.shared.findControllerWith(window: window) === controller)
+        XCTAssertTrue(BrowserWindowControllersManager.shared.findControllerWith(window: window) === controller)
         try body(controller, window)
     }
 

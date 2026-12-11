@@ -442,7 +442,7 @@ final class TabStripBarController: NSViewController {
         guard let anchorView else {
             return
         }
-        browserState.windowController?.toggleSearchTabs(attachedTo: anchorView)
+        browserState.sessionWindowController?.toggleSearchTabs(attachedTo: anchorView)
     }
 }
 

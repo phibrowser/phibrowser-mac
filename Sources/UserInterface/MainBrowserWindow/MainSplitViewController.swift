@@ -21,7 +21,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
 
     /// Resolved through the session's owning window, including while dormant
     /// or concealed. Presentation never changes sidebar ownership.
-    private var shellSplit: ShellSplitViewController? { state.windowController?.shellSplit }
+    private var shellSplit: ShellSplitViewController? { state.sessionWindowController?.shellSplit }
     private let sidebarGeometryChanges = PassthroughSubject<Void, Never>()
 
     /// An animated expansion of the window's sidebar has started and not

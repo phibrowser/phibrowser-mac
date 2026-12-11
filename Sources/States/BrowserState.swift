@@ -413,14 +413,14 @@ class BrowserState {
     /// Read-only views of the owning window's split, never per-Space state.
     var sidebarCollapsed: Bool {
         MainActor.assumeIsolated {
-            isKioskWindow || (windowController?.mainSplitViewController.isSidebarCollapsed
+            isKioskWindow || (sessionWindowController?.mainSplitViewController.isSidebarCollapsed
                 ?? layoutMode.isTraditional)
         }
     }
 
     var sidebarWidth: CGFloat {
         MainActor.assumeIsolated {
-            isKioskWindow ? 0 : (windowController?.mainSplitViewController.sidebarWidth ?? 0)
+            isKioskWindow ? 0 : (sessionWindowController?.mainSplitViewController.sidebarWidth ?? 0)
         }
     }
 
@@ -429,7 +429,7 @@ class BrowserState {
             .map { [weak self] _ -> AnyPublisher<Bool, Never> in
                 MainActor.assumeIsolated {
                     guard let self else { return Just(false).eraseToAnyPublisher() }
-                    guard !self.isKioskWindow, let controller = self.windowController else {
+                    guard !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(self.sidebarCollapsed).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarCollapsedPublisher
@@ -447,7 +447,7 @@ class BrowserState {
     /// frame.
     var sidebarTakesPageSpace: Bool {
         MainActor.assumeIsolated {
-            !isKioskWindow && (windowController?.mainSplitViewController.sidebarTakesPageSpace
+            !isKioskWindow && (sessionWindowController?.mainSplitViewController.sidebarTakesPageSpace
                 ?? !layoutMode.isTraditional)
         }
     }
@@ -457,7 +457,7 @@ class BrowserState {
             .map { [weak self] _ -> AnyPublisher<Bool, Never> in
                 MainActor.assumeIsolated {
                     guard let self else { return Just(true).eraseToAnyPublisher() }
-                    guard !self.isKioskWindow, let controller = self.windowController else {
+                    guard !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(self.sidebarTakesPageSpace).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarTakesPageSpacePublisher
@@ -472,7 +472,7 @@ class BrowserState {
         windowControllerChanges.prepend(())
             .map { [weak self] _ -> AnyPublisher<CGFloat, Never> in
                 MainActor.assumeIsolated {
-                    guard let self, !self.isKioskWindow, let controller = self.windowController else {
+                    guard let self, !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(CGFloat.zero).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarWidthPublisher
@@ -868,7 +868,7 @@ class BrowserState {
     // Rebind read-only window publishers when a controller is attached. The
     // subject carries no sidebar value and does not retain the controller.
     private let windowControllerChanges = PassthroughSubject<Void, Never>()
-    weak var windowController: SpaceSessionController? {
+    weak var windowController: BrowserWindowController? {
         willSet {
             guard windowController !== newValue else { return }
             MainActor.assumeIsolated {
@@ -878,6 +878,12 @@ class BrowserState {
         didSet { windowControllerChanges.send(()) }
     }
     
+    /// The window controller when it is a Space's, which has the page tree,
+    /// the sidebar and the overlays.
+    var sessionWindowController: SpaceSessionWindowController? {
+        windowController as? SpaceSessionWindowController
+    }
+
     @MainActor
     init(windowId: Int,
          localStore: LocalStore,
@@ -1562,7 +1568,7 @@ class BrowserState {
     func toggleSidebar(_ collapse: Bool? = nil) {
         MainActor.assumeIsolated {
             guard !isKioskWindow, !layoutMode.isTraditional else { return }
-            windowController?.mainSplitViewController.setSidebarCollapsed(
+            sessionWindowController?.mainSplitViewController.setSidebarCollapsed(
                 collapse ?? !sidebarCollapsed, animated: true)
         }
     }
@@ -3601,7 +3607,7 @@ class BrowserState {
         // sign-in returns. Only a state that still backs a registered window
         // may create; Chromium no longer has the closed one.
         guard aiChatTabCreationGateOverrideForTesting
-                ?? (SpaceSessionControllersManager.shared.getBrowserState(for: windowId) === self) else {
+                ?? (BrowserWindowControllersManager.shared.getBrowserState(for: windowId) === self) else {
             AppLogInfo("🤖 [AIChat] skipped AI tab for a window this state no longer backs windowId=\(windowId) identifier=\(identifier)")
             return
         }
@@ -4612,7 +4618,7 @@ class BrowserState {
     func closePeek(forOpener openerTabId: Int,
                    reason: PeekViewAnalytics.EndReason = .closed) {
         guard let tab = peekState.peek(forOpener: openerTabId) else { return }
-        windowController?.peekPanelControllerIfLoaded?.prepareToClose(tabId: tab.guid)
+        sessionWindowController?.peekPanelControllerIfLoaded?.prepareToClose(tabId: tab.guid)
         MainActor.assumeIsolated {
             PeekViewAnalytics.ended(peekTabId: tab.guid, reason: reason)
         }
@@ -4663,7 +4669,7 @@ class BrowserState {
     func expandPeekIntoTab(peekTabId: Int) {
         guard let openerTabId = peekState.openerTabId(forPeekTabId: peekTabId),
               let tab = peekState.peek(forOpener: openerTabId) else { return }
-        windowController?.peekPanelControllerIfLoaded?.prepareToExpand(tabId: tab.guid)
+        sessionWindowController?.peekPanelControllerIfLoaded?.prepareToExpand(tabId: tab.guid)
         MainActor.assumeIsolated {
             PeekViewAnalytics.ended(peekTabId: tab.guid, reason: .openedAsTab)
         }
@@ -5009,7 +5015,7 @@ class BrowserState {
                          forOrigin originTabId: Int) -> UUID? {
         let id = UUID()
         if peekState.peekTab(withId: originTabId) != nil,
-           windowController?.peekPanelControllerIfLoaded?.showToast(
+           sessionWindowController?.peekPanelControllerIfLoaded?.showToast(
                id: id, message: title, shareURLs: [], duration: duration,
                tabId: originTabId) == true {
             return id
@@ -5023,7 +5029,7 @@ class BrowserState {
     private func dismissReaderOverlayPreparingToast(forOrigin originTabId: Int) {
         guard let toastId = pendingReaderOverlayToasts.removeValue(forKey: originTabId) else { return }
         OverlayToastCenter.shared.dismiss(id: toastId)
-        windowController?.peekPanelControllerIfLoaded?.dismissToast(id: toastId)
+        sessionWindowController?.peekPanelControllerIfLoaded?.dismissToast(id: toastId)
     }
 
     /// Whether a reader-open for `originTabId` is still in flight — lets the
@@ -6691,7 +6697,7 @@ class BrowserState {
             guard !AgentSpaceManager.shared.isAgentOwned(spaceId) else { return }
             let closingIds = Set(tabsToClose.map(\.guid))
             if tabs.allSatisfy({ closingIds.contains($0.guid) }),
-               let controller = SpaceSessionControllersManager.shared.controller(for: windowId) {
+               let controller = BrowserWindowControllersManager.shared.controller(for: windowId) {
                 if isIncognitoSpace {
                     SpaceManager.shared.requestCloseIncognitoSpace(spaceId: controller.spaceId)
                     return
@@ -6943,7 +6949,7 @@ class BrowserState {
     }
 
     /// Tab-opening bridge calls wait for a dormant session's Browser (see
-    /// `SpaceSessionController.performWithBrowser`).
+    /// `BrowserWindowController.performWithBrowser`).
     private func performWithBrowser(_ call: @escaping () -> Void) {
         if let windowController {
             windowController.performWithBrowser(call)
@@ -10007,7 +10013,7 @@ class BrowserState {
 
 extension BrowserState {
     static func currentState() -> BrowserState? {
-        SpaceSessionControllersManager.shared.activeWindowController?.browserState
+        BrowserWindowControllersManager.shared.activeWindowController?.browserState
     }
 }
 
@@ -10034,7 +10040,7 @@ extension BrowserState {
 protocol BrowserWindowAware: AnyObject {
     var unsafeBrowserWindowId: Int? { get }
     var unsafeBrowserState: BrowserState? { get }
-    var unsafeBrowserWindowController: SpaceSessionController? { get }
+    var unsafeBrowserWindowController: BrowserWindowController? { get }
 }
 
 extension NSViewController: BrowserWindowAware {
@@ -10045,7 +10051,7 @@ extension NSViewController: BrowserWindowAware {
     weak var unsafeBrowserState: BrowserState? { view.unsafeBrowserState }
     
     @available(*, deprecated, message: "Not Safe, should avoid using it")
-    weak var unsafeBrowserWindowController: SpaceSessionController? { view.unsafeBrowserWindowController }
+    weak var unsafeBrowserWindowController: BrowserWindowController? { view.unsafeBrowserWindowController }
 }
 
 extension NSView: BrowserWindowAware {
@@ -10056,5 +10062,10 @@ extension NSView: BrowserWindowAware {
     weak var unsafeBrowserState: BrowserState? { unsafeBrowserWindowController?.browserState }
     
     @available(*, deprecated, message: "Not Safe, should avoid using it")
-    weak var unsafeBrowserWindowController: SpaceSessionController? { window?.windowController as? SpaceSessionController }
+    weak var unsafeBrowserWindowController: BrowserWindowController? { window?.windowController as? BrowserWindowController }
+
+    @available(*, deprecated, message: "Not Safe, should avoid using it")
+    weak var unsafeSessionWindowController: SpaceSessionWindowController? {
+        window?.windowController as? SpaceSessionWindowController
+    }
 }

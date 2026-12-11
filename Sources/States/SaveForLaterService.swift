@@ -303,7 +303,7 @@ enum SaveForLaterService {
     /// in any window. The library page the Library hosts is a tab of its
     /// window too, off the strip, and its broker calls name it.
     private static func findTab(_ tabId: Int) -> (tab: Tab, state: BrowserState)? {
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = controller.browserState
             if let tab = state.tabs.first(where: { $0.guid == tabId }) {
                 return (tab, state)
@@ -379,7 +379,7 @@ enum SaveForLaterService {
             value: "Cancel",
             comment: "Folio - Cancel button of the add-note dialog"))
         alert.window.initialFirstResponder = field
-        let window = SpaceSessionControllersManager.shared.getAllWindows()
+        let window = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { $0.browserState.windowId == windowId })?.window
         let response: NSApplication.ModalResponse
         if let window {
@@ -401,7 +401,7 @@ enum SaveForLaterService {
         AppLogWarn("[SaveForLater] legacy saveForLater.highlight from a " +
                    "pre-3.7 Mirage; the extension now owns highlights")
         Task { @MainActor in
-            guard let windowId = SpaceSessionControllersManager.shared
+            guard let windowId = BrowserWindowControllersManager.shared
                 .getActiveWindowState()?.windowId else { return }
             showToast(
                 title: NSLocalizedString(
@@ -421,7 +421,7 @@ enum SaveForLaterService {
 
     /// Opens Mirage's Folio library page in the active browser Profile.
     static func openLibrary() {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
                   .activeWindowController?.browserState else { return }
         openLibrary(in: state)
     }
@@ -473,7 +473,7 @@ enum SaveForLaterService {
 
     private static func openExtensionPage(_ page: String) {
         guard featureEnabled,
-              let state = SpaceSessionControllersManager.shared
+              let state = BrowserWindowControllersManager.shared
                   .activeWindowController?.browserState else { return }
         state.createTab(extensionPageURL(page), customGuid: nil, focusAfterCreate: true)
     }
@@ -515,7 +515,7 @@ enum SaveForLaterService {
         if let tabId, let found = findTab(tabId) {
             return folderURL(forProfile: found.state.profileId)
         }
-        return folderURL(forProfile: SpaceSessionControllersManager.shared
+        return folderURL(forProfile: BrowserWindowControllersManager.shared
             .getActiveWindowState()?.profileId ?? "")
     }
 
@@ -1072,7 +1072,7 @@ enum SaveForLaterService {
         }
         Task { @MainActor in
             let windowId = payload.tabId.flatMap { findTab($0)?.state.windowId }
-                ?? SpaceSessionControllersManager.shared
+                ?? BrowserWindowControllersManager.shared
                     .getActiveWindowState()?.windowId
             guard let windowId else { return }
             guard let title = toastTitle(forKey: payload.titleKey) else {
@@ -1130,7 +1130,7 @@ enum SaveForLaterService {
     private static func requestExtensionSave(tab: Tab, context: JobContext,
                                              timeout: TimeInterval = 12) async -> Bool {
         let requestId = UUID().uuidString
-        let windowId = SpaceSessionControllersManager.shared.getAllWindows()
+        let windowId = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { controller in
                 controller.browserState.tabs.contains(where: { $0.guid == tab.guid })
             })?.browserState.windowId

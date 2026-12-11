@@ -281,7 +281,7 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
     }
 
     /// The same, in a standalone window.
-    private func showPanel(in controller: SpaceSessionController,
+    private func showPanel(in controller: SpaceSessionWindowController,
                            file: StaticString = #filePath,
                            line: UInt = #line) throws -> NSView {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -375,12 +375,12 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
     }
 
     /// A shell presenting one Space with one focused, mounted tab.
-    private func makeSlot() throws -> (SpaceWindowSlot, SpaceSessionController, NSView) {
+    private func makeSlot() throws -> (SpaceWindowSlot, SpaceSessionWindowController, NSView) {
         let slot = SpaceWindowSlot(manager: manager, initialSpaceId: "first")
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
         let (state, webView) = makeStateWithFocusedTab()
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: "first", account: store.account,
             slot: slot, browserState: state, dormant: true)
         slot.registerWindow(session, for: "first")
@@ -392,13 +392,13 @@ final class ContentFullscreenFloatingSidebarTests: XCTestCase {
 
     /// A standalone Incognito window (Shift-Cmd-N) with one focused, mounted
     /// tab. The caller closes the window.
-    private func makeStandaloneWindow() throws -> (NSWindow, SpaceSessionController, NSView) {
+    private func makeStandaloneWindow() throws -> (NSWindow, SpaceSessionWindowController, NSView) {
         let (state, webView) = makeStateWithFocusedTab(isIncognito: true)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let controller = SpaceSessionController(window: window, windowId: state.windowId,
+        let controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
             browserType: .incognito, profileId: state.profileId, account: store.account, browserState: state)
         XCTAssertFalse(controller.isHosted, "precondition: the window is standalone")
         window.orderFront(nil)

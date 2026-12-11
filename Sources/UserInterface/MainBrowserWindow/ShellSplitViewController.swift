@@ -38,7 +38,7 @@ final class ShellSplitViewController: NSViewController {
     private(set) var sidebar: SidebarViewController?
 
     /// The window's sidebar, made for `session` if this is the first one.
-    func sidebar(startingWith session: SpaceSessionController) -> SidebarViewController {
+    func sidebar(startingWith session: SpaceSessionWindowController) -> SidebarViewController {
         if let sidebar { return sidebar }
         loadViewIfNeeded()
         let sidebar = SidebarViewController(
@@ -676,7 +676,7 @@ final class ShellSplitViewController: NSViewController {
 /// entering one, whose colors it ramps to — through
 /// `BrowserThemeContextProviding`.
 final class ShellSidebarHostViewController: NSViewController, BrowserThemeContextProviding {
-    private(set) weak var themeSession: SpaceSessionController?
+    private(set) weak var themeSession: SpaceSessionWindowController?
 
     var providedBrowserThemeContext: BrowserThemeContext? {
         themeSession?.browserState.themeContext
@@ -694,7 +694,7 @@ final class ShellSidebarHostViewController: NSViewController, BrowserThemeContex
     }
 
     /// Points the backdrop at `session`'s theme.
-    func followTheme(of session: SpaceSessionController?) {
+    func followTheme(of session: SpaceSessionWindowController?) {
         themeSession = session
         backdrop.rebindThemeProvider()
     }
@@ -752,7 +752,7 @@ final class ShellSidebarHostViewController: NSViewController, BrowserThemeContex
 /// switch ramps this one backdrop on the slide's clock, in step with the
 /// column, instead of leaving the frame to the leaving tree's theme.
 final class ShellContentHostViewController: NSViewController, BrowserThemeContextProviding {
-    private(set) weak var themeSession: SpaceSessionController?
+    private(set) weak var themeSession: SpaceSessionWindowController?
 
     var providedBrowserThemeContext: BrowserThemeContext? {
         themeSession?.browserState.themeContext
@@ -771,7 +771,7 @@ final class ShellContentHostViewController: NSViewController, BrowserThemeContex
     }
 
     /// Points the backdrop at `session`'s theme.
-    func followTheme(of session: SpaceSessionController?) {
+    func followTheme(of session: SpaceSessionWindowController?) {
         themeSession = session
         backdrop.rebindThemeProvider()
     }

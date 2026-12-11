@@ -782,7 +782,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     /// The window's own buttons in the floating header while the column is
     /// collapsed, in the Balanced and Performance layouts, and in either
     /// header in right-sidebar full screen
-    /// (`SpaceSessionController.applyTrafficLightVisibility`).
+    /// (`SpaceSessionWindowController.applyTrafficLightVisibility`).
     private func updateTrafficLights(layoutMode: LayoutMode) {
         let fullScreen = browserState?.isInFullScreenMode == true
         trafficLightsView.firstCenter = trafficLightsFirstCenter
@@ -989,7 +989,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }
 
     @objc private func searchTabsButtonClicked() {
-        browserState?.windowController?.toggleSearchTabs(attachedTo: searchTabsButton)
+        browserState?.sessionWindowController?.toggleSearchTabs(attachedTo: searchTabsButton)
     }
     
     @objc private func backButtonClicked() {

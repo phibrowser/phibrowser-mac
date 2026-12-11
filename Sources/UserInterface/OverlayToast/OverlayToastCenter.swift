@@ -271,7 +271,7 @@ final class OverlayToastCenter: ObservableObject {
     private static func resolveTarget(_ target: OverlayToastTarget) -> Int? {
         switch target {
         case .activeWindow:
-            return SpaceSessionControllersManager.shared.getActiveWindowState()?.windowId
+            return BrowserWindowControllersManager.shared.getActiveWindowState()?.windowId
         case .windowId(let windowId):
             return windowId
         }

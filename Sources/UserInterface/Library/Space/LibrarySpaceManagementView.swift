@@ -577,7 +577,7 @@ final class LibrarySpaceManagementController: NSViewController,
     }
 
     private var conversionState: BrowserState? {
-        liveState ?? SpaceSessionControllersManager.shared.getAllWindows().map(\.browserState).first {
+        liveState ?? BrowserWindowControllersManager.shared.getAllWindows().map(\.browserState).first {
             !$0.isIncognito && $0.localStore.identifier == contents.storeIdentifier
                 && $0.profileId == contents.scope.profileId && $0.spaceId == contents.scope.spaceId
         }
@@ -631,7 +631,7 @@ final class LibrarySpaceManagementController: NSViewController,
     private func prepareLiveBookmarksForRemoval(_ bookmarks: [Bookmark], moving: Bool, excluding state: BrowserState? = nil) {
         Self.prepareLiveBookmarksForRemoval(bookmarks, scope: contents.scope,
             storeIdentifier: contents.storeIdentifier,
-            states: SpaceSessionControllersManager.shared.getAllWindows().map(\.browserState).filter { $0 !== state },
+            states: BrowserWindowControllersManager.shared.getAllWindows().map(\.browserState).filter { $0 !== state },
             moving: moving)
     }
 
@@ -652,7 +652,7 @@ final class LibrarySpaceManagementController: NSViewController,
     }
 
     private func detachRemovedPins(_ ids: Set<String>) {
-        for controller in SpaceSessionControllersManager.shared.getAllWindows()
+        for controller in BrowserWindowControllersManager.shared.getAllWindows()
             where controller.browserState.localStore.identifier == contents.storeIdentifier {
             controller.browserState.detachLiveTabsFromRemovedPins(ids)
         }
@@ -926,11 +926,12 @@ final class LibrarySpaceManagementController: NSViewController,
               !bookmark.isFolder else { return }
         open(itemID: bookmark.guid, isPin: false)
     }
-    private var browserOwner: SpaceSessionController? {
+    private var browserOwner: SpaceSessionWindowController? {
         guard let window = view.window else { return nil }
         // Overlay Library lives in a child panel; its parent owns the browser session.
         return (window.windowController as? LibraryWindowController)?.browserOwner
-            ?? SpaceSessionControllersManager.shared.findControllerWith(window: window.parent ?? window)
+            ?? (BrowserWindowControllersManager.shared.findControllerWith(window: window.parent ?? window)
+                as? SpaceSessionWindowController)
     }
 
     private func open(itemID: String, isPin: Bool) {

@@ -129,7 +129,7 @@ final class ShellWindowTitleTests: XCTestCase {
 
     /// A shell presenting the first of two Space instances, neither with its
     /// Browser yet.
-    private func makeSlot() throws -> (SpaceWindowSlot, [SpaceSessionController]) {
+    private func makeSlot() throws -> (SpaceWindowSlot, [SpaceSessionWindowController]) {
         let slot = SpaceWindowSlot(manager: manager, initialSpaceId: Self.spaceIds[0])
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
@@ -137,7 +137,7 @@ final class ShellWindowTitleTests: XCTestCase {
             nextWindowId += 1
             let state = UnseededBrowserState(windowId: nextWindowId, localStore: store,
                 profileId: LocalStore.defaultProfileId, spaceId: spaceId)
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: spaceId, account: store.account,
                 slot: slot, browserState: state, dormant: true)
             slot.registerWindow(session, for: spaceId)
@@ -150,7 +150,7 @@ final class ShellWindowTitleTests: XCTestCase {
     /// Stands in for the hidden window of the Browser Chromium spawns for
     /// `session`, titled as Chromium titles it.
     @discardableResult
-    private func attachChromiumWindow(titled title: String, to session: SpaceSessionController) -> NSWindow {
+    private func attachChromiumWindow(titled title: String, to session: SpaceSessionWindowController) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

@@ -373,7 +373,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// The session's own page of the panel's sidebar; a state without a
     /// session has nothing to host.
     private func page(for state: BrowserState) -> SidebarSpacePageViewController? {
-        state.windowController?.mainSplitViewController.floatingSidebarPage
+        state.sessionWindowController?.mainSplitViewController.floatingSidebarPage
     }
 
     /// The panel's one sidebar, made for the first Space that needs it and
@@ -381,7 +381,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     private func contentController(for state: BrowserState) -> FloatingSidebarViewController? {
         if let floatingSidebarViewController { return floatingSidebarViewController }
         guard let panelContentView,
-              let mediaController = state.windowController?.mainSplitViewController.mediaController
+              let mediaController = state.sessionWindowController?.mainSplitViewController.mediaController
         else { return nil }
         let content = FloatingSidebarViewController(presented: PresentedSession(presenting: state),
                                                     mediaController: mediaController)
@@ -473,7 +473,7 @@ final class FloatingSidebarHostViewController: NSViewController {
 
     /// The docked column's sidebar for the presented session.
     private var columnSidebar: MainSplitViewController? {
-        browserState?.windowController?.mainSplitViewController
+        browserState?.sessionWindowController?.mainSplitViewController
     }
 
     /// Puts the panel in place as the cover. Returns false, changing nothing,
@@ -1314,7 +1314,7 @@ final class FloatingSidebarHostViewController: NSViewController {
             split.adoptFloatingSidebarWidth(clamped)
         } else {
             lastExpandedWidthOutsideShell = clamped
-            browserState?.windowController?.mainSplitViewController.adoptFloatingSidebarWidth(clamped)
+            browserState?.sessionWindowController?.mainSplitViewController.adoptFloatingSidebarWidth(clamped)
         }
         applyFloatingSidebarWidth()
     }
@@ -1504,7 +1504,7 @@ final class FloatingSidebarHostViewController: NSViewController {
                   state.focusingTab?.isInContentFullscreen == true else { return }
             let current = window.firstResponder
             guard current == nil || current === window else { return }
-            state.windowController?.mainSplitViewController.webContentContainerViewController.focusWebContent()
+            state.sessionWindowController?.mainSplitViewController.webContentContainerViewController.focusWebContent()
         }
     }
 

@@ -629,11 +629,11 @@ class AccountViewModel: ObservableObject {
         
         // Step 5: close all auxiliary windows, including settings and account web pages.
         AppLogDebug("🚪 [Logout] Step 5: Closing non-browser windows")
-        SpaceSessionControllersManager.shared.closeNonBrowserWindows()
+        BrowserWindowControllersManager.shared.closeNonBrowserWindows()
         
         // Step 6: close every browser window.
         AppLogDebug("🚪 [Logout] Step 6: Closing all browser windows")
-        SpaceSessionControllersManager.shared.closeAllWindows()
+        BrowserWindowControllersManager.shared.closeAllWindows()
         AppLogDebug("🚪 [Logout] All browser windows close requested")
         
         // Step 7: reopen the login window and return to onboarding.

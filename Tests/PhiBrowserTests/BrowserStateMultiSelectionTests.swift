@@ -260,13 +260,13 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         )
         let event = try makeKeyDownEvent(in: window, characters: "\u{1B}", keyCode: 53)
 
-        XCTAssertNil(SpaceSessionController.handleMultiSelectionEscape(
+        XCTAssertNil(SpaceSessionWindowController.handleMultiSelectionEscape(
             event,
             in: window,
             browserState: state
         ))
         XCTAssertFalse(state.multiSelection.isActive)
-        let unhandledEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let unhandledEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             event,
             in: window,
             browserState: state
@@ -294,12 +294,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let escape = try makeKeyDownEvent(in: eventWindow, characters: "\u{1B}", keyCode: 53)
         let regularKey = try makeKeyDownEvent(in: eventWindow, characters: "x", keyCode: 7)
 
-        let otherWindowEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let otherWindowEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             escape,
             in: otherWindow,
             browserState: state
         )
-        let regularKeyEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let regularKeyEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             regularKey,
             in: eventWindow,
             browserState: state

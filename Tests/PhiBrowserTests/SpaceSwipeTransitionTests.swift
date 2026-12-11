@@ -411,7 +411,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         }
     }
 
-    private func makeStandaloneStrip(slot: SpaceWindowSlot, owner: SpaceSessionController? = nil,
+    private func makeStandaloneStrip(slot: SpaceWindowSlot, owner: SpaceSessionWindowController? = nil,
                                      width: CGFloat = 220) throws -> StandaloneStrip {
         let row = SpacesStripRowView(manager: manager, slot: slot, resolveOwnerController: { owner })
         let frame = NSRect(x: 0, y: 0, width: width, height: SpacesStripRowView.height)
@@ -496,11 +496,11 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             split.floatingSidebarHost.showFloatingSidebar()
             split.view.layoutSubtreeIfNeeded()
         }
-        func page(_ session: SpaceSessionController) -> SidebarSpacePageViewController {
+        func page(_ session: SpaceSessionWindowController) -> SidebarSpacePageViewController {
             floating ? session.mainSplitViewController.floatingSidebarPage
                 : session.mainSplitViewController.sidebarPage
         }
-        func slide(_ session: SpaceSessionController) throws -> (layer: CALayer, animation: CABasicAnimation) {
+        func slide(_ session: SpaceSessionWindowController) throws -> (layer: CALayer, animation: CABasicAnimation) {
             let layer = try XCTUnwrap(page(session).spaceSwitchBandViews.last?.layer)
             return (layer, try XCTUnwrap(layer.animation(forKey: "phi.hostedBandSlide") as? CABasicAnimation))
         }
@@ -575,7 +575,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             state.tabs = [Tab(guid: nextWindowId, url: "https://example.test", isActive: true,
                               index: 0, title: id)]
             state.updateNormalTabs()
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: nextWindowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: nextWindowId,
                 profileId: state.profileId, spaceId: id, account: account, slot: slot,
                 browserState: state, dormant: true)
             session.hostSidebarViewInShell()

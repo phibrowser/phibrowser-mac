@@ -496,7 +496,8 @@ extension CreateSpacePanel {
     /// (Comfortable) — or any window without a usable sidebar surface —
     /// falls back to the standalone window.
     static func requestCreation(initialProfileId: String?) {
-        if let wc = SpaceSessionControllersManager.shared.activeWindowController,
+        if let wc = BrowserWindowControllersManager.shared.activeWindowController
+            as? SpaceSessionWindowController,
            !wc.browserState.layoutMode.isTraditional {
             if !wc.browserState.sidebarCollapsed {
                 if let sidebar = wc.mainSplitViewController.sidebarViewController,

@@ -3770,7 +3770,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
         else { return }
 
         let pt = CGPoint(x: screenPoint.x, y: screenPoint.y)
-        let overPhiTabChrome = SpaceSessionControllersManager.shared.getAllWindows()
+        let overPhiTabChrome = BrowserWindowControllersManager.shared.getAllWindows()
             .contains { $0.containsTabDragBoundary(at: pt) }
         guard !overPhiTabChrome else { return }
 
@@ -3978,7 +3978,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
     
     private func sourceBrowserState(for pasteboard: NSPasteboard) -> BrowserState? {
         guard let sourceId = dragSourceWindowId(from: pasteboard) else { return nil }
-        return SpaceSessionControllersManager.shared.getBrowserState(for: sourceId)
+        return BrowserWindowControllersManager.shared.getBrowserState(for: sourceId)
     }
     
     private func isCrossWindowDrag(_ pasteboard: NSPasteboard) -> Bool {
@@ -4027,7 +4027,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
     }
 
     private func tabIsInSplitInAnyWindow(_ tab: Tab) -> Bool {
-        SpaceSessionControllersManager.shared.getAllWindows().contains {
+        BrowserWindowControllersManager.shared.getAllWindows().contains {
             $0.browserState.splitGroup(forTabId: tab.guid) != nil
         }
     }
@@ -4456,7 +4456,7 @@ extension SidebarTabListViewController: SidebarTabListItemOwner {
     }
     
     func newTabClicked(_ item: any SidebarItem) {
-        browserState.windowController?.newBrowserTab(nil)
+        browserState.sessionWindowController?.newBrowserTab(nil)
     }
 
     private func triggerFarringdonCleanup() {
@@ -5099,7 +5099,7 @@ extension SidebarTabListViewController {
         floatingView.scrollView = scrollView
         floatingView.cellView.configure(with: item)
         floatingView.cellView.clickAction = { [weak self] in
-            self?.browserState.windowController?.newBrowserTab(nil)
+            self?.browserState.sessionWindowController?.newBrowserTab(nil)
         }
         floatingView.hoverStateChanged = { [weak self] hovering in
             self?.setVisibleTabHoverSuppressed(hovering)

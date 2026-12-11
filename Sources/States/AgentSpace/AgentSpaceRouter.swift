@@ -531,7 +531,8 @@ enum AgentSpaceRouter {
         let windowId = json(context.payload)?["windowId"] as? Int
         let size = MainActor.assumeIsolated { () -> CGSize? in
             if let windowId, windowId != 0,
-               let controller = SpaceSessionControllersManager.shared.controller(for: windowId),
+               let controller = BrowserWindowControllersManager.shared.controller(for: windowId)
+                as? SpaceSessionWindowController,
                let size = taskPageAreaSize(of: controller, windowId: windowId) {
                 return size
             }

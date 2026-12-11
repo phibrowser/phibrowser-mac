@@ -49,7 +49,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     override func tearDown() async throws {
         subscriptions.removeAll()
         manager.discardSpacePrewarm()
-        SpaceSessionControllersManager.shared.removeDanglingWindowsForTesting(ids: danglingWindowIds)
+        BrowserWindowControllersManager.shared.removeDanglingWindowsForTesting(ids: danglingWindowIds)
         danglingWindowIds.removeAll()
         for slot in manager.slots { slot.closeShellIfPresent() }
         chromiumWindows.forEach { $0.close() }
@@ -71,7 +71,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     }
 
     func testMaterializedDanglingWindowAdoptsItsSurfaceBeforeReplayingPendingTabs() throws {
-        let registry = SpaceSessionControllersManager.shared
+        let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()
         let windowId = Self.takeWindowId()
         let chromiumWindow = makeChromiumWindow(for: slot)
@@ -104,7 +104,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
             .store(in: &subscriptions)
         registry.processDanglingWindowForTesting(record, account: store.account, migrationReceipt: nil)
 
-        let instance = try XCTUnwrap(registry.controller(for: windowId))
+        let instance = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
         XCTAssertTrue(instance.browserState.contentSurfaceView === hostingView)
         XCTAssertEqual(events, ["surface", "tab"])
         let container = instance.mainSplitViewController.webContentContainerViewController
@@ -115,7 +115,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     /// Signing in from Guest gives the migrated bookmarks and pins new
     /// identifiers; an open tab bound to one follows it, in Chromium too.
     func testMaterializedDanglingWindowRebindsItsTabsToTheMigratedRecords() throws {
-        let registry = SpaceSessionControllersManager.shared
+        let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()
         let windowId = Self.takeWindowId()
         registry.addDanglingWindow(makeChromiumWindow(for: slot), windowId: windowId, browserType: .normal,
@@ -143,7 +143,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     }
 
     func testReboundWindowKeepsItsSurface() throws {
-        let registry = SpaceSessionControllersManager.shared
+        let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()
         let windowId = Self.takeWindowId()
         let old = makeSpaceInstance(in: slot, spaceId: "first", windowId: windowId)
@@ -159,7 +159,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
         // surface again.
         registry.rebindWindowControllerForTesting(old, to: makeOtherAccount(), migrationReceipt: nil)
 
-        let replacement = try XCTUnwrap(registry.controller(for: windowId))
+        let replacement = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
         XCTAssertFalse(replacement === old)
         XCTAssertTrue(replacement.browserState.contentSurfaceView === hostingView)
         let container = replacement.mainSplitViewController.webContentContainerViewController
@@ -169,7 +169,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     }
 
     func testWindowCreatedWithBrowserAccessAdoptsItsSurfaceDirectly() throws {
-        let registry = SpaceSessionControllersManager.shared
+        let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()
         let windowId = Self.takeWindowId()
         let instance = makeSpaceInstance(in: slot, spaceId: "first", windowId: windowId)
@@ -208,16 +208,16 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
     /// A live Space instance in `slot`'s shell, as `mainBrowserWindowCreated`
     /// builds one with browser access.
     private func makeSpaceInstance(in slot: SpaceWindowSlot, spaceId: String,
-                                   windowId: Int) -> SpaceSessionController {
+                                   windowId: Int) -> SpaceSessionWindowController {
         let chromiumWindow = makeChromiumWindow(for: slot)
         let state = BrowserState(windowId: windowId, localStore: store, profileId: "Default", spaceId: spaceId)
-        return SpaceSessionController(window: slot.shell!.window, windowId: windowId,
+        return SpaceSessionWindowController(window: slot.shell!.window, windowId: windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             slot: slot, browserState: state, chromiumWindow: chromiumWindow)
     }
 
     /// Shows `instance` in `slot`'s shell and lays its tree out there.
-    private func present(_ instance: SpaceSessionController, in slot: SpaceWindowSlot) {
+    private func present(_ instance: SpaceSessionWindowController, in slot: SpaceWindowSlot) {
         slot.presentRequestedSession(instance, activate: false)
         slot.shell?.split.setSidebarGeometry(width: 240, collapsed: false)
         slot.shell?.split.view.layoutSubtreeIfNeeded()

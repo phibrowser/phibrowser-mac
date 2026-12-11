@@ -257,7 +257,7 @@ class LoginController {
                     guard armGuestMigrationRecovery(
                         targetUserID: targetUserID
                     ) else { return }
-                    SpaceSessionControllersManager.shared
+                    BrowserWindowControllersManager.shared
                         .setGuestTransitionInteractionBlocked(true)
                     AppLogInfo(
                         "🔐 [GuestMigration] Matching staged credentials found " +
@@ -278,7 +278,7 @@ class LoginController {
             case .requiresTargetRecovery(let targetUserID):
                 guard armGuestMigrationRecovery(targetUserID: targetUserID)
                 else { return }
-                SpaceSessionControllersManager.shared
+                BrowserWindowControllersManager.shared
                     .setGuestTransitionInteractionBlocked(true)
                 AppLogInfo(
                     "🔐 [GuestMigration] Pending journal keeps Guest access " +
@@ -293,7 +293,7 @@ class LoginController {
             // Fail closed. The unreadable journal may describe a Guest
             // directory that has already crossed the atomic staging boundary.
             if armGuestMigrationRecovery(targetUserID: nil) {
-                SpaceSessionControllersManager.shared
+                BrowserWindowControllersManager.shared
                     .setGuestTransitionInteractionBlocked(true)
             }
         }
@@ -354,7 +354,7 @@ class LoginController {
                 showLoginWindow()
                 return .requiresAccountRecovery
             }
-            SpaceSessionControllersManager.shared
+            BrowserWindowControllersManager.shared
                 .setGuestTransitionInteractionBlocked(true)
             showLoginWindow()
             return .requiresAccountRecovery
@@ -841,7 +841,7 @@ class LoginController {
         }
 
         let sourceAccount = AccountController.defaultAccount
-        let windowManager = SpaceSessionControllersManager.shared
+        let windowManager = BrowserWindowControllersManager.shared
         windowManager.setGuestTransitionInteractionBlocked(true)
         AIChatSidebarStateStore.shared.beginGuestAccountTransition()
 
@@ -991,7 +991,7 @@ class LoginController {
                 .shouldSuppressPostLoginRegularWindowForPendingKioskOpen
                 ?? false
         if !pendingKioskOwnsPostLoginPresentation,
-           SpaceSessionControllersManager.shared.getFirstAvailableWindowId() == nil {
+           BrowserWindowControllersManager.shared.getFirstAvailableWindowId() == nil {
             ChromiumLauncher.sharedInstance().bridge?
                 .applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         } else {

@@ -7,7 +7,7 @@ import Cocoa
 import Foundation
 
 protocol MainBrowserWindowLookup {
-    func controller(for windowId: Int) -> SpaceSessionController?
+    func controller(for windowId: Int) -> BrowserWindowController?
 }
 
 /// Represents a browser window created before browser access is available.
@@ -20,7 +20,7 @@ struct DanglingWindow {
     let spaceId: String
     let isWebAuthenticationSession: Bool
     /// Slot resolved at window-creation time (pre-login). Captured here so
-    /// `processDanglingWindow` hands it to the real `SpaceSessionController`
+    /// `processDanglingWindow` hands it to the real `BrowserWindowController`
     /// without re-resolving — the slot already holds any pending spawn
     /// intent / frame for this windowId.
     weak var slot: SpaceWindowSlot?
@@ -39,7 +39,7 @@ struct DanglingWindow {
     var contentSurfaceView: NSView?
 }
 
-class SpaceSessionControllersManager: MainBrowserWindowLookup {
+class BrowserWindowControllersManager: MainBrowserWindowLookup {
     private struct RebindGroupSnapshot {
         let token: String
         let title: String
@@ -57,15 +57,15 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         let wasKey: Bool
     }
 
-    static let shared = SpaceSessionControllersManager()
+    static let shared = BrowserWindowControllersManager()
 
     /// Chromium windows the shell deliberately leaves unmanaged: browser types
-    /// that never get a `SpaceSessionController`, such as web-app windows
+    /// that never get a `BrowserWindowController`, such as web-app windows
     /// (Phi Chat, hosted by its macOS app shim). Bridge events scoped to these
     /// ids are expected and must not be reported as missing windows.
     private var unmanagedWindowIds: Set<Int> = []
     private var unmanagedWindowCloseObservers: [Int: NSObjectProtocol] = [:]
-    private(set) var activeWindowController: SpaceSessionController? {
+    private(set) var activeWindowController: BrowserWindowController? {
         didSet {
             guard oldValue !== activeWindowController else { return }
             NotificationCenter.default.post(
@@ -74,7 +74,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
             )
         }
     }
-    private var windowControllers: Set<SpaceSessionController> = []
+    private var windowControllers: Set<BrowserWindowController> = []
 
     @MainActor
     func revokeOmniboxContexts(reason: String, account: Account? = nil, permanently: Bool = false) {
@@ -89,7 +89,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         }
     }
     
-    /// Windows waiting to be converted to SpaceSessionController.
+    /// Windows waiting to be converted to BrowserWindowController.
     private(set) var danglingWindows: [DanglingWindow] = []
 
     /// Original per-window interaction state captured while Guest-to-account
@@ -344,7 +344,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
             customValueUpdates = []
         }
 
-        // Create the SpaceSessionController now that browser access is ready.
+        // Create the BrowserWindowController now that browser access is ready.
         // The slot was resolved at addDanglingWindow time; if it was dropped
         // by the manager in the meantime (unlikely pre-login but defensive),
         // fall back to a fresh slot for slot-owned windows so the new
@@ -442,7 +442,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         }
     }
     
-    func retainWindowControllerUntilWindowClosed(_ windowController: SpaceSessionController) {
+    func retainWindowControllerUntilWindowClosed(_ windowController: BrowserWindowController) {
         assert(Thread.isMainThread)
         guard !windowControllers.contains(windowController),
               let window = windowController.window,
@@ -463,7 +463,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                                                selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification,
                                                object: lifecycleWindow)
-        // A hosted shell reports key status through `ShellWindowController`
+        // A hosted shell reports key status through `ShellWindowCoordinator`
         // (`noteWindowBecameKey`), resolving to the presented session.
         if !windowController.isHosted {
             NotificationCenter.default.addObserver(self,
@@ -474,11 +474,11 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     }
 
     /// Hosted-window mode: tracks a session built ahead of its Browser (see
-    /// `SpaceSessionController.isDormant`). No close observer — there is no
+    /// `BrowserWindowController.isDormant`). No close observer — there is no
     /// window to close yet; `noteChromiumWindowAttached` adds it when the
     /// Browser arrives, `releaseDormantSession` drops a session that never
     /// gets one.
-    func retainDormantSession(_ windowController: SpaceSessionController) {
+    func retainDormantSession(_ windowController: BrowserWindowController) {
         assert(Thread.isMainThread)
         guard !windowControllers.contains(windowController),
               let window = windowController.window else { return }
@@ -486,7 +486,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         applyGuestTransitionInteractionBlockIfNeeded(to: window)
     }
 
-    func noteChromiumWindowAttached(_ windowController: SpaceSessionController) {
+    func noteChromiumWindowAttached(_ windowController: BrowserWindowController) {
         assert(Thread.isMainThread)
         guard windowControllers.contains(windowController),
               let lifecycleWindow = windowController.lifecycleWindow else { return }
@@ -496,7 +496,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                                                object: lifecycleWindow)
     }
 
-    func releaseDormantSession(_ windowController: SpaceSessionController) {
+    func releaseDormantSession(_ windowController: BrowserWindowController) {
         assert(Thread.isMainThread)
         windowControllers.remove(windowController)
         if activeWindowController === windowController {
@@ -530,7 +530,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         presentationRequest: KioskWindowPresentationRequest? = nil,
         chromiumWindow: NSWindow? = nil,
         dormant: Bool = false
-    ) -> SpaceSessionController {
+    ) -> BrowserWindowController {
         if browserType == .kiosk || browserType == .kioskIncognito {
             return KioskBrowserWindowController(
                 window: window,
@@ -541,7 +541,11 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
                 account: account
             )
         }
-        return SpaceSessionController(
+        if browserType == .shadow {
+            return BrowserWindowController(shadowWindow: window, windowId: windowId,
+                                           profileId: profileId, spaceId: spaceId, account: account)
+        }
+        return SpaceSessionWindowController(
             window: window,
             windowId: windowId,
             browserType: browserType,
@@ -685,7 +689,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     /// and block input on every window while it runs.
     @MainActor
     func rebindWindowControllerForTesting(
-        _ oldController: SpaceSessionController,
+        _ oldController: BrowserWindowController,
         to account: Account,
         migrationReceipt: GuestDataMigrationReceipt?
     ) {
@@ -694,7 +698,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
 
     @MainActor
     private func rebindWindowController(
-        _ oldController: SpaceSessionController,
+        _ oldController: BrowserWindowController,
         to account: Account,
         migrationReceipt: GuestDataMigrationReceipt?
     ) {
@@ -745,11 +749,12 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
 
         // Eviction is deliberately side-effect-light: unlike unregisterWindow,
         // it neither hands the slot to a sibling nor starts a close cascade.
-        if oldController.browserType == .normal
+        if let oldSession = oldController as? SpaceSessionWindowController,
+           oldController.browserType == .normal
             || oldController.browserType == .incognitoSpace
             || oldController.browserType == .agentSpace {
             _ = oldController.slot?.prepareAccountTransitionWindowReplacement(
-                oldController,
+                oldSession,
                 from: oldController.spaceId,
                 to: destinationSpaceId
             )
@@ -758,7 +763,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         // (and Chromium learns it is no longer presented) before the
         // replacement presents its own tree; the shell itself stays as it is.
         if oldController.isHosted {
-            oldController.leaveShell()
+            (oldController as? SpaceSessionWindowController)?.leaveShell()
         }
         detachWindowControllerForRebind(oldController, window: window)
 
@@ -949,7 +954,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     }
 
     private func detachWindowControllerForRebind(
-        _ controller: SpaceSessionController,
+        _ controller: BrowserWindowController,
         window: NSWindow
     ) {
         NotificationCenter.default.removeObserver(
@@ -1016,20 +1021,21 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         WindowThemeMessageRouter.shared.stopObservingWindow(windowId: windowController.windowId)
         OverlayToastCenter.shared.clearWindow(windowId: windowController.windowId)
         // Normal, Incognito Space, and agent-Space windows live in slots
-        // (mirrors the registerWindow gate in SpaceSessionController.init).
+        // (mirrors the registerWindow gate in SpaceSessionWindowController.init).
         // Skipping the Incognito Space's window here left its dead controller
         // registered: a window-driven cascade that included the Incognito Space
         // never drained its last entry, so the cascade-veto recovery "recovered"
         // onto the already-closed NSWindow and surfaced a blank shell. Agent
         // Space windows register too, so they must unregister here as well.
-        if windowController.browserType == .normal || windowController.browserType == .incognitoSpace || windowController.browserType == .agentSpace {
+        if let session = windowController as? SpaceSessionWindowController,
+           windowController.browserType == .normal || windowController.browserType == .incognitoSpace || windowController.browserType == .agentSpace {
             // Slot.unregisterWindow handles the per-slot "surface another
             // visible controller if this was the visible one" logic and
             // asks SpaceManager to drop the slot when it becomes empty. Agent
-            // Space windows register (see SpaceSessionController.init), so
+            // Space windows register (see SpaceSessionWindowController.init), so
             // they must unregister here too or their slot/window leaks when the
             // Space is closed.
-            windowController.slot?.unregisterWindow(windowController, for: windowController.spaceId)
+            windowController.slot?.unregisterWindow(session, for: windowController.spaceId)
         }
         // Shadow windows live outside slots entirely (see
         // AgentSpaceManager+Shadow.swift). Chromium can still tear one down on
@@ -1058,7 +1064,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     
     @objc private func windowDidBecomeKey(_ noti: NSNotification) {
         guard let window = noti.object as? NSWindow,
-              let windowController = window.windowController as? SpaceSessionController else {
+              let windowController = window.windowController as? BrowserWindowController else {
             return
         }
         activeWindowController = windowController
@@ -1071,7 +1077,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     }
 
     /// Hosted-window mode: a shell became key — its presented session is now
-    /// the active controller. Called by `ShellWindowController`.
+    /// the active controller. Called by `ShellWindowCoordinator`.
     func noteWindowBecameKey(_ window: NSWindow) {
         guard let windowController = findControllerWith(window: window) else { return }
         activeWindowController = windowController
@@ -1082,7 +1088,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     /// shell stays key across a Space switch, so no key notification announces
     /// that the session standing for it changed; if the shell is key, the
     /// presented session is the active controller from now on.
-    func notePresentedInShell(_ controller: SpaceSessionController) {
+    func notePresentedInShell(_ controller: BrowserWindowController) {
         // The shell's window group: a switch made while one of its child
         // panels holds key (peek, reader, find bar) is still the user's
         // window, and the menu actions reading `activeWindowController`
@@ -1103,7 +1109,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     /// The controller whose life the close of `window` ends: the adopted
     /// window's controller, or in hosted mode the session backed by that
     /// Chromium window.
-    private func controller(forLifecycleWindow window: NSWindow) -> SpaceSessionController? {
+    private func controller(forLifecycleWindow window: NSWindow) -> BrowserWindowController? {
         windowControllers.first { $0.lifecycleWindow === window }
     }
     
@@ -1138,7 +1144,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         }
     }
 
-    func controller(for windowId: Int) -> SpaceSessionController? {
+    func controller(for windowId: Int) -> BrowserWindowController? {
         windowControllers.first(where: { $0.windowId == windowId })
     }
     
@@ -1150,7 +1156,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     /// under the click. A right-click does not make its window key, so
     /// `activeWindowController` can be another window's Space. Falls back to
     /// it for menus not opened from a window (the menu bar).
-    func controllerUnderContextClick() -> SpaceSessionController? {
+    func controllerUnderContextClick() -> BrowserWindowController? {
         if let window = NSApp.currentEvent?.window,
            let controller = findControllerWith(window: window) {
             return controller
@@ -1158,7 +1164,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         return activeWindowController
     }
 
-    func findControllerWith(window: NSWindow) -> SpaceSessionController? {
+    func findControllerWith(window: NSWindow) -> BrowserWindowController? {
         if let presented = windowControllers.first(where: { $0.window === window && $0.isPresentedOrLegacy }) {
             return presented
         }
@@ -1176,7 +1182,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
     
     /// Returns every tracked browser window controller. Dormant sessions are
     /// left out: they carry a reserved window id no Browser answers to yet.
-    func getAllWindows() -> [SpaceSessionController] {
+    func getAllWindows() -> [BrowserWindowController] {
         return windowControllers.filter { !$0.isDormant }
     }
 
@@ -1225,7 +1231,7 @@ class SpaceSessionControllersManager: MainBrowserWindowLookup {
         let auxiliaryWindows = windows.filter {
             !browserWindowIDs.contains(ObjectIdentifier($0))
                 && !($0 is ShellWindow)
-                && !($0.windowController is SpaceSessionController)
+                && !($0.windowController is BrowserWindowController)
         }
         for window in auxiliaryWindows {
             if let parent = window.sheetParent {

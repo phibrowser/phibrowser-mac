@@ -49,9 +49,18 @@ integration as never storing the master password.
 
 The record can also contain the server selection and a two-factor remember
 token. The app writes helper `persist` events, loads the record on a later
-launch and sends `restore` before other requests. A restore failure clears the
-stored session. Logout and uninstall have explicit persistence cleanup paths;
-uninstall fences later writes before deleting and verifying the Keychain item.
+launch and sends `restore` before other requests. A temporary network error
+tagged by the helper gets one retry after one second. The helper handles a
+temporary initial sync failure on its authenticated client. An exhausted
+retry or unclassified error leaves the Keychain record available for a
+later launch. Older helpers may report an unclassified error.
+
+A verification challenge triggers a locked restore without the password or
+remember token. Only a confirmed locked reply replaces the stored record.
+The next status request checks whether the helper actually unlocked the vault.
+Logs contain fixed outcome labels and Keychain diagnostics. Never log restore
+frames or server messages. Logout and uninstall have explicit cleanup paths.
+The uninstall process fences later writes before deleting and verifying the Keychain item.
 
 Persisting an account password has a larger impact if recovered than persisting
 a device-scoped derived key. Keychain custody does not make a compromised Phi

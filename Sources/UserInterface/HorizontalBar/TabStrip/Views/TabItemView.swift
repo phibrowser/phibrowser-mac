@@ -111,7 +111,10 @@ final class TabItemView: NSView {
     /// The split this merged cell stands for, and the name it shows while it
     /// shows as one tab.
     private var splitId: String?
-    private var splitTitle: String?
+    private var splitTitle: String? {
+        didSet { setAccessibilityLabel(splitTitle ?? pageAccessibilityTitle) }
+    }
+    private var pageAccessibilityTitle: String?
     private let paneCountBadge = SplitPaneCountBadge()
     private let splitNameLabel = TrailingFadeTextField()
     
@@ -1388,7 +1391,8 @@ final class TabItemView: NSView {
         }
         setAccessibilityRole(.button)
         setAccessibilityIdentifier(identifier)
-        setAccessibilityLabel(title)
+        pageAccessibilityTitle = title
+        setAccessibilityLabel(splitTitle ?? title)
         // A merged split cell hosts every pane behind one cell; expose that
         // so assistive tech (and UI tests) can tell it apart from a
         // single-tab cell — a split that fails to merge renders as plain

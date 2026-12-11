@@ -1256,6 +1256,10 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
         if let split = splitsByKey[key] {
+            if let state = configuredBrowserState, state.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                state.closeSplit(split.groupId)
+                return
+            }
             // Merged in-group split row renders its panes side-by-side —
             // route the close to the pane whose segment the click landed
             // in. Use the cell frame so any leading inset doesn't shift

@@ -23,7 +23,7 @@ build"). A builder needs, besides this repository:
   with uncommitted changes, or differs from the pin.
 
 The core is public since 2026-12-07 under the Apache License 2.0; this branch pins its
-release `v0.4.0`.
+release `v0.5.0`.
 
 ## `PHI_OSS_BUILD`
 

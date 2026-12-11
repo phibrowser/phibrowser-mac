@@ -64,11 +64,13 @@ struct DataCoreSpaceTheme: Equatable, Sendable {
     }
 
     /// What `SetSpaceTheme` leaves: the pin (or none), and no palette; the
-    /// saturations and the slider stay, as the native `setTheme` does.
-    func pinning(_ themeId: String?) -> DataCoreSpaceTheme {
+    /// saturations and the slider stay, as the native `setTheme` does. With
+    /// `keepingPalette` (the command's `keep_palette`, for a theme that the
+    /// app sets by itself) the palette stays as well.
+    func pinning(_ themeId: String?, keepingPalette: Bool = false) -> DataCoreSpaceTheme {
         var next = self
         next.themeId = themeId
-        next.palette = nil
+        if !keepingPalette { next.palette = nil }
         return next
     }
 
@@ -167,14 +169,18 @@ extension DataCoreSpaceRows {
 
 extension DataCoreSpaceCommands {
     /// Pins `themeId` (nil follows the global theme) with the colour that
-    /// the host resolved for it.
-    static func setTheme(space: String, themeId: String?, resolvedColorHex: String) -> Fill {
+    /// the host resolved for it. `keepPalette` is for a theme that the app
+    /// sets by itself and not for one that the user chose: the core then
+    /// keeps the Space's palette (`keep_palette`, core ABI 1.66).
+    static func setTheme(space: String, themeId: String?, resolvedColorHex: String,
+                         keepPalette: Bool = false) -> Fill {
         { command in
             command.setSpaceTheme.space = space
             if let themeId {
                 command.setSpaceTheme.pinned.theme = themeId
                 command.setSpaceTheme.pinned.resolvedColorHex = resolvedColorHex
             }
+            if keepPalette { command.setSpaceTheme.keepPalette = true }
         }
     }
 
@@ -199,12 +205,11 @@ extension DataCoreSpaceCommands {
 }
 
 /// One Space of the launch's pins of the global theme
-/// (`DataCoreSpaceWriter.pinThemes`): the colour that the host resolved for
-/// it, and its palette, which the pin must not cost it.
+/// (`DataCoreSpaceWriter.pinThemes`), with the colour that the host resolved
+/// for it.
 struct DataCoreLaunchPin: Equatable, Sendable {
     let space: String
     let resolvedColorHex: String
-    let palette: DataCoreSpaceTheme.Palette?
 }
 
 /// The creations of the bound account's Spaces that are in flight, so that a
@@ -242,11 +247,13 @@ enum DataCoreSpaceWrites {
 extension DataCoreSpaceWriter {
     /// Pins a theme through the write path. The Space need not be in the
     /// model yet: a creation of it in flight is waited for first.
-    func setTheme(space: String, themeId: String?, resolvedColorHex: String,
+    /// `keepPalette` as in `DataCoreSpaceCommands.setTheme`.
+    func setTheme(space: String, themeId: String?, resolvedColorHex: String, keepPalette: Bool = false,
                   creations: DataCoreSpaceCreations?) async throws -> Phi_Host_V1_Outcome? {
         await creations?.settled(space)
         return try await model.write(decide: {
-            DataCoreSpaceCommands.setTheme(space: space, themeId: themeId, resolvedColorHex: resolvedColorHex)
+            DataCoreSpaceCommands.setTheme(space: space, themeId: themeId, resolvedColorHex: resolvedColorHex,
+                                           keepPalette: keepPalette)
         })
     }
 
@@ -256,30 +263,22 @@ extension DataCoreSpaceWriter {
 
     /// The launch's pins of one theme (`migrateLegacyFollowGlobalPinsIfNeeded`),
     /// one Space after another, so that they do not make each other stale.
-    /// A Space's palette is kept: `SetSpaceTheme` drops a palette, as a theme
-    /// that the user chooses must, so the palette is written back as it was,
-    /// its text included, right after the Space's pin; the legacy store kept
-    /// it through this pin. A write that another writer made stale is sent
-    /// again (`launchPinRounds`): a pin that was taken must not lose its
-    /// palette to a busy store. Answers the Spaces that were not settled, a
-    /// pin or a palette that was not taken.
+    /// A Space's palette is kept, as the legacy store kept it through this
+    /// pin: the pin is not a theme that the user chose, so each is one
+    /// `SetSpaceTheme` with `keep_palette`, and the core changes the theme
+    /// and the colour and leaves the palette, its text included, in the same
+    /// transaction. A write that another writer made stale is sent again
+    /// (`launchPinRounds`). Answers the Spaces whose pin was not taken; the
+    /// next launch pins those again, and their palettes are untouched.
     func pinThemes(_ pins: [DataCoreLaunchPin], themeId: String,
                    creations: DataCoreSpaceCreations?) async -> [String] {
         var unsettled: [String] = []
         for pin in pins {
             let pinned = await Self.whileStale {
                 try await setTheme(space: pin.space, themeId: themeId, resolvedColorHex: pin.resolvedColorHex,
-                                   creations: creations)
+                                   keepPalette: true, creations: creations)
             }
-            guard DataCoreSpaceWrites.taken(pinned) else {
-                unsettled.append(pin.space)
-                continue
-            }
-            guard let palette = pin.palette else { continue }
-            let kept = await Self.whileStale {
-                try await setPresentation(space: pin.space, .palette(palette), creations: creations)
-            }
-            if !DataCoreSpaceWrites.taken(kept) { unsettled.append(pin.space) }
+            if !DataCoreSpaceWrites.taken(pinned) { unsettled.append(pin.space) }
         }
         return unsettled
     }

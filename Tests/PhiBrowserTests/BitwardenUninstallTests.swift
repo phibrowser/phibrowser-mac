@@ -149,3 +149,71 @@ final class BitwardenUninstallTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, SIGKILL)
     }
 }
+
+final class BitwardenRestoreTests: XCTestCase {
+    private let params: [String: Any] = [
+        "masterPassword": "fixture", "twoFactorToken": "fixture",
+        "email": "account@example.invalid", "server": ["apiUrl": "https://example.invalid"],
+    ]
+
+    func testTemporaryNetworkRetriesOnce() throws {
+        for last in [BitwardenRestore.Outcome.unlocked, .temporaryNetwork] {
+            var replies: [BitwardenRestore.Outcome] = [.temporaryNetwork, last]
+            var pauses = 0
+            let result = try BitwardenRestore.run(params: params, request: { input in
+                XCTAssertNotNil(input["masterPassword"])
+                return replies.removeFirst()
+            }, persist: { _ in XCTFail() }, pause: { pauses += 1 })
+            XCTAssertEqual(result, last)
+            XCTAssertEqual(pauses, 1)
+            XCTAssertTrue(replies.isEmpty)
+        }
+    }
+
+    func testVerificationOnlyPersistsConfirmedLock() throws {
+        for last in [BitwardenRestore.Outcome.locked, .unknown, .unlocked] {
+            var writes = 0
+            let result = try BitwardenRestore.run(params: params, request: { input in
+                if input["masterPassword"] != nil { return .verification }
+                XCTAssertNil(input["twoFactorToken"])
+                return last
+            }, persist: { input in
+                XCTAssertNil(input["masterPassword"])
+                XCTAssertNil(input["twoFactorToken"])
+                XCTAssertNotNil(input["server"])
+                XCTAssertNotNil(input["email"])
+                writes += 1
+            }, pause: { XCTFail() })
+            XCTAssertEqual(writes, last == .locked ? 1 : 0)
+            XCTAssertEqual(result, last == .locked ? .locked : .unknown)
+        }
+    }
+
+    func testUnknownOrSyncFailureDoesNotReplayLogin() throws {
+        for outcome in [BitwardenRestore.Outcome.temporarySync, .unknown] {
+            var calls = 0
+            let result = try BitwardenRestore.run(params: params, request: { _ in
+                calls += 1
+                return outcome
+            }, persist: { _ in XCTFail() }, pause: { XCTFail() })
+            XCTAssertEqual(result, outcome)
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
+    func testOnlyRecognizedProtocolValuesDriveRecovery() {
+        XCTAssertEqual(BitwardenRestore.classify(["ok": true, "result": ["status": "unlocked"]]), .unlocked)
+        XCTAssertEqual(BitwardenRestore.classify(["ok": true]), .unknown)
+        XCTAssertEqual(BitwardenRestore.classify(["ok": false, "error": ["message": "twoFactorRequired"]]), .unknown)
+        for code in ["twoFactorRequired", "newDeviceVerificationRequired", "invalidNewDeviceOtp"] {
+            XCTAssertEqual(BitwardenRestore.classify(["ok": false, "error": ["code": code]]), .verification)
+        }
+    }
+
+    func testTransportFailureDoesNotPersist() {
+        struct Disconnected: Error {}
+        XCTAssertThrowsError(try BitwardenRestore.run(params: params, request: { _ in
+            throw Disconnected()
+        }, persist: { _ in XCTFail() }, pause: { XCTFail() }))
+    }
+}

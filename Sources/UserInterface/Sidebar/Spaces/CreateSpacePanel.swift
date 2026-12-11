@@ -499,8 +499,8 @@ extension CreateSpacePanel {
         if let wc = SpaceSessionControllersManager.shared.activeWindowController,
            !wc.browserState.layoutMode.isTraditional {
             if !wc.browserState.sidebarCollapsed {
-                let sidebar = wc.mainSplitViewController.sidebarViewController
-                if sidebar.isViewLoaded, sidebar.view.window != nil, sidebar.view.bounds.width > 120 {
+                if let sidebar = wc.mainSplitViewController.sidebarViewController,
+                   sidebar.isViewLoaded, sidebar.view.window != nil, sidebar.view.bounds.width > 120 {
                     sidebar.showCreateSpaceOverlay(initialProfileId: initialProfileId)
                     return
                 }

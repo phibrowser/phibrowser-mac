@@ -2603,7 +2603,7 @@ class WebContentViewController: NSViewController {
                   let tab = state.tabs.first(where: { $0.guid == movablePaneTabIds[slot] }),
                   let split = state.windowController?.mainSplitViewController,
                   !split.isSidebarCollapsed,
-                  let rowRect = split.sidebarViewController.paneExitRect(for: tab) else {
+                  let rowRect = split.sidebarPage.paneExitRect(for: tab) else {
                 return nil
             }
             return host.convert(rowRect, from: nil)
@@ -2620,7 +2620,7 @@ class WebContentViewController: NSViewController {
                   let tab = state.tabs.first(where: { $0.guid == movablePaneTabIds[slot] }),
                   let split = state.windowController?.mainSplitViewController,
                   !split.isSidebarCollapsed,
-                  split.sidebarViewController.beginDraggingPaneAsTab(tab, event: event) else {
+                  split.sidebarPage.beginDraggingPaneAsTab(tab, event: event) else {
                 return false
             }
             removePane(slot)

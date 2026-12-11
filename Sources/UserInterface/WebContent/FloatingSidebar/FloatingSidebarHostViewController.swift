@@ -14,8 +14,9 @@ enum SidebarHandOffKind {
     case undock
 }
 
-/// Owns the hover panel, trigger and dismissal lifetime for one window.
-/// Hosted Spaces replace its content; their page trees never own the panel.
+/// Owns the hover panel, trigger, dismissal lifetime and the panel's one
+/// sidebar (`FloatingSidebarViewController`) for one window. Hosted Spaces
+/// each keep a page in that sidebar; their page trees never own the panel.
 final class FloatingSidebarHostViewController: NSViewController {
     private(set) weak var browserState: BrowserState?
     private var subscriptions = Set<AnyCancellable>()
@@ -24,7 +25,8 @@ final class FloatingSidebarHostViewController: NSViewController {
     private(set) var floatingSidebarViewController: FloatingSidebarViewController?
     private var sidebarOnRight = false
     private var panelVisualContainer: NSView?
-    private var outgoingContent: FloatingSidebarViewController?
+    /// The leaving Space's page, kept showing while a band slide moves it out.
+    private weak var outgoingPage: SidebarSpacePageViewController?
     private var panelContentView: NSView?
     private var floatingSidebarLeadingConstraint: Constraint?
     private var floatingSidebarWidthConstraint: Constraint?
@@ -80,10 +82,15 @@ final class FloatingSidebarHostViewController: NSViewController {
     private var panelSitePreviewOwnerID: UUID?
     private var sitePreviewObservation: AnyCancellable?
     private var popoverObservers: [NSObjectProtocol] = []
-    /// The presented Space's content was made the panel's while the panel
-    /// was hidden, without activation or layout; `installContent` runs
-    /// before the panel next shows or is realized off screen.
+    /// The presented Space changed while the panel was hidden: its page and
+    /// the sidebar's turn to it wait, with their activation and layout, for
+    /// `installContent`, which runs before the panel next shows or is
+    /// realized off screen.
     private var needsContentInstall = false
+    /// A band slide is showing the entering Space's page beside the leaving
+    /// one; the sidebar turns to it when the slide lands
+    /// (`finishSpaceSwitch`), not before.
+    private var turnsToEnteringPageWhenSwitchEnds = false
 
     var isVisible: Bool { floatingSidebarContainerView?.isHidden == false }
 
@@ -261,9 +268,11 @@ final class FloatingSidebarHostViewController: NSViewController {
         loadViewIfNeeded()
         if browserState !== state {
             subscriptions.removeAll()
-            discardOutgoingContent()
-            let previous = floatingSidebarViewController
-            previous?.dismissCreateSpaceOverlay()
+            // Whatever an earlier switch still owed is superseded by this one.
+            outgoingPage = nil
+            turnsToEnteringPageWhenSwitchEnds = false
+            let previous = floatingSidebarViewController?.presentedPage
+            floatingSidebarViewController?.dismissCreateSpaceOverlay()
             browserState = state
             // The panel's border resolves its theme through the window, and a
             // binding resolves its provider only when set or when the view
@@ -272,24 +281,22 @@ final class FloatingSidebarHostViewController: NSViewController {
             panelContentView?.phiLayer?.setBorderColor(.border)
             if panelContentView != nil {
                 if isVisible {
-                    installContent(for: state, visible: true)
-                } else if let content = content(for: state) {
-                    // The panel is hidden: the presented Space's tree stays
-                    // mounted (hidden) and becomes the panel's content, but
-                    // its activation, layout and row realization wait for
+                    // A band slide brings the entering page in beside the
+                    // leaving one; the sidebar takes it when the slide lands
+                    // (`finishSpaceSwitch`).
+                    installContent(for: state, visible: true,
+                                   besidePrevious: retainingPrevious)
+                    if retainingPrevious { outgoingPage = previous }
+                } else if page(for: state) != nil {
+                    // The panel is hidden: the presented Space's page stays
+                    // hosted (hidden), and the sidebar's turn to it, with
+                    // its activation, layout and row realization, waits for
                     // the collapse-time activation or the first hover
                     // (`ensureFloatingSidebarIfNeeded`). Doing them here
                     // cost ~120 ms of main thread on every docked Space
                     // switch, which held the switch's first frame — and the
                     // strip's motion — until after the band had landed.
-                    mount(content, hidden: true)
-                    floatingSidebarViewController = content
                     needsContentInstall = true
-                }
-                if retainingPrevious && isVisible {
-                    outgoingContent = previous
-                } else if previous !== floatingSidebarViewController {
-                    previous?.view.isHidden = true
                 }
             }
             state.sidebarWidthPublisher.sink { [weak self] width in
@@ -337,26 +344,25 @@ final class FloatingSidebarHostViewController: NSViewController {
         layer.add(spring, forKey: Self.floatingSidebarSlideInAnimationKey)
     }
 
-    /// Keep each session's content resident and active, like the docked
-    /// sidebar. Initial layout runs when the session is hosted, not on return.
+    /// Keep each session's page resident and formed in the panel's sidebar,
+    /// like the docked sidebar's. Initial layout runs when the session is
+    /// hosted, not on return.
     func host(_ state: BrowserState) {
         loadViewIfNeeded()
         ensurePanelIfNeeded()
-        guard let content = content(for: state), content.parent !== self else { return }
-        mount(content, hidden: true)
-        content.prepareForSpaceSwitch()
+        guard let page = page(for: state), let content = contentController(for: state),
+              !content.hostedPages.contains(where: { $0 === page }) else { return }
+        content.host(page)
         view.layoutSubtreeIfNeeded()
     }
 
-    /// A session leaving the shell releases its resident content permanently.
+    /// A session leaving the shell releases its resident page permanently.
     func evictContent(for state: BrowserState) {
-        for content in children.compactMap({ $0 as? FloatingSidebarViewController })
-        where content.state === state {
-            if outgoingContent === content { outgoingContent = nil }
-            if floatingSidebarViewController === content { floatingSidebarViewController = nil }
-            content.view.removeFromSuperview()
-            content.removeFromParent()
-            content.setContentActive(false)
+        if let content = floatingSidebarViewController {
+            for page in content.hostedPages where page.state === state {
+                if outgoingPage === page { outgoingPage = nil }
+                content.evict(page)
+            }
         }
         if browserState === state {
             subscriptions.removeAll()
@@ -364,39 +370,48 @@ final class FloatingSidebarHostViewController: NSViewController {
         }
     }
 
-    /// The session's own resident content; a state without a session has
-    /// nothing to host, and building a second tree here would orphan it.
-    private func content(for state: BrowserState) -> FloatingSidebarViewController? {
-        state.windowController?.mainSplitViewController.floatingSidebarContent
+    /// The session's own page of the panel's sidebar; a state without a
+    /// session has nothing to host.
+    private func page(for state: BrowserState) -> SidebarSpacePageViewController? {
+        state.windowController?.mainSplitViewController.floatingSidebarPage
     }
 
-    private func mount(_ content: FloatingSidebarViewController, hidden: Bool) {
-        guard let panelContentView else { return }
-        content.view.isHidden = hidden
-        if content.parent !== self { addChild(content) }
-        if content.view.superview !== panelContentView {
-            panelContentView.addSubview(content.view)
-            content.view.snp.makeConstraints { make in make.edges.equalToSuperview() }
-        }
-    }
-
-    private func installContent(for state: BrowserState, visible: Bool = true) {
-        guard let panelContentView, let content = content(for: state) else { return }
-        needsContentInstall = false
-        host(state)
-        // A tree deactivated while its column was expanded comes back live.
-        content.setContentActive(true)
-        mount(content, hidden: !visible)
-        content.setMediaPresented(visible && floatingSidebarContainerView?.isHidden == false)
-        // Reorder without detaching the tree that was laid out before start.
-        let front = Unmanaged.passUnretained(content.view).toOpaque()
-        panelContentView.sortSubviews({ a, b, context in
-            if Unmanaged.passUnretained(a).toOpaque() == context { return .orderedDescending }
-            if Unmanaged.passUnretained(b).toOpaque() == context { return .orderedAscending }
-            return .orderedSame
-        }, context: front)
+    /// The panel's one sidebar, made for the first Space that needs it and
+    /// mounted in the panel for good.
+    private func contentController(for state: BrowserState) -> FloatingSidebarViewController? {
+        if let floatingSidebarViewController { return floatingSidebarViewController }
+        guard let panelContentView,
+              let mediaController = state.windowController?.mainSplitViewController.mediaController
+        else { return nil }
+        let content = FloatingSidebarViewController(presented: PresentedSession(presenting: state),
+                                                    mediaController: mediaController)
         floatingSidebarViewController = content
-        // Resident content already has the panel's geometry. Unhiding it
+        addChild(content)
+        panelContentView.addSubview(content.view)
+        content.view.snp.makeConstraints { make in make.edges.equalToSuperview() }
+        return content
+    }
+
+    /// Turns the panel's sidebar to `state`'s page. `besidePrevious` shows
+    /// the page without taking the sidebar off the page it presents, for a
+    /// band slide that moves the two past each other.
+    private func installContent(for state: BrowserState, visible: Bool = true,
+                                besidePrevious: Bool = false) {
+        guard let panelContentView, let page = page(for: state),
+              let content = contentController(for: state) else { return }
+        host(state)
+        needsContentInstall = false
+        if besidePrevious, content.presentedPage != nil, content.presentedPage !== page {
+            turnsToEnteringPageWhenSwitchEnds = true
+            content.show(page)
+        } else {
+            turnsToEnteringPageWhenSwitchEnds = false
+            // A page deactivated while its column was expanded comes back live.
+            content.setContentActive(true)
+            content.present(page)
+        }
+        content.setMediaPresented(visible && floatingSidebarContainerView?.isHidden == false)
+        // A resident page already has the panel's geometry. Showing it
         // must not relayout the glass panel and all its sibling Spaces.
         // A resized shell or a changed width still needs the outer layout.
         let panelSize = NSSize(width: currentFloatingWidth + Self.floatingSidebarInset,
@@ -405,7 +420,7 @@ final class FloatingSidebarHostViewController: NSViewController {
             || content.view.frame != panelContentView.bounds {
             view.layoutSubtreeIfNeeded()
         } else {
-            content.view.layoutSubtreeIfNeeded()
+            page.view.layoutSubtreeIfNeeded()
         }
         content.refreshFloatingTrafficLights()
     }
@@ -863,9 +878,12 @@ final class FloatingSidebarHostViewController: NSViewController {
         if wasSwitching && isVisible { scheduleFloatingSidebarHide() }
     }
 
+    /// The slide has landed (or was never one): the sidebar takes the
+    /// presented Space's page, which hides the one that left.
     private func discardOutgoingContent() {
-        outgoingContent?.view.isHidden = true
-        outgoingContent = nil
+        outgoingPage = nil
+        guard turnsToEnteringPageWhenSwitchEnds, let state = browserState else { return }
+        installContent(for: state, visible: isVisible)
     }
 
     deinit {
@@ -1029,8 +1047,6 @@ final class FloatingSidebarHostViewController: NSViewController {
         ensurePanelIfNeeded()
         if floatingSidebarViewController == nil || needsContentInstall {
             installContent(for: state)
-        } else {
-            floatingSidebarViewController?.view.isHidden = false
         }
     }
 
@@ -1348,13 +1364,10 @@ final class FloatingSidebarHostViewController: NSViewController {
         }
         guard let panel = floatingSidebarContainerView, panel.isHidden,
               let content = floatingSidebarViewController else { return }
-        let contentWasHidden = content.view.isHidden
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         panel.isHidden = false
-        content.view.isHidden = false
         content.prepareSpaceSwitchBand()
-        content.view.isHidden = contentWasHidden
         panel.isHidden = true
         CATransaction.commit()
     }

@@ -48,6 +48,7 @@
 		31CA905CB7B349718546747B /* ShellSplitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94C011853FB4653964F3286 /* ShellSplitViewController.swift */; };
 		31CA905CB7B349718546747C /* ShellSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94C011853FB4653964F3287 /* ShellSplitView.swift */; };
 		31CA905CB7B349718546747D /* ShellSplitGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94C011853FB4653964F3288 /* ShellSplitGeometry.swift */; };
+		5D1E5B0000010000000000A1 /* PresentedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D1E5B0000010000000000A2 /* PresentedSession.swift */; };
 		31CA905CB7B349718546747E /* SidebarTransitions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94C011853FB4653964F3289 /* SidebarTransitions.swift */; };
 		3703C88C2F68F78500E7CF6D /* AISettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3703C88B2F68F78500E7CF6D /* AISettingView.swift */; };
 		3703C9822F69558C00E7CF6D /* BrowserState+ToggleAI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3703C9812F69558C00E7CF6D /* BrowserState+ToggleAI.swift */; };
@@ -593,6 +594,7 @@
 		E7B3C1A92F1A000100000002 /* SplitBookmarkExtraPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3C1A92F1A000100000001 /* SplitBookmarkExtraPane.swift */; };
 		CC2708A92E7A675C00B65AB8 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2708A72E7A675C00B65AB8 /* Account.swift */; };
 		CC288A692E4F12CB004A6C1C /* SidebarViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC288A662E4F12CB004A6C1C /* SidebarViewController.swift */; };
+		5D1E5B0000020000000000A1 /* SidebarSpacePageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D1E5B0000020000000000A2 /* SidebarSpacePageViewController.swift */; };
 		CC288A6B2E4F12EC004A6C1C /* SidebarHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC288A6A2E4F12EC004A6C1C /* SidebarHeaderView.swift */; };
 		CC288A8A2E5333CC004A6C1C /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = CC288A892E5333CC004A6C1C /* main.m */; };
 		CC288A8C2E534230004A6C1C /* AppController+Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC288A8B2E534230004A6C1C /* AppController+Menu.swift */; };
@@ -1416,6 +1418,7 @@
 		A94C011853FB4653964F3286 /* ShellSplitViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSplitViewController.swift; sourceTree = "<group>"; };
 		A94C011853FB4653964F3287 /* ShellSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSplitView.swift; sourceTree = "<group>"; };
 		A94C011853FB4653964F3288 /* ShellSplitGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSplitGeometry.swift; sourceTree = "<group>"; };
+		5D1E5B0000010000000000A2 /* PresentedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentedSession.swift; sourceTree = "<group>"; };
 		A94C011853FB4653964F3289 /* SidebarTransitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTransitions.swift; sourceTree = "<group>"; };
 		A95471B53513ADA4F465A3F5 /* PhiSyncInvalidation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiSyncInvalidation.swift; sourceTree = "<group>"; };
 		A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentBlockingSettings.swift; sourceTree = "<group>"; };
@@ -1531,6 +1534,7 @@
 		E7B3C1A92F1A000100000001 /* SplitBookmarkExtraPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitBookmarkExtraPane.swift; sourceTree = "<group>"; };
 		CC2708A72E7A675C00B65AB8 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
 		CC288A662E4F12CB004A6C1C /* SidebarViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarViewController.swift; sourceTree = "<group>"; };
+		5D1E5B0000020000000000A2 /* SidebarSpacePageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSpacePageViewController.swift; sourceTree = "<group>"; };
 		CC288A6A2E4F12EC004A6C1C /* SidebarHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarHeaderView.swift; sourceTree = "<group>"; };
 		CC288A892E5333CC004A6C1C /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		CC288A8B2E534230004A6C1C /* AppController+Menu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Menu.swift"; sourceTree = "<group>"; };
@@ -3097,6 +3101,7 @@
 			children = (
 				C0D3F1082026090800000002 /* SidebarFileDropView.swift */,
 				CC288A662E4F12CB004A6C1C /* SidebarViewController.swift */,
+				5D1E5B0000020000000000A2 /* SidebarSpacePageViewController.swift */,
 				CC98F8A72E8BEB4F00DAD237 /* SidebarViewController+UpdateReminder.swift */,
 				CC27089A2E7965FE00B65AB8 /* Header */,
 				CC6B001C2E793ED400D4F133 /* PinnedTab */,
@@ -3369,6 +3374,7 @@
 				A94C011853FB4653964F3286 /* ShellSplitViewController.swift */,
 				A94C011853FB4653964F3287 /* ShellSplitView.swift */,
 				A94C011853FB4653964F3288 /* ShellSplitGeometry.swift */,
+				5D1E5B0000010000000000A2 /* PresentedSession.swift */,
 				A94C011853FB4653964F3289 /* SidebarTransitions.swift */,
 			);
 			path = MainBrowserWindow;
@@ -4271,6 +4277,7 @@
 				31CA905CB7B349718546747B /* ShellSplitViewController.swift in Sources */,
 				31CA905CB7B349718546747C /* ShellSplitView.swift in Sources */,
 				31CA905CB7B349718546747D /* ShellSplitGeometry.swift in Sources */,
+				5D1E5B0000010000000000A1 /* PresentedSession.swift in Sources */,
 				31CA905CB7B349718546747E /* SidebarTransitions.swift in Sources */,
 				8E486A772F3EEF8A00078DEC /* StatusURLViewModel.swift in Sources */,
 				8E762CC62F16531A00631087 /* TabStripAnimation.swift in Sources */,
@@ -4333,6 +4340,7 @@
 				37C1B2F52EE287E700DD4496 /* OverlayToastContainer.swift in Sources */,
 				C0D3F1082026090800000001 /* SidebarFileDropView.swift in Sources */,
 				CC288A692E4F12CB004A6C1C /* SidebarViewController.swift in Sources */,
+				5D1E5B0000020000000000A1 /* SidebarSpacePageViewController.swift in Sources */,
 				CCCD5E362EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift in Sources */,
 				CCCD5E382EB1C36300E78FC1 /* PiCompanionExtensionCleanup.swift in Sources */,
 				8E9E96AC2F0F6E64002D0D21 /* TabItemView.swift in Sources */,

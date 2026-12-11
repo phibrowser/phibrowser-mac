@@ -91,6 +91,8 @@ ShellSplitViewController.view            TitlebarTransparentView
 `sidebarHost`, `contentHost` and `floatingSidebarHost` are the same
 controllers with the same views as before, so the Space-switch band slide, the
 hosted capture and the session install/conceal paths work on them unchanged.
+`sidebarHost` holds the window's one sidebar (`ShellSplitViewController.sidebar`),
+which keeps every Space's page of pinned tabs and tab list.
 
 The column sits above the page area because the two overlap while the column
 is collapsed or a toggle is in flight. Both paint the same material.
@@ -421,11 +423,12 @@ decrement moving it 10pt.
 
 ## Residents
 
-Residents keep `heldWidth`: a hidden one must not follow a divider drag. They
-are pinned to the column and nothing else. The NSSplitView shell also pinned
-hidden ones to the split view's edge, because AppKit slid the column's frame
-on every animation frame; the column now slides by its layer and its frame
-stays put. Page trees keep catching up in `install`.
+The sidebar's hidden pages (`SidebarPageContainerView`) keep `heldWidth`: a
+hidden one must not follow a divider drag. They are pinned to their container
+and nothing else. The NSSplitView shell also pinned hidden residents to the
+split view's edge, because AppKit slid the column's frame on every animation
+frame; the column now slides by its layer and its frame stays put. Page trees
+keep catching up in `install`.
 
 ## Measured
 

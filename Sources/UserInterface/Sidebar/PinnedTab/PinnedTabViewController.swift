@@ -301,7 +301,8 @@ class PinnedTabViewController: NSViewController {
     }()
 
     private weak var browserState: BrowserState?
-    private weak var hostVC: NSViewController?
+    /// The sidebar this band shows in; a drag measures against its view.
+    weak var hostVC: NSViewController?
     private var pinnedTabs: [Tab] = []
     private var pinnedExtensionItems: [PinnedTabItemModel] = []
     private var cancellables = Set<AnyCancellable>()

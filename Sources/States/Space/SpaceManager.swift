@@ -62,6 +62,15 @@ final class SpaceSwitchTiming: @unchecked Sendable {
                           milliseconds: (ProcessInfo.processInfo.systemUptime - startedAt) * 1000))
     }
 
+    /// Records a step that happened at `mediaTime`, a `CACurrentMediaTime` value.
+    func mark(_ name: String, atMediaTime mediaTime: CFTimeInterval) {
+        assert(Thread.isMainThread)
+        guard Self.loggingEnabled else { return }
+        let age = CACurrentMediaTime() - mediaTime
+        steps.append(Step(name: name,
+                          milliseconds: (ProcessInfo.processInfo.systemUptime - age - startedAt) * 1000))
+    }
+
     private func summary() -> String {
         func elapsed(_ start: String, _ end: String) -> String {
             guard let first = steps.first(where: { $0.name == start }),
@@ -253,13 +262,13 @@ final class SpaceManager: ObservableObject {
         content.loadViewIfNeeded()
         content.view.frame = NSRect(origin: .zero, size: size)
         content.view.layoutSubtreeIfNeeded()
-        let sidebar = content.sidebarViewController
-        sidebar.view.frame = NSRect(x: 0, y: 0,
+        let page = content.sidebarPage
+        page.view.frame = NSRect(x: 0, y: 0,
             width: MainSplitViewController.leftItemMinWidth, height: size.height)
-        sidebar.prepareSpaceSwitchBand()
+        page.prepareSpaceSwitchBand()
         if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
-            let floating = content.floatingSidebarContent
-            floating.view.frame = sidebar.view.frame
+            let floating = content.floatingSidebarPage
+            floating.view.frame = page.view.frame
             floating.prepareSpaceSwitchBand()
         }
         return content
@@ -9320,11 +9329,12 @@ final class SpaceWindowSlot: ObservableObject {
         storedMediaController.setSessions(states, presented: visibleController?.browserState)
         // Swipe previews can finish layout before the presented session changes.
         guard let split = visibleController?.mainSplitViewController else { return }
-        if split.sidebarViewController.isViewLoaded {
-            split.sidebarViewController.updateMediaActivation()
+        if let sidebar = split.sidebarViewController, sidebar.isViewLoaded {
+            sidebar.updateMediaActivation()
         }
-        if split.floatingSidebarContent.isViewLoaded {
-            split.floatingSidebarContent.updateMediaActivation()
+        if let floating = split.webContentContainerViewController.floatingSidebarViewController,
+           floating.isViewLoaded {
+            floating.updateMediaActivation()
         }
     }
 
@@ -9478,21 +9488,21 @@ final class SpaceWindowSlot: ObservableObject {
            let floatingRow = webContent.floatingSidebarViewController?.spacesStripRowView {
             return floatingRow
         }
-        return split.sidebarViewController.spacesStripRowView
+        return split.sidebarViewController?.spacesStripRowView
     }
 
-    /// The sidebar surface a vertical Space switch should animate on in
-    /// `controller`'s window: the floating panel while it is up (the docked
-    /// sidebar is collapsed then, so its band is zero-sized and snapshots
-    /// would come back nil), the docked sidebar otherwise. Same
-    /// pointer-vs-presenting reasoning as `activeStripRowView`.
+    /// The sidebar surface a vertical Space switch should animate
+    /// `controller`'s band on: its floating panel content while the panel is
+    /// up (the docked sidebar is collapsed then, so its band is zero-sized),
+    /// its page of the docked sidebar otherwise. Same pointer-vs-presenting
+    /// reasoning as `activeStripRowView`.
     fileprivate func spaceSwitchSurface(of controller: SpaceSessionController) -> any SpaceSwitchBandSurface {
         let webContent = controller.mainSplitViewController.webContentContainerViewController
         if let panel = webContent.floatingSidebarContainerView, panel.isHidden == false,
-           let floating = webContent.floatingSidebarViewController {
-            return floating
+           webContent.floatingSidebarViewController != nil {
+            return controller.mainSplitViewController.floatingSidebarPage
         }
-        return controller.mainSplitViewController.sidebarViewController
+        return controller.mainSplitViewController.sidebarPage
     }
 
     /// Clears `isStripRowHovered` once the pointer actually leaves the row,
@@ -10129,16 +10139,21 @@ final class SpaceWindowSlot: ObservableObject {
             timing.flush()
             settled?()
         }
-        // A Space-switch animation is treated as atomic: once it starts, further
-        // user-initiated switches (pip/icon click, keyboard shortcut, swipe,
-        // menu selection) are dropped until it settles, so a second trigger
-        // can't interrupt or stack on the animation already in progress.
+        // A band slide in motion gives way to the next switch: it turns
+        // around when the user goes back to the Space it is leaving, and
+        // lands at once for any other (`presentHostedSession`). The switches
+        // that cannot be interrupted that way — a slide still waiting for
+        // its cold session, a swipe under the fingers, the traditional
+        // layout's page slide — stay atomic: further user-initiated switches
+        // (pip/icon click, keyboard shortcut, swipe, menu selection) are
+        // dropped until they settle, so a second trigger can't stack on them.
         // Programmatic switches (deletion retreat, profile-change respawn, tab
         // move, instant `animated: false` presents) pass `userInitiated: false`
         // and always run — they must, to keep the slot consistent. Re-activating
         // the current Space is a no-op and never gated.
         AppLogInfo("[SpaceWindowSlot] activate(\(spaceId)) from=\(activeSpaceId ?? "nil") userInitiated=\(userInitiated) animated=\(animated)")
-        if userInitiated, spaceId != activeSpaceId, isSwitchAnimationInFlight {
+        if userInitiated, spaceId != activeSpaceId, isSwitchAnimationInFlight,
+           isAnimatingWindowSlide || activeHostedBandSlide?.isInterruptible != true {
             AppLogInfo("[SpaceWindowSlot] activate(\(spaceId)) dropped: switch animation in flight")
             onActivationFailed?()
             return
@@ -10723,9 +10738,22 @@ final class SpaceWindowSlot: ObservableObject {
         // mid-slide, or a cold spawn was superseded) lands first, so the
         // shell shows what `visibleController` says and this switch starts
         // from it.
+        // Going back to the Space that slide is leaving turns it around
+        // where it is instead: the bands were never at rest to start over from.
+        var slideInMotion: HostedBandSlide?
         if let slide = activeHostedBandSlide,
            !slide.accepts(controller), !slide.carries(controller) {
-            slide.settle()
+            if let transition, shell.window.isVisible, Self.swapAnimationDuration > 0,
+               !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional,
+               slide.canReverse(to: controller) {
+                slide.reverse(onSwapSettled: transition.onSwapSettled)
+                // The forward switch's settle callback ran in there.
+                if activeHostedBandSlide === slide, slide.carries(controller) {
+                    slideInMotion = slide
+                }
+            } else {
+                slide.settle()
+            }
         }
         let previous = visibleController
         let switching = previous != nil && previous !== controller
@@ -10733,6 +10761,23 @@ final class SpaceWindowSlot: ObservableObject {
             && Self.swapAnimationDuration > 0
         let bandSlide = animates
             && !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+        // The band slide starts first: both sides are in the window and
+        // laid out already, so its first frame can go out before the
+        // sessions change hands below.
+        if bandSlide, slideInMotion == nil, let previous, let transition {
+            if let slide = activeHostedBandSlide, slide.accepts(controller) {
+                // Started ahead of the spawn; the seeded session joins the
+                // slide in flight.
+                slide.attachEntering(controller)
+                slideInMotion = slide
+            } else if let slide = beginHostedBandSlide(leaving: previous,
+                                                       enteringSpaceId: controller.spaceId,
+                                                       direction: transition.direction,
+                                                       onSwapSettled: transition.onSwapSettled) {
+                slide.attachEntering(controller)
+                slideInMotion = slide
+            }
+        }
         if switching {
             // The leaving view stays in the shell while the slide runs; the
             // entering view is added above it (or, for the vertical band
@@ -10780,16 +10825,8 @@ final class SpaceWindowSlot: ObservableObject {
         if switching, let previous {
             if animates, let transition {
                 if bandSlide {
-                    if let slide = activeHostedBandSlide, slide.accepts(controller) {
-                        // Started ahead of the spawn; the seeded session joins
-                        // the slide in flight.
-                        slide.attachEntering(controller)
-                    } else if let slide = beginHostedBandSlide(leaving: previous,
-                                                               enteringSpaceId: controller.spaceId,
-                                                               direction: transition.direction,
-                                                               onSwapSettled: transition.onSwapSettled) {
-                        slide.attachEntering(controller)
-                    } else {
+                    if slideInMotion == nil {
+                        // Nothing to slide (no band on screen): present at once.
                         controller.installSessionViewInShell()
                         previous.removeSessionViewFromShell()
                         controller.completePresentationInShell()
@@ -12034,7 +12071,7 @@ final class SpaceWindowSlot: ObservableObject {
         contentHost.backdrop.appearance = entering.resolvedContentAppearance
         contentHost.followTheme(of: entering)
         if let fromFill {
-            contentHost.backdrop.animateFill(from: fromFill, duration: duration, startTime: CACurrentMediaTime())
+            contentHost.backdrop.animateFill(from: fromFill, duration: duration)
         }
         CATransaction.commit()
         fallback = scheduleCommonModesFallbackTimer(after: duration + Self.swapFinalizeFallbackMargin) {
@@ -12096,6 +12133,7 @@ final class SpaceWindowSlot: ObservableObject {
         private let duration: TimeInterval
         private let restoreLeavingTheme: () -> Void
         private let startLeavingChrome: () -> Void
+        private let startThemeRamp: (CFTimeInterval) -> Void
         private let updateInteractiveChrome: (CGFloat) -> Void
         private let interactive: Bool
         private let pageSlide: Bool
@@ -12115,8 +12153,12 @@ final class SpaceWindowSlot: ObservableObject {
         /// for ~100 ms right after the switch, materializing the parked
         /// Chromium window. A timer-driven slide froze through that block
         /// and jumped to its end when the thread came back, which read as no
-        /// animation at all. `startTime` is set after target preparation and
-        /// is the shared clock for both bands and backgrounds.
+        /// animation at all. None of the slide's animations sets a begin
+        /// time: Core Animation gives them all the moment their shared
+        /// transaction is committed, so the commit's own layout and display —
+        /// tens of milliseconds in a full window — hold the slide back
+        /// instead of being cut out of its 100 ms. `startTime` is that
+        /// moment, read back once the commit is through.
         private static let slideAnimationKey = "phi.hostedBandSlide"
         private static let swipePositionKey = "phi.hostedBandSwipePosition"
         private var startTime: CFTimeInterval = 0
@@ -12124,6 +12166,11 @@ final class SpaceWindowSlot: ObservableObject {
         private var fallbackTimer: Timer?
         private var slideDone = false
         private var finished = false
+        /// Counts the times the bands were set in motion, so the end of
+        /// animations a turn-around replaced is not taken for the slide's.
+        private var motionGeneration = 0
+        /// The slide was turned around and lands on the Space it was leaving.
+        private var reversed = false
         var onSwapSettled: (() -> Void)?
 
         init(slot: SpaceWindowSlot,
@@ -12140,6 +12187,7 @@ final class SpaceWindowSlot: ObservableObject {
              pageSlide: Bool = false,
              updateInteractiveChrome: @escaping (CGFloat) -> Void = { _ in },
              startLeavingChrome: @escaping () -> Void = {},
+             startThemeRamp: @escaping (CFTimeInterval) -> Void = { _ in },
              restoreLeavingTheme: @escaping () -> Void) {
             self.slot = slot
             self.leaving = leaving
@@ -12164,6 +12212,7 @@ final class SpaceWindowSlot: ObservableObject {
             self.updateInteractiveChrome = updateInteractiveChrome
             self.restoreLeavingTheme = restoreLeavingTheme
             self.startLeavingChrome = startLeavingChrome
+            self.startThemeRamp = startThemeRamp
             let forward = (direction == .forward)
             // The bands overlap by one content inset rather than abutting:
             // each list keeps 8pt of bare margin at its sides, and two
@@ -12376,17 +12425,25 @@ final class SpaceWindowSlot: ObservableObject {
                 self?.settle()
             }
             leavingBandContainer.layer?.masksToBounds = true
-            CATransaction.setCompletionBlock { [weak self] in
-                self?.slideAnimationsDidComplete()
-            }
+            observeMotionEnd()
             for view in leavingBandViews {
                 animate(view, from: 0, to: leavingEndDx)
             }
         }
 
-        /// Translates `view`'s band layer from `from` to `to` on the slide's
-        /// clock. The model value is the end state, so a finished animation
-        /// leaves the band where the slide put it.
+        /// Reports the end of the animations added to the current transaction.
+        private func observeMotionEnd() {
+            motionGeneration += 1
+            let generation = motionGeneration
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, self.motionGeneration == generation else { return }
+                self.slideAnimationsDidComplete()
+            }
+        }
+
+        /// Translates `view`'s band layer from `from` to `to`, starting with
+        /// the slide's commit. The model value is the end state, so a
+        /// finished animation leaves the band where the slide put it.
         private func animate(_ view: NSView, from: CGFloat, to: CGFloat) {
             guard let layer = view.layer else { return }
             layer.transform = CATransform3DMakeTranslation(to, 0, 0)
@@ -12395,8 +12452,18 @@ final class SpaceWindowSlot: ObservableObject {
             slide.toValue = to
             slide.duration = duration
             slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            slide.beginTime = layer.convertTime(startTime, from: nil)
             layer.add(slide, forKey: Self.slideAnimationKey)
+        }
+
+        /// When the committed slide began, on the global clock.
+        private var committedStartTime: CFTimeInterval? {
+            for view in leavingBandViews + enteringBandViews {
+                guard let layer = view.layer,
+                      let begin = layer.animation(forKey: Self.slideAnimationKey)?.beginTime,
+                      begin > 0 else { continue }
+                return layer.convertTime(begin, to: nil)
+            }
+            return nil
         }
 
         private func slideAnimationsDidComplete() {
@@ -12412,9 +12479,73 @@ final class SpaceWindowSlot: ObservableObject {
             !finished && entering == nil && controller.spaceId == enteringSpaceId
         }
 
-        /// Whether `controller` is already the slide's entering session.
+        /// Whether `controller` is the session this slide lands on.
         func carries(_ controller: SpaceSessionController) -> Bool {
-            entering === controller
+            (reversed ? leaving : entering) === controller
+        }
+
+        /// Whether the next switch may cut this slide short: it is in
+        /// motion on its own clock, not waiting for a cold session and not
+        /// under the user's fingers.
+        var isInterruptible: Bool {
+            !interactive && !finished && motionGeneration > 0
+        }
+
+        /// Whether presenting `controller` is going back to the Space this
+        /// slide is leaving, which it can do by turning around.
+        func canReverse(to controller: SpaceSessionController) -> Bool {
+            isInterruptible && !reversed && entering != nil && leaving === controller
+        }
+
+        /// Turns the slide around where it is: both bands head back from the
+        /// positions they show, the backdrops ramp back, and the slide lands
+        /// on the Space it was leaving. The switch it was started for is
+        /// over; `settled` is the one that brought the user back.
+        func reverse(onSwapSettled settled: (() -> Void)?) {
+            guard let leaving, canReverse(to: leaving) else { return }
+            let forwardSettled = onSwapSettled
+            onSwapSettled = settled
+            reversed = true
+            slideDone = false
+            timing = slot?.timingForSpaceSwitch(spaceId: leaving.spaceId)
+            timing?.mark("animation.reverse.begin")
+            fallbackTimer?.invalidate()
+            fallbackTimer = scheduleCommonModesFallbackTimer(after: duration + 0.5) { [weak self] in
+                self?.settle()
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            observeMotionEnd()
+            for view in leavingBandViews { turn(view, to: 0) }
+            for view in enteringBandViews { turn(view, to: enteringStartDx) }
+            // The leaving Space's own theme comes back at once; the
+            // backdrops, which are what shows the difference, ramp.
+            restoreLeavingTheme()
+            if let surface = enteringSurface as? SidebarSpacePageViewController, surface.style == .floating {
+                leavingFloatingSurface?.animateSpaceSwitchBackdrop(
+                    to: leaving.mainSplitViewController.floatingSidebarPage, duration: duration)
+            }
+            rampBackdrops(to: leaving)
+            CATransaction.commit()
+            CATransaction.flush()
+            startTime = committedStartTime ?? CACurrentMediaTime()
+            timing?.mark("animation.clock_start", atMediaTime: startTime)
+            timing?.mark("animation.transaction_submitted")
+            forwardSettled?()
+        }
+
+        /// Sends `view`'s band from where it shows now to `to`.
+        private func turn(_ view: NSView, to: CGFloat) {
+            guard let layer = view.layer else { return }
+            let shown = (layer.presentation()?.value(forKeyPath: "transform.translation.x") as? NSNumber)
+                .map { CGFloat($0.doubleValue) }
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = shown ?? layer.transform.m41
+            slide.toValue = to
+            slide.duration = duration
+            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.transform = CATransform3DMakeTranslation(to, 0, 0)
+            layer.add(slide, forKey: Self.slideAnimationKey)
         }
 
         /// The entering tree is ready (warm: at once; cold: once seeded).
@@ -12434,8 +12565,8 @@ final class SpaceWindowSlot: ObservableObject {
             if interactive {
                 for session in [leaving, controller].compactMap({ $0 }) {
                     let main = session.mainSplitViewController
-                    var views = [main.view, main.sidebarViewController.view]
-                    if !pageSlide { views.append(main.floatingSidebarContent.view) }
+                    var views = [main.view, main.sidebarPage.view]
+                    if !pageSlide { views.append(main.floatingSidebarPage.view) }
                     swipeAppearances += views.map { ($0, $0.appearance) }
                 }
             }
@@ -12472,12 +12603,12 @@ final class SpaceWindowSlot: ObservableObject {
             // band is formed so its rows draw in their final appearance.
             leaving?.pinContentAppearanceForSwitch()
             controller.pinContentAppearanceForSwitch()
-            controller.presentSidebarViewInShell()
+            controller.showSidebarPageInShell()
             timing?.mark("sidebar.pinned.mount.end")
             slot?.shell?.split.floatingSidebarHost.present(controller.browserState, retainingPrevious: true)
             timing?.mark("sidebar.floating.mount.end")
             let surface = slot?.spaceSwitchSurface(of: controller)
-                ?? controller.mainSplitViewController.sidebarViewController
+                ?? controller.mainSplitViewController.sidebarPage
             surface.setSpaceSwitchBackdropHidden(true)
             enteringSurface = surface
             enteringBandViews = surface.spaceSwitchBandViews.filter { $0.superview != nil }
@@ -12506,12 +12637,9 @@ final class SpaceWindowSlot: ObservableObject {
             for view in enteringBandViews { view.wantsLayer = true }
             enteringContainerMaskedToBounds = container.layer?.masksToBounds ?? false
             container.layer?.masksToBounds = true
-            // Frames go out before `startMotion` adds the animations: this
-            // transaction commits a turn earlier, and installing the page
-            // tree below moves Chromium's native view into the window, which
-            // flushes one mid-way. Hold the entering side (band, page)
-            // where its motion starts from here on, or those frames
-            // show it at rest over the leaving one.
+            // The entering band waits where its motion starts from: AppKit
+            // can put a layer transform back when it syncs layer geometry,
+            // so it is also kept transparent until the motion is added.
             for view in enteringBandViews {
                 view.layer?.transform = CATransform3DMakeTranslation(enteringStartDx, 0, 0)
             }
@@ -12527,6 +12655,13 @@ final class SpaceWindowSlot: ObservableObject {
                 CATransaction.commit()
                 return
             }
+            CATransaction.commit()
+            // The motion goes to the render server now, while the bands are
+            // all that changed in the window: everything else the switch
+            // owes — the page tree below, the sessions' hand-over, the
+            // Chromium round trips — runs while it plays instead of ahead of
+            // its first frame.
+            startMotion(controller)
             let pageTree = controller.mainSplitViewController.view
             pageTree.wantsLayer = true
             // Mount the target page for layout, but keep the leaving page
@@ -12534,49 +12669,21 @@ final class SpaceWindowSlot: ObservableObject {
             pageTree.layer?.opacity = 0
             controller.installPageTreeInShell()
             timing?.mark("page.install.end")
-            CATransaction.commit()
-            // One turn later. The hop was added so the SwiftUI strip's
-            // pending update and the band started on the same frames.
-            // `SpacesStripRowView` starts its motion with the active-Space
-            // flip and no longer needs it; it stays until the band's start
-            // is measured without it.
-            DispatchQueue.main.async { [weak self, weak controller] in
-                guard let self, let controller, !self.finished else { return }
-                self.startMotion(controller)
-            }
             AppLogDebug("[SpaceWindowSlot] band slide entering attached")
         }
 
-        /// Puts every side of the slide in motion on one clock: the leaving
-        /// band out, the entering band in, and the backdrops.
+        /// Puts every side of the slide in motion in one transaction, so on
+        /// one clock: the leaving band out, the entering band in, and the
+        /// backdrops.
         private func startMotion(_ controller: SpaceSessionController) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            startTime = CACurrentMediaTime()
-            timing?.mark("animation.clock_start")
+            timing?.mark("animation.commit.begin")
             startBandAnimations()
-            if let target = enteringSurface as? FloatingSidebarViewController {
-                leavingFloatingSurface?.animateSpaceSwitchBackdrop(to: target,
-                    duration: duration, startTime: startTime)
+            if let target = enteringSurface as? SidebarSpacePageViewController, target.style == .floating {
+                leavingFloatingSurface?.animateSpaceSwitchBackdrop(to: target, duration: duration)
             }
-            if let split = slot?.shell?.split {
-                for backdrop in [split.sidebarHost.backdrop, split.contentHost.backdrop] {
-                    let from = backdrop.presentedFill
-                    // The backdrop's material resolves against its own
-                    // appearance, not the theme it follows: left inheriting
-                    // the window's, an Incognito Space's backdrop kept the
-                    // leaving Space's material until the landing.
-                    backdrop.appearance = controller.resolvedContentAppearance
-                    if backdrop === split.sidebarHost.backdrop {
-                        split.sidebarHost.followTheme(of: controller)
-                    } else {
-                        split.contentHost.followTheme(of: controller)
-                    }
-                    if let from {
-                        backdrop.animateFill(from: from, duration: duration, startTime: startTime)
-                    }
-                }
-            }
+            rampBackdrops(to: controller)
             for view in enteringBandViews {
                 animate(view, from: enteringStartDx, to: 0)
             }
@@ -12585,11 +12692,38 @@ final class SpaceWindowSlot: ObservableObject {
             // Nested in the run loop's implicit transaction, the commit
             // above only reaches the render server when this turn ends, and
             // a dormant switch's Browser spawn runs later in the same main
-            // queue drain, blocking ~100 ms: the slide would arrive with its
-            // clock already run out and land in one jump. Send it now.
+            // queue drain, blocking ~100 ms: the slide would only start once
+            // that is over. Send it now.
             CATransaction.flush()
+            startTime = committedStartTime ?? CACurrentMediaTime()
+            timing?.mark("animation.clock_start", atMediaTime: startTime)
             timing?.mark("animation.transaction_submitted")
+            // The theme ramp is driven from this thread; it shares the
+            // slide's clock by starting from the same moment.
+            startThemeRamp(startTime)
             finishIfReady()
+        }
+
+        /// Ramps the shell's backdrops to `controller`'s look from what they
+        /// show now.
+        private func rampBackdrops(to controller: SpaceSessionController) {
+            guard let split = slot?.shell?.split else { return }
+            for backdrop in [split.sidebarHost.backdrop, split.contentHost.backdrop] {
+                let from = backdrop.presentedFill
+                // The backdrop's material resolves against its own
+                // appearance, not the theme it follows: left inheriting
+                // the window's, an Incognito Space's backdrop kept the
+                // leaving Space's material until the landing.
+                backdrop.appearance = controller.resolvedContentAppearance
+                if backdrop === split.sidebarHost.backdrop {
+                    split.sidebarHost.followTheme(of: controller)
+                } else {
+                    split.contentHost.followTheme(of: controller)
+                }
+                if let from {
+                    backdrop.animateFill(from: from, duration: duration)
+                }
+            }
         }
 
         private func releaseEnteringHeldViews() {
@@ -12696,21 +12830,28 @@ final class SpaceWindowSlot: ObservableObject {
             // implicit transaction: the leaving band is hidden while still
             // translated off screen, the column's backdrop is pointed at the
             // entering theme before the leaving theme is put back.
+            // A slide that was turned around lands on the Space it was
+            // leaving, whose page never left the screen.
+            let landing = reversed ? (leaving ?? entering) : entering
+            let departing = landing === entering ? leaving : entering
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             restoreEnteringChrome()
-            if let pageLayer = entering.mainSplitViewController.view.layer {
+            if let pageLayer = landing.mainSplitViewController.view.layer {
                 // Reveal the target page instantly when the sidebar lands,
                 // including when a new switch forces this one to settle.
                 pageLayer.opacity = 1
             }
-            leaving?.concealSidebarViewInShell()
-            entering.installSessionViewInShell()
-            leaving?.removeSessionViewFromShell()
+            departing?.concealSidebarViewInShell()
+            landing.installSessionViewInShell()
+            departing?.removeSessionViewFromShell()
+            // The entering page tree was mounted transparent; one that
+            // leaves without having landed must not stay that way.
+            departing?.mainSplitViewController.view.layer?.opacity = 1
             restoreLeavingBand()
             restoreLeavingTheme()
             enteringSurface?.setSpaceSwitchBackdropHidden(false)
-            entering.completePresentationInShell()
+            landing.completePresentationInShell()
             releaseBackdropAppearance()
             CATransaction.commit()
             timing?.mark("animation.cleanup.end")
@@ -12775,7 +12916,7 @@ final class SpaceWindowSlot: ObservableObject {
         else { return nil }
         let pageSlide = interactive && PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
         let root = pageSlide ? shell.split.contentHost.view
-            : (prevSurface is FloatingSidebarViewController
+            : ((prevSurface as? SidebarSpacePageViewController)?.style == .floating
                 ? shell.split.floatingSidebarHost.view : shell.split.sidebarHost.view)
         let bandInSurface = prevSurface.spaceSwitchBandFrame
         let bandFrame = pageSlide ? root.bounds : prevSurface.view.convert(bandInSurface, to: root)
@@ -12814,10 +12955,13 @@ final class SpaceWindowSlot: ObservableObject {
                 prevThemeContext.mirrorsSharedTheme = false
                 prevThemeContext.setTheme(Self.interpolatedTheme(from: sourceTheme, to: targetTheme, progress: progress))
             },
-            startLeavingChrome: { [weak self, weak prevSurface] in
+            startLeavingChrome: { [weak prevSurface] in
                 prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId, duration: duration)
-                self?.rampWindowTheme(prevThemeContext, from: sourceTheme, to: targetTheme, duration: duration)
                 prevSurface?.rampSpaceTint(fromHex: sourceColorHex, toHex: targetColorHex, duration: duration)
+            },
+            startThemeRamp: { [weak self] startTime in
+                self?.rampWindowTheme(prevThemeContext, from: sourceTheme, to: targetTheme,
+                                      duration: duration, startTime: startTime)
             },
             restoreLeavingTheme: { [weak self, weak prevSurface] in
                 prevSurface?.spacesStripRowView?.releaseHeldSelection(for: enteringSpaceId)
@@ -12876,6 +13020,7 @@ final class SpaceWindowSlot: ObservableObject {
         from: Theme,
         to: Theme,
         duration: TimeInterval,
+        startTime start: CFTimeInterval = CACurrentMediaTime(),
         clampCatchUpStep: Bool = false
     ) {
         themeRampTimer?.invalidate()
@@ -12885,7 +13030,6 @@ final class SpaceWindowSlot: ObservableObject {
             return
         }
         context.mirrorsSharedTheme = false
-        let start = CACurrentMediaTime()
         var lastProgress = 0.0
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak context] t in
             guard let context else { t.invalidate(); return }

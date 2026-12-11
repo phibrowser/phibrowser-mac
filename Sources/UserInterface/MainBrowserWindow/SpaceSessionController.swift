@@ -650,16 +650,18 @@ class SpaceSessionController: NSWindowController {
         if mainSplitViewController.isViewLoaded {
             mainSplitViewController.view.appearance = appearance
             if isHosted {
-                mainSplitViewController.sidebarViewController.view.appearance = appearance
-                if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
-                    mainSplitViewController.floatingSidebarContent.view.appearance = appearance
+                if mainSplitViewController.sidebarPage.isViewLoaded {
+                    mainSplitViewController.sidebarPage.view.appearance = appearance
+                }
+                if mainSplitViewController.floatingSidebarPage.isViewLoaded {
+                    mainSplitViewController.floatingSidebarPage.view.appearance = appearance
                 }
             }
         }
     }
 
-    /// Hosted mode: pins this session's own trees (page tree, docked and
-    /// floating sidebar content) to the appearance they draw in, resolved to
+    /// Hosted mode: pins this session's own trees (page tree, sidebar page
+    /// and floating sidebar content) to the appearance they draw in, resolved to
     /// a concrete one even when it follows the system. Those trees otherwise
     /// inherit the shell window's appearance, which is the presented
     /// session's and changes only when a slide lands (`applyWindowChrome`):
@@ -671,9 +673,11 @@ class SpaceSessionController: NSWindowController {
         guard isHosted, mainSplitViewController.isViewLoaded else { return }
         let appearance = resolvedContentAppearance
         mainSplitViewController.view.appearance = appearance
-        mainSplitViewController.sidebarViewController.view.appearance = appearance
-        if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
-            mainSplitViewController.floatingSidebarContent.view.appearance = appearance
+        if mainSplitViewController.sidebarPage.isViewLoaded {
+            mainSplitViewController.sidebarPage.view.appearance = appearance
+        }
+        if mainSplitViewController.floatingSidebarPage.isViewLoaded {
+            mainSplitViewController.floatingSidebarPage.view.appearance = appearance
         }
     }
 
@@ -1149,31 +1153,42 @@ class SpaceSessionController: NSWindowController {
         AppLogDebug("[SpaceSessionController] page tree installed in \(Int((CACurrentMediaTime() - t0) * 1000))ms (dormant=\(isDormant))")
     }
 
-    /// Makes this session's page and sidebar content resident in the shell
-    /// (hidden until presented), sized by their respective hosts. Done as soon
-    /// as a session has a shell — dormant or background — so its first
-    /// switch has nothing to bring into the window.
+    /// Makes this session's page tree and its page of the window's sidebar
+    /// resident in the shell (hidden until presented), sized by their
+    /// respective hosts. Done as soon as a session has a shell — dormant or
+    /// background — so its first switch has nothing to bring into the window.
     func hostSidebarViewInShell() {
         guard isHosted, let split = shellSplit else { return }
         mainSplitViewController.loadViewIfNeeded()
         split.contentHost.host(mainSplitViewController.view)
-        mainSplitViewController.sidebarViewController.bindSpaceStripToSession()
         mainSplitViewController.webContentContainerViewController.bindSpacesPickerToSession()
-        let sidebar = mainSplitViewController.sidebarViewController.view
-        split.sidebarHost.host(sidebar)
-        sidebar.layoutSubtreeIfNeeded()
+        let sidebar = split.sidebar(startingWith: self)
+        sidebar.bindSpaceStripToSession()
+        let page = mainSplitViewController.sidebarPage
+        sidebar.host(page)
+        page.view.layoutSubtreeIfNeeded()
         if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
             split.floatingSidebarHost.host(browserState)
         }
     }
 
-    /// Shows the resident sidebar content as the column's (the band slide
-    /// shows it itself, ahead of the page tree, so this is separate).
+    /// Makes this session's page the sidebar's, and its Space the one the
+    /// sidebar's header and bottom bar show.
     func presentSidebarViewInShell() {
         guard isHosted, let split = shellSplit else { return }
-        let sidebar = mainSplitViewController.sidebarViewController.view
-        sidebar.layer?.transform = CATransform3DIdentity
-        split.sidebarHost.present(sidebar)
+        let page = mainSplitViewController.sidebarPage
+        page.view.layer?.transform = CATransform3DIdentity
+        split.sidebar(startingWith: self).present(page)
+    }
+
+    /// Shows this session's page in the sidebar without making it the
+    /// sidebar's own: the band slide brings it in beside the leaving page,
+    /// and the sidebar takes it when the slide lands.
+    func showSidebarPageInShell() {
+        guard isHosted, let split = shellSplit else { return }
+        let page = mainSplitViewController.sidebarPage
+        page.view.layer?.transform = CATransform3DIdentity
+        split.sidebar(startingWith: self).show(page)
     }
 
     /// The shell split this session presents into, once it has a shell.
@@ -1327,11 +1342,11 @@ class SpaceSessionController: NSWindowController {
         }
     }
 
-    /// Hides the resident sidebar content (the band slide hides the leaving
-    /// band ahead of the page tree).
+    /// Hides this session's page of the sidebar (the band slide hides the
+    /// leaving band ahead of the page tree).
     func concealSidebarViewInShell() {
         guard isHosted, mainSplitViewController.isViewLoaded, let split = shellSplit else { return }
-        split.sidebarHost.conceal(mainSplitViewController.sidebarViewController.view)
+        split.sidebar?.conceal(mainSplitViewController.sidebarPage)
     }
 
     /// Conceals the resident page and sidebar trees for the next switch.
@@ -1357,16 +1372,13 @@ class SpaceSessionController: NSWindowController {
         } else {
             content.removeFromSuperview()
         }
-        let sidebar = mainSplitViewController.sidebarViewController.view
-        sidebar.layer?.transform = CATransform3DIdentity
-        if let host = shellSplit?.sidebarHost {
-            if evictingSidebar {
-                host.evict(sidebar)
-            } else {
-                host.conceal(sidebar)
-            }
-        } else if sidebar.superview != nil {
-            sidebar.removeFromSuperview()
+        let page = mainSplitViewController.sidebarPage
+        guard page.isViewLoaded, let sidebar = page.sidebar as? SidebarViewController else { return }
+        page.view.layer?.transform = CATransform3DIdentity
+        if evictingSidebar {
+            sidebar.evict(page)
+        } else {
+            sidebar.conceal(page)
         }
     }
 

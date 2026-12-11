@@ -191,7 +191,47 @@ public final class BrowserThemeContext: NSObject, ThemeStateProvider {
     public func setUserAppearanceChoice(_ choice: UserAppearanceChoice) {
         userAppearanceChoice = choice
     }
-    
+
+    /// The context this one shows the theme and appearance of, if any.
+    private weak var followedContext: BrowserThemeContext?
+    private var followCancellables = Set<AnyCancellable>()
+
+    /// A context that shows `source`'s theme and appearance and keeps up
+    /// with it. A window's shared chrome binds to one and is pointed at the
+    /// presented Space's context with `follow(_:)`.
+    @MainActor
+    public convenience init(following source: BrowserThemeContext) {
+        self.init(configuration: BrowserThemeConfiguration(
+            currentTheme: source.currentTheme,
+            userAppearanceChoice: source.userAppearanceChoice,
+            mirrorsSharedTheme: false,
+            mirrorsSharedAppearance: false
+        ))
+        follow(source)
+    }
+
+    /// Takes `source`'s theme and appearance now and on every change.
+    public func follow(_ source: BrowserThemeContext) {
+        guard followedContext !== source else { return }
+        followCancellables.removeAll()
+        followedContext = source
+        currentTheme = source.currentTheme
+        userAppearanceChoice = source.userAppearanceChoice
+        source.themePublisher
+            .sink { [weak self] theme in self?.currentTheme = theme }
+            .store(in: &followCancellables)
+        source.appearancePublisher
+            .sink { [weak self, weak source] _ in
+                guard let self, let source else { return }
+                if self.userAppearanceChoice != source.userAppearanceChoice {
+                    self.userAppearanceChoice = source.userAppearanceChoice
+                } else {
+                    self.notifyAppearanceChange()
+                }
+            }
+            .store(in: &followCancellables)
+    }
+
     @MainActor
     private func bindSharedTheme() {
         let manager = ThemeManager.shared
@@ -203,7 +243,7 @@ public final class BrowserThemeContext: NSObject, ThemeStateProvider {
         manager.themePublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] theme in
-                guard let self, self.fixedTheme == nil else { return }
+                guard let self, self.fixedTheme == nil, self.followedContext == nil else { return }
                 if self.mirrorsSharedTheme {
                     self.currentTheme = ThemeColorAdjustment.applyingStandardAlpha(to: theme)
                 } else if let resolved = self.spaceThemeResolver?() {

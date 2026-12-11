@@ -28,11 +28,14 @@ class DownloadButtonViewModel: ObservableObject {
     }
     
     private func setupBindings() {
+        // A window's sidebar is bound again for each Space it presents.
+        cancellables.removeAll()
         guard let downloadsManager = downloadsManager else { return }
         
         downloadsManager.$totalDownloadProgress
             .debounce(for: .seconds(0.5), scheduler: DispatchQueue.main)
-            .assign(to: &$progress)
+            .sink { [weak self] in self?.progress = $0 }
+            .store(in: &cancellables)
         
         downloadsManager.downloadEventPublisher
             .receive(on: DispatchQueue.main)
@@ -56,7 +59,8 @@ class DownloadButtonViewModel: ObservableObject {
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .assign(to: &$hasActiveDownloads)
+            .sink { [weak self] in self?.hasActiveDownloads = $0 }
+            .store(in: &cancellables)
     }
     
     func bindTo(_ downloadsManager: DownloadsManager) {

@@ -12,9 +12,11 @@ per-fix acceptance results.
 
 ## Ownership
 
-The shell owns the visible window, sidebar width/collapse geometry and floating
-sidebar host. Sessions retain their own sidebar contents and page trees, hidden
-while inactive. Shared geometry does not imply a shared tab model or Profile.
+The shell owns the visible window, sidebar width/collapse geometry, the docked
+sidebar and the floating panel with its sidebar (each one header, Spaces strip
+and bottom bar). Sessions retain their own page of each sidebar (pinned tabs
+and tab list) and their page trees, hidden while inactive. A shared sidebar
+does not imply a shared tab model or Profile.
 `BrowserState.sidebarCollapsed` and `sidebarWidth` project the owning shell state.
 
 Window presentation and browser lifecycle identity are distinct. Native UI needs

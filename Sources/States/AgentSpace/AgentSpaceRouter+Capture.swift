@@ -129,12 +129,14 @@ extension AgentSpaceRouter {
     ///
     /// Legacy mode: the window's content view. Hosted mode: the presented
     /// session is the shell's content view; a background session — the
-    /// usual agent Space — is composed from its own trees laid out the way
-    /// the shell shows a Space: its sidebar content in the shell's sidebar
-    /// column and its page tree in the page area. Those trees stay resident
-    /// in the shell, laid out but hidden, and a hidden view draws nothing
-    /// into a bitmap while its unhidden children do — so a hidden tree is
-    /// drawn child by child, each where it sits.
+    /// usual agent Space — is composed the way the shell shows a Space: the
+    /// window's sidebar in the column, with this session's page of it
+    /// standing in for the presented one, and its page tree in the page
+    /// area. The sidebar's header and bottom bar are the window's and show
+    /// the presented Space. The page tree stays resident in the shell, laid
+    /// out but hidden, and a hidden view draws nothing into a bitmap while
+    /// its unhidden children do — so a hidden tree is drawn child by child,
+    /// each where it sits.
     static func renderWindow(of controller: SpaceSessionController,
                              webImage: NSImage?) -> NSBitmapImageRep? {
         guard let canvas = controller.window?.contentView else { return nil }
@@ -154,18 +156,21 @@ extension AgentSpaceRouter {
               let page = layOutPageTreeInShell(of: controller) else { return nil }
         let pageArea = shell.contentHost.view.convert(shell.contentHost.view.bounds, to: canvas)
         let column = shell.sidebarHost.view.convert(shell.sidebarHost.view.bounds, to: canvas)
-        let sidebar = split.sidebarViewController.view
-        sidebar.layoutSubtreeIfNeeded()
         var trees: [(NSView, NSRect)] = []
-        if !shell.isSidebarCollapsed, column.width >= 1 {
-            trees.append((sidebar, column))
+        let sidebar = shell.isSidebarCollapsed || column.width < 1 ? nil : shell.sidebar
+        if let sidebar {
+            trees.append((sidebar.view, column))
         }
         trees.append((page, pageArea))
         let panelRect = panel.map { placement(of: $0, in: canvas, tree: page, treeRect: pageArea) }
-        return render(canvas: canvas, backdrop: shell.contentHost.backdrop.presentedFillColor,
-                      trees: trees,
-                      panel: panel.flatMap { p in panelRect.map { (p, $0) } },
-                      webImage: webImage)
+        let draw = {
+            render(canvas: canvas, backdrop: shell.contentHost.backdrop.presentedFillColor,
+                   trees: trees,
+                   panel: panel.flatMap { p in panelRect.map { (p, $0) } },
+                   webImage: webImage)
+        }
+        guard let sidebar else { return draw() }
+        return sidebar.withPageShown(split.sidebarPage, draw)
     }
 
     /// Draws the `trees` — each at its rect in `canvas` coordinates — over

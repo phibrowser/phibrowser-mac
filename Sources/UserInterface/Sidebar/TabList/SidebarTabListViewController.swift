@@ -393,7 +393,8 @@ class SidebarTabListViewController: NSViewController {
     private var areCleanupButtonsVisible = true
     
     private var browserState: BrowserState
-    private weak var hostVC: NSViewController?
+    /// The sidebar this list shows in; drags measure against its view.
+    weak var hostVC: NSViewController?
     
     init(state: BrowserState, hostVC: NSViewController? = nil) {
         self.browserState = state

@@ -33,9 +33,11 @@ Install the core before the first client build, and again after the pin moves:
 sh scripts/download_phi_data_core.sh
 ```
 
-Since 2026-12-09 the pin names the core's public release `v0.4.0` (public revision
-`b8de1a0`, ABI 1.65), which holds the Space palette fix; the release before it was
-`v0.3.0` (`580d488`, ABI 1.64). A build needs neither the core's internal repository
+Since 2026-12-10 the pin names the core's public release `v0.5.0` (public revision
+`823f8e2`, ABI 1.66), whose `SetSpaceTheme` can keep a Space's palette (`keep_palette`,
+which the launch's pin of the global theme sends); the releases before it were `v0.4.0`
+(`b8de1a0`, ABI 1.65), which holds the Space palette fix, and `v0.3.0` (`580d488`,
+ABI 1.64). A build needs neither the core's internal repository
 nor a Rust toolchain. An existing sibling must be a clean clone of the pinned commit;
 the script asks for anything else to be moved away.
 

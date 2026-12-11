@@ -592,9 +592,48 @@ final class SpaceManager: ObservableObject {
         _ = account
         let agentSpaces = Set(storeSpaces.filter(\.isAgentSpace).map(\.spaceId))
         let globalThemeId = MainActor.assumeIsolated { ThemeManager.shared.currentTheme.id }
+        // Each Space's value after its pin (a palette is kept, as with the
+        // legacy store, which wrote only the pin here) and the colour that it
+        // then renders with.
+        var pins: [(pin: DataCoreLaunchPin, optimistic: DataCoreSpaceTheme)] = []
         for spaceId in DataCoreSpaceRows.unpinned(storeSpaces.map(\.spaceId), themes: coreSpaceThemes,
                                                   skips: { agentSpaces.contains($0) }) {
-            setTheme(forSpaceId: spaceId, themeId: globalThemeId)
+            let previous = coreSpaceThemes[spaceId]
+            let palette = previous?.palette
+            var optimistic = (previous ?? .none).pinning(globalThemeId)
+            if let palette { optimistic = optimistic.presenting(.palette(palette)) }
+            coreSpaceThemes[spaceId] = optimistic
+            let hex = MainActor.assumeIsolated {
+                resolvedTheme(forSpaceId: spaceId)
+                    .color(for: .windowOverlayBackground, appearance: ThemeManager.shared.currentAppearance)
+                    .hexRGBString
+            }
+            coreSpaceThemes[spaceId] = previous
+            pins.append((DataCoreLaunchPin(space: spaceId, resolvedColorHex: hex, palette: palette), optimistic))
+        }
+        sendLaunchPins(pins, themeId: globalThemeId)
+    }
+
+    /// Sends the launch's pins in one task, one Space after another
+    /// (`DataCoreSpaceWriter.pinThemes`): writes of several Spaces sent at
+    /// once make each other stale, and a pin that was taken while its
+    /// palette's write gave up would cost the Space its palette for good,
+    /// since the next launch skips a pinned Space.
+    private func sendLaunchPins(_ pins: [(pin: DataCoreLaunchPin, optimistic: DataCoreSpaceTheme)],
+                                themeId: String) {
+        MainActor.assumeIsolated {
+            guard !pins.isEmpty, let writer = coreSpaceWriter() else { return }
+            for entry in pins {
+                coreSpaceThemes[entry.pin.space] = entry.optimistic
+                themeDidChange(entry.pin.space)
+            }
+            let creations = coreSpaceCreations
+            Task { @MainActor [weak self] in
+                let unsettled = await writer.pinThemes(pins.map(\.pin), themeId: themeId, creations: creations)
+                guard !unsettled.isEmpty else { return }
+                AppLogWarn("[SpaceManager] launch pin of the global theme not settled for Spaces \(unsettled)")
+                self?.republishCoreSpaces()
+            }
         }
     }
 

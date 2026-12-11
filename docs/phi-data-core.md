@@ -363,7 +363,18 @@ same since the open-source slice ("The open-source build").
   (`DataCoreSpaceCreations`). The default Space of the first rows has no pinned theme,
   and `migrateLegacyFollowGlobalPinsIfNeeded` pins every Space without one (agent
   Spaces skipped) to the global theme at the first delivery of a launch, now with
-  `SetSpaceTheme`.
+  `SetSpaceTheme`. A Space that has a palette and no pinned theme (its colours were
+  tuned before it ever got a pin; an imported Space can be one) keeps the palette
+  through that pin, as with the legacy store, which wrote only the pin there:
+  `SetSpaceTheme` drops a palette, so the app writes the palette back as it was, its
+  text included, right after the pin, with the colour that the Space renders with.
+  The launch's pins go in one task, one Space after another
+  (`DataCoreSpaceWriter.pinThemes`): writes of several Spaces sent at once make each
+  other stale (`STALE_REVISION`), and a pin that was taken while its palette's write
+  gave up would cost the Space its palette for good, since the next launch skips a
+  pinned Space. A write that another writer still made stale is sent again, up to
+  eight times the write helper's attempts. The two writes of a Space are not one
+  transaction: a launch that ends between them leaves the pin without the palette.
 - **The defaults records:** `clearThemeRecords` writes nothing on this branch (the core
   drops a Space's appearance with the Space), and nothing reads or writes the records;
   they stay as the M6 reference. A relaunch finds whatever an earlier build left there

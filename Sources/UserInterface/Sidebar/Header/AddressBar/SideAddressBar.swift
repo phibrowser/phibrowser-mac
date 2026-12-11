@@ -105,6 +105,28 @@ class SideAddressBar: NSView {
         return button
     }()
 
+    private lazy var shieldButton: HoverableButtonNSView = {
+        let config = HoverableButtonConfig(
+            imageSize: .init(width: 12, height: 12),
+            systemName: "shield.lefthalf.filled",
+            symbolWeight: .medium,
+            hoverBackgroundColor: .hover,
+            cornerRadius: 4
+        )
+        let button = HoverableButtonNSView(config: config) { [weak self] in
+            guard let self, let url = self.currentTab?.url else { return }
+            TrackerShieldPresenter.present(browserState: self.sessionBrowserState,
+                                           urlString: url,
+                                           anchor: self.shieldButton)
+        }
+        button.toolTip = NSLocalizedString("sidebar.addressBar.trackerShieldTooltip", value: "Blocked trackers", comment: "Sidebar address bar - Tracker shield button tooltip")
+        button.snp.makeConstraints { make in
+            make.size.equalTo(CGSize(width: 24, height: 24))
+        }
+        button.isHidden = true
+        return button
+    }()
+
     private lazy var extensionMenuHostingView: NSHostingView<ExtensionPopoverButton> = {
         let hosting = NSHostingView(rootView: ExtensionPopoverButton(
             extensionManager: nil,
@@ -479,6 +501,7 @@ class SideAddressBar: NSView {
     }
 
     private func updateDisplayedURL(_ url: String?) {
+        updateShieldButtonVisibility(for: url)
         guard sessionBrowserState?.groupOverviewState == nil,
               let url,
               !url.isNTP else {
@@ -614,6 +637,15 @@ class SideAddressBar: NSView {
         // reader on a PDF after extraction had begun refusing it.
         readerButton.isHidden = isPlaceholder
             || !(currentTab?.isReaderOfferable ?? false)
+        updateShieldButtonVisibility(for: currentTab?.url)
+    }
+
+    /// `url` is passed in because `Tab.$url` publishes before the property
+    /// changes, so reading `currentTab?.url` from that sink would be stale.
+    private func updateShieldButtonVisibility(for url: String?) {
+        shieldButton.isHidden = (sessionBrowserState?.isInPlaceholderMode ?? false)
+            || sessionBrowserState?.isIncognito != false
+            || !TrackerShieldPresenter.isShieldable(url)
     }
 
     @objc private func extensionButtonClicked(_ sender: NSView) {
@@ -718,6 +750,7 @@ class SideAddressBar: NSView {
         }
         
         rightStackView.addArrangedSubview(extensionIconsStackView)
+        rightStackView.addArrangedSubview(shieldButton)
         rightStackView.addArrangedSubview(readerButton)
         rightStackView.addArrangedSubview(memoryMenuButton)
         rightStackView.addArrangedSubview(copyURLButton)

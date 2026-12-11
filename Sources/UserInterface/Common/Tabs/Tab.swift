@@ -216,8 +216,16 @@ class Tab: WebContentRepresentable {
     /// Stable logical identity retained when a pinned record is copied to a
     /// different scope and receives a new physical database guid.
     var pinnedLineageId: String?
-    @Published var pinnedIcon: String?
-    var pinnedIconPopover: NSPopover?
+    /// An IconPicker storage value shown in place of the favicon: a pinned
+    /// record's saved icon, or one the user gave the tab. Chromium keeps a
+    /// copy with the tab's session, like `storedTitle`.
+    @Published var customIcon: String? {
+        didSet {
+            guard customIcon != oldValue, !isSavedRecord else { return }
+            webContentWrapper?.updateTabCustomIcon(customIcon ?? "")
+        }
+    }
+    var iconPopover: NSPopover?
     var profileId: String?
     /// Whether a profile-scoped repository result can update this tab's
     /// persisted favicon snapshot. App-scoped pinned rows have no profile
@@ -231,8 +239,22 @@ class Tab: WebContentRepresentable {
     weak var contextMenuOwnerState: BrowserState?
     weak var contextMenuAnchorView: NSView?
     var isOpenned = true
-    /// DB-persisted title that bypasses title KVO from `webContentWrapper`.
-    var storedTitle: String?
+    /// A saved or user-given title that bypasses title KVO from
+    /// `webContentWrapper`. Chromium keeps a copy with the tab's session, so
+    /// a renamed tab keeps its name across restore and undo close.
+    var storedTitle: String? {
+        didSet {
+            guard storedTitle != oldValue, !isSavedRecord else { return }
+            webContentWrapper?.updateTabCustomTitle(storedTitle ?? "")
+        }
+    }
+    /// Built from a saved row, such as a pinned record. It can share its live
+    /// tab's wrapper but keeps its saved title and icon to itself: Chromium
+    /// holds only the names and icons given to the live tab.
+    private(set) var isSavedRecord = false
+    /// The view showing this tab, in the sidebar or the tab bar, shows its
+    /// inline rename field.
+    @Published var isEditingTitle = false
     /// Original URL persisted in the database for pinned tabs, immune to navigation KVO.
     var pinnedUrl: String?
     /// Locally replaced saved URLs awaiting store publication, in write order.
@@ -381,6 +403,14 @@ class Tab: WebContentRepresentable {
 
         // A new WebContents starts out not kept loaded.
         pushKeepLoaded()
+        if !isSavedRecord {
+            if let storedTitle, !storedTitle.isEmpty {
+                wrapper.updateTabCustomTitle(storedTitle)
+            }
+            if let customIcon {
+                wrapper.updateTabCustomIcon(customIcon)
+            }
+        }
 
         // A change can come on whichever thread wrote it (the sync engine
         // writes off the main thread).
@@ -531,21 +561,7 @@ class Tab: WebContentRepresentable {
         wrapper.publisher(for: \.title)
             .replaceNil(with: "")
             .sink { [weak self] title in
-                guard let self else { return }
-                if let localTitle = self.storedTitle, !localTitle.isEmpty {
-                    self.title = localTitle
-                } else if let page = NativeTabPage(url: self.url) {
-                    self.title = page.tabTitle
-                } else if self.usesNativeNTP, Self.isUntitledNTPTitle(title, url: self.url) {
-                    // A blank off-the-record chrome://newtab has no page
-                    // title, so Chromium reports the raw URL — e.g. in an
-                    // Incognito Space's dedicated OTR profile, whose NTP
-                    // WebUI does not load. Show the incognito NTP name the
-                    // primary OTR profile's real NTP would carry.
-                    self.title = Self.incognitoNewTabTitle
-                } else {
-                    self.title = title
-                }
+                self?.applyWrapperTitle(title)
             }
             .store(in: &cancellables)
         
@@ -714,7 +730,8 @@ class Tab: WebContentRepresentable {
     /// page title, so an older one landing last would stay (a redirector
     /// page's, when its jump is re-homed and the tab goes back).
     func takePageTitle(_ title: String, sentAt: UInt64) {
-        guard wrapperTitleReportedAt <= sentAt else { return }
+        guard wrapperTitleReportedAt <= sentAt,
+              storedTitle?.isEmpty != false else { return }
         self.title = title
     }
 
@@ -722,6 +739,46 @@ class Tab: WebContentRepresentable {
     func applyStoredTitle(_ title: String) {
         storedTitle = title
         self.title = title
+    }
+
+    /// Keeps the title a saved item showed once this, its live tab, leaves
+    /// it, when the user gave it one: told by it differing from the title
+    /// this tab already shows.
+    func adoptSavedTitle(_ title: String?) {
+        guard let title, !title.isEmpty, title != self.title else { return }
+        applyStoredTitle(title)
+    }
+
+    func adoptNameAndIcon(ofPinnedRecord record: Tab) {
+        adoptSavedTitle(record.customTitle)
+        customIcon = record.customIcon
+    }
+
+    /// Names the tab; an empty name goes back to the page's own title.
+    func rename(to newTitle: String) {
+        guard !newTitle.isEmpty else {
+            storedTitle = nil
+            applyWrapperTitle(webContentWrapper?.title ?? "")
+            return
+        }
+        applyStoredTitle(newTitle)
+    }
+
+    private func applyWrapperTitle(_ wrapperTitle: String) {
+        if let storedTitle, !storedTitle.isEmpty {
+            title = storedTitle
+        } else if let page = NativeTabPage(url: url) {
+            title = page.tabTitle
+        } else if usesNativeNTP, Self.isUntitledNTPTitle(wrapperTitle, url: url) {
+            // A blank off-the-record chrome://newtab has no page
+            // title, so Chromium reports the raw URL — e.g. in an
+            // Incognito Space's dedicated OTR profile, whose NTP
+            // WebUI does not load. Show the incognito NTP name the
+            // primary OTR profile's real NTP would carry.
+            title = Self.incognitoNewTabTitle
+        } else {
+            title = wrapperTitle
+        }
     }
 
     /// Placeholder title for native-NTP (off-the-record) new-tab pages.
@@ -1116,13 +1173,14 @@ extension Tab {
                   customGuid: dbModel.guid,
                   profileId: dbModel.profile?.profileId ?? dbModel.profileId,
                   faviconData: dbModel.favicon)
+        self.isSavedRecord = true
         self.isOpenned = false
         self.isPinned = (dbModel.dataType == .pinnedTab)
         self.allowsProfileScopedFaviconPersistence =
             dbModel.profile != nil || dbModel.profileId?.isEmpty == false
         self.storedTitle = dbModel.title
         if dbModel.dataType == .pinnedTab {
-            self.pinnedIcon = dbModel.icon == "default" ? nil : dbModel.icon
+            self.customIcon = dbModel.icon == "default" ? nil : dbModel.icon
             self.pinnedLineageId = dbModel.pinLineageId ?? dbModel.guid
             self.pinnedUrl = dbModel.url.absoluteString
             self.pinnedCreatedDate = dbModel.createdDate

@@ -107,6 +107,8 @@ final class PinUndoCommand: SpaceUndoCommand {
 
 struct PendingClosedPinUnpin {
     let url: String
+    let icon: String?
+    let recordsUndo: Bool
     let pinnedAnchorGuid: String?
     let pinnedIndex: Int
     let normalIndex: Int
@@ -196,19 +198,26 @@ extension BrowserState {
         return (index > 0 ? pinnedTabs[index - 1].guidInLocalDB : nil, index)
     }
 
+    /// The tab the unpin opens takes the pin's icon.
     func expectClosedPinUnpin(_ record: Tab, normalIndex: Int) {
-        guard recordsSpaceUndo, let url = record.url else { return }
+        guard recordsSpaceUndo || record.customIcon != nil, let url = record.url else { return }
         let place = pinnedPlace(of: record)
         pendingClosedPinUnpin = PendingClosedPinUnpin(
-            url: url, pinnedAnchorGuid: place.anchorGuid, pinnedIndex: place.index,
+            url: url, icon: record.customIcon, recordsUndo: recordsSpaceUndo,
+            pinnedAnchorGuid: place.anchorGuid, pinnedIndex: place.index,
             normalIndex: normalIndex, record: PinnedRecordFields(record), existingTabIds: Set(tabs.map(\.guid)))
     }
 
-    /// Records the unpin of a closed pin as an unpin of the tab it opened.
+    /// Gives the tab a closed pin's unpin opened the pin's icon, and records
+    /// the unpin as an unpin of that tab.
     func recordClosedPinUnpin(ifOpenedAs tab: Tab) {
         guard let pending = pendingClosedPinUnpin, !pending.existingTabIds.contains(tab.guid),
               let url = tab.url, URLProcessor.areEquivalentForOriginNavigation(url, pending.url) else { return }
         pendingClosedPinUnpin = nil
+        if let icon = pending.icon {
+            tab.customIcon = icon
+        }
+        guard pending.recordsUndo else { return }
         SpaceUndoCenter.shared.record(
             PinUndoCommand(change: .unpinned, tabId: tab.guid, recordGuid: pending.record.guid,
                            pinnedAnchorGuid: pending.pinnedAnchorGuid,

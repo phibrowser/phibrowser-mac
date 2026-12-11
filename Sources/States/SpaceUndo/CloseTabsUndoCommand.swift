@@ -11,6 +11,8 @@ struct ClosedTabsSnapshot {
         let id: Int
         let url: String
         let title: String
+        let customTitle: String?
+        let customIcon: String?
         let group: String?
     }
     struct Group {
@@ -27,7 +29,10 @@ struct ClosedTabsSnapshot {
 
     @MainActor
     init(tabs: [Tab], state: BrowserState) {
-        pages = tabs.map { Page(id: $0.guid, url: $0.url ?? "about:blank", title: $0.title, group: $0.groupToken) }
+        pages = tabs.map {
+            Page(id: $0.guid, url: $0.url ?? "about:blank", title: $0.title,
+                 customTitle: $0.storedTitle, customIcon: $0.customIcon, group: $0.groupToken)
+        }
         order = state.normalTabs.map(\.guid)
         let tokens = Set(tabs.compactMap(\.groupToken))
         groups = state.groups.values.filter { tokens.contains($0.token) }.map {
@@ -90,6 +95,12 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
             if let page = pages[id] {
                 var entry: [AnyHashable: Any] = ["key": String(id), "url": page.url, "title": page.title]
                 if let entryId = closed[id] ?? nil { entry["entryId"] = entryId }
+                if let customTitle = page.customTitle, !customTitle.isEmpty {
+                    entry["customTitle"] = customTitle
+                }
+                if let customIcon = page.customIcon {
+                    entry["customIcon"] = customIcon
+                }
                 return entry
             }
             // A neighbor an earlier undo brought back has a new id.
@@ -107,7 +118,8 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
         let splits: [[AnyHashable: Any]] = snapshot.splits.compactMap { split in
             guard split.tabIds.allSatisfy({ pages[$0] != nil }) else { return nil }
             return ["keys": split.tabIds.map { String($0) },
-                    "layout": split.layout.rawValue, "fractions": split.fractions]
+                    "layout": split.layout.rawValue, "fractions": split.fractions,
+                    "title": split.title ?? "", "icon": split.icon ?? ""]
         }
 
         state.isRestoringClosedTabs = true

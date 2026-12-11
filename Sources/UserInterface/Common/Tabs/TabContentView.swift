@@ -537,7 +537,7 @@ struct UnifiedTabFaviconView: View {
 
     var body: some View {
         Group {
-            if let icon = viewModel.pinnedIcon,
+            if let icon = viewModel.customIcon,
                let selection = IconPickerSelection.fromStorageValue(icon) {
                 IconPickerSelectionView(selection: selection, size: Self.faviconSize)
             } else if let liveFaviconImage = viewModel.liveFaviconImage {

@@ -83,6 +83,9 @@ struct OmniBoxSuggestion: Equatable {
     var keywordSearchEngine: OmniBoxKeywordSearchEngine?
     var keywordSearchQuery: String?
     var keywordSearchFaviconURL: URL?
+    var isOpenTab = false
+    /// The custom icon of the named tab an open-tab row points at.
+    var openTabIcon: String?
 
     init(
         type: OmniBoxSuggestionType,
@@ -193,6 +196,7 @@ struct OmniBoxSuggestion: Equatable {
                   canDelete: selectionEngine == nil && deletable,
                   hasTabMatch: tabMatch)
         self.inlineCompletionString = inlineCompletion
+        self.isOpenTab = type == "open-tab"
         if let metadata = chromiumDic["phiV2"] as? [String: Any],
            let presentation = metadata["presentationID"] as? String,
            let request = metadata["request"] as? UInt64,
@@ -234,7 +238,7 @@ struct OmniBoxSuggestion: Equatable {
 
     var faviconPageURL: URL? {
         if isNativeEntity { return URL(string: v2CurrentURL ?? url) }
-        return type == .history ? URL(string: url) : nil
+        return type == .history || isOpenTab ? URL(string: url) : nil
     }
 }
 
@@ -435,7 +439,11 @@ struct OmniSuggestionIconProvier {
     @MainActor
     static func updateImage(for iconImageView: NSImageView, with suggestion: OmniBoxSuggestion, defaultImage: NSImage? = nil) {
         iconImageView.kf.cancelDownloadTask()
-        if suggestion.type == .searchEngine {
+        if let icon = suggestion.openTabIcon,
+           let image = IconPickerSelection.fromStorageValue(icon)?.image(size: SideTabFaviconView.imageSize) {
+            iconImageView.contentTintColor = nil
+            iconImageView.image = image
+        } else if suggestion.type == .searchEngine {
             iconImageView.contentTintColor = nil
             iconImageView.kf.setImage(
                 with: suggestion.keywordSearchFaviconURL,

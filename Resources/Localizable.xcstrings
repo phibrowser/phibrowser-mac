@@ -120525,7 +120525,7 @@
       }
     },
     "sidebar.pinnedTabContextMenu.changeIcon" : {
-      "comment" : "Pinned tab context menu - Open the emoji and icon picker",
+      "comment" : "Tab context menu - Open the emoji and icon picker for a tab, pinned tab or split",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
@@ -122020,6 +122020,30 @@
         }
       }
     },
+    "sidebar.splitTab.defaultTitle" : {
+      "comment" : "Sidebar split tab - Name of a split shown as one tab that has no name, and its name field's starting text; %lld is the number of panes",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld Tabs"
+          }
+        }
+      }
+    },
+    "sidebar.splitTab.closeSplitButtonAccessibilityLabel" : {
+      "comment" : "Sidebar split tab - Accessibility label for the button that closes every pane of a named split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Close Split"
+          }
+        }
+      }
+    },
     "sidebar.splitTab.closePaneButtonAccessibilityLabel" : {
       "comment" : "Sidebar split tab - Accessibility label for the button that closes one pane of the split",
       "extractionState" : "extracted_with_value",
@@ -122616,6 +122640,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入群組"
+          }
+        }
+      }
+    },
+    "sidebar.tabContextMenu.changeName" : {
+      "comment" : "Tab context menu - Name a tab, or the split it is a pane of, in place",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Name…"
           }
         }
       }
@@ -124416,6 +124452,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從分割畫面移除"
+          }
+        }
+      }
+    },
+    "sidebar.tabContextMenu.resetNameAndIcon" : {
+      "comment" : "Tab context menu - Drop the name and icon given to a tab, or the split it is a pane of, so it shows the page's own again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset Name and Icon"
           }
         }
       }
@@ -130931,6 +130979,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新命名"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.changeSplitIcon" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing the icon of a split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Split Icon"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.changeTabIcon" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing the icon of a tab or pinned tab",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Icon"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.resetNameAndIcon" : {
+      "comment" : "Edit menu - Undo/Redo action name after dropping the name and icon given to a tab or split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset Name and Icon"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.renameSplit" : {
+      "comment" : "Edit menu - Undo/Redo action name after renaming a split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename Split"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.renameTab" : {
+      "comment" : "Edit menu - Undo/Redo action name after renaming a tab",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename Tab"
           }
         }
       }

@@ -580,17 +580,22 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Called when a split is created. `tabIds` holds the panes' tab ids in slot
 /// order (two to four; slot 0 is left in a vertical split, top in a
 /// horizontal one) and `fractions` each pane's share of the split axis in the
-/// same order, summing to 1.
+/// same order, summing to 1. `title` is the split's name and `icon` its
+/// IconPicker storage value, each empty when it has none.
 - (void)splitCreated:(NSString *)splitId
               tabIds:(NSArray<NSNumber *> *)tabIds
               layout:(NSString *)layout   // @"vertical" | @"horizontal"
            fractions:(NSArray<NSNumber *> *)fractions
+               title:(NSString *)title
+                icon:(NSString *)icon
             windowId:(int64_t)windowId;
 
-/// Called when a split's layout or pane shares change.
+/// Called when a split's layout, pane shares, name or icon change.
 - (void)splitVisualsChanged:(NSString *)splitId
                      layout:(NSString *)layout
                   fractions:(NSArray<NSNumber *> *)fractions
+                      title:(NSString *)title
+                       icon:(NSString *)icon
                    windowId:(int64_t)windowId;
 
 /// Called when the split's panes change: a reorder (reverseTabsInSplit,
@@ -940,7 +945,7 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 ///     PRECEDING entry (first entry has none).
 ///   splitEvents — NSArray<NSDictionary*> of this window's split events in
 ///     fire order ("type": created|visualsChanged|contentsChanged|removed,
-///     plus splitId/tabIds/layout/fractions as applicable);
+///     plus splitId/tabIds/layout/fractions/title/icon as applicable);
 ///     apply after the tabs.
 ///   activeTabId — NSNumber (int64), the window's final active tab; absent
 ///     when the window has none. Apply last.
@@ -1382,10 +1387,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Restores pages as unloaded background tabs in one batch, delivered as a
 /// single tabsInsertedSnapshot. `order` is the desired order: each entry is
 /// either @{@"tabId"} for a live anchor tab or @{@"key", @"url", @"title"}
-/// for a page to restore. `groups` entries hold @"keys" plus @"tokenHex" to
+/// for a page to restore, plus an optional @"customTitle" and @"customIcon"
+/// (see updateTabCustomTitle: and updateTabCustomIcon:). `groups` entries hold @"keys" plus @"tokenHex" to
 /// rejoin a live group, or @"title", @"color" and @"collapsed" to create one.
-/// `splits` entries hold @"keys" (two to four, in pane order), @"layout"
-/// and @"fractions". Returns the new tab id for each restored key.
+/// `splits` entries hold @"keys" (two to four, in pane order), @"layout",
+/// @"fractions" and an optional @"title" and @"icon". Returns the new tab id for each
+/// restored key.
 - (NSDictionary<NSString *, NSNumber *> *)
     restoreTabsWithWindowId:(int64_t)windowId
                       order:(NSArray<NSDictionary *> *)order
@@ -2414,6 +2421,18 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    fractions:(NSArray<NSNumber *> *)fractions
                     windowId:(int64_t)windowId;
 
+/// Name the split; an empty title clears the name. Chromium keeps it with the
+/// session and echoes it through splitVisualsChanged.
+- (void)updateSplitTitle:(NSString *)splitId
+                   title:(NSString *)title
+                windowId:(int64_t)windowId;
+
+/// Set the split's icon, an IconPicker storage value; an empty icon clears
+/// it. Kept and echoed like updateSplitTitle:title:windowId:.
+- (void)updateSplitIcon:(NSString *)splitId
+                   icon:(NSString *)icon
+               windowId:(int64_t)windowId;
+
 /// Reverse the pane order of the split (a pair swaps).
 - (void)reverseTabsInSplit:(NSString *)splitId windowId:(int64_t)windowId;
 
@@ -3183,6 +3202,15 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// moveSelfToWindow:atIndex:.
 - (void)moveSplitToWindow:(int64_t)targetWindowId atIndex:(NSInteger)insertIndex;
 - (void)updateTabCustomValue:(NSString *)customValue;
+/// The name the user gave this tab, shown in place of the page title. Chromium
+/// keeps it with the session and the tab's recently-closed entry and hands it
+/// back as `customTitle` in the newTabCreatedWithInfo payload. An empty string
+/// clears it.
+- (void)updateTabCustomTitle:(NSString *)title;
+/// The icon the user gave this tab, an IconPicker storage value shown in place
+/// of the favicon. Kept and handed back as `customIcon` like
+/// updateTabCustomTitle:. An empty string clears it.
+- (void)updateTabCustomIcon:(NSString *)icon;
 /// Marks/unmarks this tab as the Mac client's floating Peek surface.
 /// While marked, Chromium suppresses link-open surfaces that assume a
 /// normally hosted pane (split view via context menu or Option-click,

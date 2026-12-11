@@ -1068,6 +1068,7 @@ class SidebarTabListViewController: NSViewController {
     private func handleSidebarBlankAreaClick() {
         cancelPendingBookmarkRenameClick()
         endBookmarkEditing(except: nil)
+        browserState.endTabTitleEditing()
         multiSelectionRangeAnchor = nil
         browserState.clearMultiSelection()
     }
@@ -1342,6 +1343,8 @@ class SidebarTabListViewController: NSViewController {
     private func itemClicked(_ item: SidebarItem) {
         cancelPendingBookmarkEditRequest()
         endBookmarkEditing(except: bookmark(from: item))
+        browserState.endTabTitleEditing(except: item as? Tab,
+                                        keptSplitId: (item as? SplitSidebarItem)?.groupId)
         if item.isSelectable {
             userSelectedItem(item)
         } else {
@@ -1408,6 +1411,7 @@ class SidebarTabListViewController: NSViewController {
 
     private func requestBookmarkRename(_ bookmark: Bookmark) {
         cancelPendingBookmarkRenameClick()
+        browserState.endTabTitleEditing()
         browserState.bookmarkManager.triggerRename(for: bookmark)
     }
 
@@ -5594,6 +5598,15 @@ extension SidebarTabListViewController: NSMenuDelegate {
         if item is Tab, TabMultiSelectionMenu.populateIfNeeded(menu, browserState: browserState) {
             return
         }
+        if let tab = (item as? Tab) ?? (item as? SplitSidebarItem)?.firstPane {
+            let cell = outlineView.view(atColumn: 0, row: clickedRow, makeIfNecessary: false)
+            if let groupCell = cell as? TabGroupCellView, let location = outlineView.rightClickedLocation {
+                tab.contextMenuAnchorView = groupCell.memberIconAnchorView(
+                    at: groupCell.convert(location, from: outlineView))
+            } else {
+                tab.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
+            }
+        }
 
         if let sidebarItem = item as? SidebarItem,
            let bookmark = bookmark(from: sidebarItem) {
@@ -6162,9 +6175,11 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             return
         }
         cancelTabPreview(at: row, in: outlineView)
-        if clickCount == 2, let tab = item as? Tab,
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = item as? Tab {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
+                return
+            }
         }
         if let tab = item as? Tab, modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {
@@ -6265,6 +6280,10 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
         cancelTabPreview(at: row, in: outlineView)
         guard let item = outlineView.item(atRow: row) as? SidebarItem else { return }
         if let split = item as? SplitSidebarItem {
+            if browserState.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                browserState.closeSplit(split.groupId)
+                return
+            }
             // Merged split row renders its panes side-by-side — route the
             // close to the pane whose segment the click landed in. Use the
             // cell frame (not the row rect) so the indent area on the left

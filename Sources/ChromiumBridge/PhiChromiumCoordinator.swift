@@ -3410,6 +3410,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         if let groupIdHex {
             tab.groupToken = groupIdHex
         }
+        if let customTitle = tabInfo["customTitle"] as? String, !customTitle.isEmpty {
+            tab.applyStoredTitle(customTitle)
+        }
+        if let customIcon = tabInfo["customIcon"] as? String, !customIcon.isEmpty {
+            tab.customIcon = customIcon
+        }
         tab.restoredAIChatPanel = (tabInfo["aiChatPanelRecord"] as? String)
             .flatMap(AIChatPanelRecord.init(encoded:))
         let creationPayload = (tabInfo["creationContext"] as? [AnyHashable: Any]) ?? tabInfo
@@ -3554,7 +3560,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 return .created(splitId: splitId,
                                 tabIds: tabIds,
                                 layout: parseBridgeLayout(layout),
-                                fractions: fractions)
+                                fractions: fractions,
+                                title: event["title"] as? String,
+                                icon: event["icon"] as? String)
             case "visualsChanged":
                 guard let layout = event["layout"] as? String,
                       let fractions = Self.bridgeDoubleList(event["fractions"]) else {
@@ -3563,7 +3571,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 }
                 return .visualsChanged(splitId: splitId,
                                        layout: parseBridgeLayout(layout),
-                                       fractions: fractions)
+                                       fractions: fractions,
+                                       title: event["title"] as? String,
+                                       icon: event["icon"] as? String)
             case "contentsChanged":
                 guard let tabIds = Self.bridgeIntList(event["tabIds"]), tabIds.count >= 2 else {
                     AppLogError("[Split] restored snapshot: malformed contentsChanged event \(event)")
@@ -4208,6 +4218,8 @@ extension PhiChromiumCoordinator {
                       tabIds: [NSNumber],
                       layout: String,
                       fractions: [NSNumber],
+                      title: String,
+                      icon: String,
                       windowId: Int64) {
         let ids = tabIds.map { $0.intValue }
         let shares = fractions.map { $0.doubleValue }
@@ -4217,18 +4229,24 @@ extension PhiChromiumCoordinator {
             action: .created(splitId: splitId,
                              tabIds: ids,
                              layout: parseBridgeLayout(layout),
-                             fractions: shares)))
+                             fractions: shares,
+                             title: title,
+                             icon: icon)))
     }
 
     func splitVisualsChanged(_ splitId: String,
                              layout: String,
                              fractions: [NSNumber],
+                             title: String,
+                             icon: String,
                              windowId: Int64) {
         EventBus.shared.send(SplitEvent(
             browserId: windowId.intValue,
             action: .visualsChanged(splitId: splitId,
                                     layout: parseBridgeLayout(layout),
-                                    fractions: fractions.map { $0.doubleValue })))
+                                    fractions: fractions.map { $0.doubleValue },
+                                    title: title,
+                                    icon: icon)))
     }
 
     private func parseBridgeLayout(_ raw: String) -> SplitLayout {

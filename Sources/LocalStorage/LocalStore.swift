@@ -1582,6 +1582,7 @@ extension LocalStore {
         let tabGuid = tab.guidInLocalDB ?? UUID().uuidString
         let tabLineageId = tab.pinnedLineageId
         let tabTitle = tab.title
+        let tabIcon = tab.customIcon
         // Keep URL validation on the shared body's create branch: moving an existing row must still succeed
         // with an invalid URL. This conversion has no side effects.
         let tabURL = tab.url.flatMap { URL(string: $0) }
@@ -1595,6 +1596,7 @@ extension LocalStore {
                                                    profileId: profileId,
                                                    spaceId: spaceId,
                                                    newGuid: newGuid,
+                                                   icon: tabIcon,
                                                    in: context)
             } catch {
                 AppLogError("[LocalStore] Failed to move tab: \(error)")

@@ -1019,6 +1019,16 @@ final class TabGroupCellView: SidebarCellView {
         return groupItem
     }
 
+    /// The icon of the member row at `pointInCell`, for a popover opened
+    /// from its context menu to point at.
+    func memberIconAnchorView(at pointInCell: NSPoint) -> NSView? {
+        guard !effectiveIsCollapsed else { return nil }
+        let row = innerTable.row(at: innerTable.convert(pointInCell, from: self))
+        guard row >= 0 else { return nil }
+        let cell = innerTable.view(atColumn: 0, row: row, makeIfNecessary: false)
+        return (cell as? SidebarIconAnchoring)?.iconAnchorView
+    }
+
     func draggingImageForMemberTabId(_ tabId: Int) -> NSImage? {
         guard let row = currentMemberOrder.firstIndex(where: { key in
             if let split = splitsByKey[key] {
@@ -1195,9 +1205,11 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             makeIfNecessary: false
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
-        if clickCount == 2, let tab = tabsByGuid[key],
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = tabsByGuid[key] {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || configuredBrowserState?.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) == true {
+                return
+            }
         }
         if modifierFlags.isPureOptionClick,
            let tab = tabsByGuid[key],
@@ -1228,6 +1240,7 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             if state.multiSelection.isActive {
                 state.clearMultiSelection()
             }
+            state.endTabTitleEditing(except: tabsByGuid[key])
         }
         activateMemberRow(for: key)
     }
@@ -1243,6 +1256,10 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
         if let split = splitsByKey[key] {
+            if let state = configuredBrowserState, state.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                state.closeSplit(split.groupId)
+                return
+            }
             // Merged in-group split row renders its panes side-by-side —
             // route the close to the pane whose segment the click landed
             // in. Use the cell frame so any leading inset doesn't shift

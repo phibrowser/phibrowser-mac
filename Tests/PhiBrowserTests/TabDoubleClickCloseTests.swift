@@ -185,7 +185,7 @@ final class TabDoubleClickCloseTests: XCTestCase {
         defer { window.close() }
         cell.layoutSubtreeIfNeeded()
         let panes = descendants(of: cell, as: HoverableView.self)
-            .filter { $0.shouldClickOnMouseDown != nil }
+            .filter { $0.shouldClickOnMouseDown != nil && !$0.isHidden }
             .sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(panes.count, 2)
         for (index, pane) in panes.enumerated() {
@@ -223,7 +223,7 @@ final class TabDoubleClickCloseTests: XCTestCase {
         defer { window.close() }
         cell.layoutSubtreeIfNeeded()
         let panes = descendants(of: cell, as: HoverableView.self)
-            .filter { $0.shouldClickOnMouseDown != nil }
+            .filter { $0.shouldClickOnMouseDown != nil && !$0.isHidden }
             .sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(panes.count, 2)
         for (index, pane) in panes.enumerated() {
@@ -260,7 +260,7 @@ final class TabDoubleClickCloseTests: XCTestCase {
             as? SidebarSplitCellView)
         controller.view.layoutSubtreeIfNeeded()
         let panes = descendants(of: cell, as: HoverableView.self)
-            .filter { $0.shouldClickOnMouseDown != nil }
+            .filter { $0.shouldClickOnMouseDown != nil && !$0.isHidden }
             .sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(panes.count, 2)
         for (index, pane) in panes.enumerated() {

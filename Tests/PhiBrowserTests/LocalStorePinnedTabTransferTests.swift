@@ -230,7 +230,8 @@ final class LocalStorePinnedTabTransferTests: XCTestCase {
                     title: "Left",
                     url: "https://left.example",
                     paneTabIds: [10, 11],
-                    layout: SplitLayout.horizontal.rawValue
+                    layout: SplitLayout.horizontal.rawValue,
+                    icon: "emoji:star"
                 ),
                 PinnedTabCreationInput(
                     tabId: 11,
@@ -257,6 +258,7 @@ final class LocalStorePinnedTabTransferTests: XCTestCase {
         XCTAssertEqual(target[1].splitPartnerGuid, target[0].guid)
         XCTAssertEqual(target[0].layout, SplitLayout.horizontal.rawValue)
         XCTAssertEqual(target[1].layout, SplitLayout.horizontal.rawValue)
+        XCTAssertEqual(target[0].icon, "emoji:star")
     }
 
     // MARK: - Scope migration merge key (R-M3-3-16)

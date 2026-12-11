@@ -1868,7 +1868,10 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             // ungrouped, or all in the same tab group) — a split straddling
             // a group boundary stays as separate cells.
             guard Set(panes.map(\.groupToken)).count == 1 else { continue }
-            info.hostPaneCounts[indices[0]] = indices.count
+            // A split shown as one tab takes one tab's width.
+            if !group.showsAsOneTab {
+                info.hostPaneCounts[indices[0]] = indices.count
+            }
             info.collapsedIndices.formUnion(indices.dropFirst())
             info.mergedPanes[panes[0].uniqueId] = Array(panes.dropFirst())
         }
@@ -3318,7 +3321,12 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         modifierFlags: NSEvent.ModifierFlags
     ) {
         if !isPinned {
-            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
+            if let group = browserState.splitGroup(forTabId: tab.guid),
+               browserState.closeNamedSplitOnDoubleClick(group.id, modifierFlags: modifierFlags) {
+                return
+            }
+            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags),
+               !browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
                 handleTabClick(tab: tab, isPinned: false, modifierFlags: modifierFlags)
             }
             return
@@ -3339,6 +3347,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         isPinned: Bool,
         modifierFlags: NSEvent.ModifierFlags
     ) {
+        browserState.endTabTitleEditing(except: tab)
         if modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {
                 tab.performSplitAction(in: browserState)

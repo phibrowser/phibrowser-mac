@@ -120,18 +120,42 @@ struct SplitGroup: Equatable {
     /// When true the merged sidebar bar shows a pin indicator; the split
     /// otherwise behaves identically. Window-scoped, not persisted.
     var isPinned: Bool = false
+    /// The name the user gave the split; nil when it has none. Chromium keeps
+    /// it with the split's session data.
+    var title: String?
+    /// The icon the user gave the split, an IconPicker storage value; nil
+    /// when it has none. Kept like `title`.
+    var icon: String?
 
     init(id: String,
          tabIds: [Int],
          layout: SplitLayout,
          fractions: [Double],
-         isPinned: Bool = false) {
+         isPinned: Bool = false,
+         title: String? = nil,
+         icon: String? = nil) {
         self.id = id
         self.tabIds = tabIds
         self.layout = layout
         self.fractions = Self.normalizedFractions(fractions, paneCount: tabIds.count)
         self.isPinned = isPinned
+        self.title = Self.nonEmpty(title)
+        self.icon = Self.nonEmpty(icon)
     }
+
+    /// Longest name a tab or split keeps. Chromium saves the name in one
+    /// session record, which has a size limit.
+    static let maxNameLength = 256
+
+    /// Chromium reports a split without a name or icon as an empty string.
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// A split with a name or an icon shows as one tab with them instead of
+    /// its panes.
+    var showsAsOneTab: Bool { title != nil || icon != nil }
 
     var paneCount: Int { tabIds.count }
     var isPair: Bool { tabIds.count == 2 }
@@ -476,7 +500,9 @@ extension BrowserState {
     func handleSplitCreated(splitId: String,
                             tabIds: [Int],
                             layout: SplitLayout,
-                            fractions: [Double]) {
+                            fractions: [Double],
+                            title: String? = nil,
+                            icon: String? = nil) {
         assert(Thread.isMainThread, "handleSplitCreated must run on the main thread")
         guard tabIds.count >= 2 else {
             AppLogError("[Split] created with \(tabIds.count) panes; ignoring \(splitId)")
@@ -500,7 +526,9 @@ extension BrowserState {
                                tabIds: tabIds,
                                layout: layout,
                                fractions: fractions,
-                               isPinned: pinnedFlag)
+                               isPinned: pinnedFlag,
+                               title: title,
+                               icon: icon)
         if let index = splits.firstIndex(where: { $0.id == splitId }) {
             splits[index] = group
         } else {
@@ -649,12 +677,19 @@ extension BrowserState {
     }
 
     @MainActor
-    func handleSplitVisualsChanged(splitId: String, layout: SplitLayout, fractions: [Double]) {
+    func handleSplitVisualsChanged(splitId: String,
+                                   layout: SplitLayout,
+                                   fractions: [Double],
+                                   title: String? = nil,
+                                   icon: String? = nil) {
         guard let index = splits.firstIndex(where: { $0.id == splitId }) else { return }
         let layoutChanged = splits[index].layout != layout
-        splits[index].layout = layout
-        splits[index].fractions = SplitGroup.normalizedFractions(
-            fractions, paneCount: splits[index].paneCount)
+        var group = splits[index]
+        group.layout = layout
+        group.fractions = SplitGroup.normalizedFractions(fractions, paneCount: group.paneCount)
+        group.title = SplitGroup.nonEmpty(title)
+        group.icon = SplitGroup.nonEmpty(icon)
+        splits[index] = group
         notifyTravelBackSceneChanged(tabIds: splits[index].tabIds)
         // A divider drag reports the unchanged orientation; writing it would
         // put this window's value back over one sync landed for the pinned
@@ -1036,6 +1071,14 @@ extension BrowserState {
             splitId,
             fractions: normalized.map { NSNumber(value: $0) },
             windowId: windowId.int64Value)
+    }
+
+    /// Closes every pane of the split.
+    func closeSplit(_ splitId: String) {
+        guard let group = splitGroup(forId: splitId) else { return }
+        let panes = group.tabIds.compactMap { id in tabs.first { $0.guid == id } }
+        noteBookmarkSplitClosing(group)
+        closeTabs(panes)
     }
 
     /// A pair's divider position: `ratio` is the first pane's share. No-op

@@ -131,8 +131,8 @@ enum BitwardenSessionStore {
         return try? JSONDecoder().decode(BitwardenPersistedSession.self, from: data)
     }
 
-    /// Removes the persisted session (logout, or when a restore reveals it is
-    /// stale). Idempotent — a missing item is not an error.
+    /// Removes the persisted session after logout or account cleanup.
+    /// Idempotent — a missing item is not an error.
     static func clear() {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

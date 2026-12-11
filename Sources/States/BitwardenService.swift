@@ -103,11 +103,6 @@ final class BitwardenService: ObservableObject, CredentialProvider {
                     apiURL: server?["apiUrl"] as? String))
             }
         }
-        client.restoreFailureHandler = {
-            persistenceGate.performIfEnabled {
-                BitwardenSessionStore.clear()
-            }
-        }
     }
 
     /// Stops all helper activity and makes the session Keychain deletion the
@@ -429,12 +424,9 @@ final class BitwardenHelperClient: @unchecked Sendable {
     var sessionRestoreProvider: (() -> [String: Any]?)?
 
     /// Receives a `persist` event's `session` payload (nil = forget) so the app
-    /// can write its Keychain. Invoked on the reader thread; set once at startup.
+    /// can write its Keychain. Invoked during startup restore or on the reader
+    /// thread, and configured once at construction.
     var persistEventHandler: (([String: Any]?) -> Void)?
-
-    /// Called when a startup `restore` is rejected (the stored session no longer
-    /// works) so the app can drop the now-stale Keychain record.
-    var restoreFailureHandler: (() -> Void)?
 
     /// Serializes spawn and request writes; `connection` is only touched here.
     private let queue = DispatchQueue(label: "com.phibrowser.bitwarden-helper", qos: .userInitiated)
@@ -631,8 +623,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: clientVersion,
             protocolVersion: protocolVersion,
             restoreParams: restoreParams,
-            persistHandler: persistEventHandler,
-            onRestoreFailure: restoreFailureHandler
+            persistHandler: persistEventHandler
         )
         connection = fresh
         return fresh
@@ -666,8 +657,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: String,
             protocolVersion: Int,
             restoreParams: [String: Any]?,
-            persistHandler: (([String: Any]?) -> Void)?,
-            onRestoreFailure: (() -> Void)?
+            persistHandler: (([String: Any]?) -> Void)?
         ) throws -> Connection {
             var fds: [Int32] = [0, 0]
             guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
@@ -723,7 +713,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             // Restore before the reader starts: synchronous request/response on
             // the raw fd, so the vault is up before any caller request is sent.
             if let restoreParams {
-                connection.performInlineRestore(params: restoreParams, onFailure: onRestoreFailure)
+                connection.performInlineRestore(params: restoreParams)
             }
             connection.startReader()
             return connection
@@ -852,37 +842,47 @@ final class BitwardenHelperClient: @unchecked Sendable {
             persistHandler?(frame["session"] as? [String: Any])
         }
 
-        /// Sends a `restore` and blocks (on the raw fd, before the reader starts)
-        /// until the helper acks it, so the vault is re-established before any
-        /// caller request. Bounded by a generous receive timeout — restore is a
-        /// full login + vault sync. A rejected restore means the stored session
-        /// is stale; `onFailure` lets the app drop it. A transport failure leaves
-        /// the record intact for the next spawn to retry.
-        private func performInlineRestore(params: [String: Any], onFailure: (() -> Void)?) {
+        /// Restores before the reader starts. If the helper rejects a silent
+        /// login, retain the account and let the normal unlock flow authenticate it.
+        private func performInlineRestore(params: [String: Any]) {
             setReceiveTimeout(seconds: 60)
             defer { setReceiveTimeout(seconds: 0) }
+            do {
+                if try requestRestore(params: params) { return }
+                var lockedParams = params
+                guard lockedParams.removeValue(forKey: "masterPassword") != nil else {
+                    AppLogWarn("[BitwardenHelperClient] locked session restore rejected")
+                    return
+                }
+
+                // Persist only after the helper confirms the locked session.
+                // If recovery itself fails, a future launch can retry restoration.
+                if try requestRestore(params: lockedParams) {
+                    persistHandler?(lockedParams)
+                } else {
+                    AppLogWarn("[BitwardenHelperClient] locked session restore rejected")
+                }
+            } catch {
+                AppLogWarn("[BitwardenHelperClient] session restore did not complete: \(error.localizedDescription)")
+            }
+        }
+
+        private func requestRestore(params: [String: Any]) throws -> Bool {
             let requestID = UUID().uuidString
-            let request: [String: Any] = [
+            try writeFrame([
                 "protocol_version": protocolVersion,
                 "request_id": requestID,
                 "method": "restore",
                 "params": params,
-            ]
-            do {
-                try writeFrame(request)
-                while true {
-                    let frame = try readFrame()
-                    // A persist event could precede the reply; handle it and keep
-                    // reading for our response.
-                    guard frame["request_id"] as? String == requestID else {
-                        handleEventFrame(frame)
-                        continue
-                    }
-                    if let ok = frame["ok"] as? Bool, !ok { onFailure?() }
-                    return
+            ])
+            while true {
+                let frame = try readFrame()
+                guard frame["request_id"] as? String == requestID else {
+                    handleEventFrame(frame)
+                    continue
                 }
-            } catch {
-                AppLogWarn("[BitwardenHelperClient] session restore did not complete: \(error.localizedDescription)")
+                guard let ok = frame["ok"] as? Bool else { throw ClientError.invalidResponse }
+                return ok
             }
         }
 

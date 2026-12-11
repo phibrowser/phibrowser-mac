@@ -49,8 +49,10 @@ integration as never storing the master password.
 
 The record can also contain the server selection and a two-factor remember
 token. The app writes helper `persist` events, loads the record on a later
-launch and sends `restore` before other requests. A restore failure clears the
-stored session. Logout and uninstall have explicit persistence cleanup paths;
+launch and sends `restore` before other requests. If a silent login is rejected,
+the app attempts a locked restore and, when it succeeds, replaces the stored
+record with a copy that omits the master password. Logout and uninstall have
+explicit persistence cleanup paths;
 uninstall fences later writes before deleting and verifying the Keychain item.
 
 Persisting an account password has a larger impact if recovered than persisting

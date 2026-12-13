@@ -19,6 +19,22 @@ final class URLProcessorTests: XCTestCase {
         }
     }
 
+    func testSiteDetailsURLUsesTheEncodedOrigin() {
+        let cases = [
+            ("https://example.com/path?a=1&b=2#top", "https%3A%2F%2Fexample.com"),
+            ("https://www.example.com/", "https%3A%2F%2Fwww.example.com"),
+            ("http://localhost:8080/app", "http%3A%2F%2Flocalhost%3A8080"),
+            ("HTTPS://Example.com/a", "https%3A%2F%2Fexample.com")
+        ]
+
+        for (page, site) in cases {
+            XCTAssertEqual(URLProcessor.siteDetailsURLString(for: page),
+                           "chrome://settings/content/siteDetails?site=\(site)")
+        }
+        XCTAssertNil(URLProcessor.siteDetailsURLString(for: ""))
+        XCTAssertNil(URLProcessor.siteDetailsURLString(for: "about:blank"))
+    }
+
     func testOriginNavigationComparisonTreatsWWWAndRootSlashAsEquivalent() {
         XCTAssertTrue(
             URLProcessor.areEquivalentForOriginNavigation(

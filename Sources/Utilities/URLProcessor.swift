@@ -76,6 +76,27 @@ public struct URLProcessor {
         return displayHost
     }
     
+    /// The site settings page for a page's origin. Chromium reads `site` as an
+    /// origin, so the path, query and fragment are dropped and the value is
+    /// percent-encoded; a raw URL's `&` and `#` would otherwise cut it short.
+    static func siteDetailsURLString(for pageURL: String) -> String? {
+        guard let components = URLComponents(string: pageURL),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host, !host.isEmpty else {
+            return nil
+        }
+        var origin = "\(scheme)://\(host.lowercased())"
+        if let port = components.port {
+            origin += ":\(port)"
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: ":/?#&=+")
+        guard let encoded = origin.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            return nil
+        }
+        return "chrome://settings/content/siteDetails?site=\(encoded)"
+    }
+
     static func phiBrandEnsuredUrlString(_ string: String) -> String {
         guard string.hasPrefix("chrome://") else { return string }
         let startIndex = string.index(string.startIndex, offsetBy: "chrome://".count)

@@ -19,6 +19,30 @@ final class URLProcessorTests: XCTestCase {
         }
     }
 
+    func testUserInputKeepsURLsWithCompleteSchemesUnchanged() {
+        let urls = [
+            "javascript:void(document.title)",
+            "javascript:void(0)",
+            "mailto:someone@example.com",
+            "data:text/html,<h1>hi</h1>",
+            "view-source:https://example.com",
+            "about:blank",
+            "devtools://devtools/bundled/inspector.html",
+            "ftp://ftp.example.com/file.txt"
+        ]
+
+        for url in urls {
+            XCTAssertEqual(URLProcessor.processUserInput(url), url)
+            XCTAssertTrue(URLProcessor.isURL(url))
+        }
+    }
+
+    func testUserInputStillCompletesBareDomainsAndSearchesText() {
+        XCTAssertEqual(URLProcessor.processUserInput("example.com"), "https://example.com")
+        XCTAssertEqual(URLProcessor.processUserInput("hello"), "https://www.google.com/search?q=hello")
+        XCTAssertEqual(URLProcessor.processUserInput("phi://settings"), "chrome://settings")
+    }
+
     func testOriginNavigationComparisonTreatsWWWAndRootSlashAsEquivalent() {
         XCTAssertTrue(
             URLProcessor.areEquivalentForOriginNavigation(

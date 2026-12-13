@@ -32,6 +32,7 @@ class PinnedTabViewController: NSViewController {
         collectionView.register(PinnedTabItem.self, forItemWithIdentifier: PinnedTabItem.reuseIdentifier)
         collectionView.register(PinnedSplitItem.self, forItemWithIdentifier: PinnedSplitItem.reuseIdentifier)
         collectionView.register(PinnedExtensionItem.self, forItemWithIdentifier: PinnedExtensionItem.reuseIdentifier)
+        collectionView.register(PinnedAddItem.self, forItemWithIdentifier: PinnedAddItem.reuseIdentifier)
         return collectionView
     }()
     
@@ -108,10 +109,39 @@ class PinnedTabViewController: NSViewController {
                     self?.handleTabDoubleClicked(tab, modifierFlags: modifierFlags)
                 }
                 return splitItem
+
+            case .addItem:
+                guard let addItem = collectionView.makeItem(withIdentifier: PinnedAddItem.reuseIdentifier, for: indexPath) as? PinnedAddItem else {
+                    return NSCollectionViewItem()
+                }
+                addItem.itemClicked = { [weak self] in
+                    self?.handleAddTileClicked()
+                }
+                return addItem
             }
         }
         return dataSource
     }()
+
+    /// The "+" tile shows in every Space except private ones, where nothing
+    /// is saved.
+    private var showsAddTile: Bool {
+        guard let browserState else { return false }
+        return !browserState.isIncognito
+    }
+
+    /// Pins the focused tab, or its whole split, at the end of the grid.
+    /// Does nothing when no tab is focused or it is already pinned.
+    private func handleAddTileClicked() {
+        guard let state = browserState,
+              let tab = state.focusingTab,
+              !tab.isPinned, tab.guid >= 0 else { return }
+        if let splitGroup = state.splitGroup(forTabId: tab.guid) {
+            state.pinSplitInsertingAtPinnedIndex(splitGroup.id, atIndex: buildTabSectionItems().count)
+        } else {
+            state.moveNormalTab(tabId: tab.guid, toPinnd: pinnedTabs.count)
+        }
+    }
 
     private func handleTabDoubleClicked(
         _ tab: Tab,
@@ -132,6 +162,10 @@ class PinnedTabViewController: NSViewController {
     private enum Section: Int, CaseIterable {
         case extensions = 0
         case tabs = 1
+        /// The "+" tile. It has its own section so the tab section's indices,
+        /// which drag and drop math relies on, stay pins only; the layout
+        /// places it after the last pin.
+        case add = 2
     }
 
     /// One pinned split represented as a single grid cell with every pane.
@@ -212,6 +246,7 @@ class PinnedTabViewController: NSViewController {
             .tabItem(PinnedTabSnapshotItem(tab: tab))
         }
         case splitItem(PinnedSplitGroupItem)
+        case addItem
 
         func hash(into hasher: inout Hasher) {
             switch self {
@@ -224,6 +259,8 @@ class PinnedTabViewController: NSViewController {
             case .splitItem(let group):
                 hasher.combine("split")
                 hasher.combine(group.splitId)
+            case .addItem:
+                hasher.combine("add")
             }
         }
 
@@ -235,6 +272,8 @@ class PinnedTabViewController: NSViewController {
                 return a == b
             case (.splitItem(let a), .splitItem(let b)):
                 return a == b
+            case (.addItem, .addItem):
+                return true
             default:
                 return false
             }
@@ -895,6 +934,9 @@ class PinnedTabViewController: NSViewController {
         if !tabSectionItems.isEmpty {
             snapshot.appendItems(tabSectionItems, toSection: .tabs)
         }
+        if showsAddTile {
+            snapshot.appendItems([.addItem], toSection: .add)
+        }
         if dropped > 0 {
             AppLogWarn("[PinnedTab] dropped \(dropped) duplicate item identifier(s) "
                        + "before applying the sidebar snapshot")
@@ -1054,7 +1096,7 @@ class PinnedTabViewController: NSViewController {
                 if let cell = collectionView.item(at: indexPath) as? PinnedSplitItem {
                     cell.isSelected = group.containsPinnedGuid(focusingDBGuid)
                 }
-            case .extensionItem:
+            case .extensionItem, .addItem:
                 break
             }
         }
@@ -1063,7 +1105,7 @@ class PinnedTabViewController: NSViewController {
     private func updateLayout() {
         let parentWidth = view.bounds.width
         let tabItemCount = buildTabSectionItems().count
-        customLayout.configure(parentWidth: parentWidth, tabCount: tabItemCount, extensionCount: pinnedExtensionItems.count)
+        customLayout.configure(parentWidth: parentWidth, tabCount: tabItemCount, extensionCount: pinnedExtensionItems.count, addCount: showsAddTile ? 1 : 0)
 
         // configure invalidates when width or item counts change. Repeating
         // that invalidation here forces work even for an unchanged shelf.
@@ -1298,6 +1340,8 @@ extension PinnedTabViewController {
         // the whole pair where appropriate.
         let tab: Tab
         switch item {
+        case .addItem:
+            return false
         case .tabItem(let snapshotItem):
             tab = snapshotItem.tab
         case .splitItem(let group):
@@ -1355,7 +1399,7 @@ extension PinnedTabViewController {
                 return (snapshotItem.tab, snapshotItem.tab.guidInLocalDB)
             case .splitItem(let group):
                 return (group.tabs[0], group.tabs[0].guidInLocalDB)
-            case .extensionItem:
+            case .extensionItem, .addItem:
                 return (nil, nil)
             }
         }()

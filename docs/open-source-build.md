@@ -208,3 +208,13 @@ X-Athena-Launch only for the assigned primary document. It cancels other
 navigations and redirects in that guest and refuses popup creation.
 A browser without the binding entry must fail preflight. The user-profile
 handoff path must never be given a trusted document capability.
+
+### Signed companion guest (2026-12-14)
+
+A dedicated document guest authenticates its parent against the matching
+signed Athena channel before using a new temporary profile. The OSS test
+build still uses the pinned local development path. Do not reuse an
+existing directory. At launch the page process initializes the Chromium
+bridge without the normal login, sync, update and Agent startup sequence.
+Keep the guest decision process-local. Do not persist guest mode as the
+user's browser preference. The regular browser launch is unchanged.

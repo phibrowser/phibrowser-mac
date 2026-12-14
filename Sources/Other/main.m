@@ -12,6 +12,8 @@
 #import "Phi-Swift.h"
 
 #import <mach/mach.h>
+#import <Security/Security.h>
+#import <unistd.h>
 // The launcher passes one send right in slot 2. Take it before AppKit
 // initializes, then keep it out of the guest's own child processes.
 static mach_port_t labPort;
@@ -35,6 +37,34 @@ static mach_port_t inheritLabPort(void) {
     return send;
 }
 
+// Resolve the parent before entering the isolated browser role. Only a
+// private, previously unused profile under the launcher's temp root is valid.
+static BOOL matchesDocumentHost(void) {
+#if PHI_OSS_BUILD
+    return YES;
+#else
+    pid_t parent = getppid();
+    if (parent <= 1) return NO;
+    NSString *channel = NSBundle.mainBundle.bundleIdentifier;
+    NSString *host = [channel isEqualToString:@"com.phibrowser.canary.Mac"]
+        ? @"com.phibrowser.canary.athena" : @"com.phibrowser.athena";
+    NSString *policy = [NSString stringWithFormat:
+        @"anchor apple generic and identifier \"%@\" and certificate leaf[subject.OU] = \"87DQ3HMK5G\"", host];
+    SecCodeRef code = NULL;
+    SecRequirementRef requirement = NULL;
+    NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(parent)};
+    BOOL accepted = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes,
+                        kSecCSDefaultFlags, &code) == errSecSuccess &&
+                    SecRequirementCreateWithString((__bridge CFStringRef)policy,
+                        kSecCSDefaultFlags, &requirement) == errSecSuccess &&
+                    SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess &&
+                    parent == getppid();
+    if (code) CFRelease(code);
+    if (requirement) CFRelease(requirement);
+    return accepted;
+#endif
+}
+
 int main(int argc, const char * argv[]) {
 #if PHI_OSS_BUILD
     if (argc > 2 && !strcmp(argv[1], "--athena-native-lab") &&
@@ -50,6 +80,13 @@ int main(int argc, const char * argv[]) {
     }
     @try {
         if (pageGuest) {
+            NSString *path = FileSystemUtils.launchUserDataDirectory;
+            NSString *parent = path.stringByDeletingLastPathComponent;
+            if (!matchesDocumentHost() || ![path.lastPathComponent isEqualToString:@"profile"] ||
+                ![parent.lastPathComponent hasPrefix:@"AthenaPage-"] ||
+                ![parent.stringByResolvingSymlinksInPath isEqualToString:
+                    NSFileManager.defaultManager.currentDirectoryPath.stringByResolvingSymlinksInPath] ||
+                [NSFileManager.defaultManager fileExistsAtPath:path]) return 47;
             // A disposable guest must never run maintenance on the user's browser.
             [[ChromiumLauncher sharedInstance] launchChromiumWithArgc:argc argv:argv];
             return 0;

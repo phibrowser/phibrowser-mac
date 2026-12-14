@@ -109,6 +109,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
     }
     self.isChromiumInitialized = YES;
     @try {
+        NSString *frameworksPath = nil;
         if (isDisposablePage(launchArgc, launchArgv)) {
             id<PhiChromiumBridgeProtocol> bridge = self.bridge;
             if (![bridge conformsToProtocol:@protocol(PhiChromiumBridgeProtocol)] ||
@@ -120,7 +121,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
         } else {
             // Resolve the embedded Chromium framework from the app bundle.
             NSBundle *mainBundle = [NSBundle mainBundle];
-            NSString *frameworksPath = [mainBundle pathForResource:@"Phi Framework" ofType:@"framework"];
+            frameworksPath = [mainBundle pathForResource:@"Phi Framework" ofType:@"framework"];
 
             if (!frameworksPath) {
                 // Fall back to the standard Frameworks directory layout.
@@ -185,7 +186,10 @@ static BOOL isDisposablePage(int argc, const char **argv) {
 #if DEBUG || NIGHTLY_BUILD
                 [arguments addObject:@"--phi-ai-debug"];
                 [arguments addObject:@"--phi-no-embed-extensions"];
-                if (![DefaultExtensionManifestWriter registerTrialExtensionsFromFramework:frameworksPath
+                // Trial extensions belong to the daily browser only. Athena
+                // document and temporary guests must not register them.
+                if (!isDisposablePage(launchArgc, launchArgv) &&
+                    ![DefaultExtensionManifestWriter registerTrialExtensionsFromFramework:frameworksPath
                                                                       inUserDataDirectory:applicationSupportDir
                                                                                     error:&error]) {
                     AppLogError(@"Failed to register packaged Canary extensions: %@", error);

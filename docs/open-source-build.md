@@ -196,3 +196,15 @@ worker was running exit handlers while the UI thread used the widget map.
 The guest now detaches and exits on the main thread. The host keeps its
 Mojo receiver alive until guest termination. Check child statuses and
 DiagnosticReports as well as the host exit code.
+
+### Trusted document admission (2026-12-14)
+
+Use the framework at `88679aaa216c` or a compatible one. The first line of
+the inherited pipe is now a per-endpoint 64-hex-digit navigation secret,
+followed by the local document URL and bounded size messages. Never print
+the pipe or put its contents in process arguments. The guest binds the
+document before strict tab creation. The Chromium navigation throttle adds
+X-Athena-Launch only for the assigned primary document. It cancels other
+navigations and redirects in that guest and refuses popup creation.
+A browser without the binding entry must fail preflight. The user-profile
+handoff path must never be given a trusted document capability.

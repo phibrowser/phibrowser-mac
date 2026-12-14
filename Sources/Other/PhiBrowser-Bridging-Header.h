@@ -12,11 +12,18 @@
 #import <mach/mach.h>
 // Experimental runtime class present only in the lab framework.
 @protocol PhiGuestViewProvider
++ (BOOL)configureAthenaDocument:(NSString *)address token:(NSString *)token;
 + (id)attachGuest:(NSView *)page sendPort:(mach_port_t)port
             width:(int)width height:(int)height;
 - (BOOL)resizeGuest:(int)width height:(int)height;
 - (void)returnGuest;
 @end
+
+static inline BOOL PhiBindTrustedDocument(NSString *address, NSString *token) {
+    Class<PhiGuestViewProvider> provider = NSClassFromString(@"PhiNativeViewLab");
+    return [(id)provider respondsToSelector:@selector(configureAthenaDocument:token:)] &&
+           [provider configureAthenaDocument:address token:token];
+}
 
 static inline BOOL PhiLabResize(id session, int width, int height) {
     return [(id)session respondsToSelector:@selector(resizeGuest:height:)] &&

@@ -119,10 +119,12 @@ final class NavigationHistoryMenuPresenter: NSObject {
         let icon = image?.copy() as? NSImage
         icon?.size = Self.iconSize
         item.image = icon
+        #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
             // macOS 27 hides menu item images unless asked to show them.
             item.preferredImageVisibility = .visible
         }
+        #endif
     }
 
     @objc private func goToEntry(_ sender: NSMenuItem) {

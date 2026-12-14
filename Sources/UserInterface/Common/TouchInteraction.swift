@@ -214,6 +214,7 @@ private struct TouchTapRevealModifier: ViewModifier {
     @State private var hideTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
+        #if compiler(>=6.4)
         if #available(macOS 27, *) {
             content.simultaneousGesture(
                 TapGesture(count: 1, inputKinds: .directTouch).onEnded { reveal() }
@@ -221,6 +222,9 @@ private struct TouchTapRevealModifier: ViewModifier {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 
     private func reveal() {

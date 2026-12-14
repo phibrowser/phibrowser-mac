@@ -4402,6 +4402,97 @@ extension NSView {
 /// once we write `nil` the observer fires again with `nil`, fails the
 /// PlusL match, and exits without further work.
 class WebContentHostView: NSView {
+    /// Only a direct page may lend its native view. The surface and sibling
+    /// pages remain in their original window. Keep DevTools' layout pause
+    /// separate so a late return cannot undo a new docking arrangement.
+    @MainActor
+    final class RemotePresentation {
+        private weak var host: WebContentHostView?
+        private weak var page: NSView?
+        private weak var window: NSWindow?
+        private enum State { case active, detaching, invalid, finished }
+        private var state = State.active
+
+        fileprivate init(host: WebContentHostView, page: NSView, window: NSWindow) {
+            self.host = host
+            self.page = page
+            self.window = window
+        }
+
+        func matches(_ view: NSView) -> Bool {
+            guard state == .active, let host, let window else { return false }
+            return page === view && host.remotePresentation === self && view.superview === host &&
+                host.subviews.count == 1 && view.window === window && host.window === window && !host.isFrameSyncPaused &&
+                !host.isHiddenOrHasHiddenAncestor && view.translatesAutoresizingMaskIntoConstraints
+        }
+
+        fileprivate func invalidate() {
+            if state == .active { state = .invalid }
+        }
+
+        /// Chromium removes the local carrier during detach. Only this
+        /// synchronous removal may be followed by reinsertion. No callback
+        /// may reuse the lease or make the previous page current again.
+        @discardableResult
+        func finish(restore: Bool, detach: () -> Bool = { true }) -> Bool {
+            guard state == .active || state == .invalid else { return false }
+            let eligible = restore && page.map { matches($0) } == true
+            state = .detaching
+            let detached = detach()
+            state = .finished
+            if let page, WebContentHostView.presentation(of: page) === self {
+                objc_setAssociatedObject(page, &WebContentHostView.presentationKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+            }
+            guard let host, host.remotePresentation === self else { return false }
+            host.remotePresentation = nil
+            host.presentationGeneration &+= 1
+            host.needsLayout = true
+            guard detached, eligible, let window, let page, host.window === window,
+                  !host.isFrameSyncPaused, !host.isHiddenOrHasHiddenAncestor,
+                  page.translatesAutoresizingMaskIntoConstraints else { return false }
+            if page.superview == nil {
+                guard host.subviews.isEmpty else { return false }
+                page.frame = host.contentFrame
+                host.addSubview(page)
+            }
+            guard page.superview === host, page.window === window,
+                  host.subviews.count == 1, host.remotePresentation == nil else { return false }
+            page.frame = host.contentFrame
+            page.isHidden = false
+            return true
+        }
+    }
+
+    // The marker travels with the page if AppKit reparents it before the
+    // owner observes revocation. No other host may lend or place that page.
+    private static var presentationKey: UInt8 = 0
+    private static func presentation(of view: NSView) -> RemotePresentation? {
+        objc_getAssociatedObject(view, &presentationKey) as? RemotePresentation
+    }
+    private var remotePresentation: RemotePresentation?
+    /// Even a round trip within the same AppKit pass recreates a surface item.
+    private(set) var presentationGeneration: UInt64 = 0
+
+    func beginRemotePresentation(of page: NSView) -> RemotePresentation? {
+        guard remotePresentation == nil, Self.presentation(of: page) == nil, !isFrameSyncPaused,
+              let window, page.window === window, page.superview === self,
+              subviews.count == 1, page.translatesAutoresizingMaskIntoConstraints,
+              !page.isHiddenOrHasHiddenAncestor else { return nil }
+        let lease = RemotePresentation(host: self, page: page, window: window)
+        remotePresentation = lease
+        objc_setAssociatedObject(page, &Self.presentationKey, lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return lease
+    }
+
+    static func isRemotelyPresented(_ page: NSView) -> Bool {
+        presentation(of: page) != nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { remotePresentation?.invalidate() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     var isFrameSyncPaused = false
     var enclosesFractionalBounds = false {
         didSet {
@@ -4434,6 +4525,7 @@ class WebContentHostView: NSView {
     }
 
     override func willRemoveSubview(_ subview: NSView) {
+        Self.presentation(of: subview)?.invalidate()
         removeFilterObserver(from: subview)
         super.willRemoveSubview(subview)
     }
@@ -4494,7 +4586,7 @@ class WebContentHostView: NSView {
         super.layout()
         guard !isFrameSyncPaused else { return }
         let target = contentFrame
-        for subview in subviews where subview.translatesAutoresizingMaskIntoConstraints {
+        for subview in subviews where subview.translatesAutoresizingMaskIntoConstraints && !Self.isRemotelyPresented(subview) {
             if subview.frame != target {
                 subview.frame = target
             }

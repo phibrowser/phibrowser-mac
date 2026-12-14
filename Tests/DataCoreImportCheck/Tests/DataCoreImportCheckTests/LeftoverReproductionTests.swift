@@ -5,14 +5,16 @@ import XCTest
 
 @testable import DataCoreImportCheck
 
-/// Reproductions of legacy store states that the import check still refuses
-/// on a build that leaves out the unreachable empty roots
-/// (`DataCoreLegacyExport.tabsForExport`). Each test writes, in a temporary
-/// synthetic store, the rows that a legacy client code path leaves behind,
-/// runs the check's driver with the linked core and asserts the refusal
-/// counts by class as they are today. A test named `testReproduction…`
-/// documents a state that is still refused: its expected counts are the
-/// current behaviour, not a goal, and a remedy changes them on purpose.
+/// Legacy store leftovers and what the import check makes of them. Each test
+/// writes, in a temporary synthetic store, the rows that a legacy client code
+/// path leaves behind, runs the check's driver with the linked core and
+/// asserts the refusal counts by class. The empty roots that no list can show
+/// are left out of the export (`DataCoreLegacyExport.tabsForExport`); the
+/// tests named `testAn…IsLeftOut` show that, and the tests named
+/// `…IsStill…` that a root which holds, names or shows something is exported
+/// as before. A test named `testReproduction…` documents a state that is
+/// still refused: its expected counts are the current behaviour, not a goal,
+/// and a remedy changes them on purpose.
 ///
 /// Every per-record signature below is counted by the core once per record
 /// and class, so the counts of a report are sums of these signatures.
@@ -136,14 +138,21 @@ final class LeftoverReproductionTests: XCTestCase {
         }
     }
 
-    /// The refusal counts by class code, or nil when the store would import.
-    private func refusals(_ device: Device, file: StaticString = #filePath, line: UInt = #line) -> [Int: UInt64]? {
+    private func run(_ device: Device) -> DataCoreImportCheckDriver.Report {
         var configuration = DataCoreImportCheckDriver.Configuration()
         configuration.copyRetryDelays = [0]
-        let report = DataCoreImportCheckDriver(
+        return DataCoreImportCheckDriver(
             accountDirectory: device.directory, dataRoot: device.dataRoot, workRoot: device.workRoot,
             backend: "staging", storageID: "synthetic-account", configuration: configuration,
             isCancelled: { false }, devicePersistentDomain: { [:] }).run()
+    }
+
+    /// The tab rows that reached the export.
+    private func exportedTabs(_ device: Device) -> UInt64? { run(device).rows[.macTab] }
+
+    /// The refusal counts by class code, or nil when the store would import.
+    private func refusals(_ device: Device, file: StaticString = #filePath, line: UInt = #line) -> [Int: UInt64]? {
+        let report = run(device)
         switch report.outcome {
         case .wouldImport: return nil
         case .needsRepair(let counts): return counts
@@ -173,26 +182,64 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertNil(refusals(device))
     }
 
-    // MARK: Reproductions (still refused today)
+    // MARK: Empty roots that no list shows: left out
 
     /// `bookmarkRoot(profileId:spaceId:in:createIfNeeded: true)` has no check
     /// that the Space exists, unlike the import writers
     /// (`importTargetSpaceIsWritable`). A late `createDefaultRootDir` (a
     /// bookmark list bound to a window's `(profileId, spaceId)`) or a
     /// parentless `createBookmark` for a Space whose cascade already ran
-    /// leaves an empty root that no Space links and the export keeps: one
-    /// unplaced and one dangling reference on the same record.
-    func testReproductionEmptyRootOfADeletedSpaceIsUnplacedAndDangling() throws {
+    /// leaves an empty root that no Space links. Exported, it was one
+    /// unplaced and one dangling reference; it is left out.
+    func testAnEmptyRootOfADeletedSpaceIsLeftOut() throws {
         let device = try device()
         try store(device) { _, base in
             base.root("root-of-gone-space", profileID: "Default", space: "gone-space", owner: base.profile)
         }
-        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 1])
+        XCTAssertNil(refusals(device))
+        XCTAssertEqual(exportedTabs(device), 2)
     }
 
-    /// The same root holding one bookmark: the root carries the unplaced
-    /// refusal, each row the dangling Space.
-    func testReproductionRootOfADeletedSpaceWithABookmark() throws {
+    /// The moved-Space root that a window of another Profile leaves under
+    /// the Space, with a title other than the Space's real root (the root
+    /// title is localized when the root is made). Exported, it was one
+    /// unplaced; it is left out whatever its title.
+    func testAStaleRootOfAMovedSpaceIsLeftOutWhateverItsTitle() throws {
+        let device = try device()
+        try store(device) { context, base in
+            let other = ProfileModel(guid: "other-guid", profileId: "Profile 2", displayName: "Person 2")
+            other.createdDate = Self.date(6)
+            context.insert(other)
+            base.root("stale-root", profileID: "Profile 2", space: "work", owner: other, title: "Lesezeichen")
+        }
+        XCTAssertNil(refusals(device))
+        XCTAssertEqual(exportedTabs(device), 2)
+    }
+
+    /// A Profile whose row was deleted (`deleteProfileRowCascadeThrowing`
+    /// keeps every row that has a Space) and then created again by
+    /// `profile(with:in:createIfNeeded: true)`: the old root keeps the
+    /// Profile ID but lost the relationship, and the new row links no root.
+    /// Exported, the empty root was unplaced and of the wrong kind; it is
+    /// left out.
+    func testAnEmptyRootOfARecreatedProfileIsLeftOut() throws {
+        let device = try device()
+        try store(device) { context, base in
+            let recreated = ProfileModel(guid: "recreated-guid", profileId: "Profile 2", displayName: "Person 2")
+            recreated.createdDate = Self.date(7)
+            context.insert(recreated)
+            base.root("root-of-recreated", profileID: "Profile 2", space: "default-space", owner: nil)
+        }
+        XCTAssertNil(refusals(device))
+        XCTAssertEqual(exportedTabs(device), 2)
+    }
+
+    // MARK: Roots that hold, show or are named: still exported
+
+    /// The root of a deleted Space holding one bookmark: exported and
+    /// refused; the root carries the unplaced refusal, each row the
+    /// dangling Space.
+    func testARootOfADeletedSpaceWithABookmarkIsStillRefused() throws {
         let device = try device()
         try store(device) { _, base in
             let root = base.root("root-of-gone-space", profileID: "Default", space: "gone-space", owner: base.profile)
@@ -200,6 +247,59 @@ final class LeftoverReproductionTests: XCTestCase {
         }
         XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 2])
     }
+
+    /// An edit stamp keeps the root of a deleted Space in the export.
+    func testAnEditedRootOfADeletedSpaceIsStillRefused() throws {
+        let device = try device()
+        try store(device) { _, base in
+            let root = base.root("root-of-gone-space", profileID: "Default", space: "gone-space", owner: base.profile)
+            root.contentUpdatedDate = Self.date(65)
+        }
+        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 1])
+    }
+
+    /// A root that a pointer names is exported, even when its Space is gone.
+    func testARootNamedByAPointerIsStillExported() throws {
+        let device = try device()
+        try store(device) { context, base in
+            let other = ProfileModel(guid: "other-guid", profileId: "Profile 2", displayName: "Person 2")
+            other.createdDate = Self.date(6)
+            context.insert(other)
+            other.bookmarkRoot = base.root("named-root", profileID: "Profile 2", space: "gone-space", owner: other)
+        }
+        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 1, Self.wrongKind: 1])
+        XCTAssertEqual(exportedTabs(device), 3)
+    }
+
+    /// An empty unlinked root that a Space's list does show (the Space's
+    /// Profile and ID, beside the Space's linked root, as a race of two
+    /// bookmark lists can leave it): the legacy list shows it, so it is
+    /// exported and refused as before.
+    func testAnEmptyRootThatASpaceListShowsIsStillRefused() throws {
+        let device = try device()
+        try store(device) { _, base in
+            base.root("second-root-of-work", profileID: "Default", space: "work", owner: base.profile)
+        }
+        XCTAssertEqual(refusals(device), [Self.unplaced: 1])
+        XCTAssertEqual(exportedTabs(device), 3)
+    }
+
+    /// The root and bookmark of a re-created Profile: the root holds a row,
+    /// so both are exported. The root is unplaced and of the wrong kind,
+    /// its bookmark of the wrong kind.
+    func testReproductionRowsOfARecreatedProfileAreWrongKind() throws {
+        let device = try device()
+        try store(device) { context, base in
+            let recreated = ProfileModel(guid: "recreated-guid", profileId: "Profile 2", displayName: "Person 2")
+            recreated.createdDate = Self.date(7)
+            context.insert(recreated)
+            let root = base.root("root-of-recreated", profileID: "Profile 2", space: "default-space", owner: nil)
+            base.bookmark("bookmark-of-recreated", parent: root)
+        }
+        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.wrongKind: 2])
+    }
+
+    // MARK: Other rows (still refused today, not the exporter's)
 
     /// Deleting a Space (`deleteSpaceCascadeBody`, origin `.userIntent`)
     /// soft-deletes its rules and keeps them with the Space's ID; only the
@@ -226,38 +326,6 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertEqual(refusals(device), [Self.dangling: 1])
     }
 
-    /// The moved-Space root that the export leaves out, but with a title
-    /// other than the Space's real root (the root title is localized, so a
-    /// root made after a change of the app's language differs). The filter
-    /// compares the titles, so this one is exported: one unplaced.
-    func testReproductionStaleRootOfAMovedSpaceWithAnotherTitleIsUnplaced() throws {
-        let device = try device()
-        try store(device) { context, base in
-            let other = ProfileModel(guid: "other-guid", profileId: "Profile 2", displayName: "Person 2")
-            other.createdDate = Self.date(6)
-            context.insert(other)
-            base.root("stale-root", profileID: "Profile 2", space: "work", owner: other, title: "Lesezeichen")
-        }
-        XCTAssertEqual(refusals(device), [Self.unplaced: 1])
-    }
-
-    /// A Profile whose row was deleted (`deleteProfileRowCascadeThrowing`
-    /// keeps every row that has a Space) and then created again by
-    /// `profile(with:in:createIfNeeded: true)`: the old rows keep the
-    /// Profile ID but lost the relationship, and the new row links no root.
-    /// The root is unplaced and of the wrong kind, its bookmark of the wrong kind.
-    func testReproductionRowsOfARecreatedProfileAreWrongKind() throws {
-        let device = try device()
-        try store(device) { context, base in
-            let recreated = ProfileModel(guid: "recreated-guid", profileId: "Profile 2", displayName: "Person 2")
-            recreated.createdDate = Self.date(7)
-            context.insert(recreated)
-            let root = base.root("root-of-recreated", profileID: "Profile 2", space: "default-space", owner: nil)
-            base.bookmark("bookmark-of-recreated", parent: root)
-        }
-        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.wrongKind: 2])
-    }
-
     /// A Space-scoped Pin kept as a backup under Profile scope after its
     /// Space moved to another Profile and the former Profile was deleted
     /// (the deletion removes only the rows without a Space): the
@@ -270,13 +338,12 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertEqual(refusals(device), [Self.wrongKind: 1, Self.dangling: 1])
     }
 
-    // MARK: Combinations that match the reports' counts
+    // MARK: Combinations of the reports' counts
 
-    /// One unplaced and one dangling reference, as one report with the fix
-    /// shows: a single empty root of a deleted Space (above) gives exactly
-    /// that; so does a soft-deleted rule of a deleted Space beside one
-    /// unplaced row of another kind.
-    func testReproductionOneUnplacedOneDanglingFromARuleAndAStaleRoot() throws {
+    /// One unplaced and one dangling reference: before the rule above, a
+    /// soft-deleted rule of a deleted Space beside a stale root of another
+    /// title gave exactly that; now only the rule is refused.
+    func testReproductionARuleBesideAStaleRootLeavesTheRule() throws {
         let device = try device()
         try store(device) { context, base in
             context.insert(SpaceURLRule(id: "rule-gone", spaceId: "gone-space", host: "gone.example", sortOrder: 0,
@@ -287,13 +354,14 @@ final class LeftoverReproductionTests: XCTestCase {
             context.insert(other)
             base.root("stale-root", profileID: "Profile 2", space: "work", owner: other, title: "Lesezeichen")
         }
-        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 1])
+        XCTAssertEqual(refusals(device), [Self.dangling: 1])
     }
 
-    /// Two unplaced, one dangling and two of the wrong kind, as the other
-    /// report with the fix shows: an empty root of a deleted Space beside the
-    /// root and bookmark of a re-created Profile.
-    func testReproductionTwoUnplacedOneDanglingTwoWrongKind() throws {
+    /// Two unplaced, one dangling and two of the wrong kind: before the rule
+    /// above, an empty root of a deleted Space beside the root and bookmark
+    /// of a re-created Profile gave exactly that; now the empty root is left
+    /// out and the re-created Profile's rows remain refused.
+    func testReproductionAnEmptyRootBesideARecreatedProfilesRows() throws {
         let device = try device()
         try store(device) { context, base in
             base.root("root-of-gone-space", profileID: "Default", space: "gone-space", owner: base.profile)
@@ -303,6 +371,6 @@ final class LeftoverReproductionTests: XCTestCase {
             let root = base.root("root-of-recreated", profileID: "Profile 2", space: "default-space", owner: nil)
             base.bookmark("bookmark-of-recreated", parent: root)
         }
-        XCTAssertEqual(refusals(device), [Self.unplaced: 2, Self.dangling: 1, Self.wrongKind: 2])
+        XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.wrongKind: 2])
     }
 }

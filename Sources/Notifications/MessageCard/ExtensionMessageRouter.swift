@@ -139,6 +139,14 @@ final class ExtensionMessageRouter {
             NotificationCardManager.shared.handleAgentRequest(context: context)
         }
 
+        register(type: "notification.working") { context in
+            NotificationCardManager.shared.handleAgentWorkingRequest(context: context)
+        }
+
+        register(type: "notification.revoke") { context in
+            NotificationCardManager.shared.handleAgentRevokeRequest(context: context)
+        }
+
         // Page actions (PageActionRegistry): menu rows a direct channel asks
         // Phi to show while it is open; invocations go back to that channel.
         register(type: "pageActions.register") { context in

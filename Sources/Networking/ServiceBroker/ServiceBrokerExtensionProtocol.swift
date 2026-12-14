@@ -284,6 +284,8 @@ actor ServiceBrokerExtensionProtocol {
                 if request.service == .athenaSidebar {
                     try await requireActiveSidebarAccount(authSnapshot, runtime: runtime)
                     try requireUnchangedAuth(authSnapshot)
+                } else if request.service == .phiAgent {
+                    try await checkSidebarAgent(request.headers, senderID: senderID, auth: authSnapshot, runtime: runtime)
                 }
                 #endif
                 let response = try await runtime.requestExecutor(request)
@@ -356,6 +358,11 @@ actor ServiceBrokerExtensionProtocol {
                 )
                 let routed = try routedServicePath(from: request.path, senderID: senderID)
                 let headers = try authorizedHeaders(request.headers ?? [:], senderID: senderID)
+                #if ATHENA_CANARY_TRIAL
+                if routed.service == .phiAgent {
+                    try await checkSidebarAgent(headers, senderID: senderID, auth: authSnapshot, runtime: runtime)
+                }
+                #endif
                 let opened = try await runtime.channelStore.openWebSocket(
                     owner: owner,
                     service: routed.service,
@@ -714,6 +721,22 @@ actor ServiceBrokerExtensionProtocol {
     }
 
     #if ATHENA_CANARY_TRIAL
+    // An extension call may have been queued before a switch, then delivered
+    // after runtime resolution moved to the next account. Never substitute
+    // the new credential or forward the old one to that runtime.
+    private func checkSidebarAgent(_ headers: [String: String], senderID: String,
+                                   auth: SharedAuthTokenSnapshot, runtime: Runtime) async throws {
+        guard Self.isAllowedSidecarSender(senderID),
+              headers.contains(where: { $0.key.lowercased() == "x-phi-surface" && $0.value == "athena" }) else { return }
+        let credentials = headers.filter { $0.key.lowercased() == "authorization" }
+        guard credentials.count == 1,
+              credentials.first?.value.utf8.elementsEqual("Bearer \(auth.accessToken)".utf8) == true else {
+            throw ProtocolFailure(code: .ownerMismatch, message: "The sidebar credential has changed.")
+        }
+        try await requireActiveSidebarAccount(auth, runtime: runtime)
+        try requireUnchangedAuth(auth)
+    }
+
     private func requireActiveSidebarAccount(_ auth: SharedAuthTokenSnapshot, runtime: Runtime) async throws {
         let current = await MainActor.run {
             PhiPreferences.AthenaSettings.athenaActive ? AccountController.shared.account?.userID : nil

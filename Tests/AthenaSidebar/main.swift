@@ -15,7 +15,9 @@ import Foundation
     @MainActor static func main() async throws {
         AccountController.shared.account = Account(userID: sub)
         PhiPreferences.AthenaSettings.athenaActive = true
+        AccountController.shared.account = Account(userID: "B")
         try await checkAgentCredentials()
+        AccountController.shared.account = Account(userID: sub)
         let attempted = ["Authorization": "Bearer never", "X-Phi-Extension-ID": "spoof"]
         #if ATHENA_CANARY_TRIAL
         checkIdentity()
@@ -90,21 +92,25 @@ import Foundation
     }
     #endif
 
-    // A stale frame must never acquire the current snapshot's bearer. The
-    // upstream still has to reject the original credential on the new socket.
+    // Reject stale trial requests before reaching either transport. Other
+    // builds still forward the caller's credential without replacing it.
     static func checkAgentCredentials() async throws {
         let limits = ServiceBrokerLimits(
             bridgeChunkBytes: 512 * 1024, jsonRequestBytes: 32768, nonStreamingResponseBytes: 65536,
             webSocketMessageBytes: 1024, unacknowledgedWindowBytes: 1024,
             stagedFileBytes: 1024, stagedAccountBytes: 1024)
-        let stale = "Bearer from-A"
+        #if ATHENA_CANARY_TRIAL
+        let expected = "Bearer from-B"
+        #else
+        let expected = "Bearer from-A"
+        #endif
         let frameData = Data(#"{"token":"from-A"}"#.utf8)
         let store = ServiceBrokerChannelStore(
             configuration: ServiceBrokerChannelConfiguration(limits: limits),
             httpStreamOpener: { _ in fatalError() },
             webSocketOpener: { target, headers in
                 precondition(target == "/phi-agent/ws/phi-agent/execute")
-                precondition(headers["Authorization"] == stale)
+                precondition(headers["Authorization"] == expected)
                 return BrokerWebSocketSource(
                     send: { frame in precondition(frame.data == frameData) },
                     receive: { try await Task.sleep(for: .seconds(30)); throw CancellationError() },
@@ -115,17 +121,27 @@ import Foundation
         let handler = ServiceBrokerExtensionProtocol(
             limits: limits, channelStore: store, runtimeAccountID: "B",
             requestExecutor: { request in
-                precondition(request.service == .phiAgent && request.headers["Authorization"] == stale)
+                precondition(request.service == .phiAgent && request.headers["Authorization"] == expected)
                 return BrokerHTTPResponse(statusCode: 401, headers: [], body: Data())
             }, authSnapshotProvider: { current })
+        #if ATHENA_CANARY_TRIAL
+        for (type, path) in [("broker.http.request", "/phi-agent/api/v1/chats"),
+                             ("broker.ws.open", "/phi-agent/ws/phi-agent/execute")] {
+            let rejected = await handler.handle(
+                type: type,
+                payload: #"{"path":"\#(path)","headers":{"x-phi-surface":"athena","authorization":"Bearer from-A"}}"#,
+                senderID: sidecar)
+            precondition(rejected.error != nil)
+        }
+        #endif
         let http = await handler.handle(
             type: "broker.http.request",
-            payload: #"{"path":"/phi-agent/api/v1/chats","headers":{"Authorization":"Bearer from-A"}}"#,
+            payload: #"{"path":"/phi-agent/api/v1/chats","headers":{"X-Phi-Surface":"athena","Authorization":"\#(expected)"}}"#,
             senderID: sidecar)
         precondition(http.error == nil && http.json.contains(#""status":401"#))
         let socket = await handler.handle(
             type: "broker.ws.open",
-            payload: #"{"path":"/ws/phi-agent/execute","headers":{"Authorization":"Bearer from-A"}}"#,
+            payload: #"{"path":"/ws/phi-agent/execute","headers":{"x-phi-surface":"athena","Authorization":"\#(expected)"}}"#,
             senderID: sidecar)
         let envelope = try JSONSerialization.jsonObject(with: Data(socket.json.utf8)) as? [String: Any]
         guard let id = (envelope?["result"] as? [String: String])?["channelId"] else { fatalError(socket.json) }

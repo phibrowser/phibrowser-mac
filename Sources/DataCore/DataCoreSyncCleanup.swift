@@ -302,12 +302,114 @@ enum DataCoreCleanupFailure: Error, Equatable {
     case blocked
     /// The work could not be sent, or failed for another reason.
     case unavailable
+    /// A removal or a reset whose key check could not read the Keychain
+    /// (core ABI 1.67): nothing was changed or kept (`DataCoreCleanupWork`).
+    case deviceKeyUnavailable
 
     init(_ error: Error) {
         if case AccountSessionError.failed(let store) = error, store.code == .cleanupPending {
             self = .blocked
         } else {
             self = .unavailable
+        }
+    }
+}
+
+/// How many device-key effects of the account's mounts the app answered
+/// `deviceKeyUnavailable` (core ABI 1.67); `DataCoreCleanupWork` compares it
+/// before and after a work. It holds no key. Any thread.
+final class DataCoreDeviceKeyAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    init() {}
+
+    var unavailable: Int { lock.withLock { count } }
+
+    func answeredUnavailable() { lock.withLock { count += 1 } }
+}
+
+/// Sends a removal, a reset or a reconfiguration (ABI 1.43) and keeps the
+/// app's record of a `pending` work, which the next mount and the pane's
+/// continue button send again (docs/phi-data-core.md, "Device management
+/// (step A7b)"). `AccountDataCore` runs every cleanup through it.
+struct DataCoreCleanupWork {
+    let record: DataCoreCleanupRecord
+    let keyAnswers: DataCoreDeviceKeyAnswers
+
+    /// The cleanup that the record keeps as pending; nil when none.
+    var pendingMode: Phi_Host_V1_SyncCleanupMode? {
+        (try? record.read())?.pending.flatMap(Phi_Host_V1_SyncCleanupMode.init(rawValue:))
+    }
+
+    /// Sends `mode` with `send` and keeps a `pending` answer's mode in the
+    /// record; any other answer of that mode clears it. A removal or a reset
+    /// that the user started (not one that the record keeps) and that
+    /// answers `pending` after the app answered a device-key effect
+    /// `deviceKeyUnavailable` meanwhile is `.deviceKeyUnavailable` instead:
+    /// its key check could not read the Keychain, the core changed nothing,
+    /// and nothing is kept, so nothing is sent again without a new
+    /// confirmation (`keychainUnreadableAtKeyCheck`).
+    func run(_ mode: Phi_Host_V1_SyncCleanupMode,
+             send: (Phi_Host_V1_SyncCleanupMode) async throws -> Phi_Host_V1_SyncCleanup) async
+        -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
+        let resent = pendingMode == mode
+        let unavailableBefore = keyAnswers.unavailable
+        let answer: Phi_Host_V1_SyncCleanup
+        do {
+            answer = try await send(mode)
+        } catch {
+            return .failure(DataCoreCleanupFailure(error))
+        }
+        if Self.keychainUnreadableAtKeyCheck(mode: mode, outcome: answer.outcome, resent: resent,
+                                             unavailableDuringWork: keyAnswers.unavailable > unavailableBefore) {
+            return .failure(.deviceKeyUnavailable)
+        }
+        let pending: Int? = switch answer.outcome {
+        case .pending: answer.mode.rawValue
+        case .otherPending: answer.mode.rawValue
+        case .busy: (try? record.read())?.pending
+        default: nil
+        }
+        try? record.update { $0.pending = pending }
+        return .success(answer)
+    }
+
+    /// Whether a cleanup's answer is the core's key check finding the
+    /// Keychain unreadable (core ABI 1.67). The core's answer does not say
+    /// so: it is `pending`, as for a work that it journaled. So the app infers
+    /// it from what it can see:
+    /// - only a removal or a reset reads the device key before anything is
+    ///   staged (the reconfiguration never does);
+    /// - the work that the user started, not one that the record keeps:
+    ///   a journaled work resumes without a key check, and a resent work is
+    ///   never taken for this case, so a journaled cleanup is still continued;
+    /// - the app answered a device-key effect `deviceKeyUnavailable` while the
+    ///   work ran. The setup's works run one at a time, so the only other
+    ///   reader of the device key then is the unlock.
+    /// A wrong "yes" (the unlock's read failed while a journaled work of the
+    /// user answered `pending` for another reason) keeps nothing to send
+    /// again: the journal stays in the core, sync stays held by it, and the
+    /// user's next removal or reset of the same kind resumes it after its
+    /// confirmation. A wrong "no" cannot come from the key check, whose
+    /// unavailable answer is counted before it is completed.
+    static func keychainUnreadableAtKeyCheck(mode: Phi_Host_V1_SyncCleanupMode,
+                                             outcome: Phi_Host_V1_SyncCleanupOutcome,
+                                             resent: Bool, unavailableDuringWork: Bool) -> Bool {
+        (mode == .removeThisDevice || mode == .resetAccountSyncData)
+            && outcome == .pending && !resent && unavailableDuringWork
+    }
+
+    /// `run(_:send:)` with the session's own work of `mode`.
+    func run(_ mode: Phi_Host_V1_SyncCleanupMode, on session: AccountSession) async
+        -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
+        await run(mode) { mode in
+            switch mode {
+            case .removeThisDevice: try await session.removeThisDevice()
+            case .resetAccountSyncData: try await session.resetAccountSyncData()
+            case .reconfigure: try await session.reconfigureSync()
+            case .unspecified, .UNRECOGNIZED(_): throw CocoaError(.featureUnsupported)
+            }
         }
     }
 }
@@ -323,6 +425,27 @@ enum DataCoreCleanupText {
         case .unavailable:
             NSLocalizedString("sync.setup.connectionFailed", value: "Couldn’t connect to sync. Check your connection and try again.",
                               comment: "Sync setup request failed")
+        case .deviceKeyUnavailable:
+            NSLocalizedString("sync.core.cleanup.deviceKeyUnavailable",
+                              value: "Phi can’t read this Mac’s sync key right now, so nothing was changed. Unlock your keychain and try again.",
+                              comment: "Sync settings - a removal of this Mac or a reset did nothing because this Mac's private sync key could not be read for now, for example because the keychain is locked; the user can start it again")
+        }
+    }
+
+    /// The button that continues a pending cleanup (step A7b), named after
+    /// what it continues, so that it is never taken for the Try Again of an
+    /// unlock beside it.
+    static func continueTitle(_ mode: Phi_Host_V1_SyncCleanupMode) -> String {
+        switch mode {
+        case .removeThisDevice:
+            NSLocalizedString("sync.core.cleanup.remove.continue", value: "Continue Removing This Mac",
+                              comment: "Sync settings - button that continues a removal of this Mac from the account's sync that did not finish")
+        case .resetAccountSyncData:
+            NSLocalizedString("sync.core.cleanup.reset.continue", value: "Continue Reset",
+                              comment: "Sync settings - button that continues a reset of the account's sync data that did not finish")
+        case .reconfigure, .unspecified, .UNRECOGNIZED(_):
+            NSLocalizedString("sync.core.cleanup.reconfigure.continue", value: "Continue Setting Up Again",
+                              comment: "Sync settings - button that continues clearing this Mac's sync setup that did not finish")
         }
     }
 
@@ -356,7 +479,7 @@ enum DataCoreCleanupText {
             NSLocalizedString("sync.status.pause.failure.signInExpired", value: "Your sign-in needs to be renewed.",
                               comment: "Sync status - the sync service refused the sign-in")
         case .pending:
-            NSLocalizedString("sync.core.cleanup.pending", value: "This didn’t finish yet. Phi tries again the next time it starts, or now with Try again. Sync stays off until it finishes.",
+            NSLocalizedString("sync.core.cleanup.pending", value: "This didn’t finish yet. Phi continues it the next time it starts, or now with the button below. Sync stays off until it finishes.",
                               comment: "Sync settings - a cleanup that waits to be resumed")
         case .otherPending:
             NSLocalizedString("sync.core.cleanup.otherPending", value: "An earlier request for this Mac hasn’t finished. Finish it first.",

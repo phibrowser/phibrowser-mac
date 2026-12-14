@@ -469,6 +469,18 @@
         }
       }
     },
+    "sync.core.cleanup.deviceKeyUnavailable" : {
+      "comment" : "Sync settings - a removal of this Mac or a reset did nothing because this Mac's private sync key could not be read for now, for example because the keychain is locked; the user can start it again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi can’t read this Mac’s sync key right now, so nothing was changed. Unlock your keychain and try again."
+          }
+        }
+      }
+    },
     "sync.core.cleanup.deviceNotFound" : {
       "comment" : "Sync settings - the service does not know this Mac",
       "extractionState" : "extracted_with_value",
@@ -560,7 +572,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This didn’t finish yet. Phi tries again the next time it starts, or now with Try again. Sync stays off until it finishes."
+            "value" : "This didn’t finish yet. Phi continues it the next time it starts, or now with the button below. Sync stays off until it finishes."
           }
         }
       }
@@ -585,6 +597,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Set Up Again"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reconfigure.continue" : {
+      "comment" : "Sync settings - button that continues clearing this Mac's sync setup that did not finish",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continue Setting Up Again"
           }
         }
       }
@@ -649,6 +673,18 @@
         }
       }
     },
+    "sync.core.cleanup.remove.continue" : {
+      "comment" : "Sync settings - button that continues a removal of this Mac from the account's sync that did not finish",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continue Removing This Mac"
+          }
+        }
+      }
+    },
     "sync.core.cleanup.remove.message" : {
       "comment" : "Sync settings - removal confirmation message",
       "extractionState" : "extracted_with_value",
@@ -693,6 +729,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Delete All Sync Data"
+          }
+        }
+      }
+    },
+    "sync.core.cleanup.reset.continue" : {
+      "comment" : "Sync settings - button that continues a reset of the account's sync data that did not finish",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Continue Reset"
           }
         }
       }

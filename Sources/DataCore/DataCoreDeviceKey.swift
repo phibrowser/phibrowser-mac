@@ -31,18 +31,25 @@ enum DataCoreDeviceKey {
     /// status, an item that is not a key) or the key could not be handed
     /// over. The core takes "missing" as proof that the key is gone: the key
     /// check of a removal of this Mac or a reset then makes a new key active.
+    /// `answeredUnavailable` runs right before an unavailable answer is
+    /// completed, so that whoever waits for the work that asked sees it first.
     static func answer(_ effect: Phi_Host_V1_Effect, source: DataCoreDeviceKeySource,
-                       answers: DataCoreEffectAnswers) {
+                       answers: DataCoreEffectAnswers, answeredUnavailable: () -> Void = {}) {
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: keySize, alignment: 1)
         defer { buffer.deallocate() }
-        answer(effect, source: source, answers: answers, buffer: buffer)
+        answer(effect, source: source, answers: answers, buffer: buffer, answeredUnavailable: answeredUnavailable)
     }
 
     /// As `answer(_:source:answers:)`, with the buffer that the key passes
     /// through. The buffer holds zeros again when this returns.
     static func answer(_ effect: Phi_Host_V1_Effect, source: DataCoreDeviceKeySource,
-                       answers: DataCoreEffectAnswers, buffer: UnsafeMutableRawBufferPointer) {
+                       answers: DataCoreEffectAnswers, buffer: UnsafeMutableRawBufferPointer,
+                       answeredUnavailable: () -> Void = {}) {
         defer { buffer.initializeMemory(as: UInt8.self, repeating: 0) }
+        func unavailable() {
+            answeredUnavailable()
+            try? answers.completeEffect(effect.deviceKeyUnavailable())
+        }
         let create: Bool
         switch effect.kind {
         case .readDeviceKey?:
@@ -53,14 +60,14 @@ enum DataCoreDeviceKey {
             return
         }
         guard buffer.count == keySize else {
-            try? answers.completeEffect(effect.deviceKeyUnavailable())
+            unavailable()
             return
         }
         let read: Curve25519.KeyAgreement.PrivateKey?
         do {
             read = try source.deviceKey(create: create)
         } catch {
-            try? answers.completeEffect(effect.deviceKeyUnavailable())
+            unavailable()
             return
         }
         guard let key = read else {
@@ -75,7 +82,7 @@ enum DataCoreDeviceKey {
             return true
         }
         guard copied else {
-            try? answers.completeEffect(effect.deviceKeyUnavailable())
+            unavailable()
             return
         }
         do {

@@ -77,8 +77,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
     @Published var confirming: Phi_Host_V1_SyncCleanupMode?
     @Published private(set) var cleanupRunning = false
     @Published private(set) var cleanupMessage: String?
-    /// A cleanup of this store answered `pending`: only its retry is offered.
-    @Published private(set) var cleanupPending = false
+    /// The cleanup of this store that answered `pending` and that the record
+    /// keeps: only its continue button is offered.
+    @Published private(set) var pendingCleanup: Phi_Host_V1_SyncCleanupMode?
+    var cleanupPending: Bool { pendingCleanup != nil }
     /// The setup that the pane shows in a sheet, while it shows it.
     @Published var setup: DataCoreSetupFlow?
     private var observation: DataCoreSyncStatusObservation?
@@ -289,14 +291,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
         case .success(let answer): cleanupMessage = DataCoreCleanupText.message(answer)
         case .failure(let failure): cleanupMessage = DataCoreCleanupText.message(failure)
         }
-        cleanupPending = (try? core.cleanupRecord.read())?.pending != nil
+        pendingCleanup = core.cleanupWork.pendingMode
         await refreshDevices()
     }
 
-    /// Try again for a pending cleanup: the same work as the record keeps.
+    /// The continue button of a pending cleanup: the same work as the record
+    /// keeps.
     func retryPendingCleanup() async {
-        guard let core = boundCore, let raw = (try? core.cleanupRecord.read())?.pending,
-              let mode = Phi_Host_V1_SyncCleanupMode(rawValue: raw) else { return }
+        guard let core = boundCore, let mode = core.cleanupWork.pendingMode else { return }
         await runCleanup(mode)
     }
 
@@ -354,7 +356,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         }
         account = .signedIn
         boundCore = signedIn.dataCore
-        cleanupPending = (try? signedIn.dataCore.cleanupRecord.read())?.pending != nil
+        pendingCleanup = signedIn.dataCore.cleanupWork.pendingMode
         Task { await refreshDevices() }
         // On the main thread already (`AccountDataCore.startOverNotices`).
         noticeObservation = signedIn.dataCore.startOverNotices.sink { [weak self] in
@@ -588,8 +590,8 @@ struct DataCoreDevicesCard: View {
                 }
                 if let message = model.cleanupMessage { note(message) }
                 HStack(spacing: 8) {
-                    if model.cleanupPending {
-                        action(NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button")) {
+                    if let pending = model.pendingCleanup {
+                        action(DataCoreCleanupText.continueTitle(pending)) {
                             Task { await model.retryPendingCleanup() }
                         }
                     } else {

@@ -239,6 +239,9 @@ final class AgentDirectChannelRegistry {
         DispatchQueue.main.async { [weak self] in
             if let self {
                 self.discoveries[closedID] = nil
+                #if ATHENA_LIVE_QA
+                self.sidebarTabs[closedID]?.report("socket-closed")
+                #endif
                 self.sidebarTabs.removeValue(forKey: closedID)?.finish(activate: false)
                 self.selections[closedID] = nil
                 for page in Array(self.previews.values) where page.requester == closedID || page.driver == closedID {
@@ -1340,7 +1343,7 @@ extension AgentDirectChannelRegistry {
 
         #if ATHENA_LIVE_QA
         private var previousStatus = ""
-        private func report() {
+        func report(_ event: String = "mount") {
             guard CommandLine.arguments.dropFirst().first == "--athena-live-check" else { return }
             let manager = BrowserWindowControllersManager.shared
             let current = windowID.flatMap { manager.controller(for: $0) }
@@ -1348,7 +1351,7 @@ extension AgentDirectChannelRegistry {
             let tab = state?.focusingTab
             let view = tab?.webContentView
             let container = view?.superview as? WebContentHostView
-            let status = "SidebarQA windows=\(manager.getAllWindows().count) created=\(windowID != nil)" +
+            var status = "SidebarQA windows=\(manager.getAllWindows().count) created=\(windowID != nil)" +
                 " registered=\(current != nil) type=\(current?.browserType == browserType)" +
                 " profile=\(current?.profileId == profile) incognito=\(state?.isIncognito == request.incognito)" +
                 " presented=\(current?.isPresentedOrLegacy == true) visible=\(current?.window?.isVisible == true)" +
@@ -1357,6 +1360,15 @@ extension AgentDirectChannelRegistry {
                 " native=\(view != nil) mounted=\(view?.window != nil) container=\(container != nil)" +
                 " paused=\(container?.isFrameSyncPaused == true) hidden=\(view?.isHidden == true)" +
                 " autoresize=\(view?.translatesAutoresizingMaskIntoConstraints == true) attached=\(hosted != nil)"
+            status += " event=\(event) window=\(windowID ?? 0) permitted=\(permitted())"
+            status += " sameController=\(current === controller) sameSlot=\(current?.slot === slot)"
+            status += " sameSpace=\(current?.spaceId == space.spaceId) sameTab=\(original === tab)"
+            if let hosted {
+                status += " sameView=\(view === hosted.view) sameHost=\(container === hosted.container)"
+                status += " sameWindow=\(view?.window === hosted.window) sameTarget=\(tab?.webContentWrapper?.devToolsTargetId == hosted.request.targetId)"
+                status += " connected=\(PhiPairedViewConnected(hosted.session))"
+                if let view { status += " lease=\(hosted.lease.matches(view))" }
+            }
             if previousStatus != status {
                 previousStatus = status
                 FileHandle.standardError.write(Data((status + "\n").utf8))
@@ -1435,7 +1447,17 @@ extension AgentDirectChannelRegistry {
 
     @MainActor
     private func sidebar(_ client: AgentDirectConnection, clientID: Int, command: SidebarCommand) {
-        func reject() { client.sendError(clientId: clientID, error: "browser_unavailable") }
+        func reject() {
+            #if ATHENA_LIVE_QA
+            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                let page = sidebarTabs[client.id]
+                let status = "SidebarQA reject=\(command.operation.rawValue) owner=\(page != nil) sameID=\(page?.id == command.id)\n"
+                FileHandle.standardError.write(Data(status.utf8))
+                page?.report("command-rejected")
+            }
+            #endif
+            client.sendError(clientId: clientID, error: "browser_unavailable")
+        }
         if command.operation == .spaces {
             let choices = SidebarTab.catalog()
             let rows = choices.map { choice in
@@ -1497,6 +1519,9 @@ extension AgentDirectChannelRegistry {
             else { return reject() }
         case .navigate:
             guard let url = command.url else { return reject() }
+            #if ATHENA_LIVE_QA
+            page.report("navigate-accepted")
+            #endif
             tab.webContentWrapper?.navigate(toURL: url)
         case .back: if tab.canGoBack { tab.goBack() }
         case .forward: if tab.canGoForward { tab.goForward() }
@@ -1512,6 +1537,9 @@ extension AgentDirectChannelRegistry {
             [weak self, weak page, weak client] in
             guard let self, let page, let client, self.sidebarTabs[client.id] === page else { return }
             if !self.isLive(connectionId: client.id) || (opening != nil && ContinuousClock.now >= page.deadline) {
+                #if ATHENA_LIVE_QA
+                page.report("disconnected-or-expired")
+                #endif
                 self.sidebarTabs[client.id] = nil
                 page.finish(activate: false)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
@@ -1522,6 +1550,9 @@ extension AgentDirectChannelRegistry {
                 return
             }
             guard let tab = page.current(), page.permitted() else {
+                #if ATHENA_LIVE_QA
+                page.report("observer-revoked")
+                #endif
                 self.sidebarTabs[client.id] = nil
                 page.finish(activate: false)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }

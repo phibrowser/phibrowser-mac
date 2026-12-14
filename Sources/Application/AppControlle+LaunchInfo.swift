@@ -464,6 +464,7 @@ extension AppController {
             "peek_view_enabled": PhiPreferences.GeneralSettings.peekViewEnabled.loadValue(),
             "always_show_full_url": PhiPreferences.GeneralSettings.alwaysShowURLPath.loadValue(),
             "show_tab_previews": PhiPreferences.GeneralSettings.showTabPreviews.loadValue(),
+            "double_click_to_rename_tabs_enabled": PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
             "show_open_tab_indicators": PhiPreferences.GeneralSettings.showOpenTabIndicators.loadValue(),
             "dim_unloaded_tab_icons": PhiPreferences.GeneralSettings.showUnloadedTabIndicators.loadValue(),
             "restore_last_session_enabled": SessionRestorePreference.isEnabled,

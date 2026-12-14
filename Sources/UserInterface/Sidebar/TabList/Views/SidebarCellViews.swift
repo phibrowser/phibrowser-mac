@@ -1033,7 +1033,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
     /// Opens the split's name field for a plain double-click.
     @discardableResult
     private func beginNameEditingOnDoubleClick(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+        guard PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
+              event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
               let state = splitState, let splitId = configuredSplitId,
               state.canRenameSplit(splitId) else { return false }
         state.beginSplitTitleEditing(splitId)

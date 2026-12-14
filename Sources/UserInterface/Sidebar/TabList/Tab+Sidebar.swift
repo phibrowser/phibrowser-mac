@@ -1360,7 +1360,8 @@ extension BrowserState {
 
     /// A pane of a split opens the split's name field instead.
     func beginTitleEditingOnDoubleClick(_ tab: Tab, modifierFlags: NSEvent.ModifierFlags) -> Bool {
-        guard modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+        guard PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
+              modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
         if let group = splitGroup(forTabId: tab.guid) {
             guard canRenameSplit(group.id) else { return false }
             beginSplitTitleEditing(group.id)

@@ -8,12 +8,14 @@ Spaces, so preserve existing pins and unpin any temporary fixtures afterward.
 
 - Settings: Command-comma, General, Layout Mode. Comfortable has horizontal tabs;
   Balanced and Performance have vertical tabs. Restore the original mode afterward.
-- Closing preferences: Command-comma, Advanced, second settings card. It has no
-  heading and contains independent double-click and positional-close switches.
-  Positional closing defaults on; double-click closing defaults off. Verify
-  immediate menu hiding/restoration for both tabs and group headers, independent
-  double-click behavior, and persistence after restarting the app. Close Other
-  Tabs stays available when positional closing is off.
+- Double-click preferences: Command-comma, Advanced. Double-click to rename tabs
+  appears immediately above Double-click to close tabs. Rename defaults on and
+  close defaults off. An existing close preference takes priority on upgrade.
+  Verify that enabling either switch turns the other off, both can be off, and
+  the choice persists after restarting the app. Manual rename remains available.
+- Close tabs by position defaults on and works independently of double-clicks.
+  Verify immediate menu hiding/restoration for both tabs and group headers.
+  Close Other Tabs stays available when positional closing is off.
 - Tab menu: right-click the tab itself, including an inactive tab. Directional
   actions use the clicked tab, without first changing the active page.
 - Group menu: right-click the group title. These directional actions preserve

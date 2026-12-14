@@ -73319,6 +73319,30 @@
         }
       }
     },
+    "settings.advanced.tabs.doubleClickToRenameDescription" : {
+      "comment" : "Advanced settings - Explains what gets renamed when double-clicking a tab or a split pane",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Double-click a tab to edit its name. In split view, this renames the entire split."
+          }
+        }
+      }
+    },
+    "settings.advanced.tabs.doubleClickToRenameToggle" : {
+      "comment" : "Advanced settings - Toggle for renaming ordinary tabs by double-clicking",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Double-click to rename tabs"
+          }
+        }
+      }
+    },
     "settings.advanced.tabs.groupTabsOpenedFromLinksDescription" : {
       "comment" : "Advanced settings - Explains where the tab goes when the user Command-clicks a link",
       "extractionState" : "extracted_with_value",

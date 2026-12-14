@@ -148,6 +148,7 @@ extension PhiPreferences {
         case showBookmarkBarOnNewTabPage // In traditional layout, show bookmark bar on new tab page
         case alwaysShowURLPath // In address bar menu, always show full URL path
         case showTabPreviews // Whether open tabs use custom hover preview cards
+        case doubleClickToRenameTabs
         case doubleClickToCloseTabs // Close ordinary tabs with an unmodified double-click
         case directionalTabClosingEnabled // Show and enable closing ordinary tabs before or after an anchor
         case groupTabsOpenedFromLinks // A link opened in a new tab on purpose forms a tab group with its Opener
@@ -204,6 +205,8 @@ extension PhiPreferences {
                 return false
             case .showTabPreviews:
                 return true
+            case .doubleClickToRenameTabs:
+                return true
             case .doubleClickToCloseTabs:
                 return false
             case .directionalTabClosingEnabled:
@@ -252,7 +255,11 @@ extension PhiPreferences {
         }
 
         func loadValue(from defaults: UserDefaults = .standard) -> Bool {
-            defaults.bool(forKey: rawValue, default: defaultValue)
+            // Existing close preferences take priority over the new rename default without a migration.
+            if self == .doubleClickToRenameTabs, Self.doubleClickToCloseTabs.loadValue(from: defaults) {
+                return false
+            }
+            return defaults.bool(forKey: rawValue, default: defaultValue)
         }
 
         /// The value on subscribe and on each change, on the thread that wrote

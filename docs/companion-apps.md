@@ -258,3 +258,14 @@ It requires a real supervised signed Nikai process, checks that the
 browser itself observed the drive, rejects ungranted selection, transfers
 one already-loaded local page, verifies refusal after takeover and returns
 the same document. It uses a temporary user data directory.
+
+### Disposable process lifetime (2026-12-14)
+
+Two page guests outlived a failed three-view fixture. Watch the validated
+parent before entering Chromium. After its exit allow two seconds for
+normal teardown before leaving a still orphaned process without invoking
+global destructors on the dispatch worker. This is restricted to the
+disposable guest and local live check. The ordinary user browser never
+uses it. Terminating the signed QA host during two-page startup left
+neither guest running after five seconds. This test does not distinguish
+pipe cleanup from the process observer or explain the original timeout.

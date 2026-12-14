@@ -184,6 +184,13 @@ pulls remain one chunk per pull — `bridgeChunkBytes` already batches there.
 
 Every generic request captures one nonempty immutable shared-auth snapshot before runtime resolution. The runtime account must match that snapshot, and channel ownership includes the exact extension ID, account ID, and opaque auth revision. After every asynchronous transport or channel operation, the protocol revalidates the complete snapshot before returning the request-scoped reply. Logout, account change, or same-account token rotation therefore rejects an in-flight result; a channel created by an older revision cannot be reused by the newer revision. The current Chromium sender API does not expose a distinct browser profile identity, so the owner profile field remains unset until that identity is carried across the bridge.
 
+For extension phi-agent HTTP and execute WebSocket requests, the snapshot
+selects the runtime and owns the channel. It does **not** replace or validate
+the extension's bearer. A newly submitted request from a stale page can
+therefore present its original credential to the new account's socket.
+Sidecar must pin token reads to its session, and the upstream must reject a
+credential for another account. WebSocket frame bytes pass through unchanged.
+
 End, close, failure, explicit cancel/close, idle expiry, UDS loss, and browser shutdown are terminal. Once the terminal event has been delivered, the channel is removed. Later pull, send, cancel, or close requests return `channel_not_found`; they cannot resurrect the channel.
 
 Terminal HTTP and WebSocket events are not ordinary queued data: EOF, close,

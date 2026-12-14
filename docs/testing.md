@@ -85,8 +85,13 @@ these scripts are not interchangeable with application-hosted tests.
 
 Run `bash build-scripts/test-athena-sidebar.sh` to check trial packaging and
 the native sidebar broker policy with and without `ATHENA_CANARY_TRIAL`.
-It compiles the real broker protocol with a synthetic session and an injected
-transport. It does not build CRXs, access accounts or test live IPC.
+It exercises identity changes and phi-agent credential forwarding with
+synthetic sessions and injected transports. It does not build CRXs, access
+accounts or test live IPC. For actual panel state transitions, the hosted
+`BrowserStateAIChatPanelRecordTests` require the trial flag on both targets.
+With matching trial binaries, check that sign-out hides entries and closes
+panels immediately and that switching accounts replaces expanded panels with
+new chats without restoring the old draft, selection or conversation on undo.
 
 `bash build-scripts/test-sidebar-native-menu.sh` checks the toolbar menu's actual
 AppKit item builder: standard item views, submenu checkmarks, symbols, separators,

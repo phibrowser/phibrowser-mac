@@ -739,7 +739,7 @@ actor ServiceBrokerExtensionProtocol {
         }
         guard fields["upgrade"] == nil, fields["connection"] == nil else { throw invalid }
         let account = Data(accountID.utf8).base64EncodedString()
-        guard fields["x-phi-sidebar-account"] == account else {
+        guard fields["x-phi-sidebar-account"]?.utf8.elementsEqual(account.utf8) == true else {
             throw ProtocolFailure(code: .ownerMismatch, message: "The sidebar account does not match.")
         }
         // Rebuild rather than forwarding extension credentials or routing headers.

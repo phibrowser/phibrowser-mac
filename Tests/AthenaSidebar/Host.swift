@@ -2,6 +2,11 @@
 // Keychain, companion, Chromium or socket operations run in these tests.
 import Foundation
 
+final class MemoryDefaults: UserDefaults {
+    override func bool(forKey key: String) -> Bool { false }
+    override func set(_ value: Bool, forKey key: String) {}
+}
+
 struct Account { let userID: String }
 @MainActor final class AccountController {
     static let shared = AccountController()

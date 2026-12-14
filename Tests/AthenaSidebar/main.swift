@@ -15,9 +15,11 @@ import Foundation
     @MainActor static func main() async throws {
         AccountController.shared.account = Account(userID: sub)
         PhiPreferences.AthenaSettings.athenaActive = true
-        let headers = ["X-Phi-Sidebar-Account": account, "X-Phi-Extension-ID": sidecar]
+        try await checkAgentCredentials()
         let attempted = ["Authorization": "Bearer never", "X-Phi-Extension-ID": "spoof"]
         #if ATHENA_CANARY_TRIAL
+        checkIdentity()
+        let headers = ["X-Phi-Sidebar-Account": account, "X-Phi-Extension-ID": sidecar]
         try await check(extra: attempted, accept: { request in
             precondition(request.method == "GET" && request.path == "/v1/page" && request.body == nil)
             precondition(request.headers == headers)
@@ -65,6 +67,76 @@ import Foundation
         try await check(open, method: "POST", extra: json, bytes: body)
         print("Regular build rejected sidebar")
         #endif
+    }
+
+    #if ATHENA_CANARY_TRIAL
+    @MainActor private static func checkIdentity() {
+        let state = ApplicationState(defaults: MemoryDefaults(), notificationCenter: NotificationCenter())
+        precondition(state.reconcileTrialIdentity(subject: sub) == .unchanged)
+        state.markSignedIn()
+        precondition(state.reconcileTrialIdentity(subject: sub) == .signedIn)
+        let first = state.trialSidebarSession
+        precondition(state.reconcileTrialIdentity(subject: sub) == .unchanged)
+        precondition(state.trialSidebarSession == first)
+        precondition(state.reconcileTrialIdentity(subject: "auth0|e\u{301}") == .switched)
+        precondition(state.trialSidebarSession != first)
+        precondition(state.reconcileTrialIdentity(subject: sub) == .switched)
+        let second = state.trialSidebarSession
+        precondition(second != first)
+        state.requireLogin()
+        precondition(state.reconcileTrialIdentity(subject: sub) == .signedOut)
+        precondition(state.trialSidebarSession != second)
+        precondition(state.reconcileTrialIdentity(subject: nil) == .unchanged)
+    }
+    #endif
+
+    // A stale frame must never acquire the current snapshot's bearer. The
+    // upstream still has to reject the original credential on the new socket.
+    static func checkAgentCredentials() async throws {
+        let limits = ServiceBrokerLimits(
+            bridgeChunkBytes: 512 * 1024, jsonRequestBytes: 32768, nonStreamingResponseBytes: 65536,
+            webSocketMessageBytes: 1024, unacknowledgedWindowBytes: 1024,
+            stagedFileBytes: 1024, stagedAccountBytes: 1024)
+        let stale = "Bearer from-A"
+        let frameData = Data(#"{"token":"from-A"}"#.utf8)
+        let store = ServiceBrokerChannelStore(
+            configuration: ServiceBrokerChannelConfiguration(limits: limits),
+            httpStreamOpener: { _ in fatalError() },
+            webSocketOpener: { target, headers in
+                precondition(target == "/phi-agent/ws/phi-agent/execute")
+                precondition(headers["Authorization"] == stale)
+                return BrokerWebSocketSource(
+                    send: { frame in precondition(frame.data == frameData) },
+                    receive: { try await Task.sleep(for: .seconds(30)); throw CancellationError() },
+                    close: { _, _ in })
+            })
+        let current = SharedAuthTokenSnapshot(
+            scope: SharedAuthScope(accountID: "B", revisionID: UUID()), accessToken: "from-B")
+        let handler = ServiceBrokerExtensionProtocol(
+            limits: limits, channelStore: store, runtimeAccountID: "B",
+            requestExecutor: { request in
+                precondition(request.service == .phiAgent && request.headers["Authorization"] == stale)
+                return BrokerHTTPResponse(statusCode: 401, headers: [], body: Data())
+            }, authSnapshotProvider: { current })
+        let http = await handler.handle(
+            type: "broker.http.request",
+            payload: #"{"path":"/phi-agent/api/v1/chats","headers":{"Authorization":"Bearer from-A"}}"#,
+            senderID: sidecar)
+        precondition(http.error == nil && http.json.contains(#""status":401"#))
+        let socket = await handler.handle(
+            type: "broker.ws.open",
+            payload: #"{"path":"/ws/phi-agent/execute","headers":{"Authorization":"Bearer from-A"}}"#,
+            senderID: sidecar)
+        let envelope = try JSONSerialization.jsonObject(with: Data(socket.json.utf8)) as? [String: Any]
+        guard let id = (envelope?["result"] as? [String: String])?["channelId"] else { fatalError(socket.json) }
+        let sent = await handler.handle(
+            type: "broker.ws.send",
+            payload: #"{"channelId":"\#(id)","kind":"text","data":"\#(frameData.base64EncodedString())"}"#,
+            senderID: sidecar)
+        precondition(sent.error == nil)
+        let close = await handler.handle(
+            type: "broker.ws.close", payload: #"{"channelId":"\#(id)"}"#, senderID: sidecar)
+        precondition(close.error == nil)
     }
 
     // Rejections must not touch any transport unless the session changes during the request.

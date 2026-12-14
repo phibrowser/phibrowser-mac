@@ -242,6 +242,19 @@ closed. If Athena is already running, Phi leaves its windows as they are.
 Choose Open Athena in Settings to bring up the main window. Background startup
 defaults to on once Athena mode is chosen. Athena owns its Runner, service updates
 and chat UI.
+
+In the trial, native settings include `athenaSidebarSession` only when
+authenticated. This non-secret random UUID identifies a login generation,
+not an account or a credential. It changes on a direct account switch,
+sign-out and process restart, not token renewal or a Cloud chat/Athena mode
+change. On sign-in, switch and sign-out the browser broadcasts
+`athenaSidebarIdentityChanged` with payload `{}` to extensions. Delivery is
+best effort, especially when disabling Sidecar. Sidecar must discard its
+selection inbox on this event and check the current generation on use, even
+after a worker restart. It owns any persisted drafts. Each window discards
+old panel pages on sign-out or switch; a direct signed-in switch alone
+[restores expanded panels on new chats](architecture/ai-chat-panel-undo-close.md#panel-record).
+
 Guest sessions only open the browser. For a signed-in user in Athena mode,
 the existing authenticated Service Broker client resolves the current account's
 Athena engine data socket. The storage root is

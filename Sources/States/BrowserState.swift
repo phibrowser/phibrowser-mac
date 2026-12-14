@@ -353,7 +353,7 @@ class BrowserState {
     /// to dedupe parallel `createAIChatTab(for:chromeTabId:)` requests from
     /// multiple chat view controllers (e.g. sidebar + traditional layout)
     /// before `aiChatTabs` is populated.
-    private var aiChatTabsBeingCreated: Set<String> = []
+    var aiChatTabsBeingCreated: Set<String> = []
 
     /// Where AI Chat panel tabs are requested and panel records go to Chromium.
     let aiChatPanelBridge: AIChatPanelBridging
@@ -681,9 +681,17 @@ class BrowserState {
     /// become ordinary tabs instead of trying to reattach to persisted data.
     static let bookmarkGroupSeedGuidPrefix = "bookmark-group-seed:"
     
+    private static var currentAIChatPrefix: String {
+        #if ATHENA_CANARY_TRIAL
+        aiChatIdPrefix + ApplicationState.shared.trialSidebarSession.uuidString + ":"
+        #else
+        aiChatIdPrefix
+        #endif
+    }
+
     /// Returns the AI Chat customGuid for a tab identifier.
     static func aiChatId(for identifier: String) -> String {
-        return "\(aiChatIdPrefix)\(identifier)"
+        return currentAIChatPrefix + identifier
     }
     
     /// Returns whether a customGuid belongs to an AI Chat tab.
@@ -694,8 +702,9 @@ class BrowserState {
     
     /// Extracts the associated tab identifier from an AI Chat customGuid.
     static func associatedIdentifier(from aiChatGuid: String) -> String? {
-        guard aiChatGuid.hasPrefix(aiChatIdPrefix) else { return nil }
-        return String(aiChatGuid.dropFirst(aiChatIdPrefix.count))
+        let prefix = currentAIChatPrefix
+        guard aiChatGuid.hasPrefix(prefix) else { return nil }
+        return String(aiChatGuid.dropFirst(prefix.count))
     }
 
     static func isBookmarkGroupSeedGuid(_ customGuid: String?) -> Bool {
@@ -3625,6 +3634,9 @@ class BrowserState {
         AppLogDebug("🤖 [AIChat] createAIChatTab windowId=\(windowId) url=\(url) customGuid=\(customGuid)")
         let windowId = self.windowId
         performWithBrowser { [aiChatPanelBridge] in
+            #if ATHENA_CANARY_TRIAL
+            guard customGuid == Self.aiChatId(for: identifier) else { return }
+            #endif
             aiChatPanelBridge.createAIChatPanelTab(url: url, customGuid: customGuid, windowId: windowId)
         }
     }
@@ -3669,8 +3681,11 @@ class BrowserState {
         // pipeline below — short-circuit before the defer so the split-pending
         // consumers don't fire for a tab that was never added to `tabs`.
         if let customGuid = tab.guidInLocalDB,
-           Self.isAIChatId(customGuid),
-           let identifier = Self.associatedIdentifier(from: customGuid) {
+           Self.isAIChatId(customGuid) {
+            guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                tab.webContentWrapper?.close()
+                return
+            }
             aiChatTabsBeingCreated.remove(identifier)
             // Defensive: if Chromium produced more than one AI Chat tab for the
             // same identifier (e.g. two callers raced before our dedup landed,
@@ -5743,8 +5758,11 @@ class BrowserState {
         for item in snapshot.tabs {
             let tab = item.tab
             if let customGuid = tab.guidInLocalDB,
-               Self.isAIChatId(customGuid),
-               let identifier = Self.associatedIdentifier(from: customGuid) {
+               Self.isAIChatId(customGuid) {
+                guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                    DispatchQueue.main.async { tab.webContentWrapper?.close() }
+                    continue
+                }
                 aiChatTabsBeingCreated.remove(identifier)
                 if let existing = aiChatTabs[identifier] {
                     AppLogWarn("🤖 [AIChat] duplicate AI tab for identifier=\(identifier) existing=\(existing.guid) duplicate=\(tab.guid); closing duplicate")

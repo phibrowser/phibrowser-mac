@@ -9,7 +9,8 @@ for build in trial regular; do
     if [[ "$build" == trial ]]; then flags+=(-D ATHENA_CANARY_TRIAL); fi
     swiftc -swift-version 5 -parse-as-library -module-cache-path "$work/modules" \
         "${flags[@]}" Sources/Networking/ServiceBroker/*.swift \
-        Sources/Utilities/SharedAuthTokenStore.swift Tests/AthenaSidebar/*.swift \
+        Sources/Utilities/SharedAuthTokenStore.swift Sources/States/ApplicationState.swift \
+        Tests/AthenaSidebar/*.swift \
         -o "$work/$build"
     "$work/$build"
 done

@@ -430,8 +430,9 @@ enum OmniboxNativeSnapshotReader {
                 && $0.spaceId == nil && $0.splitPaneGuids != nil
             }
         case .app:
+            let absent: String? = nil
             predicate = #Predicate<TabDataModel> {
-                $0.type == rawType && $0.profileId == nil && $0.spaceId == nil && $0.splitPaneGuids != nil
+                $0.type == rawType && $0.profileId == absent && $0.spaceId == absent && $0.splitPaneGuids != absent
             }
         }
         return FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\.guid)])

@@ -9,9 +9,11 @@ import PhiDataCore
 
 /// The device private key of the account that the session is mounted for.
 protocol DataCoreDeviceKeySource: Sendable {
-    /// The key, or nil when there is none. With `create` a missing key is
-    /// created and kept first, as `readDeviceKey` and `createDeviceKey` of
-    /// the core ask.
+    /// The key, or nil when the store was read and holds none. With `create`
+    /// a missing key is created and kept first, as `readDeviceKey` and
+    /// `createDeviceKey` of the core ask. It throws when the store cannot be
+    /// read (or written) now, or holds something that is not a key: then
+    /// whether a key exists is not known.
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey?
 }
 
@@ -22,8 +24,13 @@ enum DataCoreDeviceKey {
     /// The size of the key that the secret call takes.
     static let keySize = 32
 
-    /// Answers the effect. A source that has no key, or that fails, answers
-    /// `deviceKeyMissing`.
+    /// Answers the effect. `deviceKeyMissing` only when the source read its
+    /// store and found no key (nil); `deviceKeyUnavailable` (core ABI 1.67)
+    /// whenever it could not tell, because it threw (a locked Keychain, an
+    /// interaction that is not allowed, a denied access, any other Keychain
+    /// status, an item that is not a key) or the key could not be handed
+    /// over. The core takes "missing" as proof that the key is gone: the key
+    /// check of a removal of this Mac or a reset then makes a new key active.
     static func answer(_ effect: Phi_Host_V1_Effect, source: DataCoreDeviceKeySource,
                        answers: DataCoreEffectAnswers) {
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: keySize, alignment: 1)
@@ -45,9 +52,18 @@ enum DataCoreDeviceKey {
         default:
             return
         }
-        guard buffer.count == keySize,
-              let key = try? source.deviceKey(create: create)
-        else {
+        guard buffer.count == keySize else {
+            try? answers.completeEffect(effect.deviceKeyUnavailable())
+            return
+        }
+        let read: Curve25519.KeyAgreement.PrivateKey?
+        do {
+            read = try source.deviceKey(create: create)
+        } catch {
+            try? answers.completeEffect(effect.deviceKeyUnavailable())
+            return
+        }
+        guard let key = read else {
             try? answers.completeEffect(effect.deviceKeyMissing())
             return
         }
@@ -59,7 +75,7 @@ enum DataCoreDeviceKey {
             return true
         }
         guard copied else {
-            try? answers.completeEffect(effect.deviceKeyMissing())
+            try? answers.completeEffect(effect.deviceKeyUnavailable())
             return
         }
         do {

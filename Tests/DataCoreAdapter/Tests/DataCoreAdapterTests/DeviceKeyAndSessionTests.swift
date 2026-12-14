@@ -6,8 +6,19 @@
 import CryptoKit
 import Foundation
 import PhiDataCore
+import Security
 import XCTest
 @testable import DataCoreAdapter
+
+/// A secret store that cannot be read now: every ask throws `error`, as the
+/// Keychain store throws for any status but success and "not found".
+private struct UnreadableKeys: DataCoreDeviceKeySource {
+    let error: Error
+
+    func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        throw error
+    }
+}
 
 /// Records whether a device key was created.
 private final class RecordingKeys: DataCoreDeviceKeySource, @unchecked Sendable {
@@ -55,6 +66,61 @@ final class DeviceKeyTests: XCTestCase {
         DataCoreDeviceKey.answer(effect(create: false), source: MemoryDeviceKeys(key: nil), answers: answers)
         XCTAssertTrue(answers.keys.isEmpty)
         XCTAssertEqual(answers.completions.map(\.deviceKeyMissing), [Phi_Host_V1_Empty()])
+    }
+
+    /// A store that cannot be read (or written) now answers "unavailable"
+    /// (core ABI 1.67), never "missing", for both effects and whatever the
+    /// failure is: the core takes "missing" as proof that the key is gone.
+    func testAStoreThatCannotBeReadIsDeviceKeyUnavailableNeverMissing() {
+        let failures: [Error] = [
+            NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed)),
+            NSError(domain: NSOSStatusErrorDomain, code: Int(errSecAuthFailed)),
+            NSError(domain: NSOSStatusErrorDomain, code: Int(errSecNotAvailable)),
+            // An item that holds no valid key.
+            CryptoKitError.incorrectKeySize,
+        ]
+        for failure in failures {
+            for create in [false, true] {
+                let answers = FakeAnswers()
+                let asked = effect(create: create)
+                let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 1)
+                defer { buffer.deallocate() }
+                buffer.initializeMemory(as: UInt8.self, repeating: 0xAA)
+                DataCoreDeviceKey.answer(asked, source: UnreadableKeys(error: failure), answers: answers, buffer: buffer)
+                XCTAssertEqual(answers.completions, [asked.deviceKeyUnavailable()], "\(failure) create \(create)")
+                XCTAssertFalse(answers.completions.contains { $0.result == .deviceKeyMissing(Phi_Host_V1_Empty()) })
+                XCTAssertTrue(answers.keys.isEmpty)
+                XCTAssertTrue(buffer.allSatisfy { $0 == 0 })
+            }
+        }
+    }
+
+    /// A key that cannot be handed over (a buffer of the wrong size) is not
+    /// a missing key either.
+    func testAKeyThatCannotBeHandedOverIsUnavailable() {
+        let answers = FakeAnswers()
+        let asked = effect(create: false)
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 16, alignment: 1)
+        defer { buffer.deallocate() }
+        DataCoreDeviceKey.answer(asked, source: MemoryDeviceKeys(key: Curve25519.KeyAgreement.PrivateKey()),
+                                 answers: answers, buffer: buffer)
+        XCTAssertEqual(answers.completions, [asked.deviceKeyUnavailable()])
+        XCTAssertTrue(answers.keys.isEmpty)
+    }
+
+    /// The effect handler routes both effects to the Keychain's answer.
+    func testTheHandlerAnswersAnUnreadableStoreWithUnavailable() async {
+        let answers = FakeAnswers()
+        let effects = DataCoreEffects(answers: answers, endpoint: endpoint(),
+                                      transport: DataCoreURLSessionTransport(configuration: FakeHost.configuration()),
+                                      deviceKeys: UnreadableKeys(error: NSError(domain: NSOSStatusErrorDomain,
+                                                                                code: Int(errSecInteractionNotAllowed))),
+                                      streamTransport: DataCoreURLSessionStreams(configuration: FakeHost.configuration()))
+        let read = effect(create: false)
+        effects.handle(read)
+        await eventually { answers.completions.count == 1 }
+        XCTAssertEqual(answers.completions, [read.deviceKeyUnavailable()])
+        effects.closeStreams()
     }
 }
 

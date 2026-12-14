@@ -1236,7 +1236,8 @@ enum FeedbackOutbox {
     /// The sync status key for a report (docs/phi-data-core.md, "The removal of the legacy
     /// layers"): the core's sync state of the mounted store (`DataCoreSyncState`, by its case
     /// name: notStarted, unlocking, resolving, ready, waiting, needsJoin, notSignedIn,
-    /// deviceKeyMissing or stopped), `notStarted` without one. An enum name only.
+    /// deviceKeyMissing, stopped or deviceKeyUnavailable), `notStarted` without one. An enum
+    /// name only.
     @MainActor
     static func currentSyncStatusMetadata() -> [String: String] {
         let core = AccountController.shared.localDataAccount?.dataCore

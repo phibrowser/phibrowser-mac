@@ -106,6 +106,9 @@ enum DataCoreSetupProblem: Equatable, Sendable {
     case unavailable
     case deviceKeyMissing
     case deviceKeyChanged
+    /// The Keychain could not be read (or written) now (core ABI 1.67): no key
+    /// was created and nothing was sent; Try again sends the step again.
+    case deviceKeyUnavailable
     /// Another work of the setup runs.
     case busy
     /// Too many requests to join wait in the account (`TOO_MANY_PENDING`).
@@ -537,6 +540,9 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .deviceKeyChanged: show(.problem(.deviceKeyChanged))
+            // The keys that wait in memory still wait; Try again leads back
+            // to the confirmation.
+            case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
             case .busy: show(.problem(.busy))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
@@ -632,6 +638,9 @@ final class DataCoreSetupFlow: ObservableObject {
         case .unavailable: stopApprovalPoll(); show(.problem(.unavailable))
         case .deviceKeyMissing: stopApprovalPoll(); show(.problem(.deviceKeyMissing))
         case .deviceKeyChanged: stopApprovalPoll(); show(.problem(.deviceKeyChanged))
+        // A request that the store holds stays as it was; Try again reads
+        // where the setup stands.
+        case .deviceKeyUnavailable: stopApprovalPoll(); show(.problem(.deviceKeyUnavailable))
         case .busy: stopApprovalPoll(); show(.problem(.busy))
         case .unspecified, .UNRECOGNIZED(_): stopApprovalPoll(); show(.problem(.failed))
         }
@@ -680,6 +689,7 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .deviceKeyChanged: show(.problem(.deviceKeyChanged))
+            case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
             case .busy: show(.problem(.busy))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
@@ -880,6 +890,9 @@ final class DataCoreSetupFlow: ObservableObject {
         case .notJoinable: stopApprovalPoll(); show(.problem(.notJoinable))
         case .notSignedIn: stopApprovalPoll(); show(.problem(.notSignedIn))
         case .deviceKeyMissing: stopApprovalPoll(); show(.problem(.deviceKeyMissing))
+        // Nothing was journaled or sent, not even by Continue; Try again
+        // reads where the request stands.
+        case .deviceKeyUnavailable: stopApprovalPoll(); show(.problem(.deviceKeyUnavailable))
         // While the page waits, a read that went unanswered or met another
         // work is tried again by the next read.
         case .unavailable where waiting, .busy where waiting: startApprovalPoll()
@@ -957,6 +970,8 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .deviceKeyChanged: show(.problem(.deviceKeyChanged))
+            // Nothing was written; what the pairing created stays.
+            case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
             case .busy: show(.problem(.busy))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }
@@ -1167,6 +1182,8 @@ final class DataCoreSetupFlow: ObservableObject {
             case .notSignedIn: show(.problem(.notSignedIn))
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
+            // No key was created and no keys wait in memory.
+            case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
             case .busy: show(.problem(.busy))
             // This store holds a request to start sync over (ABI 1.64).
             case .startOverPending: await readStartOver()
@@ -1192,6 +1209,7 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: return show(.problem(.unavailable))
             case .deviceKeyMissing: return show(.problem(.deviceKeyMissing))
             case .deviceKeyChanged: return show(.problem(.deviceKeyChanged))
+            case .deviceKeyUnavailable: return show(.problem(.deviceKeyUnavailable))
             case .busy: return show(.problem(.busy))
             case .unspecified, .UNRECOGNIZED(_): return show(.problem(.failed))
             }
@@ -1218,6 +1236,7 @@ final class DataCoreSetupFlow: ObservableObject {
                 case .unavailable: show(.problem(.unavailable))
                 case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
                 case .deviceKeyChanged: show(.problem(.deviceKeyChanged))
+                case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
                 case .busy: show(.problem(.busy))
                 case .choicesRequired, .nothingReviewed, .choicesDiffer, .registerDevice, .choicesIncomplete,
                      .choicesRefused, .profileUnresolved, .profileNotCreated, .unspecified, .UNRECOGNIZED(_):
@@ -1249,6 +1268,7 @@ final class DataCoreSetupFlow: ObservableObject {
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
             case .deviceKeyChanged: show(.problem(.deviceKeyChanged))
+            case .deviceKeyUnavailable: show(.problem(.deviceKeyUnavailable))
             case .busy: show(.problem(.busy))
             case .unspecified, .UNRECOGNIZED(_): show(.problem(.failed))
             }

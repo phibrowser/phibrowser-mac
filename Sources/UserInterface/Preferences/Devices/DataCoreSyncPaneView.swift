@@ -255,6 +255,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
 
+    /// Try Again after the Keychain could not be read (core ABI 1.67): a new
+    /// unlock, which reads the key anew. The core retries nothing by itself
+    /// in that state.
+    func retryUnlock() {
+        guard state.offersUnlockRetry else { return }
+        boundCore?.startSync(reason: "Try Again")
+    }
+
     /// Whether the list of devices holds no answer of the service: it is
     /// worth reading again when the mount's sync becomes ready.
     private var devicesNeedReading: Bool {
@@ -428,6 +436,11 @@ struct DataCoreSyncPaneView: View {
                                 button(NSLocalizedString("sync.status.syncNow", value: "Sync Now",
                                                          comment: "Sync settings - button that asks this Mac to sync all content now")) {
                                     model.syncNow()
+                                }
+                            } else if model.state.offersUnlockRetry {
+                                button(NSLocalizedString("sync.core.status.tryAgain", value: "Try Again",
+                                                         comment: "Sync settings - button shown when this Mac's sync key could not be read for now; starts sync on this Mac again")) {
+                                    model.retryUnlock()
                                 }
                             }
                         }

@@ -129963,6 +129963,18 @@
         }
       }
     },
+    "sync.core.detail.deviceKeyUnavailable" : {
+      "comment" : "Sync settings - detail when this Mac's private sync key could not be read for now: the way out, next to a Try Again button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Unlock your keychain and try again."
+          }
+        }
+      }
+    },
     "sync.core.detail.needsJoin" : {
       "comment" : "Sync settings - detail when this Mac must be set up for sync",
       "extractionState" : "extracted_with_value",
@@ -130503,6 +130515,18 @@
         }
       }
     },
+    "sync.core.setup.problem.deviceKeyUnavailable" : {
+      "comment" : "Sync setup - error when this Mac's private sync key could not be read for now, for example because the keychain is locked; nothing was changed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi can’t read this Mac’s sync key right now. Unlock your keychain and try again."
+          }
+        }
+      }
+    },
     "sync.core.setup.problem.notJoinable" : {
       "comment" : "Sync setup - error when this Mac's join of the account by recovery code was not admitted",
       "extractionState" : "extracted_with_value",
@@ -130547,6 +130571,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "This Mac’s sync key is missing"
+          }
+        }
+      }
+    },
+    "sync.core.status.deviceKeyUnavailable" : {
+      "comment" : "Sync settings - status when this Mac's private sync key could not be read for now, for example because the keychain is locked",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi can’t read this Mac’s sync key right now"
           }
         }
       }
@@ -130619,6 +130655,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Sync stopped"
+          }
+        }
+      }
+    },
+    "sync.core.status.tryAgain" : {
+      "comment" : "Sync settings - button shown when this Mac's sync key could not be read for now; starts sync on this Mac again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Try Again"
           }
         }
       }

@@ -299,21 +299,22 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.wrongKind: 2])
     }
 
-    // MARK: Other rows (still refused today, not the exporter's)
+    // MARK: Other rows
 
     /// Deleting a Space (`deleteSpaceCascadeBody`, origin `.userIntent`)
     /// soft-deletes its rules and keeps them with the Space's ID; only the
     /// sync engine hard-deletes them later (after a published tombstone, or
-    /// after 30 days). The core checks a rule's Space even when the rule is
-    /// deleted: one dangling reference per rule.
-    func testReproductionSoftDeletedRuleOfADeletedSpaceIsDangling() throws {
+    /// after 30 days). The core (ABI 1.69) drops such a rule when nothing is
+    /// owed to the account, as here (no legacy sync state), and refuses it
+    /// only while its tombstone is still owed.
+    func testASoftDeletedRuleOfADeletedSpaceIsDroppedWhenNothingIsOwed() throws {
         let device = try device()
         try store(device) { context, _ in
             context.insert(SpaceURLRule(id: "rule-gone", spaceId: "gone-space", host: "gone.example", sortOrder: 0,
                                         createdDate: Self.date(90), syncId: "3f2b1c4d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
                                         deletedDate: Self.date(95)))
         }
-        XCTAssertEqual(refusals(device), [Self.dangling: 1])
+        XCTAssertNil(refusals(device))
     }
 
     /// A Pin written under Space scope for a Space whose cascade already ran
@@ -340,10 +341,12 @@ final class LeftoverReproductionTests: XCTestCase {
 
     // MARK: Combinations of the reports' counts
 
-    /// One unplaced and one dangling reference: before the rule above, a
-    /// soft-deleted rule of a deleted Space beside a stale root of another
-    /// title gave exactly that; now only the rule is refused.
-    func testReproductionARuleBesideAStaleRootLeavesTheRule() throws {
+    /// One unplaced and one dangling reference: before the exporter's rule
+    /// above and on a core before ABI 1.69, a soft-deleted rule of a deleted
+    /// Space beside a stale root of another title gave exactly that; now the
+    /// root is left out and the core drops the rule, so the store would
+    /// import.
+    func testARuleBesideAStaleRootOfTheEarlierReportsNowImports() throws {
         let device = try device()
         try store(device) { context, base in
             context.insert(SpaceURLRule(id: "rule-gone", spaceId: "gone-space", host: "gone.example", sortOrder: 0,
@@ -354,7 +357,7 @@ final class LeftoverReproductionTests: XCTestCase {
             context.insert(other)
             base.root("stale-root", profileID: "Profile 2", space: "work", owner: other, title: "Lesezeichen")
         }
-        XCTAssertEqual(refusals(device), [Self.dangling: 1])
+        XCTAssertNil(refusals(device))
     }
 
     /// Two unplaced, one dangling and two of the wrong kind: before the rule

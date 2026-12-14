@@ -850,6 +850,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
+            (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (state, page) in keys {
             let result = await begun { $0.keys = state }
@@ -859,7 +860,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.deviceKeyChanged, .problem(.deviceKeyChanged)), (.busy, .problem(.busy)),
-            (.unspecified, .problem(.failed)),
+            (.unspecified, .problem(.failed)), (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (outcome, page) in recovery {
             let result = await begun { $0.recovery = outcome }
@@ -872,6 +873,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
+            (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (outcome, page) in registration {
             let result = await begun { $0.registration = outcome }
@@ -883,6 +885,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.registerDevice, .problem(.failed)),
             (.profileUnresolved, .problem(.profileUnresolved)), (.profileNotCreated, .problem(.failed)),
+            (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (state, page) in review {
             let result = await begun { $0.reviews = [ScriptedSetupWorks.review(state)] }
@@ -893,6 +896,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.nothingReviewed, .problem(.failed)), (.choicesRefused, .problem(.failed)),
+            (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (outcome, page) in pairing {
             let result = await begun { $0.pairings = [outcome] }
@@ -905,6 +909,7 @@ final class SyncSetupFlowTests: XCTestCase {
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
+            (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
         ]
         for (outcome, page) in joins {
             let works = ScriptedSetupWorks()
@@ -1870,5 +1875,113 @@ final class StartOverSetupTests: XCTestCase {
         XCTAssertEqual(startOver.calls.filter { $0 == "cancelStartOver" }.count, 2)
         XCTAssertFalse(startOver.calls.contains("finishStartOver"))
         XCTAssertFalse(startOver.calls.contains("startOver"))
+    }
+}
+
+/// A Keychain that cannot be read (or written) now in each step of the setup
+/// (core ABI 1.67): nothing was created or sent, so the step shows the
+/// problem page with Try again, never the missing key's or the permanent
+/// failure's, and Try again sends the step again.
+@MainActor
+final class DeviceKeyUnavailableSetupTests: XCTestCase {
+    private func flow(_ works: ScriptedSetupWorks, _ startOver: ScriptedStartOverWorks? = nil) -> DataCoreSetupFlow {
+        let signIn = ScriptedSignIn()
+        let context = startOver.map { works in
+            DataCoreStartOverContext(works: works, signIn: { await signIn.signIn() }, cancelSignIn: { signIn.cancel() })
+        }
+        return DataCoreSetupFlow(works: works, deviceName: "Synthetic Mac", startOver: context,
+                                 approvalInterval: .milliseconds(10))
+    }
+
+    func testTheKeysAndTheRegistrationAreSentAgainOnTryAgain() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .deviceKeyUnavailable
+        let setup = flow(works)
+        await setup.start()
+        await setup.begin()
+        XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
+        works.keys = .confirmed
+        works.registration = .deviceKeyUnavailable
+        await setup.retry()
+        await setup.begin()
+        XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
+        works.stage = .keysConfirmed
+        works.registration = .registered
+        await setup.retry()
+        XCTAssertEqual(setup.page, .done)
+        XCTAssertEqual(works.calls.filter { $0 == "createKeys" }.count, 2)
+        XCTAssertEqual(works.calls.filter { $0.hasPrefix("register") }.count, 2)
+    }
+
+    func testAPairingWithChoicesIsConfirmedAgainOnTryAgain() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .joined
+        works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+        works.pairings = [.deviceKeyUnavailable, .paired]
+        let setup = flow(works)
+        await setup.start()
+        guard case .pairing = setup.page else { return XCTFail("\(setup.page)") }
+        await setup.confirmPairing()
+        XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
+        await setup.retry()
+        guard case .pairing = setup.page else { return XCTFail("\(setup.page)") }
+        await setup.confirmPairing()
+        XCTAssertEqual(setup.page, .done)
+        XCTAssertEqual(works.calls.filter { $0 == "pair with choices" }.count, 2)
+    }
+
+    func testAJoinByApprovalStopsWaitingAndAsksAgainOnTryAgain() async {
+        let works = ScriptedSetupWorks()
+        works.keys = .joinRequired
+        works.approvals = [ScriptedSetupWorks.approval(.deviceKeyUnavailable)]
+        let setup = flow(works)
+        await setup.start()
+        await setup.begin()
+        setup.noticeAccepted()
+        await setup.requestApproval()
+        XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
+        // While the request waits: no further reads after the problem.
+        let waiting = ScriptedSetupWorks()
+        waiting.stage = .awaitingApproval
+        waiting.approvals = [ScriptedSetupWorks.approval(.waiting), ScriptedSetupWorks.approval(.deviceKeyUnavailable),
+                             ScriptedSetupWorks.approval(.waiting, expiresMs: 0)]
+        let again = flow(waiting)
+        await again.start()
+        await waitUntil(seconds: 5) { again.page == .problem(.deviceKeyUnavailable) }
+        XCTAssertEqual(again.page, .problem(.deviceKeyUnavailable))
+        let reads = waiting.calls.filter { $0 == "checkJoinApproval" }.count
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(waiting.calls.filter { $0 == "checkJoinApproval" }.count, reads)
+        await again.retry()
+        XCTAssertEqual(again.page, .waitingForApproval(code: "K7QP-3M2A", expiresMs: 0))
+        _ = await again.cancel()
+    }
+
+    func testStartingOverNeverDeletesOnItAndReadsAgainOnTryAgain() async {
+        let works = ScriptedSetupWorks()
+        works.stage = .startOverPending
+        let startOver = ScriptedStartOverWorks()
+        startOver.reads = [ScriptedStartOverWorks.state(.ready)]
+        startOver.finishes = [ScriptedStartOverWorks.state(.deviceKeyUnavailable)]
+        let setup = flow(works, startOver)
+        await setup.start()
+        XCTAssertEqual(setup.page, .startOverReady(code: "M4QX-7TZB"))
+        await setup.finishStartOver()
+        XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
+        await setup.retry()
+        XCTAssertEqual(setup.page, .startOverReady(code: "M4QX-7TZB"))
+        XCTAssertEqual(startOver.calls.filter { $0 == "finishStartOver" }.count, 1)
+        // The request itself, after the sign-in.
+        let asking = ScriptedSetupWorks()
+        asking.keys = .joinRequired
+        let request = ScriptedStartOverWorks()
+        request.asks = [ScriptedStartOverWorks.state(.deviceKeyUnavailable)]
+        let ask = flow(asking, request)
+        await ask.start()
+        await ask.begin()
+        ask.noticeAccepted()
+        ask.showStartOver()
+        await ask.continueStartOver()
+        XCTAssertEqual(ask.page, .problem(.deviceKeyUnavailable))
     }
 }

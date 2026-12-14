@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import PhiDataCore
+import Security
 import SwiftData
 import XCTest
 
@@ -910,6 +911,49 @@ final class LegacySyncImportTests: XCTestCase {
         await mounted.close()
     }
 
+    /// A Keychain that cannot be read now (core ABI 1.67) beside another
+    /// active device, where a missing key would be removed and replaced: the
+    /// unlock ends at its own state, reading the item once and creating
+    /// nothing; the pane offers neither Remove nor Reset, and a removal or a
+    /// reset sent anyway answers `pending` and sends, stages and replaces
+    /// nothing. Once the Keychain can be read, a new unlock (the pane's Try
+    /// Again) reaches ready with the same key.
+    @MainActor
+    func testAnUnreadableKeychainReplacesNoKeyAndANewUnlockReachesReady() async throws {
+        let service = try await serviceAccount()
+        FakeKeyService.addOtherDevice()
+        let (account, _) = try importedAccount(.paired, service: service)
+        let mounted = try await Mounted(account, key: service.key)
+        mounted.keys.unreadable = errSecInteractionNotAllowed
+        let started = try await mounted.session.unlockSync()
+        XCTAssertEqual(started, .started)
+        await mounted.waitFor(.deviceKeyUnavailable)
+        XCTAssertEqual(mounted.feed.state, .deviceKeyUnavailable)
+        XCTAssertEqual(mounted.keys.asked, [false], "read once, never created")
+        XCTAssertTrue(mounted.feed.state.offersUnlockRetry)
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: mounted.feed.state, devices: nil))
+
+        mounted.keys.unreadable = errSecAuthFailed
+        let sent = FakeKeyService.requests.count
+        let removal = try await mounted.session.removeThisDevice()
+        XCTAssertEqual(removal.outcome, .pending)
+        let reset = try await mounted.session.resetAccountSyncData()
+        XCTAssertEqual(reset.outcome, .pending)
+        XCTAssertEqual(FakeKeyService.requests.count, sent,
+                       "nothing reached the service: \(FakeKeyService.requests.dropFirst(sent))")
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+        XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, service.key.rawRepresentation, "no key replaced")
+        XCTAssertTrue(mounted.keys.stagedRaw.isEmpty, "nothing minted")
+        XCTAssertFalse(mounted.keys.asked.contains(true))
+
+        mounted.keys.unreadable = nil
+        _ = try await mounted.session.unlockSync()
+        await mounted.waitFor(.ready)
+        XCTAssertEqual(mounted.feed.state, .ready, "\(FakeKeyService.requests.dropFirst(sent))")
+        XCTAssertEqual(mounted.keys.activeKey?.rawRepresentation, service.key.rawRepresentation)
+        await mounted.close()
+    }
+
     /// The refusal classes of the sync state take the existing needs-repair
     /// outcome with the source retained, and are not repeated by the same
     /// build: a bookmark's sync identity that no cursor claims (class 11,
@@ -1020,6 +1064,7 @@ final class RecordingKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
     private let inner: MemoryKeyStore
     private let lock = NSLock()
     private var creates: [Bool] = []
+    private var failure: OSStatus?
 
     init(_ inner: MemoryKeyStore) { self.inner = inner }
 
@@ -1028,9 +1073,19 @@ final class RecordingKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
     var activeKey: Curve25519.KeyAgreement.PrivateKey? { inner.activeKey }
     /// Every key that a rotation's STAGE handed over, in order.
     var stagedRaw: [Data] { inner.stagedRaw }
+    /// While set, every ask of the active key throws this Keychain status,
+    /// as a locked or denied Keychain does.
+    var unreadable: OSStatus? {
+        get { lock.withLock { failure } }
+        set { lock.withLock { failure = newValue } }
+    }
 
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
-        lock.withLock { creates.append(create) }
+        let failure = lock.withLock { () -> OSStatus? in
+            creates.append(create)
+            return self.failure
+        }
+        if let failure { throw NSError(domain: NSOSStatusErrorDomain, code: Int(failure)) }
         return try inner.deviceKey(create: create)
     }
 

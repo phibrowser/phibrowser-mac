@@ -239,3 +239,35 @@ keeps its existing launch path. Run `build-scripts/test-chromium-guest-image.sh`
 for the isolated mapped-image test. Repeat concurrent signed page and
 handoff checks after packaging. Confirm one framework image per process,
 delivery of both documents and clean child termination.
+
+### Shared disposable page guest (2026-12-14)
+
+Athena can append `--athena-multi-page` to `--athena-page-guest` and the
+fresh profile arguments when both applications have the matching native
+view pool ABI. Without this flag, the single-document and live check paths
+retain their existing behavior. The guest verifies the same parent and
+directory, waits up to 20 seconds for a stable launch window, hides it
+and consumes one inherited Mach right for all views. Each document uses
+its own Chromium view outside the launch tab strip. The framework owns
+the navigation boundary, storage partition and Reader isolation.
+
+Stdin carries one UTF-8 JSON object per line, up to 8192 bytes including
+LF. Every command has an operation and a lowercase UUID. Open adds a
+loopback endpoint URL, navigation secret, Reader boolean and dimensions
+from 1 through 4096. Resize carries dimensions. Close needs only the
+operation and ID. Never log the input. Up to 32 documents can be pending
+or attached at once. Commands arriving during startup update the pending
+set, so closing a pending document skips creation. An invalid command,
+duplicate active ID or capacity violation ends the guest.
+
+Stdout replies carry only the ID and state. An attached reply confirms
+the native view connection. A failed or closed reply releases that ID
+after any native view has been synchronously detached. A queued resize or
+close after a failure is ignored. Athena closes stdin after the last
+terminal reply. EOF detaches remaining views and releases the pool before
+main-thread exit.
+
+Run `build-scripts/test-athena-page-pool.sh` to type-check the Objective-C
+boundary and exercise the Swift pipe loop with a substitute launcher and
+native provider. A signed build must separately check concurrent painting,
+input, Reader isolation, navigation policy and clean guest termination.

@@ -384,19 +384,26 @@ The existing driven-tab protocol above still requires its driver, profile
 and drain checks. Sidebar requests cannot name existing browser targets,
 inspect another page, read cookies, execute scripts or send agent commands.
 
-Under the `agentSpace.athena.browser.` prefix, `profiles` lists user-assigned
-profiles and supported modes. `open` requires an attachment UUID, its derived
-service name, explicit profile, mode, HTTP(S) URL and bounded dimensions.
-The registry rechecks the selected profile, waits for the exact profile to
-load and requests a new hidden Browser. The returned profile and browser
-type must match before any navigation. Each attached tab owns an independent
-native view lease. Opening expires after ten seconds. Up to 32 connections
-may be opening or attached.
+The Space catalog returns the Space ID and name, the bound profile ID and
+display name, and the Space's mode. A profile can back multiple Spaces.
+The native selector must preserve the exact Space ID. Opening requires
+that ID, the expected profile and mode, an attachment UUID, its derived
+service name, an HTTP(S) URL and bounded dimensions. Only the current
+account's active store can admit pages. A removed Space, reassigned
+profile or switched store invalidates the attachment.
 
-Regular mode uses the selected profile. Incognito uses its standard private
-session, which may be shared with other incognito windows. Temporary mode
-is unavailable. A shadow browser's unique temporary context has no regular
-window or view lease to return to the user. Do not substitute another mode.
+An independent Space window slot takes the selected Space as its initial
+session. The hidden Chromium Browser must report the requested profile and
+browser type before navigation. The registered window and browser state
+must agree with the original Space and slot to attach. Each tab owns an
+independent native view lease. Opening expires after ten seconds. Up to
+32 connections may be opening or attached.
+
+Regular mode uses the selected Space's profile. Existing Incognito Spaces
+use the named Incognito Space off-the-record context. Standalone private
+windows have no equivalent Space binding. Temporary mode is unavailable.
+A shadow browser's unique temporary context has no regular window or view
+lease to return to the user. Do not substitute another mode.
 
 The same socket and UUID authorize info, resize, navigate, back, forward,
 reload, stop, close and return. Each operation rechecks the original

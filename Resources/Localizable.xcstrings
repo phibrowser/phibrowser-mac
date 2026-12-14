@@ -76305,6 +76305,18 @@
         }
       }
     },
+    "settings.athena.newerIncompatible" : {
+      "comment" : "Athena settings - Never overwrite a newer incompatible companion",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena."
+          }
+        }
+      }
+    },
     "settings.athena.openFailed" : {
       "comment" : "Athena settings - Error after installation or launch fails, with a retry action",
       "extractionState" : "extracted_with_value",

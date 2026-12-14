@@ -1,7 +1,7 @@
 import Foundation
 
 // No AppKit, actual profile, socket or Chromium process in this check.
-enum ChromiumBrowserType: UInt { case normal, incognito }
+enum ChromiumBrowserType: UInt { case normal, incognitoSpace }
 struct PhiBrowserProfile { var profileId: String; var displayName: String }
 enum ProfileManager {
     static func readProfiles() -> [PhiBrowserProfile]? {
@@ -25,6 +25,7 @@ final class Tab {
     var isLoading = false, canGoBack = true, canGoForward = true
     var devToolsAttached = false, isInContentFullscreen = false
     var devToolsTargetId: String? { String(guid) }
+    var webContentView: NSWindow? { nil }
     var webContentWrapper: Tab? { self }
     var operations = [String]()
     init(_ id: Int, _ profile: String, _ url: String) {
@@ -40,14 +41,58 @@ final class Tab {
     func stopLoading() { operations.append("stop") }
     func close() { operations.append("close") }
 }
-final class NSWindow { func close() {} }
-final class BrowserWindowController {
+final class NSWindow {
+    func close() {}
+    func makeKeyAndOrderFront(_ sender: Any?) {}
+    func makeFirstResponder(_ value: Any?) {}
+}
+enum NSApp { static func activate(ignoringOtherApps: Bool) {} }
+final class Space {
+    let spaceId: String
+    var profileId: String
+    var isAnyAgentSpace = false
+    var name: String { spaceId }
+    init(_ id: String, _ profile: String) { spaceId = id; profileId = profile }
+}
+final class SpaceManager {
+    static let shared = SpaceManager()
+    static let incognitoProfileId = "PhiIncognitoSpace"
+    static func isIncognitoSpaceId(_ id: String) -> Bool { id.hasPrefix("space.incognito") }
+    var storeIdentifier: UUID? = UUID()
+    var spaces = [Space("one", "Default"), Space("two", "Default"),
+                  Space("space.incognito.test", "PhiIncognitoSpace")]
+    var slots = [SpaceWindowSlot]()
+    func acceptsStoreAction(from id: UUID? = nil) -> Bool { id == nil || id == storeIdentifier }
+    func createSlot(initialSpaceId: String) -> SpaceWindowSlot {
+        let slot = SpaceWindowSlot()
+        slots.append(slot)
+        return slot
+    }
+    func reclaimMintedSlot(_ slot: SpaceWindowSlot, mintedForThisAttempt: Bool) {}
+}
+final class SpaceWindowSlot {
+    var returned: String?
+    func presentRequestedSession(_ controller: SpaceSessionWindowController) { returned = controller.spaceId }
+    func spawnSidebarBrowser(space: Space, bridge: ChromiumLauncher) -> [String: Any]? {
+        let mode: ChromiumBrowserType = SpaceManager.isIncognitoSpaceId(space.spaceId) ? .incognitoSpace : .normal
+        let result = bridge.createBrowser(withWindowType: mode, profileId: space.profileId, hidden: true)
+        let window = BrowserWindowControllersManager.shared.windows[(result!["windowId"] as! NSNumber).intValue]!
+        window.slot = self
+        window.spaceId = space.spaceId
+        return result
+    }
+}
+final class SpaceSessionWindowController: BrowserWindowController {}
+class BrowserWindowController {
+    var slot: SpaceWindowSlot?
+    var spaceId = ""
+    var window: NSWindow? { lifecycleWindow }
     let windowId: Int
     let profileId: String
     let browserType: ChromiumBrowserType
     var browserState: BrowserWindowController { self }
     let lifecycleWindow: NSWindow? = NSWindow()
-    var isIncognito: Bool { browserType == .incognito }
+    var isIncognito: Bool { browserType == .incognitoSpace }
     var isAgentSpace = false, isKioskWindow = false
     var contentSurfaceView: Int?
     var tabs = [Tab]()
@@ -70,12 +115,13 @@ final class ChromiumLauncher {
     static let shared = ChromiumLauncher()
     static func sharedInstance() -> ChromiumLauncher { shared }
     var bridge: ChromiumLauncher? { self }
+    func ensureIncognitoSpaceProfileLoaded(_ loaded: (Bool) -> Void) { loaded(true) }
     func ensureProfileLoaded(_ profile: String, completion: (Bool) -> Void) { completion(true) }
     func createBrowser(withWindowType type: ChromiumBrowserType, profileId: String, hidden: Bool) -> [String: Any]? {
         precondition(hidden)
         let manager = BrowserWindowControllersManager.shared
         let id = manager.windows.count + 1
-        manager.windows[id] = BrowserWindowController(id, profileId, type)
+        manager.windows[id] = SpaceSessionWindowController(id, profileId, type)
         return ["windowId": NSNumber(value: id), "window": NSWindow(),
                 "profileId": profileId, "windowType": NSNumber(value: type.rawValue)]
     }

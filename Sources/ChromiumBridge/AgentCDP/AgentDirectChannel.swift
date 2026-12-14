@@ -1170,13 +1170,14 @@ extension AgentDirectChannelRegistry {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case profiles, open, info, resize, navigate, back, forward, reload, stop, close, restore = "return"
+        case spaces, open, info, resize, navigate, back, forward, reload, stop, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
     var url: String?
     var size: (Int32, Int32)?
     var profile: String?
+    var spaceID: String?
     var incognito = false
     var service: String?
 
@@ -1184,7 +1185,7 @@ private struct SidebarCommand {
         guard type.hasPrefix(Self.prefix), let operation = Operation(rawValue: String(type.dropFirst(Self.prefix.count)))
         else { return nil }
         self.operation = operation
-        if operation == .profiles {
+        if operation == .spaces {
             guard fields.isEmpty else { return nil }
             id = nil
             return
@@ -1202,12 +1203,15 @@ private struct SidebarCommand {
         }
         switch operation {
         case .open:
-            guard fields.count == 7, let profile = fields["profileId"] as? String,
+            guard fields.count == 8, let space = fields["spaceId"] as? String,
+                  (1...256).contains(space.utf8.count), !space.utf8.contains(0),
+                  let profile = fields["profileId"] as? String,
                   (1...256).contains(profile.utf8.count), !profile.contains("/"), !profile.utf8.contains(0),
                   let mode = fields["mode"] as? String, mode == "regular" || mode == "incognito",
                   let service = fields["serviceName"] as? String, service == "com.phibrowser.athena.view." + raw
             else { return nil }
             self.profile = profile
+            self.spaceID = space
             self.service = service
             incognito = mode == "incognito"
         case .navigate: guard fields.count == 2 else { return nil }
@@ -1241,6 +1245,9 @@ extension AgentDirectChannelRegistry {
         let request: SidebarCommand
         let owner: String
         let profile: String
+        let space: Space
+        let storeID: UUID
+        weak var slot: SpaceWindowSlot?
         let deadline = ContinuousClock.now + .seconds(10)
         var windowID: Int?
         weak var createdWindow: NSWindow?
@@ -1248,11 +1255,13 @@ extension AgentDirectChannelRegistry {
         weak var controller: BrowserWindowController?
         weak var original: Tab?
 
-        init(id: UUID, request: SidebarCommand, owner: String, profile: String) {
+        init(id: UUID, request: SidebarCommand, owner: String, profile: String, space: Space, storeID: UUID) {
             self.id = id
             self.request = request
             self.owner = owner
             self.profile = profile
+            self.space = space
+            self.storeID = storeID
         }
 
         static func profiles() -> [PhiBrowserProfile] {
@@ -1260,17 +1269,42 @@ extension AgentDirectChannelRegistry {
             return ProfileManager.userAssignableProfiles(in: profiles)
         }
 
-        func permitted() -> Bool {
-            Self.profiles().contains { $0.profileId.utf8.elementsEqual(profile.utf8) }
+        static func catalog() -> [(space: Space, name: String, incognito: Bool)] {
+            let manager = SpaceManager.shared
+            guard manager.acceptsStoreAction() else { return [] }
+            let profiles = profiles()
+            return manager.spaces.compactMap { space in
+                if SpaceManager.isIncognitoSpaceId(space.spaceId) {
+                    guard space.profileId == SpaceManager.incognitoProfileId else { return nil }
+                    return (space, space.name, true)
+                }
+                guard !space.isAnyAgentSpace, let match = profiles.first(where: {
+                    $0.profileId.utf8.elementsEqual(space.profileId.utf8)
+                }) else { return nil }
+                return (space, match.displayName, false)
+            }
         }
 
-        var browserType: ChromiumBrowserType { request.incognito ? .incognito : .normal }
+        func permitted() -> Bool {
+            let manager = SpaceManager.shared
+            return manager.acceptsStoreAction(from: storeID) && space.profileId.utf8.elementsEqual(profile.utf8)
+                && Self.catalog().contains { $0.space === space && $0.incognito == request.incognito }
+        }
+
+        var browserType: ChromiumBrowserType { request.incognito ? .incognitoSpace : .normal }
 
         func spawn() -> Bool {
-            guard windowID == nil, permitted(), let url = request.url, let bridge = ChromiumLauncher.sharedInstance().bridge,
-                  let result = bridge.createBrowser(withWindowType: browserType, profileId: profile, hidden: true),
+            guard windowID == nil, permitted(), let url = request.url, let bridge = ChromiumLauncher.sharedInstance().bridge
+            else { return false }
+            let manager = SpaceManager.shared
+            let created = manager.createSlot(initialSpaceId: space.spaceId)
+            slot = created
+            guard let result = created.spawnSidebarBrowser(space: space, bridge: bridge),
                   let number = result["windowId"] as? NSNumber, number.intValue > 0,
-                  let window = result["window"] as? NSWindow else { return false }
+                  let window = result["window"] as? NSWindow else {
+                manager.reclaimMintedSlot(created, mintedForThisAttempt: true)
+                return false
+            }
             guard let actual = result["profileId"] as? String, actual.utf8.elementsEqual(profile.utf8),
                   (result["windowType"] as? NSNumber)?.uintValue == browserType.rawValue,
                   bridge.createNewTabStrictly(withUrl: url, windowId: number.int64Value, focusAfterCreate: true) else {
@@ -1285,6 +1319,8 @@ extension AgentDirectChannelRegistry {
         func candidate() -> Tab? {
             guard let windowID, let current = BrowserWindowControllersManager.shared.controller(for: windowID),
                   current.browserType == browserType, current.windowId == windowID,
+                  let slot, current.slot === slot, current.spaceId.utf8.elementsEqual(space.spaceId.utf8),
+                  current.browserState.spaceId.utf8.elementsEqual(space.spaceId.utf8),
                   current.profileId.utf8.elementsEqual(profile.utf8),
                   controller == nil || controller === current else { return nil }
             let state = current.browserState
@@ -1301,7 +1337,36 @@ extension AgentDirectChannelRegistry {
             return tab
         }
 
+        #if ATHENA_LIVE_QA
+        private var previousStatus = ""
+        private func report() {
+            guard CommandLine.arguments.dropFirst().first == "--athena-live-check" else { return }
+            let manager = BrowserWindowControllersManager.shared
+            let current = windowID.flatMap { manager.controller(for: $0) }
+            let state = current?.browserState
+            let tab = state?.focusingTab
+            let view = tab?.webContentView
+            let container = view?.superview as? WebContentHostView
+            let status = "SidebarQA windows=\(manager.getAllWindows().count) created=\(windowID != nil)" +
+                " registered=\(current != nil) type=\(current?.browserType == browserType)" +
+                " profile=\(current?.profileId == profile) incognito=\(state?.isIncognito == request.incognito)" +
+                " presented=\(current?.isPresentedOrLegacy == true) visible=\(current?.window?.isVisible == true)" +
+                " tabs=\(state?.tabs.count ?? 0) focused=\(tab != nil) eligible=\(candidate() != nil)" +
+                " shared=\(state?.contentSurfaceView != nil) target=\(tab?.webContentWrapper?.devToolsTargetId != nil)" +
+                " native=\(view != nil) mounted=\(view?.window != nil) container=\(container != nil)" +
+                " paused=\(container?.isFrameSyncPaused == true) hidden=\(view?.isHidden == true)" +
+                " autoresize=\(view?.translatesAutoresizingMaskIntoConstraints == true) attached=\(hosted != nil)"
+            if previousStatus != status {
+                previousStatus = status
+                FileHandle.standardError.write(Data((status + "\n").utf8))
+            }
+        }
+        #endif
+
         func attach() -> Bool {
+            #if ATHENA_LIVE_QA
+            defer { report() }
+            #endif
             guard let windowID, let tab = candidate(), let size = request.size,
                   let current = BrowserWindowControllersManager.shared.controller(for: windowID),
                   current.browserState.tabs.count == 1, let target = tab.webContentWrapper?.devToolsTargetId,
@@ -1323,7 +1388,7 @@ extension AgentDirectChannelRegistry {
         }
 
         func result(_ tab: Tab, state: String = "attached") -> String {
-            TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile,
+            TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
                              "mode": request.incognito ? "incognito" : "regular", "state": state,
                              "url": tab.url ?? "", "title": String(tab.title.prefix(512)),
                              "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading])
@@ -1336,7 +1401,13 @@ extension AgentDirectChannelRegistry {
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)
             let tab = original
             let same = window === controller && tab != nil && window?.browserState.focusingTab === tab
-            let restored = hosted?.restore(sameTab: same, activate: activate && same) == true
+            let restored = hosted?.restore(sameTab: same, activate: false) == true
+            if activate && restored && same, let session = controller as? SpaceSessionWindowController {
+                slot?.presentRequestedSession(session)
+                session.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                if let view = tab?.webContentView { session.window?.makeFirstResponder(view) }
+            }
             hosted = nil
             if !activate, let window {
                 if same { tab?.webContentWrapper?.close() }
@@ -1352,13 +1423,16 @@ extension AgentDirectChannelRegistry {
     @MainActor
     private func sidebar(_ client: AgentDirectConnection, clientID: Int, command: SidebarCommand) {
         func reject() { client.sendError(clientId: clientID, error: "browser_unavailable") }
-        if command.operation == .profiles {
-            let profiles = SidebarTab.profiles().map { profile in
-                let name = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                return ["profileId": profile.profileId, "name": name.isEmpty ? profile.profileId : name]
+        if command.operation == .spaces {
+            let choices = SidebarTab.catalog()
+            let rows = choices.map { choice in
+                let space = choice.space
+                return ["spaceId": space.spaceId, "name": space.name.isEmpty ? space.spaceId : space.name,
+                        "profileId": space.profileId, "profileName": choice.name.isEmpty ? space.profileId : choice.name,
+                        "mode": choice.incognito ? "incognito" : "regular"]
             }
             client.sendResult(clientId: clientID, responseJson: TabClaim.encode([
-                "profiles": profiles, "incognito": true, "temporary": false
+                "spaces": rows, "incognito": choices.contains(where: { $0.incognito }), "temporary": false
             ]))
             return
         }
@@ -1368,11 +1442,16 @@ extension AgentDirectChannelRegistry {
                   !sidebarTabs.values.contains(where: { $0.id == id }),
                   !previews.values.contains(where: { $0.request.attachmentId == id }),
                   let bridge = ChromiumLauncher.sharedInstance().bridge else { return reject() }
-            let page = SidebarTab(id: id, request: command, owner: client.id, profile: profile)
+            guard let spaceID = command.spaceID, let storeID = SpaceManager.shared.storeIdentifier,
+                  let space = SidebarTab.catalog().first(where: {
+                      $0.space.spaceId.utf8.elementsEqual(spaceID.utf8) && $0.incognito == command.incognito
+                  })?.space else { return reject() }
+            let page = SidebarTab(id: id, request: command, owner: client.id, profile: profile,
+                                  space: space, storeID: storeID)
             guard page.permitted() else { return reject() }
             client.usedPreview = true
             sidebarTabs[client.id] = page
-            bridge.ensureProfileLoaded(profile) { [weak self, weak page] loaded in
+            let loadedProfile: (Bool) -> Void = { [weak self, weak page] loaded in
                 DispatchQueue.main.async {
                     guard let self, let page, self.sidebarTabs[page.owner] === page,
                           self.isLive(connectionId: page.owner) else { return }
@@ -1383,13 +1462,15 @@ extension AgentDirectChannelRegistry {
                     }
                 }
             }
+            if command.incognito { bridge.ensureIncognitoSpaceProfileLoaded(loadedProfile) }
+            else { bridge.ensureProfileLoaded(profile, completion: loadedProfile) }
             observeSidebar(page, client: client, opening: clientID)
             return
         }
         guard let page = sidebarTabs[client.id], page.id == id,
               let tab = page.current(), page.permitted() else { return reject() }
         switch command.operation {
-        case .profiles, .open: return reject()
+        case .spaces, .open: return reject()
         case .close, .restore:
             let returning = command.operation == .restore
             let result = page.result(tab, state: returning ? "returned" : "closed")

@@ -1059,7 +1059,7 @@ extension AgentDirectChannelRegistry {
                   request.serviceName == request.expectedService, request.size != nil,
                   !connection.usedPreview, claims[target] == nil, previews[target] == nil,
                   !previews.values.contains(where: { $0.request.attachmentId == request.attachmentId }),
-                  !sidebarTabs.values.contains(where: { $0.id == request.attachmentId || $0.hosted?.request.targetId == target }),
+                  !sidebarTabs.values.contains(where: { $0.usedServices.contains(request.attachmentId) || $0.target == target }),
                   let driver = soleHandoffDriver(),
                   driver.athenaDriver?.matches(requester: connection.agentPid, fields: fields)
                     ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil),
@@ -1173,7 +1173,7 @@ extension AgentDirectChannelRegistry {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, open, info, resize, navigate, back, forward, reload, stop, close, restore = "return"
+        case spaces, open, info, resize, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1183,6 +1183,7 @@ private struct SidebarCommand {
     var spaceID: String?
     var incognito = false
     var service: String?
+    var newServiceID: UUID?
 
     init?(type: String, fields: [String: Any]) {
         guard type.hasPrefix(Self.prefix), let operation = Operation(rawValue: String(type.dropFirst(Self.prefix.count)))
@@ -1200,7 +1201,7 @@ private struct SidebarCommand {
             guard let value = fields["url"] as? String, Self.http(value) else { return nil }
             url = value
         }
-        if operation == .open || operation == .resize {
+        if operation == .open || operation == .resize || operation == .resume {
             guard let w = Self.dimension(fields["width"]), let h = Self.dimension(fields["height"]) else { return nil }
             size = (w, h)
         }
@@ -1217,6 +1218,13 @@ private struct SidebarCommand {
             self.spaceID = space
             self.service = service
             incognito = mode == "incognito"
+        case .resume:
+            let prefix = "com.phibrowser.athena.view."
+            guard fields.count == 4, let service = fields["serviceName"] as? String,
+                  let next = UUID(uuidString: String(service.dropFirst(prefix.count))), next != uuid,
+                  service == prefix + next.uuidString.lowercased() else { return nil }
+            self.service = service
+            newServiceID = next
         case .navigate: guard fields.count == 2 else { return nil }
         case .resize: guard fields.count == 3 else { return nil }
         default: guard fields.count == 1 else { return nil }
@@ -1255,7 +1263,21 @@ extension AgentDirectChannelRegistry {
         var windowID: Int?
         weak var createdWindow: NSWindow?
         private weak var preparedTab: Tab?
-        var hosted: HostedTab?
+        private enum Presentation { case opening, attached(HostedTab), parked }
+        private var presentation = Presentation.opening
+        private(set) var target: String?
+        private(set) var usedServices = Set<UUID>()
+        private weak var originalView: NSView?
+        private weak var originalContainer: NSView?
+        private weak var originalWindow: NSWindow?
+        var hosted: HostedTab? {
+            if case .attached(let page) = presentation { return page }
+            return nil
+        }
+        var parked: Bool {
+            if case .parked = presentation { return true }
+            return false
+        }
         weak var controller: BrowserWindowController?
         weak var original: Tab?
 
@@ -1266,6 +1288,7 @@ extension AgentDirectChannelRegistry {
             self.profile = profile
             self.space = space
             self.storeID = storeID
+            usedServices.insert(id)
         }
 
         static func profiles() -> [PhiBrowserProfile] {
@@ -1402,14 +1425,47 @@ extension AgentDirectChannelRegistry {
             guard let page = HostedTab(request: preview, requester: owner, driver: "", tab: tab) else { return false }
             controller = current
             original = tab
-            hosted = page
+            originalView = view
+            originalContainer = view.superview
+            originalWindow = view.window
+            self.target = target
+            presentation = .attached(page)
             return true
         }
 
         func current() -> Tab? {
-            guard let tab = candidate(), original === tab, let hosted, hosted.matches(tab),
-                  tab.webContentWrapper?.devToolsTargetId == hosted.request.targetId else { return nil }
-            return tab
+            guard let tab = candidate(), original === tab, let target, let controller,
+                  let view = originalView, let container = originalContainer, let window = originalWindow,
+                  controller.window === window, tab.webContentView === view, view.window === window,
+                  view.superview === container, tab.webContentWrapper?.devToolsTargetId == target else { return nil }
+            switch presentation {
+            case .opening: return nil
+            case .attached(let page): return page.matches(tab) ? tab : nil
+            case .parked:
+                guard !window.isVisible, !view.isHiddenOrHasHiddenAncestor,
+                      !WebContentHostView.isRemotelyPresented(view) else { return nil }
+                return tab
+            }
+        }
+
+        func park(_ tab: Tab) -> Bool {
+            guard let page = hosted, originalWindow?.isVisible == false,
+                  page.restore(sameTab: true, activate: false) else { return false }
+            presentation = .parked
+            return current() === tab
+        }
+
+        func resume(_ tab: Tab, command: SidebarCommand) -> Bool {
+            guard parked, let target, let size = command.size, let serviceID = command.newServiceID,
+                  usedServices.insert(serviceID).inserted else { return false }
+            // The pipe receives a new one-shot rendezvous name. The page,
+            // its authenticated socket and its public attachment ID stay put.
+            let next = PreviewRequest(selectionId: nil, attachmentId: serviceID, targetId: target,
+                                      profileId: profile, runnerPid: nil, driverPid: nil,
+                                      serviceName: command.service, width: size.0, height: size.1)
+            guard let page = HostedTab(request: next, requester: owner, driver: "", tab: tab) else { return false }
+            presentation = .attached(page)
+            return current() === tab
         }
 
         func result(_ tab: Tab, state: String = "attached") -> String {
@@ -1426,14 +1482,14 @@ extension AgentDirectChannelRegistry {
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)
             let tab = original
             let same = window === controller && tab != nil && window?.browserState.focusingTab === tab
-            let restored = hosted?.restore(sameTab: same, activate: false) == true
+            let restored = parked || hosted?.restore(sameTab: same, activate: false) == true
             if activate && restored && same, let session = controller as? SpaceSessionWindowController {
                 slot?.presentRequestedSession(session)
                 session.window?.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 if let view = tab?.webContentView { session.window?.makeFirstResponder(view) }
             }
-            hosted = nil
+            presentation = .opening
             if !activate, let window {
                 if same { tab?.webContentWrapper?.close() }
                 else if controller == nil && window.browserState.tabs.count <= 1 &&
@@ -1474,7 +1530,7 @@ extension AgentDirectChannelRegistry {
         guard let id = command.id else { return reject() }
         if command.operation == .open {
             guard let profile = command.profile, !client.usedPreview, sidebarTabs.count < 32, sidebarTabs[client.id] == nil,
-                  !sidebarTabs.values.contains(where: { $0.id == id }),
+                  !sidebarTabs.values.contains(where: { $0.usedServices.contains(id) }),
                   !previews.values.contains(where: { $0.request.attachmentId == id }),
                   let bridge = ChromiumLauncher.sharedInstance().bridge else { return reject() }
             guard let spaceID = command.spaceID, let storeID = SpaceManager.shared.storeIdentifier,
@@ -1504,8 +1560,18 @@ extension AgentDirectChannelRegistry {
         }
         guard let page = sidebarTabs[client.id], page.id == id,
               let tab = page.current(), page.permitted() else { return reject() }
+        if page.parked && command.operation != .resume && command.operation != .close { return reject() }
         switch command.operation {
         case .spaces, .open: return reject()
+        case .park:
+            guard page.park(tab) else { return reject() }
+            client.sendResult(clientId: clientID, responseJson: page.result(tab, state: "parked"))
+            return
+        case .resume:
+            guard let fresh = command.newServiceID,
+                  !previews.values.contains(where: { $0.request.attachmentId == fresh }),
+                  !sidebarTabs.values.contains(where: { $0.usedServices.contains(fresh) }),
+                  page.resume(tab, command: command) else { return reject() }
         case .close, .restore:
             let returning = command.operation == .restore
             let result = page.result(tab, state: returning ? "returned" : "closed")

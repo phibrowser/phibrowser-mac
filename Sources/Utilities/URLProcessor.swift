@@ -20,6 +20,11 @@ public struct URLProcessor {
             // Already complete URLs. Their file names contain a dot, so the
             // domain check below would otherwise prefix them with https://.
             return trimmedText
+        } else if hasCompleteScheme(trimmedText) {
+            // Bookmarklets, mail links, data and view-source URLs are complete
+            // as they are. The checks below would prefix them with https://
+            // or send them to a search.
+            return trimmedText
         } else if trimmedText.hasPrefix("phi://") {
             return trimmedText.replacingOccurrences(of: "phi://", with: "chrome://")
         } else if isURL(trimmedText) {
@@ -51,7 +56,8 @@ public struct URLProcessor {
            trimmedText.hasPrefix("about://") ||
            trimmedText.hasPrefix("file://") ||
            trimmedText.hasPrefix("chrome-extension://") ||
-           trimmedText.hasPrefix("phi://") {
+           trimmedText.hasPrefix("phi://") ||
+           hasCompleteScheme(trimmedText) {
             return true
         }
         
@@ -80,6 +86,17 @@ public struct URLProcessor {
         guard string.hasPrefix("chrome://") else { return string }
         let startIndex = string.index(string.startIndex, offsetBy: "chrome://".count)
         return "phi://" + string[startIndex...]
+    }
+
+    /// Schemes whose URLs need no host and must never get an https:// prefix.
+    private static let completeSchemes: Set<String> = [
+        "javascript", "mailto", "data", "view-source", "about", "blob",
+        "devtools", "chrome-untrusted", "ftp", "tel", "sms"
+    ]
+
+    private static func hasCompleteScheme(_ text: String) -> Bool {
+        guard let colon = text.firstIndex(of: ":") else { return false }
+        return completeSchemes.contains(text[..<colon].lowercased())
     }
 
     private static func normalizedForOriginNavigation(_ rawURL: String) -> String? {

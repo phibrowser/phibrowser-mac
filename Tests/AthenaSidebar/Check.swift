@@ -32,6 +32,33 @@
         precondition(windows.count == 2)
         precondition(windows.values.allSatisfy { ($0 as? SpaceSessionWindowController)?.mounts == 1 })
         let tab = windows[1]!.focusingTab!, sibling = windows[2]!.focusingTab!
+        registry.send(personal, 10, "park", ["attachmentId": first])
+        precondition(personal.results[10]?.contains("parked") == true)
+        precondition(tab.webContentView?.remote == false && sibling.webContentView?.remote == true)
+        for action in ["back", "reload", "park", "info", "return"] {
+            registry.send(personal, 11, action, ["attachmentId": first])
+            precondition(personal.results[11] == "error")
+        }
+        func resume(_ service: String) -> [String: Any] {
+            ["attachmentId": first, "serviceName": "com.phibrowser.athena.view." + service,
+             "width": 400, "height": 320]
+        }
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "resume", fields: resume(first)) == nil)
+        registry.send(personal, 12, "resume", resume(second))
+        precondition(personal.results[12] == "error")
+        let fresh = UUID().uuidString.lowercased()
+        AgentUserSpaceDriveRegistry.shared.driver = tab.guid
+        registry.send(personal, 13, "resume", resume(fresh))
+        precondition(personal.results[13] == "error")
+        AgentUserSpaceDriveRegistry.shared.driver = nil
+        registry.send(personal, 14, "resume", resume(fresh))
+        precondition(personal.results[14]?.contains("attached") == true)
+        precondition(tab.webContentView?.remote == true && windows[1]!.focusingTab === tab)
+        registry.send(personal, 15, "park", ["attachmentId": first])
+        registry.send(personal, 16, "resume", resume(fresh))
+        precondition(personal.results[16] == "error")
+        registry.send(personal, 17, "resume", resume(UUID().uuidString.lowercased()))
+        precondition(personal.results[17]?.contains("attached") == true)
         registry.send(work, 2, "close", ["attachmentId": first])
         precondition(work.results[2] == "error")
         for action in ["back", "forward", "reload", "stop"] {
@@ -57,7 +84,9 @@
         registry.send(privateWindow, 1, "open", open(second, "PhiIncognitoSpace", "incognito"))
         for _ in 0..<50 where privateWindow.results[1] == nil { try? await Task.sleep(for: .milliseconds(10)) }
         precondition(privateWindow.results[1]?.contains("space.incognito.test") == true)
-        registry.send(privateWindow, 2, "close", ["attachmentId": second])
+        registry.send(privateWindow, 2, "park", ["attachmentId": second])
+        registry.send(privateWindow, 3, "close", ["attachmentId": second])
+        precondition(privateWindow.results[3]?.contains("closed") == true)
         registry.send(work, 8, "open", initial)
         precondition(work.results[8] == "error")
         print("Sidebar command and ownership checks passed")

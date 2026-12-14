@@ -124,16 +124,7 @@ enum PhiScriptCommandExecution {
     ) -> String {
         let execute: @MainActor () -> [String: Any] = {
             let response = operation()
-            let succeeded = response["ok"] as? Bool == true
-            let operationOutcome = (response["outcome"] as? String)
-                .flatMap(PhiScriptingOperationResult.init(rawValue:))
-                ?? (succeeded ? .completed : .failed)
-            PhiScriptingAnalytics.capture(
-                clientContext: clientContext,
-                scriptingCommand: scriptingCommand,
-                succeeded: succeeded,
-                operationOutcome: operationOutcome
-            )
+            capture(response, scriptingCommand: scriptingCommand, clientContext: clientContext)
             return response
         }
 
@@ -147,11 +138,58 @@ enum PhiScriptCommandExecution {
         }
         return PhiScriptingJSON.string(from: response)
     }
+
+    /// Runs `operation` on a later main run loop turn and hands the JSON
+    /// response to `completion` once `operation` finishes, so a suspended
+    /// command is never resumed before it returns from its implementation.
+    static func runDeferred(
+        scriptingCommand: String,
+        clientContext: String?,
+        operation: @escaping @MainActor (_ finish: @escaping @MainActor ([String: Any]) -> Void) -> Void,
+        completion: @escaping (String) -> Void
+    ) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                operation { response in
+                    capture(response, scriptingCommand: scriptingCommand, clientContext: clientContext)
+                    completion(PhiScriptingJSON.string(from: response))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private static func capture(
+        _ response: [String: Any],
+        scriptingCommand: String,
+        clientContext: String?
+    ) {
+        let succeeded = response["ok"] as? Bool == true
+        let operationOutcome = (response["outcome"] as? String)
+            .flatMap(PhiScriptingOperationResult.init(rawValue:))
+            ?? (succeeded ? .completed : .failed)
+        PhiScriptingAnalytics.capture(
+            clientContext: clientContext,
+            scriptingCommand: scriptingCommand,
+            succeeded: succeeded,
+            operationOutcome: operationOutcome
+        )
+    }
 }
 
 private extension NSScriptCommand {
     func stringArgument(_ key: String) -> String? {
         evaluatedArguments?[key] as? String
+    }
+
+    func positiveIntegerArgument(_ key: String) -> PhiScriptingIntegerArgument {
+        guard let value = evaluatedArguments?[key] else {
+            return .absent
+        }
+        guard let number = value as? NSNumber, number.intValue > 0 else {
+            return .invalid
+        }
+        return .value(number.intValue)
     }
 
     func runPhiCommand(
@@ -163,6 +201,21 @@ private extension NSScriptCommand {
             clientContext: stringArgument("clientContext"),
             operation: operation
         )
+    }
+}
+
+enum PhiScriptingIntegerArgument: Equatable {
+    case absent
+    case value(Int)
+    case invalid
+}
+
+@objc(PhiListWindowsScriptCommand)
+final class PhiListWindowsScriptCommand: NSScriptCommand {
+    override func performDefaultImplementation() -> Any? {
+        runPhiCommand("list_windows") {
+            PhiScriptingService.shared.listWindows()
+        }
     }
 }
 
@@ -185,14 +238,7 @@ final class PhiListTabsScriptCommand: NSScriptCommand {
                 let scope = try PhiScriptingTabScope(scope: scopeValue, spaceId: spaceId)
                 return PhiScriptingService.shared.listTabs(scope: scope)
             } catch {
-                return [
-                    "schemaVersion": PhiScriptingService.schemaVersion,
-                    "ok": false,
-                    "error": [
-                        "code": PhiScriptingError.invalidArgument.code,
-                        "message": PhiScriptingError.invalidArgument.message,
-                    ],
-                ]
+                return PhiScriptingService.shared.invalidArgumentResponse()
             }
         }
     }
@@ -305,8 +351,20 @@ final class PhiOpenTabScriptCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
         let address = stringArgument("address")
         let spaceId = stringArgument("spaceId")
+        let systemWindowId = positiveIntegerArgument("systemWindowId")
         return runPhiCommand("open_tab") {
-            PhiScriptingService.shared.openTab(address: address, spaceId: spaceId)
+            switch systemWindowId {
+            case .absent:
+                return PhiScriptingService.shared.openTab(address: address, spaceId: spaceId)
+            case .value(let systemWindowId):
+                return PhiScriptingService.shared.openTab(
+                    address: address,
+                    spaceId: spaceId,
+                    systemWindowId: systemWindowId
+                )
+            case .invalid:
+                return PhiScriptingService.shared.invalidArgumentResponse()
+            }
         }
     }
 }
@@ -314,8 +372,69 @@ final class PhiOpenTabScriptCommand: NSScriptCommand {
 @objc(PhiNewWindowScriptCommand)
 final class PhiNewWindowScriptCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
-        runPhiCommand("create_window") {
-            PhiScriptingService.shared.newWindow()
+        let spaceId = stringArgument("spaceId")
+        let address = stringArgument("address")
+        suspendExecution()
+        PhiScriptCommandExecution.runDeferred(
+            scriptingCommand: "create_window",
+            clientContext: stringArgument("clientContext"),
+            operation: { finish in
+                PhiScriptingService.shared.newWindow(
+                    spaceId: spaceId,
+                    address: address,
+                    completion: finish
+                )
+            },
+            completion: { [self] json in
+                resumeExecution(withResult: json)
+            }
+        )
+        return nil
+    }
+}
+
+/// Chrome's `make`. Phi creates tabs and windows asynchronously, so the
+/// command suspends until the new object can be named.
+@objc(PhiScriptCreateCommand)
+final class PhiScriptCreateCommand: NSCreateCommand {
+    override func performDefaultImplementation() -> Any? {
+        let location = evaluatedArguments?["Location"]
+        // Keyed by the properties' cocoa keys, as Chrome reads it.
+        let properties = evaluatedArguments?["KeyDictionary"] as? [String: Any] ?? [:]
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { start(location: location, properties: properties) }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { start(location: location, properties: properties) }
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func start(location: Any?, properties: [String: Any]) {
+        let request: PhiScriptingCreation.Request
+        do {
+            request = try PhiScriptingCreation.request(
+                for: createClassDescription,
+                at: location,
+                properties: properties
+            )
+        } catch {
+            (error as? PhiScriptingObjectError ?? .operationFailed).report(to: self)
+            return
+        }
+        suspendExecution()
+        DispatchQueue.main.async {
+            PhiScriptingCreation.perform(request) { [self] outcome in
+                switch outcome {
+                case .success(let specifier):
+                    resumeExecution(withResult: specifier)
+                case .failure(let error):
+                    error.report(to: self)
+                    resumeExecution(withResult: nil)
+                }
+            }
         }
     }
 }

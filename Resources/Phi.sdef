@@ -1,6 +1,149 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
 <dictionary title="Phi Terminology">
+    <!-- Class, property and element codes match Chrome's scripting.sdef so scripts written for Chrome run unchanged. -->
+    <suite name="Standard Suite" code="core" description="Common classes and commands for all applications.">
+        <command name="count" code="corecnte" description="Return the number of elements of a particular class within an object.">
+            <cocoa class="NSCountCommand"/>
+            <access-group identifier="*"/>
+            <direct-parameter type="specifier" requires-access="r" description="The objects to be counted."/>
+            <parameter name="each" code="kocl" type="type" optional="yes" description="The class of objects to be counted." hidden="yes">
+                <cocoa key="ObjectClass"/>
+            </parameter>
+            <result type="integer" description="The count."/>
+        </command>
+        <command name="exists" code="coredoex" description="Verify that an object exists.">
+            <cocoa class="NSExistsCommand"/>
+            <access-group identifier="*"/>
+            <direct-parameter type="any" requires-access="r" description="The object(s) to check."/>
+            <result type="boolean" description="Did the object(s) exist?"/>
+        </command>
+        <command name="close" code="coreclos" description="Close a window or tab.">
+            <cocoa class="NSCloseCommand"/>
+            <access-group identifier="*"/>
+            <direct-parameter type="specifier" description="The window(s) or tab(s) to close."/>
+        </command>
+        <command name="make" code="corecrel" description="Make a new tab or window. A new tab skips URL rules for its initial load.">
+            <cocoa class="PhiScriptCreateCommand"/>
+            <access-group identifier="*"/>
+            <parameter name="new" code="kocl" type="type" description="The class of the new object, tab or window.">
+                <cocoa key="ObjectClass"/>
+            </parameter>
+            <parameter name="at" code="insh" type="location specifier" optional="yes" description="For a tab, the window to open it in; it is placed where Phi places new tabs. Defaults to the front window.">
+                <cocoa key="Location"/>
+            </parameter>
+            <parameter name="with properties" code="prdt" type="record" optional="yes" description="The URL of a new tab, or the mode of a new window ('normal' only).">
+                <cocoa key="KeyDictionary"/>
+            </parameter>
+            <result type="specifier" description="The new object, or missing value when it did not appear in time."/>
+        </command>
+        <class name="application" code="capp" description="The application's top-level scripting object.">
+            <cocoa class="PhiApplication"/>
+            <element type="window" access="r" description="The browser windows, ordered front to back.">
+                <cocoa key="scriptingWindows"/>
+            </element>
+            <property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+            <property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?">
+                <cocoa key="isActive"/>
+            </property>
+            <property name="version" code="vers" type="text" access="r" description="The version number of the application."/>
+        </class>
+        <class name="window" code="cwin" description="A browser window. Its tabs are those of the Space it currently shows.">
+            <cocoa class="PhiScriptingWindow"/>
+            <element type="tab" access="r" description="The tabs of the Space shown in the window, in tab strip order. Empty while the window shows an Incognito Space.">
+                <cocoa key="tabs"/>
+            </element>
+            <property name="name" code="pnam" type="text" access="r" description="The full title of the window.">
+                <cocoa key="title"/>
+            </property>
+            <property name="id" code="ID  " type="integer" access="r" description="The unique identifier of the window, its system window number.">
+                <cocoa key="uniqueID"/>
+            </property>
+            <property name="index" code="pidx" type="integer" access="r" description="The index of the window, ordered front to back.">
+                <cocoa key="orderedIndex"/>
+            </property>
+            <property name="bounds" code="pbnd" type="rectangle" description="The bounding rectangle of the window.">
+                <cocoa key="boundsAsQDRect"/>
+            </property>
+            <property name="closeable" code="hclb" type="boolean" access="r" description="Whether the window has a close button.">
+                <cocoa key="hasCloseBox"/>
+            </property>
+            <property name="minimizable" code="ismn" type="boolean" access="r" description="Whether the window can be minimized.">
+                <cocoa key="isMiniaturizable"/>
+            </property>
+            <property name="minimized" code="pmnd" type="boolean" description="Whether the window is currently minimized.">
+                <cocoa key="isMiniaturized"/>
+            </property>
+            <property name="resizable" code="prsz" type="boolean" access="r" description="Whether the window can be resized.">
+                <cocoa key="isResizable"/>
+            </property>
+            <property name="visible" code="pvis" type="boolean" access="r" description="Whether the window is currently visible.">
+                <cocoa key="isVisible"/>
+            </property>
+            <property name="zoomable" code="iszm" type="boolean" access="r" description="Whether the window can be zoomed.">
+                <cocoa key="isZoomable"/>
+            </property>
+            <property name="zoomed" code="pzum" type="boolean" description="Whether the window is currently zoomed.">
+                <cocoa key="isZoomed"/>
+            </property>
+            <property name="active tab" code="acTa" type="tab" access="r" description="The currently selected tab.">
+                <cocoa key="activeTab"/>
+            </property>
+            <property name="active tab index" code="acTI" type="integer" description="The index of the active tab. Setting it selects that tab.">
+                <cocoa key="activeTabIndex"/>
+            </property>
+            <property name="mode" code="mode" type="text" access="r" description="The mode of the window, 'normal' or 'incognito'.">
+                <cocoa key="mode"/>
+            </property>
+            <responds-to command="close">
+                <cocoa method="handlesCloseScriptCommand:"/>
+            </responds-to>
+        </class>
+    </suite>
+    <suite name="Browser Suite" code="CrSu" description="Chrome-compatible browser classes.">
+        <class name="tab" code="CrTb" description="A tab.">
+            <cocoa class="PhiScriptingTab"/>
+            <property name="id" code="ID  " type="text" access="r" description="The unique identifier of the tab, the same as the id list tabs returns.">
+                <cocoa key="uniqueID"/>
+            </property>
+            <property name="title" code="pnam" type="text" access="r" description="The title of the tab.">
+                <cocoa key="title"/>
+            </property>
+            <property name="URL" code="URL " type="text" description="The URL visible to the user. Setting it loads the URL in the tab.">
+                <cocoa key="URL"/>
+            </property>
+            <property name="loading" code="ldng" type="boolean" access="r" description="Is loading?">
+                <cocoa key="loading"/>
+            </property>
+            <responds-to command="reload">
+                <cocoa method="handlesReloadScriptCommand:"/>
+            </responds-to>
+            <responds-to command="go back">
+                <cocoa method="handlesGoBackScriptCommand:"/>
+            </responds-to>
+            <responds-to command="go forward">
+                <cocoa method="handlesGoForwardScriptCommand:"/>
+            </responds-to>
+            <responds-to command="stop">
+                <cocoa method="handlesStopScriptCommand:"/>
+            </responds-to>
+            <responds-to command="close">
+                <cocoa method="handlesCloseScriptCommand:"/>
+            </responds-to>
+        </class>
+        <command name="reload" code="CrSuRlod" description="Reload a tab.">
+            <direct-parameter type="specifier" description="The tab to reload."/>
+        </command>
+        <command name="go back" code="CrSuBack" description="Go back in the tab's history, if possible.">
+            <direct-parameter type="specifier" description="The tab to go back in."/>
+        </command>
+        <command name="go forward" code="CrSuFwd " description="Go forward in the tab's history, if possible.">
+            <direct-parameter type="specifier" description="The tab to go forward in."/>
+        </command>
+        <command name="stop" code="CrSustop" description="Stop the tab from loading.">
+            <direct-parameter type="specifier" description="The tab to stop."/>
+        </command>
+    </suite>
     <suite name="Phi Suite" code="Phis" description="Commands for safe access to live Phi Spaces and tabs.">
         <command name="list spaces" code="PhisLSpc" description="Return normal user Spaces as versioned JSON.">
             <cocoa class="PhiListSpacesScriptCommand"/>
@@ -8,6 +151,13 @@
                 <cocoa key="clientContext"/>
             </parameter>
             <result type="text" description="A JSON response containing Spaces."/>
+        </command>
+        <command name="list windows" code="PhisLWin" description="Return open browser windows with their system window numbers as versioned JSON.">
+            <cocoa class="PhiListWindowsScriptCommand"/>
+            <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
+                <cocoa key="clientContext"/>
+            </parameter>
+            <result type="text" description="A JSON response containing windows."/>
         </command>
         <command name="list tabs" code="PhisLTbs" description="Return live tabs including pin and bookmark as versioned JSON.">
             <cocoa class="PhiListTabsScriptCommand"/>
@@ -52,12 +202,14 @@
             </parameter>
             <result type="text" description="A versioned JSON acknowledgement or error."/>
         </command>
-        <command name="close tab" code="PhisCTab" description="Close a live tab in its owning window.">
+        <!-- Include "window" in both verbs so Raycast's "close/reload tab window id ..."
+             still compiles without shadowing Chrome's "close/reload tab 1 of window 1". -->
+        <command name="close tab window" code="PhisCTab" description="Close a live tab in its owning window.">
             <cocoa class="PhiCloseTabScriptCommand"/>
             <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
                 <cocoa key="clientContext"/>
             </parameter>
-            <parameter name="window id" code="WiID" type="text" description="The opaque owning window identifier.">
+            <parameter name="id" code="WiID" type="text" description="The opaque owning window identifier.">
                 <cocoa key="windowId"/>
             </parameter>
             <parameter name="tab id" code="TbID" type="text" description="The opaque tab identifier.">
@@ -65,12 +217,12 @@
             </parameter>
             <result type="text" description="A versioned JSON acknowledgement or error."/>
         </command>
-        <command name="reload tab" code="PhisRTab" description="Reload a live tab in its owning window.">
+        <command name="reload tab window" code="PhisRTab" description="Reload a live tab in its owning window.">
             <cocoa class="PhiReloadTabScriptCommand"/>
             <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
                 <cocoa key="clientContext"/>
             </parameter>
-            <parameter name="window id" code="WiID" type="text" description="The opaque owning window identifier.">
+            <parameter name="id" code="WiID" type="text" description="The opaque owning window identifier.">
                 <cocoa key="windowId"/>
             </parameter>
             <parameter name="tab id" code="TbID" type="text" description="The opaque tab identifier.">
@@ -141,14 +293,23 @@
             <parameter name="space id" code="SpID" type="text" optional="yes" description="The optional target Space identifier.">
                 <cocoa key="spaceId"/>
             </parameter>
+            <parameter name="system window id" code="SWID" type="integer" optional="yes" description="The system window number from list windows. Specifying a window skips URL rules for the initial load.">
+                <cocoa key="systemWindowId"/>
+            </parameter>
             <result type="text" description="A versioned JSON acknowledgement or error."/>
         </command>
-        <command name="create phi window" code="PhisNWin" description="Open a new normal Phi window.">
+        <command name="create phi window" code="PhisNWin" description="Open a new normal Phi window and return its system window number.">
             <cocoa class="PhiNewWindowScriptCommand"/>
             <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
                 <cocoa key="clientContext"/>
             </parameter>
-            <result type="text" description="A versioned JSON acknowledgement or error."/>
+            <parameter name="space id" code="SpID" type="text" optional="yes" description="The optional Space to show in the new window.">
+                <cocoa key="spaceId"/>
+            </parameter>
+            <parameter name="address" code="Addr" type="text" optional="yes" description="A URL or search text to open in the new window, skipping URL rules for the initial load.">
+                <cocoa key="address"/>
+            </parameter>
+            <result type="text" description="A versioned JSON response containing the new window's system window number, or an error."/>
         </command>
         <command name="create phi incognito window" code="PhisNInc" description="Open a new standalone incognito Phi window.">
             <cocoa class="PhiNewIncognitoWindowScriptCommand"/>

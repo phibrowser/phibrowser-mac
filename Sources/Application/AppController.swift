@@ -134,6 +134,12 @@ import PhiDataCore
     }
     
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ApplicationState.isAthenaPage {
+            // No login, token recovery, telemetry, updates or Agent listener.
+            ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
+            hasFinishedLaunching = true
+            return
+        }
         // Resolve the synchronous browser-access gate before Chromium asks
         // whether its windows may be shown. The async refresh below can still
         // recover a fresher shared credential snapshot afterwards.
@@ -486,6 +492,12 @@ import PhiDataCore
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
+        if ApplicationState.isAthenaPage {
+            UserDefaultsRegistration.registerDefaults()
+            MainActor.assumeIsolated { _ = SpaceManager.shared }
+            chromiumBridge?.applicationWillFinishLaunching(notification)
+            return
+        }
 
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.publishBrowserAI(false)

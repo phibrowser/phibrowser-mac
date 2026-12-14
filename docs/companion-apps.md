@@ -320,3 +320,18 @@ minimized-window content mount once for such a tab, lays out its native
 session and waits for the view to belong to that exact window. This step
 never orders the shell on screen. The isolated fixture starts unmounted
 and requires one preparation per session.
+
+### Switching sidebar tabs (2026-12-15)
+
+With the signed 158.0.8127.127 runtime, opening a second remote widget
+disconnected the first widget even though the original Space, tab, view,
+window, target and presentation lease all still matched. Park the current
+page before attaching another. Parking returns its view to the hidden
+Space session without activation. Keep the original tab and verified
+socket alive. The only permitted commands while parked are close and
+resume. Resume requires a new one-use rendezvous UUID and bounds. The
+public attachment ID stays the same throughout. Both observation and
+resume verify the original target, view, container, window, slot, Space,
+profile and absence of a competing driver. The offline suite exercises
+multiple transitions, repeated and cross-session service names, command
+rejection while parked and closing a parked page.

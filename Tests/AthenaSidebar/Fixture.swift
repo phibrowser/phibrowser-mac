@@ -42,6 +42,7 @@ final class Tab {
     func close() { operations.append("close") }
 }
 final class NSWindow {
+    var isVisible = false
     func close() {}
     func makeKeyAndOrderFront(_ sender: Any?) {}
     func makeFirstResponder(_ value: Any?) {}
@@ -82,7 +83,14 @@ final class SpaceWindowSlot {
         return result
     }
 }
+typealias NSView = NativeView
+enum WebContentHostView {
+    static func isRemotelyPresented(_ view: NSView) -> Bool { view.remote }
+}
 final class NativeView {
+    lazy var superview: NativeView? = NativeView()
+    var isHiddenOrHasHiddenAncestor = false
+    var remote = false
     weak var window: NSWindow?
     func layoutSubtreeIfNeeded() {}
 }
@@ -161,12 +169,21 @@ final class AgentDirectChannelRegistry {
     class HostedTab {
         let request: PreviewRequest
         let session = NSObject()
+        let view: NativeView
         init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) {
-            guard tab.webContentView?.window != nil else { return nil }
+            guard let view = tab.webContentView, view.window != nil, !view.remote,
+                  request.serviceName == "com.phibrowser.athena.view." + request.attachmentId.uuidString.lowercased()
+            else { return nil }
             self.request = request
+            self.view = view
+            view.remote = true
         }
-        func matches(_ tab: Tab?) -> Bool { tab != nil }
-        func restore(sameTab: Bool, activate: Bool) -> Bool { sameTab }
+        func matches(_ tab: Tab?) -> Bool { tab?.webContentView === view && view.remote }
+        func restore(sameTab: Bool, activate: Bool) -> Bool {
+            precondition(!activate && view.remote)
+            view.remote = false
+            return sameTab
+        }
     }
     enum TabClaim {
         static func encode(_ value: [String: Any]) -> String {

@@ -97,6 +97,128 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertTrue(probe.wasDrawn)
     }
 
+    private func wheel(x: Int32 = 0, y: Int32 = 0, flags: CGEventFlags = .maskShift,
+                       phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none) throws -> NSEvent {
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line,
+                                      wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+        cg.flags = flags
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+        return try XCTUnwrap(NSEvent(cgEvent: cg))
+    }
+
+    private func centerInWindow(_ view: NSView) -> NSPoint {
+        view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    }
+
+    func testShiftWheelOverTabListStepsInBothDirectionsWithoutWrapping() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let page = try XCTUnwrap(slot.visibleController?.mainSplitViewController.sidebarPage)
+        let point = centerInWindow(try XCTUnwrap(page.spaceSwitchBandViews.last))
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: 1), at: point))
+        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: -3), at: point))
+        XCTAssertTrue(slot.isSwitchAnimationInFlight)
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: 1), at: point),
+                      "Additional wheel events should be consumed while the switch settles")
+        try await waitForSettle(slot)
+        XCTAssertEqual(slot.activeSpaceId, "second")
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(x: -1), at: point))
+        XCTAssertEqual(slot.activeSpaceId, "second")
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(x: 1), at: point))
+        try await waitForSettle(slot)
+        XCTAssertEqual(slot.activeSpaceId, "first")
+    }
+
+    func testShiftWheelAtEdgeKeepsTheOriginalBounce() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let page = try XCTUnwrap(slot.visibleController?.mainSplitViewController.sidebarPage)
+        let list = try XCTUnwrap(page.spaceSwitchBandViews.last)
+        let point = centerInWindow(list)
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: 1), at: point))
+        let layer = try XCTUnwrap(list.layer)
+        let bounce = try XCTUnwrap(layer.animation(forKey: "spaceSwitchEdgeBounce"))
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: 1), at: point))
+        XCTAssertTrue(layer.animation(forKey: "spaceSwitchEdgeBounce") === bounce)
+        XCTAssertEqual(slot.activeSpaceId, "first")
+    }
+
+    func testShiftWheelLeavesMediaCardsAloneInBothSidebars() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let split = try XCTUnwrap(slot.shell?.split)
+        func checkCard(in sidebar: NSView) throws {
+            let card = SidebarMediaHostingView(rootView: Text(verbatim: "Media"))
+            card.frame = NSRect(x: sidebar.bounds.midX - 60, y: sidebar.bounds.midY - 20, width: 120, height: 40)
+            sidebar.addSubview(card)
+            let point = centerInWindow(card)
+            XCTAssertFalse(window.routeShiftWheelToSpaces(try wheel(y: -1), at: point))
+            XCTAssertEqual(slot.activeSpaceId, "first")
+            card.removeFromSuperview()
+            XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: 1), at: point),
+                          "The same point should route to the sidebar without the card")
+        }
+        try checkCard(in: XCTUnwrap(split.sidebar?.view))
+        split.setSidebarCollapsed(true, animated: false)
+        split.floatingSidebarHost.showFloatingSidebar()
+        split.view.layoutSubtreeIfNeeded()
+        try checkCard(in: XCTUnwrap(split.floatingSidebarHost.floatingSidebarViewController?.view))
+    }
+
+    func testShiftWheelLeavesPageOtherModifiersGesturesAndCreationAlone() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let split = try XCTUnwrap(slot.visibleController?.mainSplitViewController)
+        let point = centerInWindow(split.sidebarPage.view)
+        let page = centerInWindow(split.webContentContainerViewController.view)
+        XCTAssertFalse(window.routeShiftWheelToSpaces(try wheel(y: -1), at: page))
+        for event in try [wheel(y: -1, flags: []), wheel(x: -1, flags: []), wheel(),
+                          wheel(y: -1, flags: [.maskShift, .maskCommand]),
+                          wheel(x: -1, phase: .changed), wheel(x: -1, momentum: .continuous)] {
+            XCTAssertFalse(window.routeShiftWheelToSpaces(event, at: point))
+        }
+        let sidebar = try XCTUnwrap(slot.shell?.split.sidebar)
+        sidebar.showCreateSpaceOverlay(initialProfileId: "Default")
+        XCTAssertTrue(slot.isCreatingSpace)
+        XCTAssertFalse(window.routeShiftWheelToSpaces(try wheel(y: -1), at: point))
+        XCTAssertEqual(slot.activeSpaceId, "first")
+    }
+
+    func testShiftWheelOverFloatingSidebarSwitchesSpace() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let split = try XCTUnwrap(slot.shell?.split)
+        split.setSidebarCollapsed(true, animated: false)
+        split.floatingSidebarHost.showFloatingSidebar()
+        split.view.layoutSubtreeIfNeeded()
+        let panel = try XCTUnwrap(split.floatingSidebarHost.floatingSidebarViewController)
+        XCTAssertTrue(window.routeShiftWheelToSpaces(try wheel(y: -1), at: centerInWindow(panel.view)))
+        try await waitForSettle(slot)
+        XCTAssertEqual(slot.activeSpaceId, "second")
+    }
+
+    func testShiftWheelOverTraditionalTabStripSwitchesSpace() async throws {
+        PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
+        let slot = try makeSlot(showing: "first", target: "second")
+        let window = try XCTUnwrap(slot.shell?.window)
+        let source = try XCTUnwrap(slot.visibleController)
+        let strip = try XCTUnwrap(source.mainSplitViewController.webContentContainerViewController.tabStripView)
+        await drain()
+        window.contentView?.layoutSubtreeIfNeeded()
+        // Empty titlebar space checks NSApp.currentEvent. Check that rule
+        // explicitly, then route the synthetic event over a real tab.
+        let event = try wheel(x: -1)
+        let bar = try XCTUnwrap(strip.superview as? TabStripBarView)
+        XCTAssertTrue(bar.shouldConsumeHitTest(for: event))
+        let tab = try XCTUnwrap(strip.tabFrame(for: source.browserState.tabs.first, in: strip))
+        let point = strip.convert(NSPoint(x: tab.midX, y: tab.midY), to: nil)
+        XCTAssertTrue(window.routeShiftWheelToSpaces(event, at: point))
+        try await waitForSettle(slot)
+        XCTAssertEqual(slot.activeSpaceId, "second")
+    }
+
     func testDockedPreviewTracksDistanceAndCancellationRestoresSource() async throws {
         let slot = try makeSlot(showing: "first", target: "second")
         let source = try XCTUnwrap(slot.visibleController)

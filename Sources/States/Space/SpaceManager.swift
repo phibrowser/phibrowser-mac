@@ -9979,6 +9979,23 @@ final class SpaceWindowSlot: ObservableObject {
 
     // MARK: - Interactive Space switching
 
+    /// Mouse side buttons and Shift-wheel step once in this window's strip
+    /// order. Like a swipe, they stop at the edges instead of wrapping.
+    func activateAdjacentSpace(by step: Int, onEdge: () -> Void) -> Bool {
+        guard PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue(),
+              !isCreatingSpace, !isTearingDown, manager?.acceptsStoreAction() == true,
+              let activeSpaceId else { return false }
+        let spaces = presentedSpaces
+        guard let index = spaces.firstIndex(where: { $0.spaceId == activeSpaceId }) else { return false }
+        let target = index + step
+        guard spaces.indices.contains(target) else {
+            onEdge()
+            return true
+        }
+        activate(spaceId: spaces[target].spaceId, userInitiated: true)
+        return true
+    }
+
     /// Shared across the resident sidebar trees: hit testing can move to the
     /// incoming tree during a swipe, but the gesture still belongs to this window.
     private let spaceSwipeTracker = SpaceSwipeTracker()

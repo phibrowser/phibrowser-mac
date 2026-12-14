@@ -104,6 +104,10 @@ extension SpaceSwitchBandSurface {
     /// follows the swap convention: next-Space swipes push the band left,
     /// previous-Space swipes push it right.
     func bounceSpaceSwitchBand(forward: Bool) {
+        // Let the first bounce finish and restore the original clipping state.
+        let views = spaceSwitchBandViews
+        let key = "spaceSwitchEdgeBounce"
+        guard !views.contains(where: { $0.layer?.animation(forKey: key) != nil }) else { return }
         let offset: CGFloat = forward ? -22 : 22
         let container = spaceSwitchBandContainer
 
@@ -118,7 +122,7 @@ extension SpaceSwitchBandSurface {
         CATransaction.setCompletionBlock { [weak container] in
             container?.layer?.masksToBounds = priorMasksToBounds
         }
-        for bandView in spaceSwitchBandViews {
+        for bandView in views {
             bandView.wantsLayer = true
             guard let layer = bandView.layer else { continue }
             let bounce = CAKeyframeAnimation(keyPath: "transform.translation.x")
@@ -129,7 +133,7 @@ extension SpaceSwitchBandSurface {
                 CAMediaTimingFunction(name: .easeInEaseOut)
             ]
             bounce.duration = 0.3
-            layer.add(bounce, forKey: "spaceSwitchEdgeBounce")
+            layer.add(bounce, forKey: key)
         }
         CATransaction.commit()
     }
@@ -150,24 +154,11 @@ extension SpaceSwitchBandSurface {
     @discardableResult
     func activateAdjacentSpace(by step: Int, state: BrowserState) -> Bool {
         guard !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional,
-              PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue(),
               state.participatesInSpaces else { return false }
         guard let slot = state.windowController?.slot ?? SpaceManager.shared.keySlot else { return false }
-        // The slot's own list: agent Spaces hosted by other windows are not
-        // swiped through here (`SpaceWindowSlot.presents`).
-        let spaces = slot.presentedSpaces
-        guard let currentId = slot.activeSpaceId,
-              let currentIdx = spaces.firstIndex(where: { $0.spaceId == currentId }) else { return false }
-        let targetIdx = currentIdx + step
-        guard spaces.indices.contains(targetIdx) else {
-            // Already at the first/last Space (or only one exists) — there's
-            // nowhere to switch, so play the rubber-band end effect instead of
-            // silently swallowing the swipe.
+        return slot.activateAdjacentSpace(by: step) {
             bounceSpaceSwitchBand(forward: step > 0)
-            return true
         }
-        slot.activate(spaceId: spaces[targetIdx].spaceId, userInitiated: true)
-        return true
     }
 
     /// The Space step a mouse back/forward side button asks for: -1 for

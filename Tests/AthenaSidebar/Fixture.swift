@@ -208,3 +208,5 @@ final class AgentDirectChannelRegistry {
         sidebar(peer, clientID: id, command: command)
     }
 }
+
+enum ApplicationState { static let isTemporarySpace = false }

@@ -1252,6 +1252,8 @@ private struct SidebarCommand {
 // MARK: - Athena sidebar ownership
 
 extension AgentDirectChannelRegistry {
+    @MainActor private(set) static var returnedTemporarySpace = false
+
     @MainActor
     private final class SidebarTab {
         let id: UUID
@@ -1612,6 +1614,11 @@ extension AgentDirectChannelRegistry {
             let result = page.result(tab, state: returning ? "returned" : "closed")
             sidebarTabs[client.id] = nil
             guard page.finish(activate: returning) else { return reject() }
+            if returning && ApplicationState.isTemporarySpace {
+                // The parent closes stdin only after receiving this response.
+                // Closing the listener here could race the terminal write.
+                Self.returnedTemporarySpace = true
+            }
             client.sendResult(clientId: clientID, responseJson: result)
             return
         case .info: break

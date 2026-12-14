@@ -218,3 +218,24 @@ existing directory. At launch the page process initializes the Chromium
 bridge without the normal login, sync, update and Agent startup sequence.
 Keep the guest decision process-local. Do not persist guest mode as the
 user's browser preference. The regular browser launch is unchanged.
+
+### Reuse the mapped guest framework (2026-12-14)
+
+Two signed QA page guests timed out without a document or remote widget.
+Post-timeout samples showed each main thread idle in AppKit. Both samples
+listed two images of the same Phi Framework UUID at different base
+addresses. The executable's linked copy came from a relocated
+`Phi Canary.app.bundle`, while the active `ChromeMain` was in the original
+`Phi Canary.app`. The native bridge delegate is installed before entering
+Chromium. A second framework instance can disconnect that delegate from
+startup. The samples establish duplicate loading, not the delegate's state.
+
+For disposable document guests and the compiled-in live QA role,
+`ChromiumLauncher` resolves the mapped image from the bridge and view
+provider classes. It reopens only that image with `RTLD_NOLOAD`, restricts
+symbol lookup to it and checks that `ChromeMain` belongs to the same image.
+A mismatched or missing provider fails with exit 53. The ordinary browser
+keeps its existing launch path. Run `build-scripts/test-chromium-guest-image.sh`
+for the isolated mapped-image test. Repeat concurrent signed page and
+handoff checks after packaging. Confirm one framework image per process,
+delivery of both documents and clean child termination.

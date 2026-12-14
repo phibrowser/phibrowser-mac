@@ -139,3 +139,27 @@ The observed r158 page repainted in Athena even after the source window was
 ordered out with background throttling disabled. The default configuration
 could lose its drawing context on hide. See Athena's mac/docs/cef-plan.md
 for the receiver, checks and limitations.
+
+### Remote Cocoa variant (2026-12-14)
+
+In the isolated checkout, use the arm64 Phi Framework from
+`chromium-phibrowser` branch `phi-r158-athena-remote-cocoa` at `ca920c7248a2`.
+The framework version alone cannot identify this build. The stock framework
+has no `PhiNativeViewLab` entry point. Rebuild the OpenSource app with the
+same Swift flag as above. Use Athena's Debug launcher with
+`--check-native-click`, `--check-native-input` or `--native`.
+
+The launcher starts a disposable process with `--athena-native-lab` and
+`--athena-layer-probe`. The child takes the inherited Mach send right from
+registered slot 2 before AppKit startup. The first local fixture tab creates
+a synthetic session, then the guest attaches the second tab's WebContents
+to Chromium's Remote Cocoa host. The chat variant skips the seed tab.
+Only the initial local URL and bound tab are supported. The guest exits
+on a tab or address change. No layer identifier or stdin event stream is
+used on this path. The isolated process is the lifetime boundary.
+
+The client must show its parent view after the widget arrives so Chromium
+refreshes visibility. A hidden widget can accept first responder status
+without receiving a click. The loopback click and cross-tab session tests
+passed on r158. The experiment does not connect to a running user profile
+or establish a production trust boundary.

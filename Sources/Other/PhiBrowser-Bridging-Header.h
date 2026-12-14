@@ -15,7 +15,20 @@
 @protocol PhiGuestViewProvider
 + (id)attachGuest:(NSView *)page sendPort:(mach_port_t)port
             width:(int)width height:(int)height;
+- (BOOL)resizeGuest:(int)width height:(int)height;
+- (void)returnGuest;
 @end
+
+static inline BOOL PhiLabResize(id session, int width, int height) {
+    return [(id)session respondsToSelector:@selector(resizeGuest:height:)] &&
+           [(id<PhiGuestViewProvider>)session resizeGuest:width height:height];
+}
+
+static inline BOOL PhiLabDetach(id session) {
+    if (![(id)session respondsToSelector:@selector(returnGuest)]) return NO;
+    [(id<PhiGuestViewProvider>)session returnGuest];
+    return YES;
+}
 
 extern mach_port_t PhiLabTakePort(void);
 static inline id PhiAttachGuestView(NSView *view) {

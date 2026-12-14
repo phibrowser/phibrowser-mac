@@ -4412,7 +4412,8 @@ private enum RemoteLayerProbe {
         let output = base.appendingPathComponent("surface")
         let native = CommandLine.arguments.contains("--athena-native-lab")
         let seed = page.deletingLastPathComponent().appendingPathComponent("native-session").absoluteString
-        let needsSession = native && page.path == "/native-input-test"
+        let handoff = native && page.path == "/native-handoff"
+        let needsSession = native && (page.path == "/native-input-test" || handoff)
         var requested: String?
         var bound: Tab?
         var current = ""
@@ -4453,6 +4454,10 @@ private enum RemoteLayerProbe {
                         exit(23)
                     }
                     nativeSession = session as AnyObject
+                    if handoff {
+                        guard PhiLabResize(session, 420, 300) else { exit(24) }
+                        readHandoff(view)
+                    }
                     view.window?.orderOut(nil)
                     fputs("Phi native lab: guest attached\n", stderr)
                     return
@@ -4479,6 +4484,64 @@ private enum RemoteLayerProbe {
                     current = description
                     fputs("Phi probe published a page layer.\n", stderr)
                 } catch { exit(1) }
+            }
+        }
+    }
+
+    // Only the disposable loopback lab inherits this pipe. Keep page
+    // input in Chromium. The pipe carries two ownership commands.
+    private static func readHandoff(_ view: NSView) {
+        guard let container = view.superview, let window = view.window else { exit(25) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let command = readLine() {
+                DispatchQueue.main.async {
+                    guard let session = nativeSession else { exit(26) }
+                    switch command {
+                    case "take":
+                        guard PhiLabResize(session, 580, 520) else { exit(27) }
+                    case "return":
+                        guard view.superview === container, view.window === window,
+                              PhiLabDetach(session) else { exit(28) }
+                        if view.superview == nil { container.addSubview(view) }
+                        view.autoresizingMask = [.width, .height]
+                        view.frame = container.bounds
+                        view.isHidden = false
+                        window.makeKeyAndOrderFront(nil)
+                        NSApp.activate(ignoringOtherApps: true)
+                        window.makeFirstResponder(view)
+                        NSLog("Phi native lab: restored local window %ld", window.windowNumber)
+                        if ProcessInfo.processInfo.environment["ATHENA_TEST_HANDOFF"] == "1" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                                verifyLocalInput(view, in: window)
+                            }
+                        }
+                    default: exit(29)
+                    }
+                }
+                if command == "return" { break }
+            }
+        }
+    }
+
+    // Exercise the restored local widget only on the disposable input fixture.
+    private static func verifyLocalInput(_ view: NSView, in window: NSWindow) {
+        guard view.window === window, window.isKeyWindow else { return }
+        let y = view.isFlipped ? 104 : view.bounds.height - 104
+        let point = view.convert(NSPoint(x: 154, y: y), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            window.sendEvent(event)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard let target = window.firstResponder as? NSView, target.isDescendant(of: view) else { return }
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: "7", charactersIgnoringModifiers: "7",
+                    isARepeat: false, keyCode: 26) else { return }
+                window.sendEvent(event)
             }
         }
     }

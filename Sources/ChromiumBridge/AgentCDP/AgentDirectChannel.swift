@@ -195,6 +195,7 @@ final class AgentDirectChannelRegistry {
     @MainActor private var selections: [String: [Selection]] = [:]
     @MainActor private var previews: [String: HostedTab] = [:]
     @MainActor private var sidebarTabs: [String: SidebarTab] = [:]
+    @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
     @MainActor private var claims: [String: TabClaim] = [:]
     private var pending: [String: Pending] = [:]
 
@@ -243,6 +244,7 @@ final class AgentDirectChannelRegistry {
                 self.sidebarTabs[closedID]?.report("socket-closed")
                 #endif
                 self.sidebarTabs.removeValue(forKey: closedID)?.finish(activate: false)
+                self.abandonSidebarCreation(closedID)
                 self.selections[closedID] = nil
                 for page in Array(self.previews.values) where page.requester == closedID || page.driver == closedID {
                     _ = self.endPreview(page, activate: false)
@@ -1173,7 +1175,7 @@ extension AgentDirectChannelRegistry {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, open, info, resize, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
+        case spaces, createIncognito, open, info, resize, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1189,7 +1191,7 @@ private struct SidebarCommand {
         guard type.hasPrefix(Self.prefix), let operation = Operation(rawValue: String(type.dropFirst(Self.prefix.count)))
         else { return nil }
         self.operation = operation
-        if operation == .spaces {
+        if operation == .spaces || operation == .createIncognito {
             guard fields.isEmpty else { return nil }
             id = nil
             return
@@ -1502,6 +1504,12 @@ extension AgentDirectChannelRegistry {
     }
 
     @MainActor
+    private func abandonSidebarCreation(_ owner: String) {
+        guard let pending = pendingSidebarSpaces.removeValue(forKey: owner) else { return }
+        SpaceManager.shared.discardUnopenedSidebarSpace(pending.id, storeID: pending.store)
+    }
+
+    @MainActor
     private func sidebar(_ client: AgentDirectConnection, clientID: Int, command: SidebarCommand) {
         func reject() {
             #if ATHENA_LIVE_QA
@@ -1514,17 +1522,37 @@ extension AgentDirectChannelRegistry {
             #endif
             client.sendError(clientId: clientID, error: "browser_unavailable")
         }
+        func row(_ choice: (space: Space, name: String, incognito: Bool)) -> [String: String] {
+            let space = choice.space
+            return ["spaceId": space.spaceId, "name": space.name.isEmpty ? space.spaceId : space.name,
+                    "profileId": space.profileId, "profileName": choice.name.isEmpty ? space.profileId : choice.name,
+                    "mode": choice.incognito ? "incognito" : "regular"]
+        }
+        let manager = SpaceManager.shared
+        let mayCreate = !client.usedPreview && manager.acceptsStoreAction() &&
+            pendingSidebarSpaces[client.id] == nil && pendingSidebarSpaces.count + sidebarTabs.count < 32
         if command.operation == .spaces {
-            let choices = SidebarTab.catalog()
-            let rows = choices.map { choice in
-                let space = choice.space
-                return ["spaceId": space.spaceId, "name": space.name.isEmpty ? space.spaceId : space.name,
-                        "profileId": space.profileId, "profileName": choice.name.isEmpty ? space.profileId : choice.name,
-                        "mode": choice.incognito ? "incognito" : "regular"]
+            let choices = SidebarTab.catalog().filter { choice in
+                !pendingSidebarSpaces.contains { $0.key != client.id && $0.value.id == choice.space.spaceId }
             }
             client.sendResult(clientId: clientID, responseJson: TabClaim.encode([
-                "spaces": rows, "incognito": choices.contains(where: { $0.incognito }), "temporary": false
+                "spaces": choices.map(row), "incognito": choices.contains(where: { $0.incognito }),
+                "canCreateIncognito": mayCreate, "temporary": false
             ]))
+            return
+        }
+        if command.operation == .createIncognito {
+            guard mayCreate, let store = manager.storeIdentifier,
+                  ChromiumLauncher.sharedInstance().bridge != nil else { return reject() }
+            let fresh = manager.createIncognitoSpace()
+            pendingSidebarSpaces[client.id] = (fresh, store)
+            guard manager.acceptsStoreAction(from: store), isLive(connectionId: client.id),
+                  let choice = SidebarTab.catalog().first(where: { $0.incognito && $0.space.spaceId == fresh })
+            else {
+                abandonSidebarCreation(client.id)
+                return reject()
+            }
+            client.sendResult(clientId: clientID, responseJson: TabClaim.encode(row(choice)))
             return
         }
         guard let id = command.id else { return reject() }
@@ -1537,6 +1565,9 @@ extension AgentDirectChannelRegistry {
                   let space = SidebarTab.catalog().first(where: {
                       $0.space.spaceId.utf8.elementsEqual(spaceID.utf8) && $0.incognito == command.incognito
                   })?.space else { return reject() }
+            if let pending = pendingSidebarSpaces[client.id] {
+                guard pending.store == storeID, pending.id == spaceID, command.incognito else { return reject() }
+            } else if pendingSidebarSpaces.values.contains(where: { $0.id == spaceID }) { return reject() }
             let page = SidebarTab(id: id, request: command, owner: client.id, profile: profile,
                                   space: space, storeID: storeID)
             guard page.permitted() else { return reject() }
@@ -1549,7 +1580,11 @@ extension AgentDirectChannelRegistry {
                     if !loaded || ContinuousClock.now >= page.deadline || !page.spawn() {
                         self.sidebarTabs[page.owner] = nil
                         page.finish(activate: false)
+                        self.abandonSidebarCreation(page.owner)
                         reject()
+                    } else {
+                        // From this point normal Space and window lifetime applies.
+                        self.pendingSidebarSpaces[page.owner] = nil
                     }
                 }
             }
@@ -1562,7 +1597,7 @@ extension AgentDirectChannelRegistry {
               let tab = page.current(), page.permitted() else { return reject() }
         if page.parked && command.operation != .resume && command.operation != .close { return reject() }
         switch command.operation {
-        case .spaces, .open: return reject()
+        case .spaces, .createIncognito, .open: return reject()
         case .park:
             guard page.park(tab) else { return reject() }
             client.sendResult(clientId: clientID, responseJson: page.result(tab, state: "parked"))
@@ -1608,6 +1643,7 @@ extension AgentDirectChannelRegistry {
                 #endif
                 self.sidebarTabs[client.id] = nil
                 page.finish(activate: false)
+                self.abandonSidebarCreation(client.id)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
                 return
             }
@@ -1621,6 +1657,7 @@ extension AgentDirectChannelRegistry {
                 #endif
                 self.sidebarTabs[client.id] = nil
                 page.finish(activate: false)
+                self.abandonSidebarCreation(client.id)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
                 return
             }

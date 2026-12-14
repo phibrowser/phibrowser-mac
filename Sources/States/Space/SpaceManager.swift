@@ -9086,6 +9086,17 @@ final class SpaceManager: ObservableObject {
         removeIncognitoSpaceDescriptor(spaceId)
     }
 
+    /// A companion may abandon its own just-created Space before opening
+    /// a tab. Never initiate a window close, or interrupt a local activation.
+    @MainActor
+    func discardUnopenedSidebarSpace(_ spaceId: String, storeID: UUID) {
+        guard acceptsStoreAction(from: storeID), Self.isIncognitoSpaceId(spaceId),
+              currentSpawn?.spaceId != spaceId,
+              !slots.contains(where: { $0.activeSpaceId == spaceId || $0.hostsWindow(for: spaceId) })
+        else { return }
+        reapIncognitoSpaceIfWindowless(spaceId)
+    }
+
     /// Drops the runtime record of an Incognito Space and republishes the
     /// strip. Its per-Space theme records are cleared too — the id is
     /// runtime-only, so a leftover entry could never be read again.

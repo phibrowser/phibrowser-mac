@@ -176,3 +176,23 @@ container bounds. Reusing the attached view frame left a small page in
 the corner. The automated test checks a new key in the restored browser
 after confirming the existing draft and scroll offset survived. This lab
 does not expose a listener or attach to a running personal browser.
+
+### Dedicated page guest (2026-12-14)
+
+The paired Athena build requires Chromium experiment `5fe456635f8c` or a
+compatible build. This mode is separate from the interactive handoff lab.
+Each trusted local document gets a fresh user-data directory and a distinct
+guest launched with an inherited Mach right and a private input pipe.
+No live profile selection or discovery is implemented in this mode.
+The first line names the short-lived local page. Do not log it. Subsequent
+lines carry bounds. The guest waits for a stable browser window and asks
+for strict tab creation. It rejects a changed foreground tab or URL. These
+checks do not replace a browser navigation policy or signed peer validation.
+
+Close the pipe to end the guest. Do not call exit on the reader thread.
+On December 14, fifteen OSS child crash reports had the same fault in
+AcceleratedWidgetMac destruction during ViewsHostableDetach. A concurrent
+worker was running exit handlers while the UI thread used the widget map.
+The guest now detaches and exits on the main thread. The host keeps its
+Mojo receiver alive until guest termination. Check child statuses and
+DiagnosticReports as well as the host exit code.

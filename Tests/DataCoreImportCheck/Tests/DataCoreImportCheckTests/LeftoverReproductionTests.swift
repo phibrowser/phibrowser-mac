@@ -150,6 +150,12 @@ final class LeftoverReproductionTests: XCTestCase {
     /// The tab rows that reached the export.
     private func exportedTabs(_ device: Device) -> UInt64? { run(device).rows[.macTab] }
 
+    /// The core's refusal detail as (reason, record kind, count) codes, in
+    /// the core's order (class, reason, record kind).
+    private func details(_ device: Device) -> [[UInt64]]? {
+        run(device).refusalDetails?.map { [UInt64($0.reason), UInt64($0.record), $0.count] }
+    }
+
     /// The refusal counts by class code, or nil when the store would import.
     private func refusals(_ device: Device, file: StaticString = #filePath, line: UInt = #line) -> [Int: UInt64]? {
         let report = run(device)
@@ -246,6 +252,9 @@ final class LeftoverReproductionTests: XCTestCase {
             base.bookmark("bookmark-in-gone-space", parent: root)
         }
         XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.dangling: 2])
+        // Each row's Space is missing (9) and the root reaches no linked root
+        // (80); 7 is a bookmark, 8 a folder.
+        XCTAssertEqual(details(device), [[9, 7, 1], [9, 8, 1], [80, 8, 1]])
     }
 
     /// An edit stamp keeps the root of a deleted Space in the export.
@@ -299,21 +308,23 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertEqual(refusals(device), [Self.unplaced: 1, Self.wrongKind: 2])
     }
 
-    // MARK: Other rows (still refused today, not the exporter's)
+    // MARK: Other rows
 
     /// Deleting a Space (`deleteSpaceCascadeBody`, origin `.userIntent`)
     /// soft-deletes its rules and keeps them with the Space's ID; only the
     /// sync engine hard-deletes them later (after a published tombstone, or
-    /// after 30 days). The core checks a rule's Space even when the rule is
-    /// deleted: one dangling reference per rule.
-    func testReproductionSoftDeletedRuleOfADeletedSpaceIsDangling() throws {
+    /// after 30 days). The core (ABI 1.69) drops such a rule when nothing is
+    /// owed to the account, as here (no legacy sync state), and refuses it
+    /// (reason 105) only while its tombstone is still owed.
+    func testASoftDeletedRuleOfADeletedSpaceIsDroppedWhenNothingIsOwed() throws {
         let device = try device()
         try store(device) { context, _ in
             context.insert(SpaceURLRule(id: "rule-gone", spaceId: "gone-space", host: "gone.example", sortOrder: 0,
                                         createdDate: Self.date(90), syncId: "3f2b1c4d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
                                         deletedDate: Self.date(95)))
         }
-        XCTAssertEqual(refusals(device), [Self.dangling: 1])
+        XCTAssertNil(refusals(device))
+        XCTAssertEqual(details(device), [])
     }
 
     /// A Pin written under Space scope for a Space whose cascade already ran
@@ -324,6 +335,8 @@ final class LeftoverReproductionTests: XCTestCase {
             base.pin("pin-of-gone-space", profileID: "Default", space: "gone-space", owner: base.profile)
         }
         XCTAssertEqual(refusals(device), [Self.dangling: 1])
+        // The Pin's (9: pinned tab) Space is missing (9).
+        XCTAssertEqual(details(device), [[9, 9, 1]])
     }
 
     /// A Space-scoped Pin kept as a backup under Profile scope after its
@@ -336,14 +349,18 @@ final class LeftoverReproductionTests: XCTestCase {
             base.pin("pin-backup", profileID: "Profile 9", space: "work", owner: nil)
         }
         XCTAssertEqual(refusals(device), [Self.wrongKind: 1, Self.dangling: 1])
+        // Its Profile ID names no Profile (8) and disagrees with its empty
+        // relationship (18).
+        XCTAssertEqual(details(device), [[8, 9, 1], [18, 9, 1]])
     }
 
     // MARK: Combinations of the reports' counts
 
-    /// One unplaced and one dangling reference: before the rule above, a
-    /// soft-deleted rule of a deleted Space beside a stale root of another
-    /// title gave exactly that; now only the rule is refused.
-    func testReproductionARuleBesideAStaleRootLeavesTheRule() throws {
+    /// One unplaced and one dangling reference: on core 0.2.0 without the
+    /// exporter's rule above, a soft-deleted rule of a deleted Space beside a
+    /// stale root of another title gave exactly that; now the root is left
+    /// out and the core drops the rule, so the store would import.
+    func testARuleBesideAStaleRootOfTheEarlierReportsNowImports() throws {
         let device = try device()
         try store(device) { context, base in
             context.insert(SpaceURLRule(id: "rule-gone", spaceId: "gone-space", host: "gone.example", sortOrder: 0,
@@ -354,7 +371,7 @@ final class LeftoverReproductionTests: XCTestCase {
             context.insert(other)
             base.root("stale-root", profileID: "Profile 2", space: "work", owner: other, title: "Lesezeichen")
         }
-        XCTAssertEqual(refusals(device), [Self.dangling: 1])
+        XCTAssertNil(refusals(device))
     }
 
     /// Two unplaced, one dangling and two of the wrong kind: before the rule

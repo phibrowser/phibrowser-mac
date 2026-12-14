@@ -109,7 +109,9 @@ What stays in the export and is judged by the core as before: every root that
 holds a bookmark or folder, was synced or edited, or is named by a Profile or
 Space; an empty unlinked root that a Space's list does show (a duplicate root,
 or the root of a Space that has not linked it yet, which the list shows as its
-root); every Pin, Pin backup and URL rule. Such a root cannot be filled by sync
+root); every Pin, Pin backup and URL rule (the core itself drops a deleted URL
+rule of a Space that no longer exists when nothing is owed to the account, and
+refuses it only while its deletion is still owed). Such a root cannot be filled by sync
 or an import either: both write only into a Space that exists for the root's
 Profile (`importTargetSpaceIsWritable`, and the sync landing's own check), and
 they link the root they write into. So nothing a user can see or made is left
@@ -196,6 +198,19 @@ tags. It carries no title, address, name, identifier, path or account. The
 properties are listed in [Analytics](analytics.md#data-core-import-check). Users
 who turned usage statistics off are reported anonymously, as for every native
 event. Local log lines carry the same tags only.
+
+A run that reached the core's build step (`would_import`, `needs_repair`,
+`would_not_mount`) also carries the core's refusal detail (core ABI 1.69):
+`refusal_details`, one string `"<reason>:<record kind>:<count>"` per rule and
+kind of record that the rule refused, sorted by reason and then record kind,
+at most 64 entries, and `refusal_details_truncated`, true only when entries
+were cut. A passed build reports an empty list, so a build with the detail can
+be told from one without. The detail holds numbers only: the codes of
+`MigrationRefusalReason` and `MigrationRecordKind` in `include/phi_host.proto`
+of the pinned core (the reason table names each rule and its class) and a
+count, never a record's content or identity. A code that a newer core adds is
+reported by its number. For example `"9:8:1"` is one folder whose Space is
+missing, and `"80:8:1"` one folder that no linked root reaches.
 
 The export also carries the device defaults `PhiAgentOnlyProfileIds` and
 `PhiAgentFallbackProfileId` when the device holds them (as the exporter of the
@@ -296,17 +311,18 @@ The release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core` and its release: core 0.2.0,
-`39249645` (ABI 1.63, data schema 13), tag `v0.2.0`, asset
-`https://github.com/phibrowser/phi-data-core/releases/download/v0.2.0/PhiCore.xcframework.zip`
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.6.0,
+`a64c90f9` (ABI 1.69, data schema 13), tag `v0.6.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.6.0/PhiCore.xcframework.zip`
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a
 synthetic repository and asset, the replacement of an installed library for
-another asset of the same revision included. The release is published; the first real
-download (2026-12-08) took 28 seconds, verified the asset's SHA-256, cloned the
-tag at the pinned commit, passed the pin check, and a second run changed
-nothing.
+another asset of the same revision included. An official build needs the
+pinned release to be published: the script fetches the asset by its tag and
+refuses any other bytes. The first real download (of `v0.2.0`, 2026-12-08)
+took 28 seconds, verified the asset's SHA-256, cloned the tag at the pinned
+commit, passed the pin check, and a second run changed nothing.
 
 ## Verification
 

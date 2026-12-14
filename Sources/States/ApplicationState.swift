@@ -33,7 +33,12 @@ final class ApplicationState {
     static let shared = ApplicationState(supportsAuthentication:
         PhiBuildCapabilities.supportsAuthentication && !isAthenaPage)
 
-    static let isAthenaPage = CommandLine.arguments.dropFirst().first == "--athena-page-guest"
+    static let isAthenaPage: Bool = {
+        #if ATHENA_LIVE_QA
+        if CommandLine.arguments.dropFirst().first == "--athena-live-check" { return true }
+        #endif
+        return CommandLine.arguments.dropFirst().first == "--athena-page-guest"
+    }()
 
     private static let guestModeEnabledKey = "guestModeEnabled"
 

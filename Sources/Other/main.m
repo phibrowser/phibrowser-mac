@@ -73,13 +73,19 @@ int main(int argc, const char * argv[]) {
     }
 #endif
     BOOL pageGuest = argc > 1 && !strcmp(argv[1], "--athena-page-guest");
+#if ATHENA_LIVE_QA
+    BOOL liveCheck = argc > 1 && !strcmp(argv[1], "--athena-live-check");
+#else
+    BOOL liveCheck = NO;
+#endif
+    if (liveCheck && (argc < 3 || strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir=")))) return 31;
     if (pageGuest) {
         labPort = inheritLabPort();
         if (!MACH_PORT_VALID(labPort) || argc < 3 ||
             strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir="))) return 31;
     }
     @try {
-        if (pageGuest) {
+        if (pageGuest || liveCheck) {
             NSString *path = FileSystemUtils.launchUserDataDirectory;
             NSString *parent = path.stringByDeletingLastPathComponent;
             if (!matchesDocumentHost() || ![path.lastPathComponent isEqualToString:@"profile"] ||

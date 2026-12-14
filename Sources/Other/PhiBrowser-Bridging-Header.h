@@ -15,6 +15,9 @@
 + (BOOL)configureAthenaDocument:(NSString *)address token:(NSString *)token;
 + (id)attachGuest:(NSView *)page sendPort:(mach_port_t)port
             width:(int)width height:(int)height;
++ (id)attachPairedView:(NSView *)page service:(NSString *)service
+                 width:(int)width height:(int)height;
+- (BOOL)pairedViewConnected;
 - (BOOL)resizeGuest:(int)width height:(int)height;
 - (void)returnGuest;
 @end
@@ -43,4 +46,15 @@ static inline id PhiAttachGuestView(NSView *view) {
     mach_port_t send = PhiLabTakePort();
     if (!MACH_PORT_VALID(send)) return nil;
     return [provider attachGuest:view sendPort:send width:800 height:520];
+}
+
+static inline id PhiAttachPairedView(NSView *view, NSString *serviceName, int width, int height) {
+    Class<PhiGuestViewProvider> provider = NSClassFromString(@"PhiNativeViewLab");
+    if (![(id)provider respondsToSelector:@selector(attachPairedView:service:width:height:)]) return nil;
+    return [provider attachPairedView:view service:serviceName width:width height:height];
+}
+
+static inline BOOL PhiPairedViewConnected(id session) {
+    return [session respondsToSelector:@selector(pairedViewConnected)] &&
+           [(id<PhiGuestViewProvider>)session pairedViewConnected];
 }

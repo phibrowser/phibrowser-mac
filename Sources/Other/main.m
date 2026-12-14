@@ -11,7 +11,39 @@
 #import "PhiLogging.h"
 #import "Phi-Swift.h"
 
+#if PHI_OSS_BUILD
+#import <mach/mach.h>
+// The launcher passes one send right in slot 2. Take it before AppKit
+// initializes, then keep it out of the guest's own child processes.
+static mach_port_t labPort;
+mach_port_t PhiLabTakePort(void) {
+    mach_port_t port = labPort;
+    labPort = MACH_PORT_NULL;
+    return port;
+}
+static mach_port_t inheritLabPort(void) {
+    mach_port_array_t ports = NULL;
+    mach_msg_type_number_t count = 0;
+    if (mach_ports_lookup(mach_task_self(), &ports, &count) != KERN_SUCCESS) return MACH_PORT_NULL;
+    mach_port_t send = count >= 3 ? ports[2] : MACH_PORT_NULL;
+    for (unsigned i = 0; i < count; ++i) {
+        if (i == 2) continue;
+        if (MACH_PORT_VALID(ports[i])) mach_port_deallocate(mach_task_self(), ports[i]);
+    }
+    if (ports) vm_deallocate(mach_task_self(), (vm_address_t)ports, sizeof(mach_port_t) * count);
+    if (!MACH_PORT_VALID(send)) return MACH_PORT_NULL;
+    mach_ports_register(mach_task_self(), NULL, 0);
+    return send;
+}
+#endif
+
 int main(int argc, const char * argv[]) {
+#if PHI_OSS_BUILD
+    if (argc > 2 && !strcmp(argv[1], "--athena-native-lab") &&
+        !strcmp(argv[2], "--athena-layer-probe")) {
+        labPort = inheritLabPort();
+    }
+#endif
     @try {
         // Reassert Phi's explicit language before any code accesses Bundle.main.
         [AppLanguageBootstrap reconcileBeforeBundleAccess];

@@ -25,7 +25,7 @@ final class Tab {
     var isLoading = false, canGoBack = true, canGoForward = true
     var devToolsAttached = false, isInContentFullscreen = false
     var devToolsTargetId: String? { String(guid) }
-    var webContentView: NSWindow? { nil }
+    let webContentView: NativeView? = NativeView()
     var webContentWrapper: Tab? { self }
     var operations = [String]()
     init(_ id: Int, _ profile: String, _ url: String) {
@@ -82,7 +82,20 @@ final class SpaceWindowSlot {
         return result
     }
 }
-final class SpaceSessionWindowController: BrowserWindowController {}
+final class NativeView {
+    weak var window: NSWindow?
+    func layoutSubtreeIfNeeded() {}
+}
+final class SpaceSessionWindowController: BrowserWindowController {
+    var isPresentedOrLegacy = true
+    var mainSplitViewController: SpaceSessionWindowController { self }
+    let view = NativeView()
+    var mounts = 0
+    func phiHandleRestoreFromMinimized() {
+        mounts += 1
+        focusingTab?.webContentView?.window = window
+    }
+}
 class BrowserWindowController {
     var slot: SpaceWindowSlot?
     var spaceId = ""
@@ -148,7 +161,10 @@ final class AgentDirectChannelRegistry {
     class HostedTab {
         let request: PreviewRequest
         let session = NSObject()
-        init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) { self.request = request }
+        init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) {
+            guard tab.webContentView?.window != nil else { return nil }
+            self.request = request
+        }
         func matches(_ tab: Tab?) -> Bool { tab != nil }
         func restore(sameTab: Bool, activate: Bool) -> Bool { sameTab }
     }

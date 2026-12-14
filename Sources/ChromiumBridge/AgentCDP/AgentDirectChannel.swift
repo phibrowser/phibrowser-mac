@@ -965,7 +965,10 @@ extension AgentDirectChannelRegistry {
     @MainActor
     private func liveTab(target: String, profile: String) -> Tab? {
         guard !target.isEmpty, !profile.isEmpty, ChromiumLauncher.sharedInstance().bridge != nil,
-              ProfileManager.shared.userAssignableProfiles.contains(where: { $0.profileId.utf8.elementsEqual(profile.utf8) })
+              let profiles = ProfileManager.readProfiles(),
+              ProfileManager.userAssignableProfiles(in: profiles).contains(where: {
+                  $0.profileId.utf8.elementsEqual(profile.utf8)
+              })
         else { return nil }
         for window in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = window.browserState
@@ -974,7 +977,11 @@ extension AgentDirectChannelRegistry {
                   (state.contentSurfaceView == nil || PhiSupportsPairedSurface()),
                   let tab = state.focusingTab, tab.guid >= 0, !tab.devToolsAttached, !tab.isInContentFullscreen,
                   tab.webContentWrapper?.devToolsTargetId == target,
-                  tab.profileId?.utf8.elementsEqual(profile.utf8) == true,
+                  // A live bridge tab carries its Chromium window ID. Its
+                  // optional profile field can be absent on fresh tabs.
+                  window.windowId != 0, tab.windowId == window.windowId,
+                  state.tabs.contains(where: { $0 === tab }),
+                  tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
                   !state.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
                   let address = tab.url, let scheme = URL(string: address)?.scheme?.lowercased(),
                   scheme == "https" || scheme == "http" else { continue }

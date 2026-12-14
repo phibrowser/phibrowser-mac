@@ -269,7 +269,15 @@ the user-assignable profile list and the original AppKit container.
 Incognito, kiosk, agent Space, split, fullscreen, inspected and shared
 content-surface windows are excluded. No tab is created or navigated.
 
-- `agentSpace.athena.preview` binds the socket, target, profile, attachment
+- `agentSpace.athena.list` first asks the eligible signed driver to
+  identify its attached targets on its own connection. Phi intersects
+  this list with the live user-space drive registry. No eligible
+  driver yields an empty list. Only a profile ID, target ID, display
+  host and a short-lived choice ID are sent to the native picker.
+  Choices are scoped to that connection, expire after 30 seconds and
+  are consumed in one attempt. Phi rechecks the original tab object,
+  target, profile, host, eligibility and live driver when selected.
+- `agentSpace.athena.preview` requires that choice and binds the socket, target, profile, attachment
   UUID and one eligible driver. Its Mach service name must be
   `com.phibrowser.athena.view.<lowercase attachment UUID>`. The native
   client independently verifies widget attachment. A successful socket

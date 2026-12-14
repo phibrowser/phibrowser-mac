@@ -233,6 +233,18 @@ final class ExtensionMessageRouter {
             return "{}"
         }
 
+        register(type: "sidecar.getCustomIcon") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  context.payload.utf8.count <= 1024,
+                  let request = try? JSONDecoder().decode([String: String].self, from: Data(context.payload.utf8)),
+                  let icon = request["icon"], icon.utf8.count <= 128 else { return "{}" }
+            return MainActor.assumeIsolated {
+                guard let selection = IconPickerSelection.fromStorageValue(icon),
+                      let url = selection.pngDataURL() else { return "{}" }
+                return #"{"dataUrl":"\#(url)"}"#
+            }
+        }
+
         register(type: "sidecar.chat.profiles") { context in
             MainActor.assumeIsolated {
                 guard context.senderId == SidecarAIOutputStateStore.extensionId,

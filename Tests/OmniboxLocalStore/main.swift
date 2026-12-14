@@ -148,6 +148,8 @@ enum OmniboxLocalStoreTests {
                 row.profileId = profile?.profileId
                 row.spaceId = space
                 row.type = type.rawValue
+                if id == "pin" { row.icon = "phi:phi-icon-mail" }
+                if id == "bookmark" { row.icon = "emoji:1F600" }
                 if id == "split-left" { row.splitPartnerGuid = "split-right" }
             }
         }
@@ -163,6 +165,9 @@ enum OmniboxLocalStoreTests {
         let snapshot = try await snapshot(store, coordinator, pinScope: .space)
         precondition(snapshot.bookmarks.entities.map(\.entityID) == ["bookmark"])
         precondition(snapshot.pins.entities.map(\.entityID) == ["pin"])
+        precondition(snapshot.pins.entities.first?.customIcon == "phi:phi-icon-mail")
+        precondition(snapshot.bookmarks.entities.first?.customIcon == "emoji:1F600")
+        precondition(storedScopeSnapshot.pins.entities.first?.customIcon == nil)
         precondition(snapshot.bookmarks.status == .complete && snapshot.pins.status == .complete,
                      "Foreign scope records must not consume native candidate budget")
         let profile = try await self.snapshot(store, coordinator, pinScope: .profile)

@@ -151,6 +151,12 @@ final class AgentCDPListener {
         ioQueue.async { [weak self] in self?.startOnQueue() }
     }
 
+    #if ATHENA_LIVE_QA
+    func stopLiveCheck() {
+        ioQueue.sync { stopOnQueue() }
+    }
+    #endif
+
     func stop() {
         ioQueue.async { [weak self] in self?.stopOnQueue() }
     }
@@ -259,8 +265,10 @@ final class AgentCDPListener {
             return
         }
 
-        Self.sweepOrphanedSocketDirs(
-            keeping: (paths.socket as NSString).deletingLastPathComponent)
+        if !ApplicationState.isAthenaPage {
+            Self.sweepOrphanedSocketDirs(
+                keeping: (paths.socket as NSString).deletingLastPathComponent)
+        }
         guard Self.prepareSocketDirectory(for: paths.socket) else { return }
         unlink(paths.socket)  // clear a stale socket from a previous run
 

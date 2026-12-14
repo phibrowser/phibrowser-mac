@@ -355,6 +355,7 @@ final class AgentDirectConnection {
     /// entry's allowlisted types here (see `dispatchMessage`).
     let companion: AgentCompanion?
     let handoffRole: HandoffRole
+    let athenaDriver: AgentPeerIdentity.AthenaDriver?
 
     // This channel alone owns the protocol. A delegated session, a
     // companion helper and a consented third-party agent cannot use it.
@@ -385,7 +386,7 @@ final class AgentDirectConnection {
     /// round that cannot walk its own (Codex's seatbelt denies the sysctls
     /// `ps` needs). The skill records it for its detached daemon and
     /// watchers to claim on later connections.
-    private let agentPid: pid_t?
+    fileprivate let agentPid: pid_t?
     private let queue: DispatchQueue
     private var readSource: DispatchSourceRead?
     private var buffer = Data()
@@ -405,7 +406,8 @@ final class AgentDirectConnection {
 
     init(fd: Int32, agentName: String = "", agentPid: pid_t? = nil,
          driverPrincipalId: String, agentCapability: String,
-         companion: AgentCompanion? = nil, handoffRole: HandoffRole = .none) {
+         companion: AgentCompanion? = nil, handoffRole: HandoffRole = .none,
+         athenaDriver: AgentPeerIdentity.AthenaDriver? = nil) {
         self.fd = fd
         self.agentName = agentName
         self.agentPid = agentPid
@@ -413,6 +415,7 @@ final class AgentDirectConnection {
         self.agentCapability = agentCapability
         self.companion = companion
         self.handoffRole = handoffRole
+        self.athenaDriver = athenaDriver
         self.queue = DispatchQueue(label: "com.phibrowser.cdp.direct.\(fd)")
     }
 
@@ -758,7 +761,8 @@ extension AgentDirectChannelRegistry {
         lock.lock()
         defer { lock.unlock() }
         let agents = connections.values.filter { $0.companion == nil }
-        guard agents.count == 1, let driver = agents.first, driver.handoffRole == .nikai else { return nil }
+        guard agents.count == 1, let driver = agents.first,
+              driver.handoffRole == .nikai || driver.athenaDriver?.isLive == true else { return nil }
         return driver
     }
 
@@ -788,6 +792,8 @@ extension AgentDirectChannelRegistry {
             guard let profile = fields["profileId"] as? String,
                   let raw = fields["attachmentId"] as? String, let attachment = UUID(uuidString: raw),
                   claims[target] == nil, let driver = soleHandoffDriver(),
+                  driver.athenaDriver?.matches(requester: connection.agentPid, fields: fields)
+                    ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil),
                   let tab = liveTab(target: target, profile: profile),
                   registry.isDriven(tabId: tab), !registry.isReclaimed(tabId: tab) else { return reject() }
             let claim = TabClaim(target: target, profile: profile, attachment: attachment,
@@ -796,7 +802,8 @@ extension AgentDirectChannelRegistry {
             registry.takeControl(tabId: tab)
             driver.sendEvent(type: "agentSpace.athena.drain", payloadJson: claim.event)
             observe(claim)
-        case (.nikai, "agentSpace.athena.drained"):
+        case (.nikai, "agentSpace.athena.drained"),
+             (.none, "agentSpace.athena.drained") where connection.athenaDriver != nil:
             guard var claim = claims[target], !claim.acknowledged, claim.driver == connection.id,
                   fields["challenge"] as? String == claim.challenge,
                   ContinuousClock.now < claim.deadline, soleHandoffDriver()?.id == claim.driver,

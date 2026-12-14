@@ -274,8 +274,15 @@ requester and reclaim still exist. Unsupported drivers and ambiguous
 owners cannot confirm a transfer. The existing reclaim can remain in
 effect after an unsuccessful transfer. Hand back using the browser UI.
 
-The current first-party identity requires the browser's own signed
-Sentinel ancestry. The more general companion-launched agent identity
-also admits arbitrary tools, so it cannot confirm this operation.
-A separately authenticated Athena Runner identity and live joint tests
-are still needed before enabling that topology.
+Direct Sentinel agents retain the existing first-party predicate. For
+an Athena-owned driver, the connection also needs a live audit-token
+match for the signed bundled Node executable, the expected phi-agent
+component argument, the signed bundled Runner as its direct parent and
+the same verified Athena main process as that Runner's parent. The app
+cross-checks both PIDs with the current supervisor over its owned host
+socket. The TCP or WebSocket peer cannot assert its own eligibility.
+The two PIDs identify processes and authorize nothing alone. A delegated
+session or arbitrary companion-launched helper remains ineligible.
+
+A joint signed-process test is required to verify the deployment's
+actual ancestry and ownership. A failing check keeps controls blocked.

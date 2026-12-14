@@ -455,7 +455,9 @@ final class AgentCDPListener {
                 driverPrincipalId: session.principalId,
                 agentCapability: session.capability,
                 companion: session.identity.companion,
-                handoffRole: delegatedSession == nil ? .init(peer: peerIdentity) : .none
+                handoffRole: delegatedSession == nil ? .init(peer: peerIdentity) : .none,
+                athenaDriver: delegatedSession == nil
+                    ? AgentPeerIdentity.verifiedAthenaDriver(socketFD: fd, peer: peerIdentity) : nil
             ).start()
             return
         }

@@ -271,3 +271,13 @@ Run `build-scripts/test-athena-page-pool.sh` to type-check the Objective-C
 boundary and exercise the Swift pipe loop with a substitute launcher and
 native provider. A signed build must separately check concurrent painting,
 input, Reader isolation, navigation policy and clean guest termination.
+
+On 2026-12-15 the optional pool bridge began checking each Objective-C
+method against the compiled provider protocol. This uses the current
+architecture's BOOL encoding. Check the provider before consuming its
+Mach right, the pool before opening a document and the returned page
+before interacting with it. A rejected page is detached when its return
+method is compatible. The isolated page-pool test now also exercises
+separate provider, pool and page classes and incompatible parameter widths.
+These checks concern the private v1 methods only and do not pin a Chromium
+patch version or change the dedicated guest path.

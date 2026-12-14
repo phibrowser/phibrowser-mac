@@ -197,10 +197,18 @@ false as Cloud chat. Choosing Athena prepares the companion.
 When an Athena session starts, including after a browser OTA restart, Phi
 reads the numeric Athena build from the embedded ZIP. A verified installation
 in user or system Applications or the old trial directory qualifies if its
-build is at least as new. Otherwise Phi verifies the ZIP digest, stages and
-verifies the signed companion, then atomically installs it at
-`~/Applications/Athena Canary.app`. Upgrades only replace a verified bundle
-at this user path. Both first install and upgrade work offline.
+build is at least as new and its signed metadata identifies a paired Canary
+without a QA override or a separate update feed. Otherwise Phi verifies the
+ZIP digest, stages and verifies the signed companion, then atomically installs
+it at `~/Applications/Athena Canary.app`. Upgrades only replace a verified
+bundle at this user path. Both first install and upgrade work offline.
+
+Since 2026-12-15 a CEF or fixture build with an equal timestamp is eligible
+for replacement. A newer incompatible destination is preserved and the UI
+asks for a browser update. Check again under the installer lock in case a
+second installer won the race during shutdown. A running newer incompatible
+companion also prevents the switch. Without a package, the developer
+workflow below keeps its previous behavior.
 
 A browser built without the ZIP and its digest, such as a developer's Debug
 build with `ATHENA_CANARY_TRIAL`, has no build to require and installs
@@ -260,6 +268,10 @@ to exercise extraction, signature checking and same-build reuse on a signed
 trial containing a paired Athena ZIP. The check substitutes an isolated
 destination, a fixed Canary identity and no running processes. It never
 installs into the user's Applications folder or starts a companion.
+Pass two additional paths, an older signed CEF Canary and a newer signed
+QA sibling, to cover a refused quit, migration, mixed installations and
+a competing installation. Quit responses are injected. The file copies,
+code signature checks, extraction and atomic swaps are real.
 Trials shipped without the browser updater require one manual replacement.
 The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,

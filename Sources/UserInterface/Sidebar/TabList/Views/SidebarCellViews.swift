@@ -596,17 +596,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
             browserState: state,
             placement: .rightTopAttached,
             anchorRectProvider: { [weak tab] view in
-                let bounds = view.bounds
-                let leadingInset = WebContentConstant.edgesSpacing
-                let trailingInset = tab?.groupToken == nil
-                    ? WebContentConstant.edgesSpacing
-                    : 2
-                return CGRect(
-                    x: bounds.minX + leadingInset,
-                    y: bounds.minY + 2,
-                    width: max(0, bounds.width - leadingInset - trailingInset),
-                    height: max(0, bounds.height - 4)
-                )
+                SideTabView.rowRect(in: view.bounds, isInGroup: tab?.groupToken != nil)
             }
         )
     }
@@ -853,12 +843,16 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         visibleSegments.compactMap(\.tab)
     }
 
-    override init(frame frameRect: NSRect) {
+    private let isInGroup: Bool
+
+    init(frame frameRect: NSRect = .zero, isInGroup: Bool = false) {
+        self.isInGroup = isInGroup
         super.init(frame: frameRect)
         setupViews()
     }
 
     required init?(coder: NSCoder) {
+        isInGroup = false
         super.init(coder: coder)
         setupViews()
     }
@@ -930,8 +924,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
             self?.updateSelected()
         }
         outerBackground.snp.makeConstraints { make in
-            make.edges.equalToSuperview().inset(NSEdgeInsets(
-                top: 2, left: WebContentConstant.edgesSpacing, bottom: 2, right: WebContentConstant.edgesSpacing))
+            make.edges.equalToSuperview().inset(SideTabView.rowInsets(isInGroup: isInGroup))
         }
         setupNameView()
     }
@@ -1539,13 +1532,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
                 target: target,
                 browserState: state,
                 placement: .rightTopAttached,
-                anchorRectProvider: { view in
-                    CGRect(
-                        x: view.bounds.minX + WebContentConstant.edgesSpacing,
-                        y: view.bounds.minY + 2,
-                        width: max(0, view.bounds.width - WebContentConstant.edgesSpacing * 2),
-                        height: max(0, view.bounds.height - 4)
-                    )
+                anchorRectProvider: { [isInGroup] view in
+                    SideTabView.rowRect(in: view.bounds, isInGroup: isInGroup)
                 }
             )
         } else {

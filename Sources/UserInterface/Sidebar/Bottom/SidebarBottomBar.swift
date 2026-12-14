@@ -68,6 +68,12 @@ class SidebarBottomBarState: ObservableObject {
     /// The right-sidebar layout mirrors the row, so the edge buttons stay at
     /// the window's edge and Chat stays beside the page.
     @Published var isMirrored: Bool = SidebarPosition.isOnRight
+
+    /// The button being dragged out of the window, whose slot stays empty.
+    @Published var draggedItem: SidebarBottomBarItem?
+
+    /// Button frames in the bar's coordinate space, for hit testing drags.
+    var itemFrames: [SidebarBottomBarItem: CGRect] = [:]
 }
 
 /// SwiftUI implementation of the sidebar bottom bar.
@@ -94,6 +100,10 @@ struct SidebarBottomBarSwiftUI: View {
     var body: some View {
         GeometryReader { geometry in
             regularLayout(availableWidth: geometry.size.width)
+        }
+        .coordinateSpace(name: SidebarBottomBarItemFrames.coordinateSpace)
+        .onPreferenceChange(SidebarBottomBarItemFrames.self) { [state] frames in
+            state.itemFrames = frames
         }
         .frame(height: SidebarBottomBarState.singleRowHeight)
         .accessibilityElement(children: .contain)
@@ -173,10 +183,12 @@ struct SidebarBottomBarSwiftUI: View {
     private var profileButton: some View {
         ProfileButton(surface: .sidebar)
             .frame(width: 24, height: 24)
+            .sidebarBottomBarItem(.profile, draggedItem: state.draggedItem)
     }
 
     private var feedbackButton: some View {
         FeedbackButtonSwiftUI(action: onFeedbackTap)
+            .sidebarBottomBarItem(.feedback, draggedItem: state.draggedItem)
             .layoutPriority(1)
     }
 
@@ -184,6 +196,7 @@ struct SidebarBottomBarSwiftUI: View {
     private var chatButton: some View {
         if !state.isChatHidden {
             ChatButton(action: onChatTap)
+                .sidebarBottomBarItem(.chat, draggedItem: state.draggedItem)
                 .layoutPriority(2)
         }
     }
@@ -192,6 +205,7 @@ struct SidebarBottomBarSwiftUI: View {
     private var memoryButton: some View {
         if isMemoryVisible {
             MemoryButton(action: onMemoryTap)
+                .sidebarBottomBarItem(.memory, draggedItem: state.draggedItem)
         }
     }
     
@@ -212,6 +226,7 @@ struct SidebarBottomBarSwiftUI: View {
                 downloadsManager: downloadViewModel.downloadsManager
             )
         )
+        .sidebarBottomBarItem(.downloads, draggedItem: state.draggedItem)
     }
     
     // MARK: - Legacy Compact Layout
@@ -505,6 +520,7 @@ struct CardEntryButton: View {
 /// AppKit bridge for the SwiftUI sidebar bottom bar.
 class SidebarBottomBarSwiftUIView: NSView {
     private var hostingView: ThemedHostingView?
+    private var itemDragOut: SidebarBottomBarItemDragOut?
     private let state = SidebarBottomBarState()
     private let downloadViewModel = DownloadButtonViewModel()
     private var cancellables = Set<AnyCancellable>()
@@ -571,6 +587,12 @@ class SidebarBottomBarSwiftUIView: NSView {
         ])
         
         self.hostingView = hosting
+        itemDragOut = SidebarBottomBarItemDragOut(state: state, hostingView: hosting)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        itemDragOut?.setEnabled(window != nil)
     }
     
     private func setupObservers() {

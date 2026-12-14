@@ -3743,6 +3743,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
+        if CommandLine.arguments.dropFirst().first == "--athena-page-guest" {
+            DispatchQueue.main.async { AthenaPageGuest.start() }
+        }
         #if PHI_OSS_BUILD && PHI_LAYER_PROBE
         DispatchQueue.main.async { RemoteLayerProbe.start() }
         #endif
@@ -4590,3 +4593,91 @@ private enum RemoteLayerProbe {
     }
 }
 #endif
+
+/// The host passes one local document on stdin and only dimensions thereafter.
+/// Unlike the handoff lab, this guest cannot return a tab to the user.
+@MainActor
+private enum AthenaPageGuest {
+    private static var session: AnyObject?
+    private static var size = (Int32(800), Int32(520))
+
+    // Never run exit handlers on the pipe thread. C++ process statics
+    // include the widget registry still used by the main-thread compositor.
+    private static func finish(_ status: Int32) -> Never {
+        if let session { _ = PhiLabDetach(session) }
+        session = nil
+        exit(status)
+    }
+
+    static func start() {
+        guard let profile = FileSystemUtils.launchUserDataDirectory, profile.hasSuffix("/profile"),
+              URL(fileURLWithPath: profile).deletingLastPathComponent().lastPathComponent.hasPrefix("AthenaPage-")
+        else { exit(32) }
+        let parent = getppid()
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let first = readLine(), let url = URL(string: first),
+                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+                  url.user == nil, url.password == nil, url.lastPathComponent == "index.html"
+            else { DispatchQueue.main.async { finish(33) }; return }
+            DispatchQueue.main.async { bind(first, parent: parent) }
+            while let line = readLine() {
+                let numbers = line.split(separator: " ").compactMap { Int32($0) }
+                guard numbers.count == 2, numbers.allSatisfy({ (1...4096).contains($0) }) else { DispatchQueue.main.async { finish(34) }; return }
+                DispatchQueue.main.async {
+                    size = (numbers[0], numbers[1])
+                    if let session, !PhiLabResize(session, size.0, size.1) { finish(35) }
+                }
+            }
+            DispatchQueue.main.async { finish(0) }
+        }
+    }
+
+    private static func bind(_ address: String, parent: pid_t) {
+        var requested = false
+        var stage: Int32 = 41
+        var stableWindow: Int64?
+        var attached: Tab?
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { finish(0) }
+                if attached == nil && ProcessInfo.processInfo.systemUptime > deadline { finish(stage) }
+                let windows = BrowserWindowControllersManager.shared.getAllWindows()
+                guard let controller = windows.first, controller.windowId != 0 else {
+                    if attached != nil { finish(37) }
+                    return
+                }
+                if !requested {
+                    guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+                    stage = 42
+                    let id = Int64(controller.windowId)
+                    guard controller.browserState.focusingTab != nil, stableWindow == id else {
+                        stableWindow = id
+                        return
+                    }
+                    stage = 43
+                    requested = bridge.createNewTabStrictly(withUrl: address, windowId: id,
+                                                            focusAfterCreate: true)
+                    if requested { stage = 44 }
+                    return
+                }
+                guard let tab = controller.browserState.focusingTab, tab.url == address else {
+                    if attached != nil { finish(38) }
+                    return
+                }
+                if let attached {
+                    if attached !== tab || windows.count != 1 { finish(39) }
+                    return
+                }
+                stage = 45
+                guard controller.browserState.contentSurfaceView == nil,
+                      let view = tab.webContentView, let window = view.window else { return }
+                guard let handle = PhiAttachGuestView(view),
+                      PhiLabResize(handle, size.0, size.1) else { finish(40) }
+                session = handle as AnyObject
+                attached = tab
+                window.orderOut(nil)
+            }
+        }
+    }
+}

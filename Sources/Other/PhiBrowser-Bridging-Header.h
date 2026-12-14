@@ -9,7 +9,6 @@
 #import "PhiApplication.h"
 #import "PhiChromiumBridgeHeader.h"
 
-#if PHI_OSS_BUILD
 #import <mach/mach.h>
 // Experimental runtime class present only in the lab framework.
 @protocol PhiGuestViewProvider
@@ -38,4 +37,3 @@ static inline id PhiAttachGuestView(NSView *view) {
     if (!MACH_PORT_VALID(send)) return nil;
     return [provider attachGuest:view sendPort:send width:800 height:520];
 }
-#endif

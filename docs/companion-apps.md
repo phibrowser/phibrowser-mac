@@ -150,3 +150,26 @@ and re-broadcasts `saveForLater.armedChanged`, the same path a PostHog flag
 load takes, and the Library, the General and Profiles settings panes and the
 Shortcuts list re-read the flag. With no companion connected the flag and
 every surface behave exactly as before.
+
+## Experimental Athena user-tab handoff (2026-12-14)
+
+The private direct channel accepts one narrow operation from a verified
+current Athena main executable. `agentSpace.athena.pauseAndDrain` carries
+an attachment UUID, profile ID and live target ID. Delegated connections,
+helpers, legacy identifiers, incognito windows and tabs without a current
+user-space drive are ineligible. The route runs before extension routing
+and grants no view, script or profile access.
+
+Phi applies the existing tab reclaim and asks the sole verified first-party
+agent connection to drain its target. The challenge correlates a reply
+on that exact socket. It carries no privilege on a different connection.
+An acknowledgement is accepted only while the same tab, profile, driver,
+requester and reclaim still exist. Unsupported drivers and ambiguous
+owners cannot confirm a transfer. The existing reclaim can remain in
+effect after an unsuccessful transfer. Hand back using the browser UI.
+
+The current first-party identity requires the browser's own signed
+Sentinel ancestry. The more general companion-launched agent identity
+also admits arbitrary tools, so it cannot confirm this operation.
+A separately authenticated Athena Runner identity and live joint tests
+are still needed before enabling that topology.

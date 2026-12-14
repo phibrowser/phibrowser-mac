@@ -1,7 +1,8 @@
 # Hosted shell ownership and verification
 
 A visible browser window slot owns one Swift `ShellWindow`. Each Space session
-retains its browser state, content trees and a hidden framework lifecycle window.
+retains its browser state and content trees. Once its Browser exists, the
+session also has a hidden framework lifecycle window.
 Switching Spaces changes the presentation inside the shell; it must not reveal
 or activate a backing window.
 
@@ -54,8 +55,10 @@ and separate Profiles. Exercise expanded and floating sidebar modes.
 | Area | Required observation |
 | --- | --- |
 | Warm and cold switches | Correct content and sidebar appear without a visible backing window; queued commands target the requested Space |
+| Create Space draft | Preview a theme in the docked form, then switch by keyboard or menu with and without animation. The form closes and the source Space retains its original theme. |
 | Geometry | Resize/collapse state survives a switch, while a second shell retains independent geometry |
 | Floating sidebar | Remains complete across visited/unvisited Spaces; dismissal and invisible hit areas do not block the page; opens and takes clicks over a page in content fullscreen, in a standalone Incognito window too, whose host sits on the window's content view over the page area as the shell's does |
+| Floating sidebar warm-up | Present a Space before the panel exists, then warm a background Space. Collapse the sidebar and open the panel. Its controls and rows belong to the presented Space. |
 | Close and before-unload | Closing one session or the entire shell respects the correct scope and veto recovery |
 | Incognito and agent sessions | Existing isolation and lifecycle rules remain independent of regular Space presentation |
 | Find, omnibox and tab search | Keyboard focus and overlay coordinates belong to the visible host |
@@ -64,7 +67,8 @@ and separate Profiles. Exercise expanded and floating sidebar modes.
 | Extension window APIs | Focus, initial geometry and requested fullscreen display match the addressed browser window |
 | Popup over a fullscreen shell | With the shell in native fullscreen, an extension popup (Bitwarden popout or unlock) or a page's `window.open` popup appears over the shell in the same fullscreen Space, on the shell's display, at its requested size, and stays above the shell when the shell is clicked; the display does not switch to a desktop Space. The shell is the popup's opener (a popup opened from such a popup, e.g. OAuth from the Bitwarden popout, follows the same shell). When the shell exits fullscreen, the popup becomes a normal window on that display. When the shell closes while the popup is up, the popup becomes a normal desktop window and no new fullscreen Space appears for it. A fullscreen requested inside the popup (HTML5 fullscreen, or `chrome.windows.update` with state `fullscreen`) works, and on exit the popup returns over the still-fullscreen shell; View › Enter Full Screen, ⌃⌘F and the zoom button do nothing on a floating popup, because AppKit ignores `toggleFullScreen:` on a fullscreen-auxiliary window. A PWA window's `window.open` popup with a fullscreen shell on another display stays on the PWA's display and is not floated. A popup whose page or extension placed it on another display with explicit left/top stays there as a normal window and is not floated (Chromium likewise keeps such a `window.open` popup a window rather than a tab while the browser is fullscreen); a popup without an explicit position that lands on another display is moved onto the shell's display. A Kiosk window opened while the shell is fullscreen is unchanged (it does not join the fullscreen Space). Expected trade-off: the floating popup covers the shell's dialogs, bubbles and permission prompts where they overlap, and cannot be sent behind the shell. Logs: launch with `--vmodule=browser_native_widget_mac=1` and grep `[PhiPopupFullscreen]` |
 | Fullscreen and crash pages | Switching away withdraws session-owned presentation and leaves the AppKit fullscreen that Space's page put the shell in (the user's own fullscreen — the green button, View › Enter Full Screen and its ⌃⌘F, which go to AppKit, not Chromium — stays; a browser fullscreen Chromium requests for a Space belongs to that Space and stays on a switch too; a quit from a page in fullscreen reopens windowed); actions still target that session |
-| Dock reopen and capture | Reopen selects a valid visible shell; capture reflects the requested session's presented content |
+| Dock reopen | Reopen selects a valid visible shell |
+| Hosted capture | Give two Spaces distinct addresses and tabs. Capture the background Space, then capture it again as it slides in. Both captures must exclude the shared controls and the other Space's rows. After landing, a full capture includes the presented Space's controls. |
 | Window title | The Window menu, the Dock menu and Mission Control list the shell under the presented Space's active tab title, following tab switches, navigations and Space switches; a Space whose Browser is not up yet, or one on the placeholder page after its last tab closes, shows its Space name, and the tab opened there takes over |
 | Content surface | Pages, split panes, the AI Chat panel, docked and undocked DevTools and the placeholder page keep their corners, borders and gap colors; Peek, Reader, the extension side panel, content fullscreen, Kiosk windows, a tab dragged to another window, and the crash page, login, agent and progress overlays work, Peek, Reader, the side panel and Kiosk windows showing blank until their first frame when hidden and shown again (chromium ADR 0016); warm switches (to a recent tab, the fifth to twelfth most recent, a resized window, after five idle minutes or a Space switch), rapid switch cycles, cross-site navigation, entering, leaving and switching within a split, and switching from a tab with docked DevTools to a tab never shown show no blank frame and no other tab's page; a switch to a tab that has not painted keeps the previous page for at most four frames, then shows the page-area backdrop until its first frame; "Add Tab to New Split View" keeps the other pane shown; closing the active tab keeps the closed page on screen until its successor appears (chromium ADR 0014, close clone), and a cold successor that has not painted four frames after the mount shows the page-area backdrop until its first frame; a standalone Incognito window behaves the same on its switches and closes; entering and leaving native fullscreen (the green button, View › Enter Full Screen, ⌃⌘F) with one page or a split of two to four panes shows each page only inside its own card throughout the animation, in a standalone Incognito window too, and the pages lay out at the new size when it ends |
 
@@ -165,7 +169,8 @@ report blocked prerequisites separately from behavior failures.
 Source entry points:
 
 - [Shell window](../Sources/UserInterface/MainBrowserWindow/ShellWindowCoordinator.swift)
-- [Space session](../Sources/UserInterface/MainBrowserWindow/BrowserWindowController.swift)
-- [Session actions](../Sources/UserInterface/MainBrowserWindow/BrowserWindowController+Actions.swift)
+- [Browser window base class](../Sources/UserInterface/MainBrowserWindow/BrowserWindowController.swift)
+- [Space session](../Sources/UserInterface/MainBrowserWindow/SpaceSessionWindowController.swift)
+- [Session actions](../Sources/UserInterface/MainBrowserWindow/SpaceSessionWindowController+Actions.swift)
 - [Window slots and Space routing](../Sources/States/Space/SpaceManager.swift)
 - [Content surface hosting](../Sources/UserInterface/WebContent/ContentSurfaceHosting.swift)

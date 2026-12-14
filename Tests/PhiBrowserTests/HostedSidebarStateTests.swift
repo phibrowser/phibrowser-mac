@@ -276,6 +276,47 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertTrue(host.floatingSidebarContainerView === panel)
     }
 
+    func testFloatingPanelShowsThePresentedSpaceWhenABackgroundSpaceMadeIt() throws {
+        let slot = makeSlot()
+        let presented = makeSession(in: slot, spaceId: "presented")
+        let background = makeSession(in: slot, spaceId: "background")
+        let split = try XCTUnwrap(slot.shell?.split)
+        let host = split.floatingSidebarHost
+        // The presented Space shows before the panel exists; a background
+        // Space warming up afterwards is what makes the panel's sidebar.
+        presented.presentInShell(completing: false, deferringChromium: true)
+        background.warmUpDormantTree()
+        XCTAssertNotNil(host.floatingSidebarViewController)
+        split.setSidebarCollapsed(true, animated: false)
+        host.showFloatingSidebar()
+        let mounted = try XCTUnwrap(host.floatingSidebarViewController)
+        XCTAssertTrue(mounted.state === presented.browserState)
+        XCTAssertTrue(mounted.presentedPage === presented.mainSplitViewController.floatingSidebarPage)
+    }
+
+    func testFloatingPanelShowsSpacePresentedBeforeItsQueuedWarmUpRuns() async throws {
+        let slot = makeSlot()
+        let first = makeSession(in: slot, spaceId: "first")
+        let target = makeSession(in: slot, spaceId: "target")
+        let split = try XCTUnwrap(slot.shell?.split)
+        let host = split.floatingSidebarHost
+        first.presentInShell(completing: false, deferringChromium: true)
+
+        // Background registration queues hosting one turn later. The target
+        // can become the presented Space before that work runs.
+        DispatchQueue.main.async { target.hostSidebarViewInShell() }
+        first.concealFromShell(deferringChromium: true)
+        target.presentInShell(completing: false, deferringChromium: true)
+        XCTAssertNil(host.floatingSidebarViewController)
+        await drainPresentationUpdates()
+        let sidebar = try XCTUnwrap(host.floatingSidebarViewController)
+
+        split.setSidebarCollapsed(true, animated: false)
+        host.showFloatingSidebar()
+        XCTAssertTrue(host.isVisible)
+        XCTAssertTrue(sidebar.presentedPage === target.mainSplitViewController.floatingSidebarPage)
+    }
+
     func testFloatingResidentSwitchPreservesGeometryAfterResize() throws {
         let slot = makeSlot()
         let first = makeSession(in: slot, spaceId: "resize-first")
@@ -661,12 +702,14 @@ final class HostedSidebarStateTests: XCTestCase {
         host.showFloatingSidebar()
         let panel = try XCTUnwrap(host.floatingSidebarContainerView)
         let leavingSurface = try XCTUnwrap(host.floatingSidebarViewController)
+        // Keep the slide in flight across the main-queue drain. The test
+        // explicitly settles it after checking both pages in the panel.
         let slide = SpaceWindowSlot.HostedBandSlide(
             slot: slot, leaving: first, enteringSpaceId: cold.spaceId, root: host.view,
             bandFrame: leavingSurface.spaceSwitchBandFrame,
             leavingBandViews: leavingSurface.spaceSwitchBandViews,
             leavingBandContainer: leavingSurface.spaceSwitchBandContainer,
-            direction: .forward, duration: 0.25, restoreLeavingTheme: {})
+            direction: .forward, duration: 10, restoreLeavingTheme: {})
         slide.start()
         first.concealFromShell(removingView: false, deferringChromium: true)
         cold.presentInShell(installingView: false, completing: false, deferringChromium: true)

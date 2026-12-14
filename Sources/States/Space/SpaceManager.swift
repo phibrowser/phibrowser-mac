@@ -9946,15 +9946,10 @@ final class SpaceWindowSlot: ObservableObject {
     /// the source Space's window and must look correct when next activated).
     private var themeRampTimer: Timer?
 
-    /// True while a Space-switch animation is mid-flight — the horizontal
-    /// window slide (`isAnimatingWindowSlide`) or the vertical sidebar push-in
-    /// (`verticalSwapCancel` stays armed until its deferred swap finalizes;
-    /// `performExternalVerticalSlide` arms it too). `activate` reads this to
-    /// drop further *user-initiated* switches so a second trigger — pip/icon
-    /// click, keyboard shortcut, swipe, or menu selection — can't interrupt or
-    /// stack on the animation already running. Both flags are set synchronously
-    /// within the initiating `activate` call, so the next event-loop trigger
-    /// always observes them.
+    /// Covers the page slide and the full lifetime of a sidebar switch,
+    /// including time spent waiting for a cold session. During a switch,
+    /// `activate` accepts a new user switch only when the band slide can
+    /// reverse or settle immediately.
     var isSwitchAnimationInFlight: Bool {
         isAnimatingWindowSlide || verticalSwapCancel != nil
     }
@@ -12589,13 +12584,9 @@ final class SpaceWindowSlot: ObservableObject {
                 CATransaction.commit()
                 return
             }
-            // The entering sidebar content is resident in the column (hidden)
-            // and takes the switch at once; its page tree takes the page area
-            // when the slide lands. It paints no backdrop (hosted sidebars
-            // never do), so the column's backdrop — ramping to the entering
-            // Space's colors — shows through its band. Everything of it that
-            // is not the band (header, bottom bar) is faded out for the
-            // slide: the leaving ones stay put and keep showing, as before.
+            // Slide the entering page's band over the shared backdrop.
+            // The header and bottom bar keep showing the leaving Space
+            // until the slide lands and the page tree becomes visible.
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             // Each side keeps its own appearance for the slide while the
@@ -12821,16 +12812,8 @@ final class SpaceWindowSlot: ObservableObject {
             finished = true
             fallbackTimer?.invalidate()
             fallbackTimer = nil
-            // One transaction for the whole hand-over. The slide's completion
-            // block runs outside any transaction, so the first nested commit
-            // below (the entering header and pinned strip coming back) would
-            // otherwise reach the screen on its own, a frame before the
-            // leaving sidebar is concealed: hosted sidebars paint no
-            // backdrop, and the two headers showed through each other.
-            // Within it, order still matters for a mid-way flush of the
-            // implicit transaction: the leaving band is hidden while still
-            // translated off screen, the column's backdrop is pointed at the
-            // entering theme before the leaving theme is put back.
+            // Commit the sidebar page, shared controls and page tree together
+            // so a nested commit cannot expose a partially updated shell.
             // A slide that was turned around lands on the Space it was
             // leaving, whose page never left the screen.
             let landing = reversed ? (leaving ?? entering) : entering

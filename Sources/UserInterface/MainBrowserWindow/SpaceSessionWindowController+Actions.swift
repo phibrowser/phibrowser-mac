@@ -53,7 +53,7 @@ extension SpaceSessionWindowController {
         }
         return false
     }
-    
+
     @IBAction func openLocationBar(_ sender: Any?) {
         var addressView = sender as? NSView
         if addressView == nil,
@@ -62,7 +62,7 @@ extension SpaceSessionWindowController {
         }
         toggleOmniBox(fromAddressBar: true, addressView: addressView)
     }
-    
+
     /// The omnibox that picks the pane of `BrowserState.pendingSplitPreview`.
     /// Without it nothing could end the preview, so it ends here instead.
     func presentSplitPreviewOmniBox() {
@@ -196,11 +196,11 @@ extension BrowserState {
         let isContiguous = zip(sorted, sorted.dropFirst()).allSatisfy { $1 == $0 + 1 }
         return isContiguous ? panes : nil
     }
-    
+
     enum SwitchTabDirection {
         case back, forward, last
     }
-    
+
     func swicthTab(_ dir: SwitchTabDirection) {
         guard let current = focusingTab, !tabs.isEmpty else {
             return
@@ -312,17 +312,17 @@ extension SpaceSessionWindowController: NSMenuItemValidation {
         }
         return true
     }
-    
+
     @objc func myCopyLink(_ item: NSMenuItem) {
         guard let item = item.representedObject as? WebContentRepresentable, let url = item.url else {
             return
         }
-        
+
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(URLProcessor.phiBrandEnsuredUrlString(url), forType: .string)
     }
-    
+
     @objc func closeTab(_ item: NSMenuItem) {
         guard let tab = item.representedObject as? Tab else {
             return
@@ -364,7 +364,7 @@ extension SpaceSessionWindowController: NSMenuItemValidation {
 
         tab.close()
     }
-    
+
     @objc func closeOther(_ item: NSMenuItem) {
         guard let tab = item.representedObject as? Tab,
               browserState.isCurrentTabCloseAnchor(tab) else {
@@ -380,7 +380,7 @@ extension SpaceSessionWindowController: NSMenuItemValidation {
         browserState.closeTabs(browserState.directionalTabCloseCandidates(
             anchoredAt: [tab.guid], direction: direction))
     }
-    
+
     @objc func togglePin(_ item: NSMenuItem) {
         guard let tab = item.representedObject as? Tab else {
             return

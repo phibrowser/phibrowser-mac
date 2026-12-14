@@ -552,7 +552,7 @@ extension BrowserWindowController {
     @IBAction func reload(_ sender: Any) {
         browserState.pageCommandTarget?.reload()
     }
-    
+
     /// will be called by PhiApplication.sendEvent
     @IBAction func goBack(_ sender: Any?) {
         guard !AgentAnimationManager.shared.isActive(for: browserState.focusingTab?.guid ?? 0) else {

@@ -350,8 +350,12 @@ final class FloatingSidebarHostViewController: NSViewController {
     func host(_ state: BrowserState) {
         loadViewIfNeeded()
         ensurePanelIfNeeded()
+        let makesContent = floatingSidebarViewController == nil
         guard let page = page(for: state), let content = contentController(for: state),
               !content.hostedPages.contains(where: { $0 === page }) else { return }
+        // Hosting leaves the new sidebar without a presented page, even
+        // when this Space became current while its warm-up was queued.
+        if makesContent { needsContentInstall = true }
         content.host(page)
         view.layoutSubtreeIfNeeded()
     }

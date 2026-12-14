@@ -88,11 +88,13 @@ ShellSplitViewController.view            TitlebarTransparentView
 └─ floatingSidebarHost.view
 ```
 
-`sidebarHost`, `contentHost` and `floatingSidebarHost` are the same
-controllers with the same views as before, so the Space-switch band slide, the
-hosted capture and the session install/conceal paths work on them unchanged.
-`sidebarHost` holds the window's one sidebar (`ShellSplitViewController.sidebar`),
-which keeps every Space's page of pinned tabs and tab list.
+`sidebarHost` holds the window's docked sidebar (`ShellSplitViewController.sidebar`).
+`floatingSidebarHost` manages one floating panel with its own sidebar. Each
+sidebar shares its header, Spaces strip and bottom bar across sessions and
+keeps a separate page of pinned tabs and tab list for each resident Space.
+`contentHost` holds the sessions' page trees. See
+[Space runtime behavior](../../Sources/States/Space/README.md) for the rules
+for switching and capturing these views.
 
 The column sits above the page area because the two overlap while the column
 is collapsed or a toggle is in flight. Both paint the same material.
@@ -193,7 +195,7 @@ turn of the main queue.
 
 `sidebarCollapsedPublisher` is not coalesced: its consumers have to see the
 state at the start of the toggle it belongs to. They are the traffic lights
-(`BrowserWindowController`, already delivered on the next main-queue turn),
+(`SpaceSessionWindowController`, already delivered on the next main-queue turn),
 the floating host's availability, the sidebar header, the page header's
 borrowed buttons, the placeholder shell, the side address bar, the sidebar
 and floating sidebar controllers, and the page tree's sidebar-side inset

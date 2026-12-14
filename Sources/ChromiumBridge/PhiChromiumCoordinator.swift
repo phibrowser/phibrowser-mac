@@ -4756,7 +4756,15 @@ private enum AthenaPageGuest {
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 guard getppid() == parent else { finish(0) }
-                if attached == nil && ProcessInfo.processInfo.systemUptime > deadline { finish(stage) }
+                // Once the signed fixture has advertised its socket, its
+                // owner may run unrelated workspace checks before attaching
+                // a driver. The parent pipe and watchdog still bound its life.
+                #if ATHENA_LIVE_QA
+                let waitingForStartup = attached == nil && !announced
+                #else
+                let waitingForStartup = attached == nil
+                #endif
+                if waitingForStartup && ProcessInfo.processInfo.systemUptime > deadline { finish(stage) }
                 let windows = BrowserWindowControllersManager.shared.getAllWindows()
                 guard let controller = windows.first, controller.windowId != 0 else {
                     if attached != nil { finish(37) }

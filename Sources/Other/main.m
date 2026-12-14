@@ -11,7 +11,6 @@
 #import "PhiLogging.h"
 #import "Phi-Swift.h"
 
-#if PHI_OSS_BUILD
 #import <mach/mach.h>
 // The launcher passes one send right in slot 2. Take it before AppKit
 // initializes, then keep it out of the guest's own child processes.
@@ -35,7 +34,6 @@ static mach_port_t inheritLabPort(void) {
     mach_ports_register(mach_task_self(), NULL, 0);
     return send;
 }
-#endif
 
 int main(int argc, const char * argv[]) {
 #if PHI_OSS_BUILD
@@ -44,7 +42,18 @@ int main(int argc, const char * argv[]) {
         labPort = inheritLabPort();
     }
 #endif
+    BOOL pageGuest = argc > 1 && !strcmp(argv[1], "--athena-page-guest");
+    if (pageGuest) {
+        labPort = inheritLabPort();
+        if (!MACH_PORT_VALID(labPort) || argc < 3 ||
+            strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir="))) return 31;
+    }
     @try {
+        if (pageGuest) {
+            // A disposable guest must never run maintenance on the user's browser.
+            [[ChromiumLauncher sharedInstance] launchChromiumWithArgc:argc argv:argv];
+            return 0;
+        }
         // Reassert Phi's explicit language before any code accesses Bundle.main.
         [AppLanguageBootstrap reconcileBeforeBundleAccess];
 

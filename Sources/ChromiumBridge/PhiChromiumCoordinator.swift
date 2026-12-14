@@ -4606,7 +4606,7 @@ private enum AthenaPageGuest {
                 }
                 while let line = readLine() {
                     DispatchQueue.main.async {
-                        guard let session, line == "return", PhiLabDetach(session),
+                        guard session != nil, line == "return",
                               restore?() == true else { finish(49) }
                         self.session = nil
                         restore = nil
@@ -4678,35 +4678,38 @@ private enum AthenaPageGuest {
                     return
                 }
                 stage = 45
-                guard controller.browserState.contentSurfaceView == nil,
-                      let view = tab.webContentView, let window = view.window else { return }
+                guard let view = tab.webContentView, let window = view.window else { return }
                 #if ATHENA_LIVE_QA
                 if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                    let shared = CommandLine.arguments.contains("--enable-features=PhiContentSurface")
                     guard !tab.isLoading, tab.title == "Session handoff" else { return }
+                    guard (controller.browserState.contentSurfaceView != nil) == shared,
+                          !shared || PhiSupportsPairedSurface() else { finish(51) }
                     if !announced {
                         announced = true
                         AgentCDPListener.shared.start()
                         FileHandle.standardOutput.write(Data("ready\n".utf8))
                     }
                     guard let rendezvous else { return }
-                    guard let container = view.superview,
+                    guard let container = view.superview as? WebContentHostView,
+                          let lease = container.beginRemotePresentation(of: view),
                           let handle = PhiAttachPairedView(view, rendezvous, 580, 520) else { finish(50) }
                     restore = {
                         guard controller.browserState.focusingTab === tab, tab.webContentView === view,
                               container.window === window else { return false }
-                        if view.superview == nil { container.addSubview(view) }
-                        view.frame = container.bounds
-                        view.isHidden = false
+                        let success = lease.finish(restore: true) { PhiLabDetach(handle) }
                         window.orderBack(nil)
-                        return view.window === window
+                        return success && view.window === window
                     }
+                    view.isHidden = true
                     session = handle as AnyObject
                     attached = tab
                     window.orderOut(nil)
                     return
                 }
                 #endif
-                guard let handle = PhiAttachGuestView(view),
+                guard controller.browserState.contentSurfaceView == nil,
+                      let handle = PhiAttachGuestView(view),
                       PhiLabResize(handle, size.0, size.1) else { finish(40) }
                 session = handle as AnyObject
                 attached = tab

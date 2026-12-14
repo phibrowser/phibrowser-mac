@@ -226,3 +226,18 @@ the temporary guest root and skips the ordinary sweep of other browser
 socket directories. The signed host must see an empty list and a rejected
 unbound preview. The guest stops this listener before exit. Ordinary
 document guests do not start this listener.
+
+### Shared compositor transfer (2026-12-14)
+
+The signed sibling at Chromium `0af084174ff0` supports individual paired
+views on a shared PhiContentSurface. An older runtime without the capability
+is rejected for that layout. Reserve the direct, visible tab view with
+WebContentHostView.beginRemotePresentation before attaching it. Detach
+inside the lease. The active lease excludes the view from local placement.
+It cannot remount it after a replacement or move. The browser compositor
+must give this page its own layer tree even after a renderer replacement.
+Other pages keep the shared surface. Never move the window compositor.
+The named QA check confirmed a non-nil shared surface, visible remote page,
+one document, preserved draft and scroll, original viewport after return
+and a clean guest exit. Multi-window and stale-target acceptance remain
+separate release checks.

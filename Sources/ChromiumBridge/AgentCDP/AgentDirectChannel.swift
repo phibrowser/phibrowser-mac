@@ -787,6 +787,7 @@ extension AgentDirectChannelRegistry {
         let requester: String
         let driver: String
         let session: AnyObject
+        let lease: WebContentHostView.RemotePresentation
         weak var tab: Tab?
         weak var container: WebContentHostView?
         weak var view: NSView?
@@ -797,8 +798,13 @@ extension AgentDirectChannelRegistry {
                   service == request.expectedService, let view = tab.webContentView,
                   let container = view.superview as? WebContentHostView, !container.isFrameSyncPaused,
                   let window = view.window, view.translatesAutoresizingMaskIntoConstraints,
-                  !view.isHidden, let session = PhiAttachPairedView(view, service, size.0, size.1)
+                  !view.isHidden, let lease = container.beginRemotePresentation(of: view)
             else { return nil }
+            guard let session = PhiAttachPairedView(view, service, size.0, size.1) else {
+                lease.finish(restore: true)
+                return nil
+            }
+            self.lease = lease
             self.request = request
             self.requester = requester
             self.driver = driver
@@ -807,7 +813,6 @@ extension AgentDirectChannelRegistry {
             self.container = container
             self.view = view
             self.window = window
-            container.isFrameSyncPaused = true
             if let current = window.firstResponder as? NSView, current.isDescendant(of: view) {
                 window.makeFirstResponder(nil)
             }
@@ -817,24 +822,13 @@ extension AgentDirectChannelRegistry {
         func matches(_ tab: Tab?) -> Bool {
             guard let tab, let view, let container, let window else { return false }
             return self.tab === tab && tab.webContentView === view &&
-                view.superview === container && view.window === window && PhiPairedViewConnected(session)
+                view.superview === container && view.window === window && lease.matches(view) && PhiPairedViewConnected(session)
         }
 
         func restore(sameTab: Bool, activate: Bool) -> Bool {
-            let success = PhiLabDetach(session)
-            guard let view, let container else { return false }
-            if !tabIsInspecting { container.isFrameSyncPaused = false }
-            guard sameTab, let window, container.window === window, tab?.webContentView === view else {
-                // Detach removes the local view. Never mount stale content in
-                // a host which has since switched to another tab.
-                view.isHidden = false
-                return false
-            }
-            if view.superview == nil { container.addSubview(view) }
-            guard view.superview === container else { return false }
-            view.frame = container.contentFrame
-            view.isHidden = false
-            container.needsLayout = true
+            let valid = sameTab && tab?.webContentView === view
+            let success = lease.finish(restore: valid) { PhiLabDetach(session) }
+            guard let view, let window else { return false }
             if activate && success {
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
@@ -843,7 +837,6 @@ extension AgentDirectChannelRegistry {
             return success && view.window === window
         }
 
-        private var tabIsInspecting: Bool { tab?.devToolsAttached == true }
     }
 
     // Per-socket, short-lived native menu choices. The nonce only indexes
@@ -977,7 +970,8 @@ extension AgentDirectChannelRegistry {
         for window in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = window.browserState
             guard !state.isIncognito, !state.isAgentSpace, !state.isKioskWindow,
-                  state.profileId.utf8.elementsEqual(profile.utf8), state.contentSurfaceView == nil,
+                  state.profileId.utf8.elementsEqual(profile.utf8),
+                  (state.contentSurfaceView == nil || PhiSupportsPairedSurface()),
                   let tab = state.focusingTab, tab.guid >= 0, !tab.devToolsAttached, !tab.isInContentFullscreen,
                   tab.webContentWrapper?.devToolsTargetId == target,
                   tab.profileId?.utf8.elementsEqual(profile.utf8) == true,

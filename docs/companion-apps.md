@@ -181,7 +181,10 @@ version newer than the versions in the Canary profiles being upgraded.
 
 The build script produces Sidecar, Lexington, Kensington and
 Mirage from that Athena revision using its locked dependencies and staging
-signing keys. The external install descriptors retain the existing Canary IDs.
+signing keys. Only Sidecar's `@sidecar/extension pack:crx` receives
+`SIDECAR_ATHENA_TRIAL=1`; the browser separately enforces the
+[sidebar broker boundary](service-broker-extension-boundary.md#athena-sidebar-internal-trial-2026-12-14).
+The external install descriptors retain the existing Canary IDs.
 The Athena staging builds append ` Athena` to their extension names. Hold
 Option and open Help → Extension Info to see which builds the profile loaded.
 The trial CRXs omit the regular staging update feed. Ship updates in a newer

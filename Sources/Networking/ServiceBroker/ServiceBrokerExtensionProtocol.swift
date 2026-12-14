@@ -277,10 +277,21 @@ actor ServiceBrokerExtensionProtocol {
                 let request = try decodeHTTPRequest(
                     payload,
                     limits: runtime.limits,
-                    allowsBrokerHealth: true,
+                    httpAccountID: authSnapshot.scope.accountID,
                     senderID: senderID
                 )
+                #if ATHENA_CANARY_TRIAL
+                if request.service == .athenaSidebar {
+                    try await requireActiveSidebarAccount(authSnapshot, runtime: runtime)
+                    try requireUnchangedAuth(authSnapshot)
+                }
+                #endif
                 let response = try await runtime.requestExecutor(request)
+                #if ATHENA_CANARY_TRIAL
+                if request.service == .athenaSidebar {
+                    try await requireActiveSidebarAccount(authSnapshot, runtime: runtime)
+                }
+                #endif
                 try requireUnchangedAuth(authSnapshot)
                 guard response.body.count <= runtime.limits.nonStreamingResponseBytes else {
                     throw ProtocolFailure(code: .responseTooLarge, message: "The broker response is too large.")
@@ -658,7 +669,7 @@ actor ServiceBrokerExtensionProtocol {
     private func decodeHTTPRequest(
         _ payload: String,
         limits: ServiceBrokerLimits,
-        allowsBrokerHealth: Bool = false,
+        httpAccountID: String? = nil,
         senderID: String
     ) throws -> BrokerHTTPRequest {
         let request = try decode(
@@ -667,7 +678,12 @@ actor ServiceBrokerExtensionProtocol {
             allowedKeys: ["path", "method", "headers", "bodyBase64"]
         )
         try validateEnvelopeMetadata(payload, base64Value: request.bodyBase64)
-        let isBrokerHealth = allowsBrokerHealth && request.path == "/broker/healthz"
+        #if ATHENA_CANARY_TRIAL
+        if let httpAccountID, request.path.hasPrefix("/athena-sidebar/") {
+            return try sidebarRequest(request, senderID: senderID, accountID: httpAccountID, limits: limits)
+        }
+        #endif
+        let isBrokerHealth = httpAccountID != nil && request.path == "/broker/healthz"
         let routed: RoutedServicePath
         if isBrokerHealth {
             routed = RoutedServicePath(service: .broker, path: "/healthz")
@@ -697,6 +713,59 @@ actor ServiceBrokerExtensionProtocol {
         )
     }
 
+    #if ATHENA_CANARY_TRIAL
+    private func requireActiveSidebarAccount(_ auth: SharedAuthTokenSnapshot, runtime: Runtime) async throws {
+        let current = await MainActor.run {
+            PhiPreferences.AthenaSettings.athenaActive ? AccountController.shared.account?.userID : nil
+        }
+        let subject = auth.scope.accountID.utf8
+        guard !subject.isEmpty, current?.utf8.elementsEqual(subject) == true,
+              runtime.accountID?.utf8.elementsEqual(subject) == true else {
+            throw ProtocolFailure(code: .ownerMismatch, message: "The sidebar account is not active.")
+        }
+    }
+
+    private func sidebarRequest(
+        _ request: HTTPPayload, senderID: String, accountID: String, limits: ServiceBrokerLimits
+    ) throws -> BrokerHTTPRequest {
+        guard Self.isAllowedSidecarSender(senderID) else {
+            throw ProtocolFailure(code: .unauthorizedSender, message: "The extension sender is not authorized.")
+        }
+        let invalid = ProtocolFailure(code: .invalidPayload, message: "The sidebar request is invalid.")
+        var fields = [String: String]()
+        for (key, value) in request.headers ?? [:] {
+            guard Self.isHTTPToken(key), !Self.hasControlCharacters(value),
+                  fields.updateValue(value, forKey: key.lowercased()) == nil else { throw invalid }
+        }
+        guard fields["upgrade"] == nil, fields["connection"] == nil else { throw invalid }
+        let account = Data(accountID.utf8).base64EncodedString()
+        guard fields["x-phi-sidebar-account"] == account else {
+            throw ProtocolFailure(code: .ownerMismatch, message: "The sidebar account does not match.")
+        }
+        // Rebuild rather than forwarding extension credentials or routing headers.
+        var headers = [Self.brokerExtensionHeader: senderID, "X-Phi-Sidebar-Account": account]
+        switch request.path {
+        case "/athena-sidebar/v1/page":
+            guard request.method == "GET", request.bodyBase64 == nil else { throw invalid }
+            return BrokerHTTPRequest(service: .athenaSidebar, path: "/v1/page", headers: headers)
+        case "/athena-sidebar/v1/open":
+            guard request.method == "POST", fields["content-type"]?.lowercased() == "application/json",
+                  let encoded = request.bodyBase64 else { throw invalid }
+            let maximum = min(16 * 1024, limits.jsonRequestBytes)
+            let tooLarge = ProtocolFailure(code: .requestTooLarge, message: "The sidebar request is too large.")
+            guard encoded.utf8.count <= ((maximum + 2) / 3) * 4 else { throw tooLarge }
+            let body = try decodeBase64(encoded)
+            guard body.count <= maximum else { throw tooLarge }
+            guard (try? JSONSerialization.jsonObject(with: body)) is [String: Any] else { throw invalid }
+            headers["Content-Type"] = "application/json"
+            return BrokerHTTPRequest(service: .athenaSidebar, path: "/v1/open", method: "POST",
+                                     headers: headers, body: body)
+        default:
+            throw ProtocolFailure(code: .invalidPath, message: "The sidebar path is invalid.")
+        }
+    }
+    #endif
+
     private func routedServicePath(from path: String, senderID: String) throws -> RoutedServicePath {
         try validateCanonicalPath(path)
         let pathname = String(path.split(
@@ -710,7 +779,7 @@ actor ServiceBrokerExtensionProtocol {
             omittingEmptySubsequences: false
         ).first.map(String.init) ?? ""
 
-        if let service = BrokerService(rawValue: first), service != .broker {
+        if let service = BrokerService(rawValue: first), service.allowsGenericRouting {
             let prefix = "/\(service.rawValue)"
             let suffix = String(path.dropFirst(prefix.count))
             guard suffix.hasPrefix("/") else {

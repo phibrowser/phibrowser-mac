@@ -84,6 +84,29 @@ An older browser, which never reads `transport_mode`, keeps answering
 on both its socket and loopback. Browser and Sentinel therefore ship
 independently in either order.
 
+## Athena sidebar (internal trial, 2026-12-14)
+
+Only `ATHENA_CANARY_TRIAL` admits the pinned Sidecar ID to the
+`athena-sidebar` service, only via `broker.http.request` in signed-in
+[Athena mode](companion-apps.md#athena-canary-internal-trial). The browser
+accepts only these explicit methods and literal paths (no query):
+
+- `GET /athena-sidebar/v1/page`, no body.
+- `POST /athena-sidebar/v1/open`, `Content-Type: application/json`, a JSON
+  object encoded as canonical `bodyBase64`. The decoded body may not exceed
+  16 KiB or the negotiated JSON request limit, whichever is smaller.
+
+Sidecar must send `X-Phi-Sidebar-Account` as standard padded base64 of the
+raw UTF-8 Auth0 subject, not a storage path component. The browser compares
+it against its authenticated snapshot and checks the active native account,
+mode, runtime and snapshot before dispatch and before returning a result.
+It rebuilds the headers with that canonical account, the pinned
+`X-Phi-Extension-ID` and (for POST) the JSON content type only. Neither a
+bearer nor cookies are forwarded. Connection and upgrade requests, streams
+and WebSockets are forbidden. Ordinary negotiated non-streaming response
+limits apply. The Runner and Athena app must independently enforce their
+side of the boundary. There is no loopback fallback.
+
 ## Sentinel management route (experimental, 2026-10-19)
 
 `BrokerService.sentinelApp` adds the exact `/sentinel-app/` prefix to

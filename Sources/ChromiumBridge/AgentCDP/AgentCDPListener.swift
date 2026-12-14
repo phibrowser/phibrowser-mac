@@ -151,11 +151,9 @@ final class AgentCDPListener {
         ioQueue.async { [weak self] in self?.startOnQueue() }
     }
 
-    #if ATHENA_LIVE_QA
-    func stopLiveCheck() {
+    func stopDisposableListener() {
         ioQueue.sync { stopOnQueue() }
     }
-    #endif
 
     func stop() {
         ioQueue.async { [weak self] in self?.stopOnQueue() }
@@ -414,6 +412,16 @@ final class AgentCDPListener {
             ?? AgentPeerIdentity.resolve(socketFD: fd)
             ?? .unresolved
 
+        // The disposable process serves its signed parent only. Never
+        // prompt, accept delegated clients or expose stock DevTools here.
+        if ApplicationState.isTemporarySpace {
+            guard isPhiAgent, getppid() > 1, peerIdentity.pid == getppid(),
+                  peerIdentity.companion != nil,
+                  case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
+                Self.denyAndClose(fd)
+                return
+            }
+        }
         let delegatedSession: AgentDriverSession?
         switch Self.capabilityClaim(inRequestHead: requestHead) {
         case .absent:

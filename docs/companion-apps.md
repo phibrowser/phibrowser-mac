@@ -250,13 +250,23 @@ The trial browser uses the Phi Sparkle menu and automatic checks. Package it
 with `APPCAST_PATH=phi-athena-canary-nightly/appcast`. The trial checks its
 dedicated feed even when regular Canary has a saved feed override. Browser
 updates replace the full trial bundle, including its extensions and embedded
-companion installer. Athena can also advance independently through its own feed.
+companion installer. The paired companion introduced on 2026-12-15 follows
+the trial update cycle. Its independent appcast is unset. Only the daily
+browser registers the trial extensions. Athena's private page and temporary
+guests use the already authenticated Chromium image without registration.
+
+Use `bash build-scripts/test-athena-installer.sh "/path/to/Phi Canary.app"`
+to exercise extraction, signature checking and same-build reuse on a signed
+trial containing a paired Athena ZIP. The check substitutes an isolated
+destination, a fixed Canary identity and no running processes. It never
+installs into the user's Applications folder or starts a companion.
 Trials shipped without the browser updater require one manual replacement.
 The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,
 quit the trial apps, install a signed regular Canary with newer extensions,
 then run that command. It points the four shared registrations at the regular
 CRXs and opens the browser. The regular extensions carry their regular OTA URLs.
+
 ## Experimental Athena user-tab handoff (2026-12-14)
 
 The private direct channel accepts one attachment per verified current

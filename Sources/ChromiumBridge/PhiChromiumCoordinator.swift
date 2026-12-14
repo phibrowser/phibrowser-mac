@@ -3743,6 +3743,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
+        #if PHI_OSS_BUILD && PHI_LAYER_PROBE
+        DispatchQueue.main.async { RemoteLayerProbe.start() }
+        #endif
 
         // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
         // count is taken at launch, before the login refresh lets the sync wiring be built.
@@ -4390,3 +4393,105 @@ extension Int64 {
 extension Int {
     var int64Value: Int64 { Int64(self) }
 }
+
+#if PHI_OSS_BUILD && PHI_LAYER_PROBE
+/// The renderer lab starts a private, short-lived guest process. It never
+/// exports the window compositor, which might include unrelated pages.
+/// Chromium's CALayerHost contextId is SPI. Keep this out of shipping builds.
+@MainActor
+private enum RemoteLayerProbe {
+    static func start() {
+        guard CommandLine.arguments.contains("--athena-layer-probe"),
+              let profile = FileSystemUtils.launchUserDataDirectory,
+              profile.hasSuffix("/profile"),
+              let address = ProcessInfo.processInfo.environment["ATHENA_CHAT_DEV_URL"],
+              let page = URL(string: address), page.scheme == "http", page.host == "127.0.0.1",
+              page.port != nil, page.user == nil, page.password == nil else { return }
+        let base = URL(fileURLWithPath: profile).deletingLastPathComponent()
+        let output = base.appendingPathComponent("surface")
+        var requested = false
+        var bound: Tab?
+        var current = ""
+        let parent = getppid()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { exit(0) }
+                let controller = BrowserWindowControllersManager.shared.getAllWindows().first
+                if !requested {
+                    guard let controller, controller.windowId != 0,
+                          let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+                    requested = true
+                    bridge.createNewTab(withUrl: address, windowId: Int64(controller.windowId),
+                                        customGuid: nil, focusAfterCreate: true)
+                    return
+                }
+                guard let controller, controller.browserState.contentSurfaceView == nil,
+                      let tab = controller.browserState.focusingTab, tab.url == address,
+                      bound == nil || bound === tab, let view = tab.webContentView,
+                      let layer = view.layer, let id = findContext(layer) else {
+                    if !current.isEmpty {
+                        try? FileManager.default.removeItem(at: output)
+                        current = ""
+                    }
+                    return
+                }
+                if bound == nil {
+                    bound = tab
+                    readInput(tab, page: page)
+                    view.window?.orderOut(nil)
+                }
+                let description = "\(id) \(view.bounds.width) \(view.bounds.height)"
+                guard current != description else { return }
+                do {
+                    try description.write(to: output, atomically: true, encoding: .utf8)
+                    current = description
+                    fputs("Phi probe published a page layer.\n", stderr)
+                } catch { exit(1) }
+            }
+        }
+    }
+
+    private static func findContext(_ layer: CALayer) -> UInt32? {
+        if NSStringFromClass(type(of: layer)) == "CALayerHost",
+           layer.responds(to: NSSelectorFromString("contextId")),
+           let id = layer.value(forKey: "contextId") as? NSNumber, id.uint32Value != 0 {
+            return id.uint32Value
+        }
+        for child in layer.sublayers ?? [] {
+            if let id = findContext(child) { return id }
+        }
+        return nil
+    }
+
+    private static func readInput(_ tab: Tab, page: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine() {
+                DispatchQueue.main.async {
+                    guard tab.url == page.absoluteString, let view = tab.webContentView,
+                          let window = view.window else { return }
+                    let fields = line.split(separator: " ")
+                    if fields.count == 3, fields[0] == "click",
+                       let x = Double(fields[1]), let y = Double(fields[2]) {
+                        let p = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+                        guard view.bounds.contains(p),
+                              let hit = view.hitTest(view.convert(p, to: view.superview)) else { return }
+                        let location = view.convert(p, to: nil)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                            if type == .leftMouseDown { hit.mouseDown(with: event) }
+                            else { hit.mouseUp(with: event) }
+                        }
+                    } else if line.hasPrefix("text "), let data = Data(base64Encoded: String(line.dropFirst(5))),
+                              let text = String(data: data, encoding: .utf8),
+                              let responder = window.firstResponder as? NSView, responder.isDescendant(of: view),
+                              let input = responder as? NSTextInputClient {
+                        input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
+                }
+            }
+        }
+    }
+}
+#endif

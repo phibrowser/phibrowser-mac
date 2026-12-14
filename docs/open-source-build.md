@@ -123,3 +123,19 @@ confirm through network capture that the default application state makes no
 requests to `*.phibrowser.com`. Build Canary or the relevant official scheme
 separately to confirm that its updater and other official-only components are
 unchanged.
+
+## Athena remote layer experiment (2026-12-14)
+
+Build only in an isolated checkout with the matching r158 framework.
+Add `'OTHER_SWIFT_FLAGS=$(inherited) -D PHI_LAYER_PROBE'` to the OpenSource
+build command above. The normal app never enables this probe. Athena's
+Debug renderer lab starts the test binary with a separate user data directory,
+a local fixture URL and `--athena-layer-probe`. The guest uses per-tab
+drawing to avoid sharing a whole Space. The lab samples Chromium's existing
+CALayerHost contextId, a private implementation detail, and forwards only
+basic input for the bound test page. This is for local experiments with
+synthetic data only. Do not ship the flag or aim it at a user's profile.
+The observed r158 page repainted in Athena even after the source window was
+ordered out with background throttling disabled. The default configuration
+could lose its drawing context on hide. See Athena's mac/docs/cef-plan.md
+for the receiver, checks and limitations.

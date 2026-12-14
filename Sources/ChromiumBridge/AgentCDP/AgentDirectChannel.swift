@@ -191,6 +191,8 @@ final class AgentDirectChannelRegistry {
 
     private let lock = NSLock()
     private var connections: [String: AgentDirectConnection] = [:]
+    @MainActor private var discoveries: [String: Discovery] = [:]
+    @MainActor private var selections: [String: [Selection]] = [:]
     @MainActor private var previews: [String: HostedTab] = [:]
     @MainActor private var claims: [String: TabClaim] = [:]
     private var pending: [String: Pending] = [:]
@@ -235,6 +237,8 @@ final class AgentDirectChannelRegistry {
         let closedID = connection.id
         DispatchQueue.main.async { [weak self] in
             if let self {
+                self.discoveries[closedID] = nil
+                self.selections[closedID] = nil
                 for page in Array(self.previews.values) where page.requester == closedID || page.driver == closedID {
                     _ = self.endPreview(page, activate: false)
                 }
@@ -842,7 +846,93 @@ extension AgentDirectChannelRegistry {
         private var tabIsInspecting: Bool { tab?.devToolsAttached == true }
     }
 
+    // Per-socket, short-lived native menu choices. The nonce only indexes
+    // this connection's record. It cannot be used to access another socket.
+    private struct Selection {
+        let selectionID = UUID().uuidString.lowercased()
+        let target: String
+        let profile: String
+        let host: String
+        let driver: String
+        weak var tab: Tab?
+        let expires = ContinuousClock.now + .seconds(30)
+
+        var row: [String: String] {
+            ["selectionId": selectionID, "targetId": target, "profileId": profile, "host": host]
+        }
+    }
+
+    private struct Discovery {
+        let challenge = UUID().uuidString
+        let driver: String
+        let clientID: Int
+        weak var requester: AgentDirectConnection?
+    }
+
+    @MainActor
+    private func discover(_ client: AgentDirectConnection, id: Int, fields: [String: Any]) {
+        guard !client.usedPreview, discoveries[client.id] == nil else {
+            client.sendError(clientId: id, error: "handoff_unavailable")
+            return
+        }
+        selections[client.id] = nil
+        guard let driver = soleHandoffDriver(),
+              driver.athenaDriver?.matches(requester: client.agentPid, fields: fields)
+                ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil) else {
+            client.sendResult(clientId: id, responseJson: "{\"tabs\":[]}")
+            return
+        }
+        let query = Discovery(driver: driver.id, clientID: id, requester: client)
+        discoveries[client.id] = query
+        driver.sendEvent(type: "agentSpace.athena.identify",
+                         payloadJson: TabClaim.encode(["challenge": query.challenge]))
+        let requester = client.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.discoveries[requester]?.challenge == query.challenge else { return }
+            self.discoveries[requester] = nil
+            query.requester?.sendError(clientId: id, error: "handoff_unavailable")
+        }
+    }
+
+    @MainActor
+    private func identified(_ driver: AgentDirectConnection, id: Int, fields: [String: Any]) {
+        guard let challenge = fields["challenge"] as? String,
+              let targets = fields["targetIds"] as? [String], targets.count <= 32,
+              let query = discoveries.values.first(where: { $0.challenge == challenge && $0.driver == driver.id }),
+              let client = query.requester, isLive(connectionId: client.id),
+              soleHandoffDriver()?.id == driver.id else {
+            driver.sendError(clientId: id, error: "handoff_unavailable")
+            return
+        }
+        discoveries[client.id] = nil
+        let drives = AgentUserSpaceDriveRegistry.shared
+        var choices = [Selection]()
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
+            let state = window.browserState
+            guard let tab = state.focusingTab, drives.isDriven(tabId: tab.guid), !drives.isReclaimed(tabId: tab.guid),
+                  let target = tab.webContentWrapper?.devToolsTargetId, targets.contains(target),
+                  previews[target] == nil, claims[target] == nil,
+                  liveTab(target: target, profile: state.profileId) === tab,
+                  let host = displayHost(tab), let view = tab.webContentView,
+                  let container = view.superview as? WebContentHostView,
+                  !container.isFrameSyncPaused, !view.isHidden, view.window != nil,
+                  view.translatesAutoresizingMaskIntoConstraints else { continue }
+            choices.append(Selection(target: target, profile: state.profileId, host: host, driver: driver.id, tab: tab))
+        }
+        selections[client.id] = choices
+        client.sendResult(clientId: query.clientID, responseJson: TabClaim.encode(["tabs": choices.map(\.row)]))
+        driver.sendResult(clientId: id, responseJson: "{}")
+    }
+
+    @MainActor
+    private func displayHost(_ tab: Tab) -> String? {
+        guard let address = tab.url, let host = URL(string: address)?.host?.lowercased(),
+              !host.isEmpty, host.utf8.count <= 255 else { return nil }
+        return host
+    }
+
     private struct PreviewRequest: Decodable {
+        let selectionId: String?
         let attachmentId: UUID
         let targetId: String
         let profileId: String
@@ -937,19 +1027,32 @@ extension AgentDirectChannelRegistry {
     fileprivate func handoff(_ connection: AgentDirectConnection, clientId: Int, type: String, payload: String) {
         func reject() { connection.sendError(clientId: clientId, error: "handoff_unavailable") }
         guard isLive(connectionId: connection.id),
-              let fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
-              let target = fields["targetId"] as? String else { return reject() }
+              let fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        else { return reject() }
+        if type == "agentSpace.athena.list", connection.handoffRole == .athena {
+            return discover(connection, id: clientId, fields: fields)
+        }
+        if type == "agentSpace.athena.identified", connection.handoffRole == .nikai || connection.athenaDriver != nil {
+            return identified(connection, id: clientId, fields: fields)
+        }
+        guard let target = fields["targetId"] as? String else { return reject() }
         let registry = AgentUserSpaceDriveRegistry.shared
         switch (connection.handoffRole, type) {
         case (.athena, "agentSpace.athena.preview"):
             guard let request = try? JSONDecoder().decode(PreviewRequest.self, from: Data(payload.utf8)),
+                  let selection = selections.removeValue(forKey: connection.id)?.first(where: {
+                      $0.selectionID == request.selectionId && $0.target == target &&
+                      $0.profile.utf8.elementsEqual(request.profileId.utf8)
+                  }), ContinuousClock.now < selection.expires,
                   request.serviceName == request.expectedService, request.size != nil,
                   !connection.usedPreview, claims[target] == nil, previews[target] == nil,
                   !previews.values.contains(where: { $0.request.attachmentId == request.attachmentId }),
                   let driver = soleHandoffDriver(),
                   driver.athenaDriver?.matches(requester: connection.agentPid, fields: fields)
                     ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil),
+                  driver.id == selection.driver,
                   let tab = liveTab(target: target, profile: request.profileId),
+                  tab === selection.tab, displayHost(tab) == selection.host,
                   registry.isDriven(tabId: tab.guid), !registry.isReclaimed(tabId: tab.guid),
                   let page = HostedTab(request: request, requester: connection.id, driver: driver.id, tab: tab)
             else { return reject() }

@@ -59,6 +59,14 @@ final class ApplicationState {
     }
 
     @MainActor
+    func ownsTrialSidebarSession(_ session: UUID) -> Bool {
+        guard isAuthenticated else { return false }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return trialSidebarSubject != nil && trialSidebarGeneration == session
+    }
+
+    @MainActor
     func reconcileTrialIdentity(subject: String?) -> TrialIdentityChange {
         let next = isAuthenticated ? subject.map { Data($0.utf8) } : nil
         stateLock.lock()

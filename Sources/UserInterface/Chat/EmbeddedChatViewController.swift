@@ -108,6 +108,40 @@ class EmbeddedChatViewController: NSViewController {
         browserState?.windowController?.isPresentedOrLegacy ?? true
     }
 
+    #if ATHENA_CANARY_TRIAL
+    /// Only transfer the keyboard from the requesting page to its existing
+    /// panel. A late menu request must not activate a different tab or window.
+    @MainActor
+    static func focusSelection(_ context: ExtensionMessageContext) {
+        struct Request: Decodable {
+            let tabId: Int
+            let session: UUID
+        }
+        guard context.senderId == SidecarAIOutputStateStore.extensionId,
+              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)),
+              ApplicationState.shared.ownsTrialSidebarSession(request.session),
+              PhiPreferences.AISettings.phiAIEnabled.loadValue(),
+              PhiPreferences.AthenaSettings.athenaActive,
+              let controller = SpaceSessionControllersManager.shared.activeWindowController,
+              controller.isPresentedOrLegacy,
+              let window = controller.window, window.isKeyWindow else { return }
+
+        let state = controller.browserState
+        guard !state.isInPlaceholderMode, state.groupOverviewState == nil,
+              let tab = state.focusingTab, tab.guid == request.tabId, !tab.aiChatCollapsed,
+              let source = tab.webContentView,
+              let responder = window.firstResponder as? NSView,
+              responder === source || responder.isDescendant(of: source),
+              let chat = state.aiChatTabs[state.chatIdentifier(for: tab)],
+              let view = chat.webContentView, view.window === window,
+              !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
+              let wrapper = chat.webContentWrapper,
+              wrapper.responds(to: #selector(WebContentWrapper.restoreFocus)),
+              window.makeFirstResponder(view) else { return }
+        wrapper.restoreFocus()
+    }
+    #endif
+
     /// Moves focus into the embedded AI Chat content.
     func focusAIChat() {
         guard canLoadAIChat else {

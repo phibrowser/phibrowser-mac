@@ -191,6 +191,14 @@ The trial CRXs omit the regular staging update feed. Ship updates in a newer
 trial bundle. Replace the staged framework's `Versions/Current/Default Apps`
 directory with the output and sign the framework before the enclosing app.
 
+On 2026-12-14 the trial added `sidecar.focusSelection` because opening an
+already expanded chat leaves the keyboard on the web page. Only the built-in
+Sidecar requests it on a web selection menu press, with the source `tabId`
+and login generation `session`. Phi checks the sender, current authenticated
+Athena session, key window and focused source tab before moving the keyboard
+from its web view to its visible chat (shared by split panes). No panel is
+opened by this message. Late or unsupported requests need no retry.
+
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
 Athena (the companion runs and Sidecar shows its chat page, full mode). The

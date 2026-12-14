@@ -12,6 +12,7 @@
 #import <mach/mach.h>
 // Experimental runtime class present only in the lab framework.
 @protocol PhiGuestViewProvider
++ (BOOL)supportsPairedSurface;
 + (BOOL)configureAthenaDocument:(NSString *)address token:(NSString *)token;
 + (id)attachGuest:(NSView *)page sendPort:(mach_port_t)port
             width:(int)width height:(int)height;
@@ -57,4 +58,10 @@ static inline id PhiAttachPairedView(NSView *view, NSString *serviceName, int wi
 static inline BOOL PhiPairedViewConnected(id session) {
     return [session respondsToSelector:@selector(pairedViewConnected)] &&
            [(id<PhiGuestViewProvider>)session pairedViewConnected];
+}
+
+static inline BOOL PhiSupportsPairedSurface(void) {
+    Class<PhiGuestViewProvider> provider = NSClassFromString(@"PhiNativeViewLab");
+    return [(id)provider respondsToSelector:@selector(supportsPairedSurface)] &&
+           [provider supportsPairedSurface];
 }

@@ -1,0 +1,119 @@
+import Foundation
+
+// No AppKit, actual profile, socket or Chromium process in this check.
+enum ChromiumBrowserType: UInt { case normal, incognito }
+struct PhiBrowserProfile { var profileId: String; var displayName: String }
+enum ProfileManager {
+    static func readProfiles() -> [PhiBrowserProfile]? {
+        [.init(profileId: "Default", displayName: "Personal"), .init(profileId: "Profile 2", displayName: "Work")]
+    }
+    static func userAssignableProfiles(in profiles: [PhiBrowserProfile]) -> [PhiBrowserProfile] { profiles }
+}
+func PhiSupportsPairedSurface() -> Bool { false }
+func PhiLabResize(_ session: AnyObject, _ w: Int32, _ h: Int32) -> Bool { true }
+final class AgentUserSpaceDriveRegistry {
+    static let shared = AgentUserSpaceDriveRegistry()
+    var driver: Int?
+    func isDriven(tabId: Int) -> Bool { driver == tabId }
+}
+final class Tab {
+    let guid: Int
+    let windowId: Int
+    var profileId: String?
+    var url: String?
+    var title = "Example"
+    var isLoading = false, canGoBack = true, canGoForward = true
+    var devToolsAttached = false, isInContentFullscreen = false
+    var devToolsTargetId: String? { String(guid) }
+    var webContentWrapper: Tab? { self }
+    var operations = [String]()
+    init(_ id: Int, _ profile: String, _ url: String) {
+        windowId = id
+        guid = 100 + id
+        profileId = profile
+        self.url = url
+    }
+    func navigate(toURL: String) { url = toURL }
+    func goBack() { operations.append("back") }
+    func goForward() { operations.append("forward") }
+    func reload() { operations.append("reload") }
+    func stopLoading() { operations.append("stop") }
+    func close() { operations.append("close") }
+}
+final class NSWindow { func close() {} }
+final class BrowserWindowController {
+    let windowId: Int
+    let profileId: String
+    let browserType: ChromiumBrowserType
+    var browserState: BrowserWindowController { self }
+    let lifecycleWindow: NSWindow? = NSWindow()
+    var isIncognito: Bool { browserType == .incognito }
+    var isAgentSpace = false, isKioskWindow = false
+    var contentSurfaceView: Int?
+    var tabs = [Tab]()
+    var focusingTab: Tab? { tabs.first }
+    struct Split { var tabIds: [Int] }
+    var splits = [Split]()
+    init(_ id: Int, _ profile: String, _ type: ChromiumBrowserType) {
+        windowId = id
+        profileId = profile
+        browserType = type
+    }
+    func closeChromiumWindow() { tabs.removeAll() }
+}
+final class BrowserWindowControllersManager {
+    static let shared = BrowserWindowControllersManager()
+    var windows = [Int: BrowserWindowController]()
+    func controller(for id: Int) -> BrowserWindowController? { windows[id] }
+}
+final class ChromiumLauncher {
+    static let shared = ChromiumLauncher()
+    static func sharedInstance() -> ChromiumLauncher { shared }
+    var bridge: ChromiumLauncher? { self }
+    func ensureProfileLoaded(_ profile: String, completion: (Bool) -> Void) { completion(true) }
+    func createBrowser(withWindowType type: ChromiumBrowserType, profileId: String, hidden: Bool) -> [String: Any]? {
+        precondition(hidden)
+        let manager = BrowserWindowControllersManager.shared
+        let id = manager.windows.count + 1
+        manager.windows[id] = BrowserWindowController(id, profileId, type)
+        return ["windowId": NSNumber(value: id), "window": NSWindow(),
+                "profileId": profileId, "windowType": NSNumber(value: type.rawValue)]
+    }
+    func createNewTabStrictly(withUrl url: String, windowId: Int64, focusAfterCreate: Bool) -> Bool {
+        guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return false }
+        window.tabs.append(Tab(Int(windowId), window.profileId, url))
+        return true
+    }
+}
+final class AgentDirectConnection {
+    let id = UUID().uuidString
+    var usedPreview = false
+    var results: [Int: String] = [:]
+    func sendError(clientId: Int, error: String) { results[clientId] = "error" }
+    func sendResult(clientId: Int, responseJson: String) { results[clientId] = responseJson }
+}
+final class AgentDirectChannelRegistry {
+    @MainActor private var sidebarTabs = [String: SidebarTab]()
+    var previews = [String: HostedTab]()
+    struct PreviewRequest {
+        let selectionId: String?, attachmentId: UUID, targetId: String, profileId: String
+        let runnerPid: Int?, driverPid: Int?, serviceName: String?, width: Int32?, height: Int32?
+    }
+    class HostedTab {
+        let request: PreviewRequest
+        let session = NSObject()
+        init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) { self.request = request }
+        func matches(_ tab: Tab?) -> Bool { tab != nil }
+        func restore(sameTab: Bool, activate: Bool) -> Bool { sameTab }
+    }
+    enum TabClaim {
+        static func encode(_ value: [String: Any]) -> String {
+            String(decoding: try! JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+        }
+    }
+    func isLive(connectionId: String) -> Bool { true }
+    @MainActor func send(_ peer: AgentDirectConnection, _ id: Int, _ op: String, _ fields: [String: Any]) {
+        let command = SidebarCommand(type: SidebarCommand.prefix + op, fields: fields)!
+        sidebar(peer, clientID: id, command: command)
+    }
+}

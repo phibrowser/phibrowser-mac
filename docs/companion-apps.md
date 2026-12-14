@@ -305,3 +305,16 @@ session or arbitrary companion-launched helper remains ineligible.
 
 A joint signed-process test is required to verify the deployment's
 actual ancestry and ownership. A failing check keeps controls blocked.
+
+### Remote view peer identity (2026-12-14)
+
+The same-channel signed browser and Athena each set a Developer ID process
+requirement on the Mojo endpoint. The per-view service name travels on the
+authenticated control channel. The receiver validates the selected tab and
+profile separately. Treat a disconnected page as unavailable. A connected
+pipe alone cannot prove a widget arrived.
+
+The local signed sibling test uses the additional Swift and Objective-C
+ATHENA_LIVE_QA build condition and a clean temporary directory. Its browser
+opens the loopback document first and returns it to the same container on
+detach. The test has no agent or user profile. See Athena mac/docs/phi-ownership.md.

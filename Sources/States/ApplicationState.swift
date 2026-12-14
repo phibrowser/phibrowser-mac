@@ -30,7 +30,10 @@ enum BrowserAccessState: Equatable {
 }
 
 final class ApplicationState {
-    static let shared = ApplicationState()
+    static let shared = ApplicationState(supportsAuthentication:
+        PhiBuildCapabilities.supportsAuthentication && !isAthenaPage)
+
+    static let isAthenaPage = CommandLine.arguments.dropFirst().first == "--athena-page-guest"
 
     private static let guestModeEnabledKey = "guestModeEnabled"
 
@@ -137,7 +140,7 @@ final class ApplicationState {
                 : .loginRequired
         } else {
             storedBrowserAccessState = .guest
-            defaults.set(true, forKey: Self.guestModeEnabledKey)
+            if !Self.isAthenaPage { defaults.set(true, forKey: Self.guestModeEnabledKey) }
         }
     }
 
@@ -387,7 +390,7 @@ final class ApplicationState {
                 self.guestAccountPromotionInProgress = guestPromotionInProgress
             }
         } else {
-            persistGuestChoiceIfChanged(true)
+            if !Self.isAthenaPage { persistGuestChoiceIfChanged(true) }
             self.guestAccountPromotionInProgress = false
         }
         let oldRecoveryState = self.guestMigrationRecoveryInProgress

@@ -124,6 +124,12 @@ import PostHog
     }
     
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ApplicationState.isAthenaPage {
+            // No login, token recovery, telemetry, updates or Agent listener.
+            ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
+            hasFinishedLaunching = true
+            return
+        }
         // Resolve the synchronous browser-access gate before Chromium asks
         // whether its windows may be shown. The async refresh below can still
         // recover a fresher shared credential snapshot afterwards.
@@ -291,6 +297,12 @@ import PostHog
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
+        if ApplicationState.isAthenaPage {
+            UserDefaultsRegistration.registerDefaults()
+            MainActor.assumeIsolated { _ = SpaceManager.shared }
+            chromiumBridge?.applicationWillFinishLaunching(notification)
+            return
+        }
 
         // Register defaults before any settings are read.
         UserDefaultsRegistration.registerDefaults()

@@ -18,7 +18,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
 #if ATHENA_LIVE_QA
     if (!strcmp(argv[1], "--athena-live-check")) return YES;
 #endif
-    return !strcmp(argv[1], "--athena-page-guest");
+    return !strcmp(argv[1], "--athena-page-guest") || !strcmp(argv[1], "--athena-temporary-space");
 }
 
 @interface ChromiumLauncher ()
@@ -190,7 +190,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
                 [arguments addObject:@"--phi-highlight-link-url=https://stag.phi.to/api/v1/links"];
 #endif
 #if DEBUG
-                if (![NSProcessInfo.processInfo.arguments containsObject:@"--athena-page-guest"]) {
+                if (!isDisposablePage(launchArgc, launchArgv)) {
                     [arguments addObject:@"--no-sandbox"];
                 }
 #endif

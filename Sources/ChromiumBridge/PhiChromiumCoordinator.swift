@@ -4400,6 +4400,7 @@ extension Int {
 /// Chromium's CALayerHost contextId is SPI. Keep this out of shipping builds.
 @MainActor
 private enum RemoteLayerProbe {
+    private static var nativeSession: AnyObject?
     static func start() {
         guard CommandLine.arguments.contains("--athena-layer-probe"),
               let profile = FileSystemUtils.launchUserDataDirectory,
@@ -4409,7 +4410,10 @@ private enum RemoteLayerProbe {
               page.port != nil, page.user == nil, page.password == nil else { return }
         let base = URL(fileURLWithPath: profile).deletingLastPathComponent()
         let output = base.appendingPathComponent("surface")
-        var requested = false
+        let native = CommandLine.arguments.contains("--athena-native-lab")
+        let seed = page.deletingLastPathComponent().appendingPathComponent("native-session").absoluteString
+        let needsSession = native && page.path == "/native-input-test"
+        var requested: String?
         var bound: Tab?
         var current = ""
         let parent = getppid()
@@ -4417,12 +4421,40 @@ private enum RemoteLayerProbe {
             MainActor.assumeIsolated {
                 guard getppid() == parent else { exit(0) }
                 let controller = BrowserWindowControllersManager.shared.getAllWindows().first
-                if !requested {
+                if requested != address {
                     guard let controller, controller.windowId != 0,
                           let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
-                    requested = true
-                    bridge.createNewTab(withUrl: address, windowId: Int64(controller.windowId),
+                    // Create the synthetic session in a separate, local tab.
+                    // Only the second tab can be bound to the remote view.
+                    if requested == seed {
+                        guard let tab = controller.browserState.focusingTab,
+                              tab.url == seed, tab.title == "Lab session ready" else { return }
+                    }
+                    let next = needsSession && requested == nil ? seed : address
+                    requested = next
+                    bridge.createNewTab(withUrl: next, windowId: Int64(controller.windowId),
                                         customGuid: nil, focusAfterCreate: true)
+                    return
+                }
+                if native {
+                    guard let controller, controller.browserState.contentSurfaceView == nil,
+                          let tab = controller.browserState.focusingTab, tab.url == address,
+                          let view = tab.webContentView, view.window != nil else {
+                        if bound != nil { exit(21) }
+                        return
+                    }
+                    if let bound {
+                        if tab !== bound { exit(22) }
+                        return
+                    }
+                    bound = tab
+                    guard let session = PhiAttachGuestView(view) else {
+                        fputs("Phi native lab: failed to attach guest\n", stderr)
+                        exit(23)
+                    }
+                    nativeSession = session as AnyObject
+                    view.window?.orderOut(nil)
+                    fputs("Phi native lab: guest attached\n", stderr)
                     return
                 }
                 guard let controller, controller.browserState.contentSurfaceView == nil,

@@ -11,6 +11,7 @@
 #import "PhiLogging.h"
 #import "Phi-Swift.h"
 
+#import <dispatch/dispatch.h>
 #import <mach/mach.h>
 #import <Security/Security.h>
 #import <unistd.h>
@@ -65,6 +66,26 @@ static BOOL matchesDocumentHost(void) {
 #endif
 }
 
+// Chromium can be inside startup before the AppKit document timer and
+// stdin reader exist. Keep the lifetime of this disposable process tied
+// to the verified parent even if its main run loop never finishes startup.
+static BOOL observeDocumentHost(pid_t parent) {
+    static dispatch_source_t parentExit;
+    if (parent <= 1 || getppid() != parent) return NO;
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    parentExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, queue);
+    if (!parentExit) return NO;
+    dispatch_source_set_event_handler(parentExit, ^{
+        // Give normal pipe teardown a chance. On an orphan only, avoid
+        // running Chromium's process destructors from a background queue.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), queue, ^{
+            if (getppid() != parent) _exit(0);
+        });
+    });
+    dispatch_resume(parentExit);
+    return getppid() == parent;
+}
+
 int main(int argc, const char * argv[]) {
 #if PHI_OSS_BUILD
     if (argc > 2 && !strcmp(argv[1], "--athena-native-lab") &&
@@ -86,6 +107,7 @@ int main(int argc, const char * argv[]) {
     }
     @try {
         if (pageGuest || liveCheck) {
+            pid_t launcher = getppid();
             NSString *path = FileSystemUtils.launchUserDataDirectory;
             NSString *parent = path.stringByDeletingLastPathComponent;
             if (!matchesDocumentHost() || ![path.lastPathComponent isEqualToString:@"profile"] ||
@@ -93,6 +115,7 @@ int main(int argc, const char * argv[]) {
                 ![parent.stringByResolvingSymlinksInPath isEqualToString:
                     NSFileManager.defaultManager.currentDirectoryPath.stringByResolvingSymlinksInPath] ||
                 [NSFileManager.defaultManager fileExistsAtPath:path]) return 47;
+            if (!observeDocumentHost(launcher)) return 48;
             // A disposable guest must never run maintenance on the user's browser.
             [[ChromiumLauncher sharedInstance] launchChromiumWithArgc:argc argv:argv];
             return 0;

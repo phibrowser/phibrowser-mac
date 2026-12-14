@@ -11124,6 +11124,27 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
+    /// One independently presentable session for a signed Athena sidebar.
+    /// The caller already loaded the exact regular or Incognito Space profile.
+    /// Leave the Browser empty until the caller checks its returned identity.
+    @MainActor
+    func spawnSidebarBrowser(space: Space, bridge: PhiChromiumBridgeProtocol) -> [String: Any]? {
+        guard let manager, manager.currentSpawn == nil, manager.acceptsStoreAction(),
+              manager.spaces.contains(where: { $0 === space }), windowsBySpaceId.isEmpty,
+              activeSpaceId == space.spaceId, !isAwaitingSpawnedWindow else { return nil }
+        let incognito = SpaceManager.isIncognitoSpaceId(space.spaceId)
+        awaitsInitialChromiumShow = true
+        manager.currentSpawn = SpaceManager.SpawnContext(slot: self, spaceId: space.spaceId, inheritedFrame: nil)
+        defer { manager.currentSpawn = nil }
+        guard let result = bridge.createBrowser(withWindowType: incognito ? .incognitoSpace : .normal,
+                                                profileId: incognito ? nil : space.profileId, hidden: true),
+              let id = result["windowId"] as? NSNumber else { return nil }
+        if !contains(windowId: id.intValue) {
+            pendingSpawnSpaceIdByWindowId[id.intValue] = space.spaceId
+        }
+        return result
+    }
+
     /// Spawns a Space's Chromium window WITHOUT surfacing or activating it.
     /// Reuses the same spawn primitives as `activate` (the pendingSpawn
     /// gate, `ensureProfileLoaded`, the `currentSpawn` attribution the

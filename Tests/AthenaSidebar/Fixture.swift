@@ -63,6 +63,16 @@ final class SpaceManager {
     var spaces = [Space("one", "Default"), Space("two", "Default"),
                   Space("space.incognito.test", "PhiIncognitoSpace")]
     var slots = [SpaceWindowSlot]()
+    var inUse = Set<String>()
+    func createIncognitoSpace() -> String {
+        let id = "space.incognito." + UUID().uuidString
+        spaces.append(Space(id, Self.incognitoProfileId))
+        return id
+    }
+    func discardUnopenedSidebarSpace(_ id: String, storeID: UUID) {
+        guard acceptsStoreAction(from: storeID), !inUse.contains(id) else { return }
+        spaces.removeAll { $0.spaceId == id }
+    }
     func acceptsStoreAction(from id: UUID? = nil) -> Bool { id == nil || id == storeIdentifier }
     func createSlot(initialSpaceId: String) -> SpaceWindowSlot {
         let slot = SpaceWindowSlot()
@@ -160,6 +170,8 @@ final class AgentDirectConnection {
     func sendResult(clientId: Int, responseJson: String) { results[clientId] = responseJson }
 }
 final class AgentDirectChannelRegistry {
+    @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
+    @MainActor func disconnect(_ client: AgentDirectConnection) { abandonSidebarCreation(client.id) }
     @MainActor private var sidebarTabs = [String: SidebarTab]()
     var previews = [String: HostedTab]()
     struct PreviewRequest {

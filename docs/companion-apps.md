@@ -335,3 +335,18 @@ resume verify the original target, view, container, window, slot, Space,
 profile and absence of a competing driver. The offline suite exercises
 multiple transitions, repeated and cross-session service names, command
 rejection while parked and closing a parked page.
+
+### New Incognito Space (2026-12-15)
+
+The sidebar catalog reports canCreateIncognito separately from whether
+an Incognito Space already exists. On an explicit user request the same
+authenticated connection sends createIncognito with an empty object.
+The result is one complete Space row. Open that exact row on that
+connection. The Space, profile and active account store are verified
+again before creating the Browser. Another sidebar socket cannot claim a
+pending Space. Cancel by disconnecting. The registry may discard only its
+new descriptor while no slot has selected it, started a spawn or acquired
+a window. After a successful spawn the regular Incognito Space lifecycle
+applies, including on return to Phi. All Incognito Spaces share their
+named off-the-record context. Creating a new one does not clear or fork
+the private session.

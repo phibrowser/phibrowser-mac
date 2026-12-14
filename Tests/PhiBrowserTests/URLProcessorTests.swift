@@ -19,6 +19,22 @@ final class URLProcessorTests: XCTestCase {
         }
     }
 
+    func testSearchFallbackEncodesTheQuery() {
+        let cases = [
+            ("hello", "https://www.google.com/search?q=hello"),
+            ("c++ tips", "https://www.google.com/search?q=c%2B%2B%20tips"),
+            ("salt & pepper", "https://www.google.com/search?q=salt%20%26%20pepper"),
+            ("#swift", "https://www.google.com/search?q=%23swift"),
+            ("what is a=b?", "https://www.google.com/search?q=what%20is%20a%3Db%3F"),
+            ("café", "https://www.google.com/search?q=caf%C3%A9")
+        ]
+
+        for (input, expected) in cases {
+            XCTAssertEqual(URLProcessor.processUserInput(input), expected)
+            XCTAssertNotNil(URL(string: URLProcessor.processUserInput(input)))
+        }
+    }
+
     func testOriginNavigationComparisonTreatsWWWAndRootSlashAsEquivalent() {
         XCTAssertTrue(
             URLProcessor.areEquivalentForOriginNavigation(

@@ -25,7 +25,7 @@ public struct URLProcessor {
         } else if isURL(trimmedText) {
             return "https://\(trimmedText)"
         } else {
-            return "https://www.google.com/search?q=\(trimmedText)"
+            return "https://www.google.com/search?q=\(searchQueryEncoded(trimmedText))"
         }
     }
 
@@ -80,6 +80,14 @@ public struct URLProcessor {
         guard string.hasPrefix("chrome://") else { return string }
         let startIndex = string.index(string.startIndex, offsetBy: "chrome://".count)
         return "phi://" + string[startIndex...]
+    }
+
+    /// `+`, `&`, `#` and `=` are legal in a query string but split or end
+    /// the `q` value, so they are escaped along with spaces.
+    private static func searchQueryEncoded(_ text: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&#=?")
+        return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
     }
 
     private static func normalizedForOriginNavigation(_ rawURL: String) -> String? {

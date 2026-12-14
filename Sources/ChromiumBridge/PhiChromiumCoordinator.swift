@@ -4615,11 +4615,15 @@ private enum AthenaPageGuest {
         else { exit(32) }
         let parent = getppid()
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let first = readLine(), let url = URL(string: first),
+            guard let secret = readLine(), secret.utf8.count == 64,
+                  let first = readLine(), let url = URL(string: first),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
                   url.user == nil, url.password == nil, url.lastPathComponent == "index.html"
             else { DispatchQueue.main.async { finish(33) }; return }
-            DispatchQueue.main.async { bind(first, parent: parent) }
+            DispatchQueue.main.async {
+                guard PhiBindTrustedDocument(first, secret) else { finish(46) }
+                bind(first, parent: parent)
+            }
             while let line = readLine() {
                 let numbers = line.split(separator: " ").compactMap { Int32($0) }
                 guard numbers.count == 2, numbers.allSatisfy({ (1...4096).contains($0) }) else { DispatchQueue.main.async { finish(34) }; return }

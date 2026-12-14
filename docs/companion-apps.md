@@ -478,3 +478,21 @@ a window. After a successful spawn the regular Incognito Space lifecycle
 applies, including on return to Phi. All Incognito Spaces share their
 named off-the-record context. Creating a new one does not clear or fork
 the private session.
+
+### Observing a lent tab in both windows (2026-12-15)
+
+The Phi Chromium change at `2ac6629594f5` supplies the current main
+widget's compositor output to a second local display tree through
+`phiObservationLayerForPage:viewport:`. The original carrier stays
+hidden. Its parent checks the current lease, view, window and membership
+before providing any display layer. Chromium owns the frame resources.
+There is no layer ID in the external control protocol. An older framework
+does not ask for this target.
+
+The observation layer has no event handlers, focus or accessibility tree.
+Athena still owns the only remote widget, with page input blocked until
+takeover. The Phi window's existing agent controls remain in place. The
+observer scales the one active viewport to fit the original host, preserving
+the aspect ratio. It does not negotiate a second page size. Revocation,
+removal or return detaches the observer before the local carrier can
+resume input.

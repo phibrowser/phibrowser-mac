@@ -4403,6 +4403,53 @@ class WebContentHostView: NSView {
         private weak var window: NSWindow?
         private enum State { case active, detaching, invalid, finished }
         private var state = State.active
+        private var observation: CALayer?
+        private var viewport = CGSize.zero
+
+        // Chromium supplies only the top-level page's compositor output.
+        // The hidden carrier remains the sole NSView child. A plain layer
+        // cannot become a responder or deliver a second set of input events.
+        fileprivate func observe(_ view: NSView, viewport size: CGSize) -> CALayer? {
+            guard matches(view), let host, let window, window.isVisible,
+                  size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+                  size.width <= 4096, size.height <= 4096 else { return nil }
+            if observation == nil {
+                host.wantsLayer = true
+                guard let parent = host.layer else { return nil }
+                let root = CALayer()
+                root.masksToBounds = true
+                parent.addSublayer(root)
+                observation = root
+            }
+            if size != viewport {
+                viewport = size
+                resizeObservation()
+            }
+            return observation
+        }
+
+        fileprivate func resizeObservation() {
+            guard let root = observation, let host, viewport.width > 0, viewport.height > 0 else { return }
+            let frame = host.bounds
+            let scale = min(frame.width / viewport.width, frame.height / viewport.height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            root.bounds = CGRect(origin: .zero, size: viewport)
+            root.position = CGPoint(x: frame.midX, y: frame.midY)
+            root.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+            CATransaction.commit()
+            #if ATHENA_LIVE_QA
+            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                NSLog("Handoff QA observation %d x %d in Phi window %d",
+                      Int(viewport.width), Int(viewport.height), host.window?.windowNumber ?? 0)
+            }
+            #endif
+        }
+
+        private func discardObservation() {
+            observation?.removeFromSuperlayer()
+            observation = nil
+        }
 
         fileprivate init(host: WebContentHostView, page: NSView, window: NSWindow) {
             self.host = host
@@ -4418,6 +4465,7 @@ class WebContentHostView: NSView {
         }
 
         fileprivate func invalidate() {
+            discardObservation()
             if state == .active { state = .invalid }
         }
 
@@ -4429,6 +4477,7 @@ class WebContentHostView: NSView {
             guard state == .active || state == .invalid else { return false }
             let eligible = restore && page.map { matches($0) } == true
             state = .detaching
+            discardObservation()
             let detached = detach()
             state = .finished
             if let page, WebContentHostView.presentation(of: page) === self {
@@ -4473,6 +4522,11 @@ class WebContentHostView: NSView {
         remotePresentation = lease
         objc_setAssociatedObject(page, &Self.presentationKey, lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return lease
+    }
+
+    @objc(phiObservationLayerForPage:viewport:)
+    func observationLayer(for page: NSView, viewport: NSSize) -> CALayer? {
+        remotePresentation?.observe(page, viewport: viewport)
     }
 
     static func isRemotelyPresented(_ page: NSView) -> Bool {
@@ -4576,6 +4630,7 @@ class WebContentHostView: NSView {
     override func layout() {
         super.layout()
         guard !isFrameSyncPaused else { return }
+        remotePresentation?.resizeObservation()
         let target = contentFrame
         for subview in subviews where subview.translatesAutoresizingMaskIntoConstraints && !Self.isRemotelyPresented(subview) {
             if subview.frame != target {

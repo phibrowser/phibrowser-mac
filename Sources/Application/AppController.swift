@@ -417,6 +417,12 @@ import PostHog
             } catch {
                 guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive else { return }
                 AppLogError("Athena preparation or launch failed: \(error)")
+                if case AthenaCanaryInstaller.Failure.newerIncompatibleCompanion = error {
+                    reportTrialAthenaError(NSLocalizedString("settings.athena.newerIncompatible",
+                        value: "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena.",
+                        comment: "Athena settings - Never overwrite a newer incompatible companion"))
+                    return
+                }
                 reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
             }
         }
@@ -456,7 +462,7 @@ import PostHog
                 throw CocoaError(.fileReadNoPermission)
             }
             if let build {
-                if try AthenaCanaryInstaller.buildNumber(at: url) >= build { continue }
+                if try AthenaCanaryInstaller.Build(at: url).reusable(for: build) { continue }
             } else if !candidates.contains(url.resolvingSymlinksInPath()) && !url.pathComponents.contains("AppTranslocation") {
                 continue
             }

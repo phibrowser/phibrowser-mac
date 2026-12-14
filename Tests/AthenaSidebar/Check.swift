@@ -89,6 +89,39 @@
         precondition(privateWindow.results[3]?.contains("closed") == true)
         registry.send(work, 8, "open", initial)
         precondition(work.results[8] == "error")
+        let manager = SpaceManager.shared
+        let previous = manager.spaces.map(\.spaceId)
+        let cancelled = AgentDirectConnection()
+        registry.send(cancelled, 1, "createIncognito", [:])
+        let created = manager.spaces.last!.spaceId
+        precondition(!previous.contains(created) && cancelled.results[1]?.contains(created) == true)
+        registry.send(cancelled, 2, "createIncognito", [:])
+        precondition(cancelled.results[2] == "error")
+        let other = AgentDirectConnection()
+        registry.send(other, 1, "spaces", [:])
+        precondition(other.results[1]?.contains(created) == false)
+        var chosen = open(first, "PhiIncognitoSpace", "incognito")
+        chosen["spaceId"] = created
+        registry.send(other, 2, "open", chosen)
+        precondition(other.results[2] == "error")
+        registry.disconnect(cancelled)
+        precondition(manager.spaces.map(\.spaceId) == previous)
+        registry.send(other, 3, "createIncognito", [:])
+        let used = manager.spaces.last!.spaceId
+        manager.inUse.insert(used)
+        registry.disconnect(other)
+        precondition(manager.spaces.last?.spaceId == used)
+        let own = AgentDirectConnection()
+        registry.send(own, 1, "createIncognito", [:])
+        let requested = manager.spaces.last!.spaceId
+        chosen["spaceId"] = requested
+        registry.send(own, 2, "open", chosen)
+        for _ in 0..<50 where own.results[2] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        precondition(own.results[2]?.contains(requested) == true)
+        registry.send(own, 3, "return", ["attachmentId": first])
+        precondition(own.results[3]?.contains("returned") == true)
+        registry.disconnect(own)
+        precondition(manager.spaces.last?.spaceId == requested)
         print("Sidebar command and ownership checks passed")
     }
 }

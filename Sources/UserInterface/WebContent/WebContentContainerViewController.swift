@@ -481,7 +481,7 @@ class WebContentContainerViewController: NSViewController {
         /// top of the panel.
         static let floatingSidebar: CGFloat = 1100
         /// The omnibox and tab search mount in the window's own view tree
-        /// (`SpaceSessionController.toggleOmniBox` / `toggleSearchTabs`) as
+        /// (`BrowserWindowController.toggleOmniBox` / `SpaceSessionWindowController.toggleSearchTabs`) as
         /// siblings of the floating sidebar host. Both open from the panel's
         /// address bar and search button and anchor to them, so they must
         /// draw above the panel: subview order only settles hit-testing, and

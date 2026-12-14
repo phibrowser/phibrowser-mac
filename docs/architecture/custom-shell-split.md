@@ -28,7 +28,7 @@ Width and window width
   the floating panel's width and the stored frames all took it, so a relaunch
   in a wide window opened the sidebar at the squeezed width.
 - The split's constraints stopped a programmatic resize at 393 (expanded) or
-  200 (collapsed). `ShellWindowController` separately sets `minSize.width = 400`.
+  200 (collapsed). `ShellWindowCoordinator` separately sets `minSize.width = 400`.
 - Expanding where the page cannot give the column its width widened the window
   by the whole column (449 → 699 for a 250 column). At 450 it did not.
 - The floating panel's width was `lastExpandedSidebarWidth`, whatever the
@@ -88,9 +88,13 @@ ShellSplitViewController.view            TitlebarTransparentView
 └─ floatingSidebarHost.view
 ```
 
-`sidebarHost`, `contentHost` and `floatingSidebarHost` are the same
-controllers with the same views as before, so the Space-switch band slide, the
-hosted capture and the session install/conceal paths work on them unchanged.
+`sidebarHost` holds the window's docked sidebar (`ShellSplitViewController.sidebar`).
+`floatingSidebarHost` manages one floating panel with its own sidebar. Each
+sidebar shares its header, Spaces strip and bottom bar across sessions and
+keeps a separate page of pinned tabs and tab list for each resident Space.
+`contentHost` holds the sessions' page trees. See
+[Space runtime behavior](../../Sources/States/Space/README.md) for the rules
+for switching and capturing these views.
 
 The column sits above the page area because the two overlap while the column
 is collapsed or a toggle is in flight. Both paint the same material.
@@ -191,7 +195,7 @@ turn of the main queue.
 
 `sidebarCollapsedPublisher` is not coalesced: its consumers have to see the
 state at the start of the toggle it belongs to. They are the traffic lights
-(`SpaceSessionController`, already delivered on the next main-queue turn),
+(`SpaceSessionWindowController`, already delivered on the next main-queue turn),
 the floating host's availability, the sidebar header, the page header's
 borrowed buttons, the placeholder shell, the side address bar, the sidebar
 and floating sidebar controllers, and the page tree's sidebar-side inset
@@ -421,11 +425,12 @@ decrement moving it 10pt.
 
 ## Residents
 
-Residents keep `heldWidth`: a hidden one must not follow a divider drag. They
-are pinned to the column and nothing else. The NSSplitView shell also pinned
-hidden ones to the split view's edge, because AppKit slid the column's frame
-on every animation frame; the column now slides by its layer and its frame
-stays put. Page trees keep catching up in `install`.
+The sidebar's hidden pages (`SidebarPageContainerView`) keep `heldWidth`: a
+hidden one must not follow a divider drag. They are pinned to their container
+and nothing else. The NSSplitView shell also pinned hidden residents to the
+split view's edge, because AppKit slid the column's frame on every animation
+frame; the column now slides by its layer and its frame stays put. Page trees
+keep catching up in `install`.
 
 ## Measured
 

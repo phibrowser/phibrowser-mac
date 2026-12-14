@@ -124,6 +124,12 @@ import PostHog
     }
     
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ApplicationState.isAthenaPage {
+            // No login, token recovery, telemetry, updates or Agent listener.
+            ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
+            hasFinishedLaunching = true
+            return
+        }
         // Resolve the synchronous browser-access gate before Chromium asks
         // whether its windows may be shown. The async refresh below can still
         // recover a fresher shared credential snapshot afterwards.
@@ -472,6 +478,12 @@ import PostHog
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
+        if ApplicationState.isAthenaPage {
+            UserDefaultsRegistration.registerDefaults()
+            MainActor.assumeIsolated { _ = SpaceManager.shared }
+            chromiumBridge?.applicationWillFinishLaunching(notification)
+            return
+        }
 
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.publishBrowserAI(false)
@@ -933,7 +945,7 @@ import PostHog
         requiresVisibleRegularWindow: Bool,
         requiresActiveApp: Bool
     ) -> Bool {
-        let windows = SpaceSessionControllersManager.shared
+        let windows = BrowserWindowControllersManager.shared
         return Self.mayForwardExternalOpenNow(
             hasLoadedURLRules: SpaceManager.shared.hasLoadedURLRules,
             opensInKiosk:
@@ -998,7 +1010,7 @@ import PostHog
             let isReady = self.isPendingColdOpenBatchReady
             if !isReady,
                self.pendingColdOpenRequiresVisibleRegularWindow {
-                if !SpaceSessionControllersManager.shared
+                if !BrowserWindowControllersManager.shared
                         .hasVisibleRegularBrowserWindow,
                    !self.requestedRegularWindowForPendingKioskOpen,
                    self.coldOpenURLForwardAttempts
@@ -1294,7 +1306,7 @@ import PostHog
         let profileId = manager.profileId(
             forURLRuleTargetSpaceId: targetSpaceId
         )
-        let activeProfileId = SpaceSessionControllersManager.shared
+        let activeProfileId = BrowserWindowControllersManager.shared
             .activeWindowController?.profileId ?? "none"
         AppLogDebug(
             "[ExternalKioskRouting] resolved identity targetSpace=\(targetSpaceId) "
@@ -1416,7 +1428,7 @@ import PostHog
         defaultSpaceId: String,
         returnApplication: NSRunningApplication?
     ) {
-        let controllers = SpaceSessionControllersManager.shared
+        let controllers = BrowserWindowControllersManager.shared
             .getAllWindows()
         // A hosted shell is visible for every session of its slot; only the
         // presented one can host the chooser.
@@ -1597,7 +1609,7 @@ import PostHog
             // window. Ask Chromium to create/reopen one only when neither a
             // live nor a dangling browser already exists.
             if !pendingKioskOwnsPostLoginPresentation,
-               SpaceSessionControllersManager.shared.getFirstAvailableWindowId() == nil {
+               BrowserWindowControllersManager.shared.getFirstAvailableWindowId() == nil {
                 ChromiumLauncher.sharedInstance().bridge?
                     .applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             }
@@ -1687,7 +1699,7 @@ import PostHog
             self.pendingHotKioskPresentationInFlight = false
             self.pendingHotKioskPresentationWorkItem = nil
             guard ApplicationState.shared.canUseBrowser,
-                  SpaceSessionControllersManager.shared
+                  BrowserWindowControllersManager.shared
                     .getFirstAvailableWindowId() == nil else {
                 return
             }

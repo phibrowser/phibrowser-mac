@@ -435,6 +435,7 @@ private struct TouchLongPressModifier: ViewModifier {
     let action: () -> Void
 
     func body(content: Content) -> some View {
+        #if compiler(>=6.4)
         if #available(macOS 27, *) {
             content.highPriorityGesture(
                 LongPressGesture(inputKinds: .directTouch).onEnded { _ in action() }
@@ -442,6 +443,9 @@ private struct TouchLongPressModifier: ViewModifier {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 

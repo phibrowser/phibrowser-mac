@@ -123,3 +123,161 @@ confirm through network capture that the default application state makes no
 requests to `*.phibrowser.com`. Build Canary or the relevant official scheme
 separately to confirm that its updater and other official-only components are
 unchanged.
+
+## Athena remote layer experiment (2026-12-14)
+
+Build only in an isolated checkout with the matching r158 framework.
+Add `'OTHER_SWIFT_FLAGS=$(inherited) -D PHI_LAYER_PROBE'` to the OpenSource
+build command above. The normal app never enables this probe. Athena's
+Debug renderer lab starts the test binary with a separate user data directory,
+a local fixture URL and `--athena-layer-probe`. The guest uses per-tab
+drawing to avoid sharing a whole Space. The lab samples Chromium's existing
+CALayerHost contextId, a private implementation detail, and forwards only
+basic input for the bound test page. This is for local experiments with
+synthetic data only. Do not ship the flag or aim it at a user's profile.
+The observed r158 page repainted in Athena even after the source window was
+ordered out with background throttling disabled. The default configuration
+could lose its drawing context on hide. See Athena's mac/docs/cef-plan.md
+for the receiver, checks and limitations.
+
+### Remote Cocoa variant (2026-12-14)
+
+In the isolated checkout, use the arm64 Phi Framework from
+`chromium-phibrowser` branch `phi-r158-athena-remote-cocoa` at `ca920c7248a2`.
+The framework version alone cannot identify this build. The stock framework
+has no `PhiNativeViewLab` entry point. Rebuild the OpenSource app with the
+same Swift flag as above. Use Athena's Debug launcher with
+`--check-native-click`, `--check-native-input` or `--native`.
+
+The launcher starts a disposable process with `--athena-native-lab` and
+`--athena-layer-probe`. The child takes the inherited Mach send right from
+registered slot 2 before AppKit startup. The first local fixture tab creates
+a synthetic session, then the guest attaches the second tab's WebContents
+to Chromium's Remote Cocoa host. The chat variant skips the seed tab.
+Only the initial local URL and bound tab are supported. The guest exits
+on a tab or address change. No layer identifier or stdin event stream is
+used on this path. The isolated process is the lifetime boundary.
+
+The client must show its parent view after the widget arrives so Chromium
+refreshes visibility. A hidden widget can accept first responder status
+without receiving a click. The loopback click and cross-tab session tests
+passed on r158. The experiment does not connect to a running user profile
+or establish a production trust boundary.
+
+### Returning a Remote Cocoa tab (2026-12-14)
+
+Use the experimental arm64 framework at `00a15767b936` for the handoff
+fixture. The original native input checks also run with this build.
+Athena starts a disposable guest with a pipe for two fixed commands.
+The take command changes the viewport to the sidebar size. Return calls
+ViewsHostableDetach while retaining the application connection. The shell
+must reinsert the local view into its old container and restore the current
+container bounds. Reusing the attached view frame left a small page in
+the corner. The automated test checks a new key in the restored browser
+after confirming the existing draft and scroll offset survived. This lab
+does not expose a listener or attach to a running personal browser.
+
+### Dedicated page guest (2026-12-14)
+
+The paired Athena build requires Chromium experiment `5fe456635f8c` or a
+compatible build. This mode is separate from the interactive handoff lab.
+Each trusted local document gets a fresh user-data directory and a distinct
+guest launched with an inherited Mach right and a private input pipe.
+No live profile selection or discovery is implemented in this mode.
+The first line names the short-lived local page. Do not log it. Subsequent
+lines carry bounds. The guest waits for a stable browser window and asks
+for strict tab creation. It rejects a changed foreground tab or URL. These
+checks do not replace a browser navigation policy or signed peer validation.
+
+Close the pipe to end the guest. Do not call exit on the reader thread.
+On December 14, fifteen OSS child crash reports had the same fault in
+AcceleratedWidgetMac destruction during ViewsHostableDetach. A concurrent
+worker was running exit handlers while the UI thread used the widget map.
+The guest now detaches and exits on the main thread. The host keeps its
+Mojo receiver alive until guest termination. Check child statuses and
+DiagnosticReports as well as the host exit code.
+
+### Trusted document admission (2026-12-14)
+
+Use the framework at `88679aaa216c` or a compatible one. The first line of
+the inherited pipe is now a per-endpoint 64-hex-digit navigation secret,
+followed by the local document URL and bounded size messages. Never print
+the pipe or put its contents in process arguments. The guest binds the
+document before strict tab creation. The Chromium navigation throttle adds
+X-Athena-Launch only for the assigned primary document. It cancels other
+navigations and redirects in that guest and refuses popup creation.
+A browser without the binding entry must fail preflight. The user-profile
+handoff path must never be given a trusted document capability.
+
+### Signed companion guest (2026-12-14)
+
+A dedicated document guest authenticates its parent against the matching
+signed Athena channel before using a new temporary profile. The OSS test
+build still uses the pinned local development path. Do not reuse an
+existing directory. At launch the page process initializes the Chromium
+bridge without the normal login, sync, update and Agent startup sequence.
+Keep the guest decision process-local. Do not persist guest mode as the
+user's browser preference. The regular browser launch is unchanged.
+
+### Reuse the mapped guest framework (2026-12-14)
+
+Two signed QA page guests timed out without a document or remote widget.
+Post-timeout samples showed each main thread idle in AppKit. Both samples
+listed two images of the same Phi Framework UUID at different base
+addresses. The executable's linked copy came from a relocated
+`Phi Canary.app.bundle`, while the active `ChromeMain` was in the original
+`Phi Canary.app`. The native bridge delegate is installed before entering
+Chromium. A second framework instance can disconnect that delegate from
+startup. The samples establish duplicate loading, not the delegate's state.
+
+For disposable document guests and the compiled-in live QA role,
+`ChromiumLauncher` resolves the mapped image from the bridge and view
+provider classes. It reopens only that image with `RTLD_NOLOAD`, restricts
+symbol lookup to it and checks that `ChromeMain` belongs to the same image.
+A mismatched or missing provider fails with exit 53. The ordinary browser
+keeps its existing launch path. Run `build-scripts/test-chromium-guest-image.sh`
+for the isolated mapped-image test. Repeat concurrent signed page and
+handoff checks after packaging. Confirm one framework image per process,
+delivery of both documents and clean child termination.
+
+### Shared disposable page guest (2026-12-14)
+
+Athena can append `--athena-multi-page` to `--athena-page-guest` and the
+fresh profile arguments when both applications have the matching native
+view pool ABI. Without this flag, the single-document and live check paths
+retain their existing behavior. The guest verifies the same parent and
+directory, waits up to 20 seconds for a stable launch window, hides it
+and consumes one inherited Mach right for all views. Each document uses
+its own Chromium view outside the launch tab strip. The framework owns
+the navigation boundary, storage partition and Reader isolation.
+
+Stdin carries one UTF-8 JSON object per line, up to 8192 bytes including
+LF. Every command has an operation and a lowercase UUID. Open adds a
+loopback endpoint URL, navigation secret, Reader boolean and dimensions
+from 1 through 4096. Resize carries dimensions. Close needs only the
+operation and ID. Never log the input. Up to 32 documents can be pending
+or attached at once. Commands arriving during startup update the pending
+set, so closing a pending document skips creation. An invalid command,
+duplicate active ID or capacity violation ends the guest.
+
+Stdout replies carry only the ID and state. An attached reply confirms
+the native view connection. A failed or closed reply releases that ID
+after any native view has been synchronously detached. A queued resize or
+close after a failure is ignored. Athena closes stdin after the last
+terminal reply. EOF detaches remaining views and releases the pool before
+main-thread exit.
+
+Run `build-scripts/test-athena-page-pool.sh` to type-check the Objective-C
+boundary and exercise the Swift pipe loop with a substitute launcher and
+native provider. A signed build must separately check concurrent painting,
+input, Reader isolation, navigation policy and clean guest termination.
+
+On 2026-12-15 the optional pool bridge began checking each Objective-C
+method against the compiled provider protocol. This uses the current
+architecture's BOOL encoding. Check the provider before consuming its
+Mach right, the pool before opening a document and the returned page
+before interacting with it. A rejected page is detached when its return
+method is compatible. The isolated page-pool test now also exercises
+separate provider, pool and page classes and incompatible parameter widths.
+These checks concern the private v1 methods only and do not pin a Chromium
+patch version or change the dedicated guest path.

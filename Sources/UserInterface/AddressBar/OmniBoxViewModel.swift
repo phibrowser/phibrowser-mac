@@ -929,7 +929,7 @@ class OmniBoxViewModel: ObservableObject {
     private func withOpenTabIcon(_ suggestion: OmniBoxSuggestion) -> OmniBoxSuggestion {
         guard suggestion.isOpenTab else { return suggestion }
         let names = [suggestion.title, suggestion.subtitle]
-        let tab = SpaceSessionControllersManager.shared.getAllWindows()
+        let tab = BrowserWindowControllersManager.shared.getAllWindows()
             .lazy
             .map(\.browserState)
             .filter { [profileId = browserState.profileId] in $0.profileId == profileId }

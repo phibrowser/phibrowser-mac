@@ -141,7 +141,7 @@ extension BrowserState {
             let check = { [weak self] in
                 do {
                     guard let self, self.travelBackAllowed,
-                          SpaceSessionControllersManager.shared.getBrowserState(for: self.windowId) === self else {
+                          BrowserWindowControllersManager.shared.getBrowserState(for: self.windowId) === self else {
                         throw TravelBackFailure.targetChanged
                     }
                     guard ProcessInfo.processInfo.systemUptime < deadline else {
@@ -175,7 +175,7 @@ extension BrowserState {
     private func travelBackCheck(_ tabs: [Tab], deadline: Double) throws {
         guard travelBackAllowed, ProcessInfo.processInfo.systemUptime < deadline,
               SpaceManager.shared.slot(forWindowId: windowId)?.activeSpaceId == spaceId,
-              SpaceSessionControllersManager.shared.getBrowserState(for: windowId) === self,
+              BrowserWindowControllersManager.shared.getBrowserState(for: windowId) === self,
               tabs.allSatisfy({ resolveTab($0.guid) === $0 && $0.webContentWrapper != nil }) else {
             throw TravelBackFailure.targetChanged
         }
@@ -280,7 +280,7 @@ extension BrowserState {
         // inactive. Cooperative activation is declined on macOS 26 (see
         // `AppController.showSettings`), so take the foreground outright.
         NSApp.activate(ignoringOtherApps: true)
-        SpaceSessionControllersManager.shared.controller(for: windowId)?.window?.makeKeyAndOrderFront(nil)
+        BrowserWindowControllersManager.shared.controller(for: windowId)?.window?.makeKeyAndOrderFront(nil)
         let identifier = chatIdentifier(for: destination)
         // Request-driven creation bypasses the view's historical 300 ms timer.
         createAIChatTab(for: identifier, chromeTabId: destination.guid)

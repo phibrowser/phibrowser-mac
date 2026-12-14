@@ -102,7 +102,7 @@ extension AppController {
             // Passwords auto-install (PhiICloudPasswordsExternalLoader). Defer
             // clears it on every exit.
             PhiChromiumCoordinator.shared.isBackupImportInProgress = true
-            SpaceSessionControllersManager.shared.revokeOmniboxContexts(reason: "store_closed")
+            BrowserWindowControllersManager.shared.revokeOmniboxContexts(reason: "store_closed")
             Self.createMissingChromiumProfiles(
                 for: staging.referencedProfileIds,
                 displayNames: staging.profileDisplayNames

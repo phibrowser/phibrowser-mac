@@ -374,7 +374,7 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
     /// A reopen that replayed the Window's presented Space and parked its
     /// sibling: the saved entry names both, the replayed window claims it,
     /// and the park receipt records the sibling as a ghost.
-    private func reopenWithSiblingParked() async throws -> (SpaceWindowSlot, SpaceSessionController) {
+    private func reopenWithSiblingParked() async throws -> (SpaceWindowSlot, SpaceSessionWindowController) {
         manager.discardSpacePrewarm()
         XCTAssertTrue(account.userDefaults.set([[
             "activeSpaceId": LocalStore.defaultSpaceId, "isLandingEntry": true,
@@ -399,7 +399,7 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
     /// Space the slot opened on are marked for concealment first.
     @discardableResult
     private func arrive(in slot: SpaceWindowSlot, spaceId: String,
-                        profileId: String = "Default") -> SpaceSessionController {
+                        profileId: String = "Default") -> SpaceSessionWindowController {
         if SpaceWindowSlot.concealsRestoredSibling(isRestoredWindow: true,
                                                    slotActiveSpaceId: slot.activeSpaceId,
                                                    windowSpaceId: spaceId) {
@@ -411,7 +411,7 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         state.tabs = [Tab(guid: nextWindowId, url: "https://example.test", isActive: true,
                           index: 0, title: spaceId)]
         state.updateNormalTabs()
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: nextWindowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: nextWindowId,
             profileId: state.profileId, spaceId: spaceId, account: account, slot: slot,
             browserState: state, dormant: true)
         slot.registerWindow(session, for: spaceId)

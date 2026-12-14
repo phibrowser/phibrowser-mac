@@ -250,10 +250,219 @@ The trial browser uses the Phi Sparkle menu and automatic checks. Package it
 with `APPCAST_PATH=phi-athena-canary-nightly/appcast`. The trial checks its
 dedicated feed even when regular Canary has a saved feed override. Browser
 updates replace the full trial bundle, including its extensions and embedded
-companion installer. Athena can also advance independently through its own feed.
+companion installer. The paired companion introduced on 2026-12-15 follows
+the trial update cycle. Its independent appcast is unset. Only the daily
+browser registers the trial extensions. Athena's private page and temporary
+guests use the already authenticated Chromium image without registration.
+
+Use `bash build-scripts/test-athena-installer.sh "/path/to/Phi Canary.app"`
+to exercise extraction, signature checking and same-build reuse on a signed
+trial containing a paired Athena ZIP. The check substitutes an isolated
+destination, a fixed Canary identity and no running processes. It never
+installs into the user's Applications folder or starts a companion.
 Trials shipped without the browser updater require one manual replacement.
 The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,
 quit the trial apps, install a signed regular Canary with newer extensions,
 then run that command. It points the four shared registrations at the regular
 CRXs and opens the browser. The regular extensions carry their regular OTA URLs.
+
+## Experimental Athena user-tab handoff (2026-12-14)
+
+The private direct channel accepts one attachment per verified current
+Athena main executable connection. The route runs before extension
+routing. Delegated connections, helpers, legacy identifiers and anonymous
+peers cannot request a view. The page must already exist and be driven.
+Only the focused user tab in a normal per-tab HTTP(S) host is supported.
+The guest checks both the window and tab profile, the live Chromium target,
+the user-assignable profile list and the original AppKit container.
+Incognito, kiosk, agent Space, split, fullscreen, inspected and shared
+content-surface windows are excluded. No tab is created or navigated.
+
+- `agentSpace.athena.list` first asks the eligible signed driver to
+  identify its attached targets on its own connection. Phi intersects
+  this list with the live user-space drive registry. No eligible
+  driver yields an empty list. Only a profile ID, target ID, display
+  host and a short-lived choice ID are sent to the native picker.
+  Choices are scoped to that connection, expire after 30 seconds and
+  are consumed in one attempt. Phi rechecks the original tab object,
+  target, profile, host, eligibility and live driver when selected.
+- `agentSpace.athena.preview` requires that choice and binds the socket, target, profile, attachment
+  UUID and one eligible driver. Its Mach service name must be
+  `com.phibrowser.athena.view.<lowercase attachment UUID>`. The native
+  client independently verifies widget attachment. A successful socket
+  response only reports the browser's side.
+- `agentSpace.athena.pauseAndDrain` requires the same identifiers, driver
+  and service PIDs. It reclaims the tab before requesting the drain.
+- `agentSpace.athena.resize` and `agentSpace.athena.return` require an
+  acknowledged drain on that connection. Sizes are integer points in
+  1 through 4096. Returning restores the original container's current
+  content frame and requests focus. Disconnect or revocation detaches
+  the remote view without activating a different window. The browser
+  must never reinsert a stale view in a host that switched tabs.
+- `agentSpace.athena.revoked` is terminal. Treat a lost connection,
+  changed host, missing widget or unconfirmed drain as a failed transfer.
+
+Phi applies the existing tab reclaim and asks the sole verified first-party
+agent connection to drain its target. The challenge correlates a reply
+on that exact socket. It carries no privilege on a different connection.
+An acknowledgement is accepted only while the same tab, profile, driver,
+requester and reclaim still exist. Unsupported drivers and ambiguous
+owners cannot confirm a transfer. The existing reclaim can remain in
+effect after an unsuccessful transfer. Hand back using the browser UI.
+
+Direct Sentinel agents retain the existing first-party predicate. For
+an Athena-owned driver, the connection also needs a live audit-token
+match for the signed bundled Node executable, the expected phi-agent
+component argument, the signed bundled Runner as its direct parent and
+the same verified Athena main process as that Runner's parent. The app
+cross-checks both PIDs with the current supervisor over its owned host
+socket. The TCP or WebSocket peer cannot assert its own eligibility.
+The two PIDs identify processes and authorize nothing alone. A delegated
+session or arbitrary companion-launched helper remains ineligible.
+
+A joint signed-process test is required to verify the deployment's
+actual ancestry and ownership. A failing check keeps controls blocked.
+
+### Remote view peer identity (2026-12-14)
+
+The same-channel signed browser and Athena each set a Developer ID process
+requirement on the Mojo endpoint. The per-view service name travels on the
+authenticated control channel. The receiver validates the selected tab and
+profile separately. Treat a disconnected page as unavailable. A connected
+pipe alone cannot prove a widget arrived.
+
+The local signed sibling test uses the additional Swift and Objective-C
+ATHENA_LIVE_QA build condition and a clean temporary directory. Its browser
+opens the loopback document first and returns it to the same container on
+detach. The test has no agent or user profile. See Athena mac/docs/phi-ownership.md.
+
+The ATHENA_LIVE_QA transport fixture publishes its own private socket under
+the temporary guest root and skips the ordinary sweep of other browser
+socket directories. The signed host must see an empty list and a rejected
+unbound preview. The guest stops this listener before exit. Ordinary
+document guests do not start this listener.
+
+### Shared compositor transfer (2026-12-14)
+
+The signed sibling at Chromium `0af084174ff0` supports individual paired
+views on a shared PhiContentSurface. An older runtime without the capability
+is rejected for that layout. Reserve the direct, visible tab view with
+WebContentHostView.beginRemotePresentation before attaching it. Detach
+inside the lease. The active lease excludes the view from local placement.
+It cannot remount it after a replacement or move. The browser compositor
+must give this page its own layer tree even after a renderer replacement.
+Other pages keep the shared surface. Never move the window compositor.
+The named QA check confirmed a non-nil shared surface, visible remote page,
+one document, preserved draft and scroll, original viewport after return
+and a clean guest exit. Multi-window and stale-target acceptance remain
+separate release checks.
+
+### Driven live tab ownership (2026-12-14)
+
+A new tab from makeTab(fromBridgeInfo:windowId:) carries a window ID and
+can have no stored profile. Authenticate its profile against the current
+Chromium profile list, the window's profile, the tab's window identifier
+and membership of that exact object in the visible window's tabs.
+Any explicit conflicting tab profile still vetoes selection. Reading
+the bridge synchronously avoids relying on a potentially empty cached
+list in a fresh process. Never persist names or start sync to make a
+target eligible.
+
+The signed offline driver exercise passed with both compositor modes.
+It requires a real supervised signed Nikai process, checks that the
+browser itself observed the drive, rejects ungranted selection, transfers
+one already-loaded local page, verifies refusal after takeover and returns
+the same document. It uses a temporary user data directory.
+
+### Disposable process lifetime (2026-12-14)
+
+Two page guests outlived a failed three-view fixture. Watch the validated
+parent before entering Chromium. After its exit allow two seconds for
+normal teardown before leaving a still orphaned process without invoking
+global destructors on the dispatch worker. This is restricted to the
+disposable guest and local live check. The ordinary user browser never
+uses it. Terminating the signed QA host during two-page startup left
+neither guest running after five seconds. This test does not distinguish
+pipe cleanup from the process observer or explain the original timeout.
+
+## Athena sidebar pages (2026-12-15)
+
+The direct Athena main executable role can request a new ordinary browser
+tab from the native sidebar. It uses one verified socket per attachment.
+The existing driven-tab protocol above still requires its driver, profile
+and drain checks. Sidebar requests cannot name existing browser targets,
+inspect another page, read cookies, execute scripts or send agent commands.
+
+The Space catalog returns the Space ID and name, the bound profile ID and
+display name, and the Space's mode. A profile can back multiple Spaces.
+The native selector must preserve the exact Space ID. Opening requires
+that ID, the expected profile and mode, an attachment UUID, its derived
+service name, an HTTP(S) URL and bounded dimensions. Only the current
+account's active store can admit pages. A removed Space, reassigned
+profile or switched store invalidates the attachment.
+
+An independent Space window slot takes the selected Space as its initial
+session. The hidden Chromium Browser must report the requested profile and
+browser type before navigation. The registered window and browser state
+must agree with the original Space and slot to attach. Each tab owns an
+independent native view lease. Opening expires after ten seconds. Up to
+32 connections may be opening or attached.
+
+Regular mode uses the selected Space's profile. Existing Incognito Spaces
+use the named Incognito Space off-the-record context. Standalone private
+windows have no equivalent Space binding. Temporary mode is unavailable.
+A shadow browser's unique temporary context has no regular window or view
+lease to return to the user. Do not substitute another mode.
+
+The same socket and UUID authorize info, resize, navigate, back, forward,
+reload, stop, close and return. Each operation rechecks the original
+window, tab, profile, native presentation and absence of agent control.
+Return restores the existing view and activates its browser window.
+Disconnect ends the lease. A replacement focused tab is never a command
+target. Do not log URLs, page titles or profile details.
+
+Run `build-scripts/test-athena-sidebar.sh` for isolated protocol and
+ownership checks. The fixture substitutes the socket, profile list,
+browser, native views and driver registry. It never opens a real profile.
+Verify signing, simultaneous rendering and return with the paired
+isolated QA process before enabling this path for production.
+
+On 2026-12-15 the signed isolated Space test created a focused Chromium
+tab and loaded its page, but the view had neither a window nor an AppKit
+container. A never-shown window can skip the appearance callback that
+installs the focused-tab observer. The sidebar now runs the existing
+minimized-window content mount once for such a tab, lays out its native
+session and waits for the view to belong to that exact window. This step
+never orders the shell on screen. The isolated fixture starts unmounted
+and requires one preparation per session.
+
+### Switching sidebar tabs (2026-12-15)
+
+With the signed 158.0.8127.127 runtime, opening a second remote widget
+disconnected the first widget even though the original Space, tab, view,
+window, target and presentation lease all still matched. Park the current
+page before attaching another. Parking returns its view to the hidden
+Space session without activation. Keep the original tab and verified
+socket alive. The only permitted commands while parked are close and
+resume. Resume requires a new one-use rendezvous UUID and bounds. The
+public attachment ID stays the same throughout. Both observation and
+resume verify the original target, view, container, window, slot, Space,
+profile and absence of a competing driver. The offline suite exercises
+multiple transitions, repeated and cross-session service names, command
+rejection while parked and closing a parked page.
+
+### New Incognito Space (2026-12-15)
+
+The sidebar catalog reports canCreateIncognito separately from whether
+an Incognito Space already exists. On an explicit user request the same
+authenticated connection sends createIncognito with an empty object.
+The result is one complete Space row. Open that exact row on that
+connection. The Space, profile and active account store are verified
+again before creating the Browser. Another sidebar socket cannot claim a
+pending Space. Cancel by disconnecting. The registry may discard only its
+new descriptor while no slot has selected it, started a spawn or acquired
+a window. After a successful spawn the regular Incognito Space lifecycle
+applies, including on return to Phi. All Incognito Spaces share their
+named off-the-record context. Creating a new one does not clear or fork
+the private session.

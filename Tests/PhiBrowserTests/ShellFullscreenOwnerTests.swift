@@ -262,7 +262,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
 
     /// A shell presenting the first of `spaceIds`, each Space with one
     /// focused tab.
-    private func makeSlot(spaceIds: [String]) throws -> (SpaceWindowSlot, [SpaceSessionController]) {
+    private func makeSlot(spaceIds: [String]) throws -> (SpaceWindowSlot, [SpaceSessionWindowController]) {
         let slot = SpaceWindowSlot(manager: manager, initialSpaceId: spaceIds[0])
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
@@ -279,7 +279,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
             state.tabs = [tab]
             state.updateNormalTabs()
             state.focusingTab = tab
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: spaceId, account: store.account,
                 slot: slot, browserState: state, dormant: true)
             slot.registerWindow(session, for: spaceId)
@@ -294,7 +294,7 @@ final class ShellFullscreenOwnerTests: XCTestCase {
     /// runs, which holds the move for the settle. This host has one display,
     /// so the shell is ordered out (AppKit pulls a shown titled window back
     /// onto a screen) and put off every screen to make the main one another.
-    private func requestDisplayMove(_ slot: SpaceWindowSlot, by session: SpaceSessionController) throws {
+    private func requestDisplayMove(_ slot: SpaceWindowSlot, by session: SpaceSessionWindowController) throws {
         let shell = try XCTUnwrap(slot.shell)
         shell.window.orderOut(nil)
         shell.window.setFrameOrigin(NSPoint(x: -20000, y: -20000))

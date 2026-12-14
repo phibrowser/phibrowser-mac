@@ -42,7 +42,7 @@ extension Tab: SidebarItem {
     
     func performAction(with owner: SidebarTabListItemOwner?) {
         Task { @MainActor [windowId] in
-            SpaceSessionControllersManager.shared
+            BrowserWindowControllersManager.shared
                 .getBrowserState(for: windowId)?
                 .clearGroupOverview()
         }
@@ -55,7 +55,7 @@ extension Tab: SidebarItem {
 extension Tab: ContextMenuRepresentable {
     @MainActor func makeContextMenu(on menu: NSMenu) {
         menu.removeAllItems()
-        contextMenuOwnerState = SpaceSessionControllersManager.shared
+        contextMenuOwnerState = BrowserWindowControllersManager.shared
             .controllerUnderContextClick()?.browserState
 
         var items: [NSMenuItem] = []
@@ -83,7 +83,7 @@ extension Tab: ContextMenuRepresentable {
                     ? NSLocalizedString("sidebar.tabContextMenu.unpinLiveSplit", value: "Unpin Split", comment: "Tab context menu - Remove the pin from a live split")
                     : NSLocalizedString("sidebar.tabContextMenu.pinSplit", value: "Pin Split", comment: "Tab context menu - Pin the split that contains this tab")
                 let item = NSMenuItem(title: title,
-                                      action: #selector(SpaceSessionController.togglePinSplit(_:)),
+                                      action: #selector(SpaceSessionWindowController.togglePinSplit(_:)),
                                       keyEquivalent: "")
                 item.representedObject = liveGroup.id
                 pinItem = item
@@ -93,13 +93,13 @@ extension Tab: ContextMenuRepresentable {
                 // drops the link and reopens every URL as a fresh non-pinned
                 // split.
                 let item = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.unpinClosedSplit", value: "Unpin Split", comment: "Tab context menu - Remove the pin from a closed pinned split"),
-                                      action: #selector(SpaceSessionController.unpinClosedPinnedSplit(_:)),
+                                      action: #selector(SpaceSessionWindowController.unpinClosedPinnedSplit(_:)),
                                       keyEquivalent: "")
                 item.representedObject = dbGuids
                 pinItem = item
             } else {
                 let item = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.pinTab", value: "Pin", comment: "Tab context menu - Menu item to pin the selected tab"),
-                                      action: #selector(SpaceSessionController.togglePin(_:)),
+                                      action: #selector(SpaceSessionWindowController.togglePin(_:)),
                                       keyEquivalent: "")
                 if isPinned {
                     item.title = NSLocalizedString("sidebar.tabContextMenu.unpinTab", value: "Unpin", comment: "Tab context menu - Menu item to unpin the selected tab")
@@ -186,7 +186,7 @@ extension Tab: ContextMenuRepresentable {
                 items.append(copyPaneURLItem)
             }
         } else {
-            let copyUrlItem = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.copyTabURL", value: "Copy Link", comment: "Tab context menu - Menu item to copy the tab URL to clipboard"), action: #selector(SpaceSessionController.myCopyLink(_:)), keyEquivalent: "")
+            let copyUrlItem = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.copyTabURL", value: "Copy Link", comment: "Tab context menu - Menu item to copy the tab URL to clipboard"), action: #selector(SpaceSessionWindowController.myCopyLink(_:)), keyEquivalent: "")
             if browserStateForMenu?.focusingTab?.guid == guid {
                 applyCopyURLShortcut(to: copyUrlItem)
             }
@@ -465,11 +465,11 @@ extension Tab: ContextMenuRepresentable {
         }
         
         if !isPinned || (isPinned && isOpenned) {
-            let closeItem = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.closeTab", value: "Close", comment: "Tab context menu - Menu item to close the selected tab"), action: #selector(SpaceSessionController.closeTab(_:)), keyEquivalent: "")
+            let closeItem = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.closeTab", value: "Close", comment: "Tab context menu - Menu item to close the selected tab"), action: #selector(SpaceSessionWindowController.closeTab(_:)), keyEquivalent: "")
             items.append(closeItem)
         }
         
-        let closeOther = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.closeOtherTabs", value: "Close Other Tabs", comment: "Tab context menu - Menu item to close all tabs except the selected one"), action: #selector(SpaceSessionController.closeOther(_:)), keyEquivalent: "")
+        let closeOther = NSMenuItem(title: NSLocalizedString("sidebar.tabContextMenu.closeOtherTabs", value: "Close Other Tabs", comment: "Tab context menu - Menu item to close all tabs except the selected one"), action: #selector(SpaceSessionWindowController.closeOther(_:)), keyEquivalent: "")
         closeOther.target = browserStateForMenu?.windowController
         items.append(closeOther)
 
@@ -480,7 +480,7 @@ extension Tab: ContextMenuRepresentable {
             for direction in BrowserState.TabCloseDirection.allCases {
                 let item = NSMenuItem(
                     title: direction.menuTitle(isHorizontal: state.layoutMode.isTraditional),
-                    action: #selector(SpaceSessionController.closeTabsInDirection(_:)),
+                    action: #selector(SpaceSessionWindowController.closeTabsInDirection(_:)),
                     keyEquivalent: "")
                 item.tag = direction.rawValue
                 item.target = state.windowController
@@ -499,7 +499,7 @@ extension Tab: ContextMenuRepresentable {
     /// The Space this tab's (or bookmark's) context-menu actions run against:
     /// the one the menu was opened from, else the active one.
     private var contextMenuState: BrowserState? {
-        contextMenuOwnerState ?? SpaceSessionControllersManager.shared.activeWindowController?.browserState
+        contextMenuOwnerState ?? BrowserWindowControllersManager.shared.activeWindowController?.browserState
     }
 
     /// Change Name…, Change Icon… and, once either is set, Reset Name and
@@ -629,9 +629,9 @@ extension Tab: ContextMenuRepresentable {
         }
     }
 
-    @MainActor private var contextMenuWindowController: SpaceSessionController? {
+    @MainActor private var contextMenuWindowController: BrowserWindowController? {
         contextMenuState?.windowController
-            ?? SpaceSessionControllersManager.shared.activeWindowController
+            ?? BrowserWindowControllersManager.shared.activeWindowController
     }
 
     private func applyCopyURLShortcut(to item: NSMenuItem) {
@@ -913,7 +913,7 @@ extension Tab: ContextMenuRepresentable {
         if isPinned {
             return
         }
-        let browserState = SpaceSessionControllersManager.shared
+        let browserState = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
         let inHorizontalStrip = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
         if !inHorizontalStrip, isBookmarkBackedTab(state: browserState) {
@@ -1014,7 +1014,7 @@ extension Tab: ContextMenuRepresentable {
     private func appendMoveToSpaceMenuItems(into items: inout [NSMenuItem], isSplitCell: Bool) {
         guard !isPinned, !isSplitCell,
               PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue() else { return }
-        let sourceState = SpaceSessionControllersManager.shared.getBrowserState(for: windowId)
+        let sourceState = BrowserWindowControllersManager.shared.getBrowserState(for: windowId)
         guard let sourceState, !sourceState.isIncognito,
               !isBookmarkBackedTab(state: sourceState) else { return }
 
@@ -1118,7 +1118,7 @@ extension Tab: ContextMenuRepresentable {
             AppLogDebug("[TAB_GROUPS] addToNewTabGroup: no bridge available")
             return
         }
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
         // A bookmark-opened tab is Phi-managed (its bookmark guid lives in
@@ -1153,7 +1153,7 @@ extension Tab: ContextMenuRepresentable {
             AppLogDebug("[TAB_GROUPS] moveToNewTabGroup: no bridge available")
             return
         }
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
         let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))
@@ -1178,7 +1178,7 @@ extension Tab: ContextMenuRepresentable {
             AppLogDebug("[TAB_GROUPS] addToExistingTabGroup: missing token or bridge")
             return
         }
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
         // Graduate any bookmark-opened member into a plain tab first; Chromium's
@@ -1202,7 +1202,7 @@ extension Tab: ContextMenuRepresentable {
             AppLogDebug("[TAB_GROUPS] removeFromTabGroup: no bridge available")
             return
         }
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
         let tabIds = splitAwareGroupMemberIds(state: state)
         let regroup = state?.tabReorderSnapshot(tabIds.map(\.intValue))

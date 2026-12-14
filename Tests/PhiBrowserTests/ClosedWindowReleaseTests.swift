@@ -77,7 +77,7 @@ final class ClosedWindowReleaseTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(layout)
         weak var shellWindow: NSWindow?
         weak var slot: SpaceWindowSlot?
-        weak var spaceInstance: SpaceSessionController?
+        weak var spaceInstance: SpaceSessionWindowController?
         weak var state: BrowserState?
         var chromiumWindows: [NSWindow] = []
         autoreleasepool {
@@ -116,9 +116,9 @@ final class ClosedWindowReleaseTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(layout)
         weak var shellWindow: NSWindow?
         weak var slot: SpaceWindowSlot?
-        weak var firstInstance: SpaceSessionController?
+        weak var firstInstance: SpaceSessionWindowController?
         weak var firstState: BrowserState?
-        weak var secondInstance: SpaceSessionController?
+        weak var secondInstance: SpaceSessionWindowController?
         weak var secondState: BrowserState?
         var chromiumWindows: [NSWindow] = []
         autoreleasepool {
@@ -169,20 +169,20 @@ final class ClosedWindowReleaseTests: XCTestCase {
     /// no Browser under the instance's window id, so the bridge calls made
     /// along the way return early.
     private func makeSpaceInstance(in slot: SpaceWindowSlot, spaceId: String, windowId: Int)
-        -> (instance: SpaceSessionController, chromiumWindow: NSWindow) {
+        -> (instance: SpaceSessionWindowController, chromiumWindow: NSWindow) {
         let shell = slot.shell!
         let chromiumWindow = NSWindow(contentRect: shell.window.frame, styleMask: [.titled, .closable],
                                       backing: .buffered, defer: true)
         chromiumWindow.isReleasedWhenClosed = false
         let state = BrowserState(windowId: windowId, localStore: store, profileId: "Default", spaceId: spaceId)
-        let instance = SpaceSessionController(window: shell.window, windowId: state.windowId,
+        let instance = SpaceSessionWindowController(window: shell.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             slot: slot, browserState: state, chromiumWindow: chromiumWindow)
         return (instance, chromiumWindow)
     }
 
     /// Shows `instance` in `slot`'s shell and lays its Sidebar out there.
-    private func present(_ instance: SpaceSessionController, in slot: SpaceWindowSlot) {
+    private func present(_ instance: SpaceSessionWindowController, in slot: SpaceWindowSlot) {
         slot.presentRequestedSession(instance, activate: false)
         slot.shell?.split.setSidebarGeometry(width: 240, collapsed: false)
         slot.shell?.split.view.layoutSubtreeIfNeeded()

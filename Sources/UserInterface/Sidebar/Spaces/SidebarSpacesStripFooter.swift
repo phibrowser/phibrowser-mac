@@ -23,7 +23,7 @@ final class SidebarSpacesStripFooter: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func bind(slot: SpaceWindowSlot, resolveOwnerController: @escaping () -> SpaceSessionController?) {
+    func bind(slot: SpaceWindowSlot, resolveOwnerController: @escaping () -> BrowserWindowController?) {
         guard switcher == nil else { return }
         let switcher = SidebarSpaceSwitcherView(slot: slot, resolveOwnerController: resolveOwnerController)
         addSubview(switcher)
@@ -62,7 +62,7 @@ final class SidebarSpaceSwitcherView: NSView {
 
     private let slot: SpaceWindowSlot
     private let manager = SpaceManager.shared
-    private let resolveOwnerController: () -> SpaceSessionController?
+    private let resolveOwnerController: () -> BrowserWindowController?
     private let viewport = NSView()
     private let selectionLayer = CALayer()
     private let edgeFadeMask = CAGradientLayer()
@@ -82,7 +82,7 @@ final class SidebarSpaceSwitcherView: NSView {
     private var cancellables: Set<AnyCancellable> = []
     private var themeSubscription: AnyObject?
 
-    init(slot: SpaceWindowSlot, resolveOwnerController: @escaping () -> SpaceSessionController?) {
+    init(slot: SpaceWindowSlot, resolveOwnerController: @escaping () -> BrowserWindowController?) {
         self.slot = slot
         self.resolveOwnerController = resolveOwnerController
         super.init(frame: .zero)

@@ -19,7 +19,7 @@ final class TabArchiveCoordinator {
     init(storeProvider: @escaping () -> LocalStore? = { AccountController.shared.localDataAccount?.localStorage },
          closeTab: @escaping (Tab) -> Void = { $0.close(recordingUndo: false) },
          closeTimeout: TimeInterval = 15,
-         statesProvider: @escaping @MainActor () -> [BrowserState] = { SpaceSessionControllersManager.shared.getAllWindows().map(\.browserState) },
+         statesProvider: @escaping @MainActor () -> [BrowserState] = { BrowserWindowControllersManager.shared.getAllWindows().map(\.browserState) },
          elapsedProvider: @escaping @MainActor (Int) -> [Int: Int64] = { windowId in
              Dictionary(uniqueKeysWithValues: SearchTabsChromiumProvider().snapshot(windowId: windowId).openTabs.map { (Int($0.tabId), $0.lastActiveElapsedMs) })
          },
@@ -133,7 +133,7 @@ final class TabArchiveCoordinator {
 
     private func isCurrent(_ store: LocalStore) -> Bool {
         !suspended && storeProvider() === store &&
-        store.getMainContext() != nil && !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked &&
+        store.getMainContext() != nil && !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked &&
         !ApplicationState.shared.isGuestAccountPromotionInProgress && !ApplicationState.shared.isGuestMigrationRecoveryInProgress
     }
 
@@ -382,7 +382,7 @@ final class TabArchiveCoordinator {
                         $0.localStore === store && $0.profileId == profileId &&
                         !$0.isIncognito && !$0.isKioskWindow && !$0.isAgentSpace
                     }
-                    let active = SpaceSessionControllersManager.shared.getActiveWindowState()
+                    let active = BrowserWindowControllersManager.shared.getActiveWindowState()
                     let target = windows.first { $0 === active }
                         ?? windows.first { $0.windowController?.isPresentedOrLegacy == true }
                         ?? windows.first { state in batch.contains { $0.state === state } }
@@ -535,7 +535,7 @@ final class TabArchiveCoordinator {
                 else { continuation.resume(throwing: ArchiveError.destinationMissing) }
             }
         }
-        guard isCurrent(store), let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
+        guard isCurrent(store), let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId),
               state.localStore === store, state.profileId == profileId, state.spaceId == spaceId else { throw ArchiveError.unavailable }
 
         var order: [[AnyHashable: Any]] = []

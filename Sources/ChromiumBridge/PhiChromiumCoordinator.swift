@@ -2069,7 +2069,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// hosted mode the active controller is the Space on screen, which a tab
     /// in a background Space calling this is not.
     func toggleChatSidebar(_ show: NSNumber?, windowId: Int64) {
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         let owner = windowId >= 0 ? manager.getBrowserState(for: Int(windowId)) : nil
         guard let state = owner ?? manager.activeWindowController?.browserState else {
             return
@@ -2082,7 +2082,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func showFeedbackDialog() {
-        SpaceSessionControllersManager.shared.activeWindowController?.showFeedbackWindow()
+        BrowserWindowControllersManager.shared.activeWindowController?.showFeedbackWindow()
     }
 
     func downloadEventOccurred(_ eventType: DownloadEventType, guid: String,
@@ -2113,7 +2113,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                                   profileId: profileId, isOffTheRecord: isOffTheRecord))
         
         // Downloads are profile-scoped, so every open window needs the update.
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             guard controller.browserState.profileId == profileId,
                   controller.browserState.isIncognito == isOffTheRecord else { continue }
             controller.browserState.downloadsManager.handleDownloadEvent(
@@ -2220,7 +2220,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                         completion(.unavailable, nil, false)
                         return
                     }
-                    let controllers = SpaceSessionControllersManager.shared
+                    let controllers = BrowserWindowControllersManager.shared
                     let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
                     presentAuthenticationChooser(candidates: candidates, requestURL: url, defaultSpaceId: defaultSpaceId,
                                                  requestID: requestID, finish: finish)
@@ -2233,7 +2233,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    func presentAuthenticationChooser(candidates: [SpaceSessionController], requestURL: URL, defaultSpaceId: String,
+    func presentAuthenticationChooser(candidates: [BrowserWindowController], requestURL: URL, defaultSpaceId: String,
                                       requestID: UUID, finish: @escaping (String?) -> Void) {
         let hosts = candidates.filter(\.isPresentedOrLegacy)
         let source = hosts.first { $0.window?.isVisible == true }
@@ -2333,7 +2333,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let manager = SpaceManager.shared
         let spaces = manager.spaces
         let standalone = auth != nil && sourceWindowId == Self.windowlessChooserID
-        let controller = SpaceSessionControllersManager.shared.controller(for: Int(sourceWindowId))
+        let controller = BrowserWindowControllersManager.shared.controller(for: Int(sourceWindowId))
         let sourceWindow = controller?.window
         guard standalone || (sourceWindow != nil && (auth != nil || !spaces.isEmpty)) else {
             if let auth {
@@ -2345,7 +2345,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // is gone, so open a Kiosk directly and fall back to the default
             // Space if that fails.
             if defaultSpaceId == SpaceManager.kioskRuleTargetId,
-               SpaceSessionControllersManager.shared
+               BrowserWindowControllersManager.shared
                    .controller(for: Int(sourceWindowId)) == nil {
                 if AppController.shared?.openNewKioskWindow(
                     url: urlString, bringToFront: false) != true {
@@ -2962,7 +2962,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func discardWindow(_ window: NSWindow, windowId: Int64, recordsNothing: Bool) {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
-        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+        BrowserWindowControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
         DispatchQueue.main.async {
             if !SpaceManager.closeDiscardedWindow(windowId: windowId, recordsNothing: recordsNothing,
                                                   bridge: ChromiumLauncher.sharedInstance().bridge) {
@@ -2975,8 +2975,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         AppLogInfo("🌐 [Chromium] mainBrowserWindowCreated called - windowId: \(windowId), restoredFrom: \(restoredFromWindowId), restoredSpace: \(restoredSpaceId ?? "nil"), type: \(browserType.rawValue)")
         // This callback runs synchronously inside Browser::Create; hosted
         // sessions defer their activation push to Chromium while it is set.
-        SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback = true
-        defer { SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback = false }
+        BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback = true
+        defer { BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback = false }
 
         guard browserType == .normal || browserType == .incognito
                 || browserType == .incognitoSpace || browserType == .shadow
@@ -2986,7 +2986,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // The framework keeps routing tab and extension events for this
             // window (e.g. the Phi Chat web-app window); let EventBus drop them
             // quietly instead of logging a missing window for each one.
-            SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+            BrowserWindowControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
             return
         }
 
@@ -3164,7 +3164,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
         let kioskPresentation = KioskWindowPresentationRequest(bridgeContext: presentationContext)
         if canUseBrowser,
-           SpaceSessionControllersManager.shared.findControllerWith(window: window) == nil {
+           BrowserWindowControllersManager.shared.findControllerWith(window: window) == nil {
             // Restored sibling-Space windows must be concealed for the whole
             // restore burst — Chromium's post-construction Show()/re-orders
             // (and the startup activation of the last-used profile's browser)
@@ -3189,11 +3189,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // Hosted-window mode: a slot-bound window is never shown by
             // Chromium. Its session presents into the slot's shell, and the
             // Chromium NSWindow only carries the Browser's lifecycle.
-            let hosted = SpaceSessionControllersManager.isHostedSession(
+            let hosted = BrowserWindowControllersManager.isHostedSession(
                 browserType: browserType, slot: resolvedSlot)
             switchTiming?.mark("native_session.create.begin")
             let mainWindowController = MainActor.assumeIsolated {
-                SpaceSessionControllersManager.shared.createWindowController(
+                BrowserWindowControllersManager.shared.createWindowController(
                     window: hosted
                         ? resolvedSlot!.prepareShellForChromiumWindow(
                             windowId: Int(windowId), frame: window.frame,
@@ -3232,7 +3232,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // and jump later. Adopt the persisted split position now,
                 // ahead of any Show().
                 if isRestoredWindow {
-                    mainWindowController.mainSplitViewController
+                    (mainWindowController as? SpaceSessionWindowController)?.mainSplitViewController
                         .adoptAutosavedSplitPositionNow()
                 }
             } else {
@@ -3241,7 +3241,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             AppLogInfo("🌐 [Chromium] ✅ Window controller created with browser access")
         } else {
             AppLogInfo("🌐 [Chromium] Browser access unavailable, adding dangling window")
-            SpaceSessionControllersManager.shared.addDanglingWindow(
+            BrowserWindowControllersManager.shared.addDanglingWindow(
                 window,
                 windowId: Int(windowId),
                 browserType: browserType,
@@ -3281,6 +3281,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     @objc func windowRequestedPresentation(_ windowId: Int64, activate: Bool) {
         MainActor.assumeIsolated {
+            // A temporary Space belongs to Athena until explicit handback.
+            // Chromium's startup Show must not activate its bootstrap shell.
+            // Handback presents the chosen session directly in AgentDirectChannel.
+            if ApplicationState.isTemporarySpace && !AgentDirectChannelRegistry.returnedTemporarySpace { return }
             SpaceManager.shared.presentHostedWindow(windowId: Int(windowId), activate: activate)
         }
     }
@@ -3294,10 +3298,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     @objc func windowRequestedFullscreen(_ fullscreen: Bool, forWindowId windowId: Int64,
                                         targetDisplayId: Int64) {
         MainActor.assumeIsolated {
-            guard let controller = SpaceSessionControllersManager.shared.controller(for: Int(windowId)) else {
+            guard let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId))
+                    as? SpaceSessionWindowController else {
                 // No session follows this Browser (still dangling before
                 // login, or already gone): end Chromium's pending transition.
-                SpaceSessionController.completeHostedFullscreenTransition(windowId: Int(windowId))
+                SpaceSessionWindowController.completeHostedFullscreenTransition(windowId: Int(windowId))
                 return
             }
             controller.requestShellFullscreen(fullscreen, targetDisplayId: targetDisplayId)
@@ -3332,7 +3337,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
         MainActor.assumeIsolated {
-            guard let windowController = SpaceSessionControllersManager.shared
+            guard let windowController = BrowserWindowControllersManager.shared
                     .getAllWindows()
                     .first(where: { $0.windowId == Int(windowId) }),
                   let tab = windowController.browserState.resolveTab(Int(tabId)) else {
@@ -3360,7 +3365,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
         MainActor.assumeIsolated {
-            guard let windowController = SpaceSessionControllersManager.shared
+            guard let windowController = BrowserWindowControllersManager.shared
                     .getAllWindows()
                     .first(where: { $0.windowId == Int(windowId) }),
                   let tab = windowController.browserState.resolveTab(Int(tabId)) else {
@@ -3444,8 +3449,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     tabId: id, windowId: windowId.intValue)
             }
         }
-        if SpaceSessionControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
-            SpaceSessionControllersManager.shared.addPendingTabToDanglingWindow(tab, windowId: windowId.intValue)
+        if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
+            BrowserWindowControllersManager.shared.addPendingTabToDanglingWindow(tab, windowId: windowId.intValue)
             AppLogInfo("🪟 [Chromium] Tab added to dangling window pending tabs - windowId: \(windowId), tabGuid: \(id)")
         } else {
             EventBus.shared
@@ -3497,12 +3502,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
         guard !items.isEmpty else { return }
 
-        if SpaceSessionControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
+        if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
             // Pre-login dangling window: mirror the per-tab path's dangling
             // semantics (tabs buffered; split/active events were never
             // buffered for dangling windows).
             for item in items {
-                SpaceSessionControllersManager.shared
+                BrowserWindowControllersManager.shared
                     .addPendingTabToDanglingWindow(item.tab, windowId: windowId.intValue)
             }
             AppLogInfo("🪟 [Chromium] Restored snapshot buffered to dangling window - windowId: \(windowId), tabs: \(items.count)")
@@ -3532,7 +3537,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     @MainActor
     private func applyRestoredWindowSnapshot(_ payload: BrowserState.RestoredWindowSnapshot,
                                              windowId: Int64) {
-        guard let browserState = SpaceSessionControllersManager.shared
+        guard let browserState = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue) else {
             // Same drop semantics as a queued event whose window closed:
             // the payload (tabs + wrappers) is simply released.
@@ -3658,8 +3663,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 // nil window (already torn down) → nothing to detach.
-                let controller = SpaceSessionControllersManager.shared
-                    .controller(for: windowId.intValue)
+                let controller = BrowserWindowControllersManager.shared
+                    .controller(for: windowId.intValue) as? SpaceSessionWindowController
                 // If the closing tab is hosted by the Peek panel, detach its
                 // native view now, while the WebContents is still alive — the
                 // async EventBus close below runs after Chromium destroyed it.
@@ -3680,7 +3685,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 AgentUserSpaceDriveRegistry.shared.tabWasRemoved(tabId: tabId.intValue)
                 // Chromium writes a closed tab's recently-closed entry once this
                 // returns, before the EventBus close below runs.
-                SpaceSessionControllersManager.shared.getBrowserState(for: windowId.intValue)?
+                BrowserWindowControllersManager.shared.getBrowserState(for: windowId.intValue)?
                     .splitPaneWillBeRemoved(tabId.intValue)
             }
         }
@@ -3737,6 +3742,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
+        if ApplicationState.isAthenaPage {
+            DispatchQueue.main.async { AthenaPageGuest.start() }
+        }
+        #if PHI_OSS_BUILD && PHI_LAYER_PROBE
+        DispatchQueue.main.async { RemoteLayerProbe.start() }
+        #endif
 
         // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
         // count is taken at launch, before the login refresh lets the sync wiring be built.
@@ -3789,7 +3800,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // key window (picture in picture, Task Manager, a tool panel) would
         // only squeeze it, so the alert then stands on its own instead.
         let keyWindow = NSApp.keyWindow
-        let hostWindow = keyWindow?.windowController is SpaceSessionController
+        let hostWindow = keyWindow?.windowController is BrowserWindowController
             ? keyWindow
             : nil
         return PhiAlert.runQuitAlert(relativeTo: hostWindow)
@@ -3815,7 +3826,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // framework predates it sending one). Routing a full-strip map to
             // the active window is a guess: it silently drops the correction
             // for whichever window actually moved, so make it visible.
-            targetWindowId = SpaceSessionControllersManager.shared.activeWindowController?.windowId
+            targetWindowId = BrowserWindowControllersManager.shared.activeWindowController?.windowId
             AppLogWarn(
                 "[NativeTab] tabIndices arrived without a windowId; " +
                 "falling back to the active window \(targetWindowId.map(String.init) ?? "nil")"
@@ -3835,7 +3846,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has attached (docked) to a tab.
     func devToolsDidAttach(toTab tabId: Int64, windowId: Int64, devToolsView: NSView) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleDevToolsDidAttach(tabId: Int(tabId), devToolsView: devToolsView)
@@ -3843,7 +3854,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has detached from a tab (closed or undocked).
     func devToolsDidDetach(fromTab tabId: Int64, windowId: Int64) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleDevToolsDidDetach(tabId: Int(tabId))
@@ -3851,7 +3862,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when the inspected page bounds change.
     func updateInspectedPageBounds(_ bounds: CGRect, forTabId tabId: Int64, windowId: Int64, hideInspectedContents hide: Bool) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleUpdateInspectedPageBounds(tabId: Int(tabId), bounds: bounds, hide: hide)
@@ -3899,7 +3910,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func windowDidEnterPlaceholderMode(_ windowId: Int64,
                                        placeholderView wrapper: any WebContentWrapper) {
         AppLogInfo("🦖 [Coordinator] enterPlaceholderMode windowId=\(windowId)")
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             AppLogWarn("🦖 [Coordinator] no controller for windowId=\(windowId)")
@@ -3925,7 +3936,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     func windowDidExitPlaceholderMode(_ windowId: Int64) {
         AppLogInfo("🦖 [Coordinator] exitPlaceholderMode windowId=\(windowId)")
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             AppLogWarn("🦖 [Coordinator] no controller for windowId=\(windowId)")
@@ -3950,7 +3961,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func extensionSidePanelChanged(_ windowId: Int64,
                                    info: [String: Any]?,
                                    panelView wrapper: (any WebContentWrapper)?) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             // Normal during window teardown: Chromium pushes the close from
@@ -3992,7 +4003,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     // =========================================================================
 
     func contentSurfaceCreated(_ windowId: Int64, hostingView: NSView) {
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         guard let windowController = manager.getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             // Sent once per Space instance: a window created before browser
@@ -4035,7 +4046,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func dispatchGroupAction(_ action: TabGroupEvent.TabGroupAction,
                                       windowId: Int64) {
         let id = windowId.intValue
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         if manager.hasDanglingWindow(for: id) {
             manager.addPendingGroupActionToDanglingWindow(action, windowId: id)
             return
@@ -4093,7 +4104,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                    message: String, shareURL: String, duration: TimeInterval) -> Bool {
         // The synchronous result lets Chromium fall back when no native host exists.
         guard Thread.isMainThread, !message.isEmpty,
-              let controller = SpaceSessionControllersManager.shared
+              let controller = BrowserWindowControllersManager.shared
                 .controller(for: Int(windowId)) else { return false }
         let id: UUID
         if toastId.isEmpty {
@@ -4105,7 +4116,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         }
         let shareURLs = shareURL.isEmpty ? [] : URL(string: shareURL).map { [$0] } ?? []
         if controller.browserState.peekState.peekTab(withId: Int(tabId)) != nil {
-            return controller.peekPanelControllerIfLoaded?.showToast(
+            return (controller as? SpaceSessionWindowController)?.peekPanelControllerIfLoaded?.showToast(
                 id: id, message: message, shareURLs: shareURLs,
                 duration: duration, tabId: Int(tabId)) ?? false
         }
@@ -4118,7 +4129,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func dismissToast(_ toastId: String, windowId: Int64) {
         guard Thread.isMainThread, let id = UUID(uuidString: toastId) else { return }
         OverlayToastCenter.shared.dismiss(id: id)
-        SpaceSessionControllersManager.shared.controller(for: Int(windowId))?
+        (BrowserWindowControllersManager.shared.controller(for: Int(windowId)) as? SpaceSessionWindowController)?
             .peekPanelControllerIfLoaded?.dismissToast(id: id)
     }
 
@@ -4126,11 +4137,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func link(toHighlightCopied tabId: Int64, windowId: Int64, url: String, isShortLink: Bool) {
         guard !url.isEmpty, let copiedURL = URL(string: url) else { return }
         DispatchQueue.main.async {
-            guard let controller = SpaceSessionControllersManager.shared
+            guard let controller = BrowserWindowControllersManager.shared
                 .controller(for: Int(windowId)) else { return }
             // Chromium already wrote the clipboard, including long-link fallback.
             if controller.browserState.peekState.peekTab(withId: Int(tabId)) != nil {
-                controller.peekPanelControllerIfLoaded?
+                (controller as? SpaceSessionWindowController)?.peekPanelControllerIfLoaded?
                     .showHighlightLinkCopyConfirmation(url: copiedURL, tabId: Int(tabId))
             } else {
                 OverlayToastCenter.shared.showHighlightLinkCopyConfirmation(url: copiedURL, in: controller.browserState)
@@ -4145,7 +4156,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func targetURLChanged(_ tabId: Int64, windowId: Int64, url: String) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else {
             return
@@ -4302,7 +4313,7 @@ extension PhiChromiumCoordinator {
     }
 
     func tabSharingSnapshotDidChange(_ snapshot: [String: Any], windowId: Int64) {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue) else {
             return
         }
@@ -4343,7 +4354,7 @@ extension PhiChromiumCoordinator {
     func opensAutoPeekForLink(fromTabId sourceTabId: Int64,
                               url: String,
                               windowId: Int64) -> Bool {
-        SpaceSessionControllersManager.shared
+        BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue)?
             .opensAutoPeek(forLinkFrom: sourceTabId.intValue, urlString: url) ?? false
     }
@@ -4362,3 +4373,615 @@ extension Int64 {
 extension Int {
     var int64Value: Int64 { Int64(self) }
 }
+
+#if PHI_OSS_BUILD && PHI_LAYER_PROBE
+/// The renderer lab starts a private, short-lived guest process. It never
+/// exports the window compositor, which might include unrelated pages.
+/// Chromium's CALayerHost contextId is SPI. Keep this out of shipping builds.
+@MainActor
+private enum RemoteLayerProbe {
+    private static var nativeSession: AnyObject?
+    static func start() {
+        guard CommandLine.arguments.contains("--athena-layer-probe"),
+              let profile = FileSystemUtils.launchUserDataDirectory,
+              profile.hasSuffix("/profile"),
+              let address = ProcessInfo.processInfo.environment["ATHENA_CHAT_DEV_URL"],
+              let page = URL(string: address), page.scheme == "http", page.host == "127.0.0.1",
+              page.port != nil, page.user == nil, page.password == nil else { return }
+        let base = URL(fileURLWithPath: profile).deletingLastPathComponent()
+        let output = base.appendingPathComponent("surface")
+        let native = CommandLine.arguments.contains("--athena-native-lab")
+        let seed = page.deletingLastPathComponent().appendingPathComponent("native-session").absoluteString
+        let handoff = native && page.path == "/native-handoff"
+        let needsSession = native && (page.path == "/native-input-test" || handoff)
+        var requested: String?
+        var bound: Tab?
+        var current = ""
+        let parent = getppid()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { exit(0) }
+                let controller = BrowserWindowControllersManager.shared.getAllWindows().first
+                if requested != address {
+                    guard let controller, controller.windowId != 0,
+                          let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+                    // Create the synthetic session in a separate, local tab.
+                    // Only the second tab can be bound to the remote view.
+                    if requested == seed {
+                        guard let tab = controller.browserState.focusingTab,
+                              tab.url == seed, tab.title == "Lab session ready" else { return }
+                    }
+                    let next = needsSession && requested == nil ? seed : address
+                    requested = next
+                    bridge.createNewTab(withUrl: next, windowId: Int64(controller.windowId),
+                                        customGuid: nil, focusAfterCreate: true)
+                    return
+                }
+                if native {
+                    guard let controller, controller.browserState.contentSurfaceView == nil,
+                          let tab = controller.browserState.focusingTab, tab.url == address,
+                          let view = tab.webContentView, view.window != nil else {
+                        if bound != nil { exit(21) }
+                        return
+                    }
+                    if let bound {
+                        if tab !== bound { exit(22) }
+                        return
+                    }
+                    bound = tab
+                    guard let session = PhiAttachGuestView(view) else {
+                        fputs("Phi native lab: failed to attach guest\n", stderr)
+                        exit(23)
+                    }
+                    nativeSession = session as AnyObject
+                    if handoff {
+                        guard PhiLabResize(session, 420, 300) else { exit(24) }
+                        readHandoff(view)
+                    }
+                    view.window?.orderOut(nil)
+                    fputs("Phi native lab: guest attached\n", stderr)
+                    return
+                }
+                guard let controller, controller.browserState.contentSurfaceView == nil,
+                      let tab = controller.browserState.focusingTab, tab.url == address,
+                      bound == nil || bound === tab, let view = tab.webContentView,
+                      let layer = view.layer, let id = findContext(layer) else {
+                    if !current.isEmpty {
+                        try? FileManager.default.removeItem(at: output)
+                        current = ""
+                    }
+                    return
+                }
+                if bound == nil {
+                    bound = tab
+                    readInput(tab, page: page)
+                    view.window?.orderOut(nil)
+                }
+                let description = "\(id) \(view.bounds.width) \(view.bounds.height)"
+                guard current != description else { return }
+                do {
+                    try description.write(to: output, atomically: true, encoding: .utf8)
+                    current = description
+                    fputs("Phi probe published a page layer.\n", stderr)
+                } catch { exit(1) }
+            }
+        }
+    }
+
+    // Only the disposable loopback lab inherits this pipe. Keep page
+    // input in Chromium. The pipe carries two ownership commands.
+    private static func readHandoff(_ view: NSView) {
+        guard let container = view.superview, let window = view.window else { exit(25) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let command = readLine() {
+                DispatchQueue.main.async {
+                    guard let session = nativeSession else { exit(26) }
+                    switch command {
+                    case "take":
+                        guard PhiLabResize(session, 580, 520) else { exit(27) }
+                    case "return":
+                        guard view.superview === container, view.window === window,
+                              PhiLabDetach(session) else { exit(28) }
+                        if view.superview == nil { container.addSubview(view) }
+                        view.autoresizingMask = [.width, .height]
+                        view.frame = container.bounds
+                        view.isHidden = false
+                        window.makeKeyAndOrderFront(nil)
+                        NSApp.activate(ignoringOtherApps: true)
+                        window.makeFirstResponder(view)
+                        NSLog("Phi native lab: restored local window %ld", window.windowNumber)
+                        if ProcessInfo.processInfo.environment["ATHENA_TEST_HANDOFF"] == "1" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                                verifyLocalInput(view, in: window)
+                            }
+                        }
+                    default: exit(29)
+                    }
+                }
+                if command == "return" { break }
+            }
+        }
+    }
+
+    // Exercise the restored local widget only on the disposable input fixture.
+    private static func verifyLocalInput(_ view: NSView, in window: NSWindow) {
+        guard view.window === window, window.isKeyWindow else { return }
+        let y = view.isFlipped ? 104 : view.bounds.height - 104
+        let point = view.convert(NSPoint(x: 154, y: y), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            window.sendEvent(event)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard let target = window.firstResponder as? NSView, target.isDescendant(of: view) else { return }
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: "7", charactersIgnoringModifiers: "7",
+                    isARepeat: false, keyCode: 26) else { return }
+                window.sendEvent(event)
+            }
+        }
+    }
+
+    private static func findContext(_ layer: CALayer) -> UInt32? {
+        if NSStringFromClass(type(of: layer)) == "CALayerHost",
+           layer.responds(to: NSSelectorFromString("contextId")),
+           let id = layer.value(forKey: "contextId") as? NSNumber, id.uint32Value != 0 {
+            return id.uint32Value
+        }
+        for child in layer.sublayers ?? [] {
+            if let id = findContext(child) { return id }
+        }
+        return nil
+    }
+
+    private static func readInput(_ tab: Tab, page: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine() {
+                DispatchQueue.main.async {
+                    guard tab.url == page.absoluteString, let view = tab.webContentView,
+                          let window = view.window else { return }
+                    let fields = line.split(separator: " ")
+                    if fields.count == 3, fields[0] == "click",
+                       let x = Double(fields[1]), let y = Double(fields[2]) {
+                        let p = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+                        guard view.bounds.contains(p),
+                              let hit = view.hitTest(view.convert(p, to: view.superview)) else { return }
+                        let location = view.convert(p, to: nil)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                            if type == .leftMouseDown { hit.mouseDown(with: event) }
+                            else { hit.mouseUp(with: event) }
+                        }
+                    } else if line.hasPrefix("text "), let data = Data(base64Encoded: String(line.dropFirst(5))),
+                              let text = String(data: data, encoding: .utf8),
+                              let responder = window.firstResponder as? NSView, responder.isDescendant(of: view),
+                              let input = responder as? NSTextInputClient {
+                        input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
+
+/// The host passes one local document on stdin and only dimensions thereafter.
+/// Unlike the handoff lab, this guest cannot return a tab to the user.
+@MainActor
+private enum AthenaPageGuest {
+    #if ATHENA_LIVE_QA
+    private static var rendezvous: String?
+    private static var restore: (() -> Bool)?
+    #endif
+    private static var session: AnyObject?
+    private static var size = (Int32(800), Int32(520))
+
+    // Never run exit handlers on the pipe thread. C++ process statics
+    // include the widget registry still used by the main-thread compositor.
+    private static func finish(_ status: Int32) -> Never {
+        #if ATHENA_LIVE_QA
+        if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+            AgentCDPListener.shared.stopDisposableListener()
+        }
+        #endif
+        if ApplicationState.isTemporarySpace { AgentCDPListener.shared.stopDisposableListener() }
+        if let session { _ = PhiLabDetach(session) }
+        session = nil
+        exit(status)
+    }
+
+    static func start() {
+        guard let profile = FileSystemUtils.launchUserDataDirectory, profile.hasSuffix("/profile"),
+              URL(fileURLWithPath: profile).deletingLastPathComponent().lastPathComponent.hasPrefix("AthenaPage-")
+        else { exit(32) }
+        let parent = getppid()
+        if ApplicationState.isTemporarySpace {
+            startTemporarySpace(parent: parent)
+            return
+        }
+        if CommandLine.arguments.dropFirst().first == "--athena-page-guest",
+           CommandLine.arguments.dropFirst(3).contains("--athena-multi-page") {
+            AthenaPagePool().start(parent: parent)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            #if ATHENA_LIVE_QA
+            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                guard let address = readLine(), let url = URL(string: address),
+                      url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+                      url.path == "/native-handoff", url.user == nil, url.password == nil
+                else { DispatchQueue.main.async { finish(48) }; return }
+                DispatchQueue.main.async { bind(address, parent: parent) }
+                if let service = readLine() {
+                    DispatchQueue.main.async { rendezvous = service }
+                }
+                while let line = readLine() {
+                    DispatchQueue.main.async {
+                        guard session != nil, line == "return",
+                              restore?() == true else { finish(49) }
+                        self.session = nil
+                        restore = nil
+                    }
+                }
+                DispatchQueue.main.async { finish(0) }
+                return
+            }
+            #endif
+            guard let secret = readLine(), secret.utf8.count == 64,
+                  let first = readLine(), let url = URL(string: first),
+                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+                  url.user == nil, url.password == nil, url.lastPathComponent == "index.html"
+            else { DispatchQueue.main.async { finish(33) }; return }
+            DispatchQueue.main.async {
+                guard PhiBindTrustedDocument(first, secret) else { finish(46) }
+                bind(first, parent: parent)
+            }
+            while let line = readLine() {
+                let numbers = line.split(separator: " ").compactMap { Int32($0) }
+                guard numbers.count == 2, numbers.allSatisfy({ (1...4096).contains($0) }) else { DispatchQueue.main.async { finish(34) }; return }
+                DispatchQueue.main.async {
+                    size = (numbers[0], numbers[1])
+                    if let session, !PhiLabResize(session, size.0, size.1) { finish(35) }
+                }
+            }
+            DispatchQueue.main.async { finish(0) }
+        }
+    }
+
+    /// This browser has its own empty data directory and one control
+    /// connection to the verified parent. The initial shell stays hidden.
+    /// Handing back keeps the guest alive until its last user window closes.
+    private static func startTemporarySpace(parent: pid_t) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        var shell: Int?
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { finish(0) }
+                let windows = BrowserWindowControllersManager.shared.getAllWindows()
+                if let shell {
+                    if AgentDirectChannelRegistry.returnedTemporarySpace && !windows.contains(where: { $0.windowId != shell }) { finish(0) }
+                    return
+                }
+                guard ProcessInfo.processInfo.systemUptime < deadline else { finish(60) }
+                guard let first = windows.first, first.windowId != 0,
+                      first.browserState.focusingTab != nil,
+                      ChromiumLauncher.sharedInstance().bridge != nil,
+                      SpaceManager.shared.acceptsStoreAction() else { return }
+                first.window?.orderOut(nil)
+                shell = first.windowId
+                AgentCDPListener.shared.start()
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let command = readLine()
+            DispatchQueue.main.async {
+                guard AgentDirectChannelRegistry.returnedTemporarySpace else { finish(0) }
+                AgentCDPListener.shared.stop()
+                #if ATHENA_LIVE_QA
+                // A signed fixture can exercise closing the returned guest
+                // without ever targeting an installed browser or its tabs.
+                if command == "qa-close-returned-space" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        for controller in BrowserWindowControllersManager.shared.getAllWindows()
+                            where controller.browserState.isIncognito && controller.window?.isVisible == true {
+                            controller.window?.performClose(nil)
+                        }
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    private static func bind(_ address: String, parent: pid_t) {
+        var requested = false
+        #if ATHENA_LIVE_QA
+        var announced = false
+        #endif
+        var stage: Int32 = 41
+        var stableWindow: Int64?
+        var attached: Tab?
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { finish(0) }
+                // Once the signed fixture has advertised its socket, its
+                // owner may run unrelated workspace checks before attaching
+                // a driver. The parent pipe and watchdog still bound its life.
+                #if ATHENA_LIVE_QA
+                let waitingForStartup = attached == nil && !announced
+                #else
+                let waitingForStartup = attached == nil
+                #endif
+                if waitingForStartup && ProcessInfo.processInfo.systemUptime > deadline { finish(stage) }
+                let windows = BrowserWindowControllersManager.shared.getAllWindows()
+                guard let controller = windows.first, controller.windowId != 0 else {
+                    if attached != nil { finish(37) }
+                    return
+                }
+                if !requested {
+                    guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+                    stage = 42
+                    let id = Int64(controller.windowId)
+                    guard controller.browserState.focusingTab != nil, stableWindow == id else {
+                        stableWindow = id
+                        return
+                    }
+                    stage = 43
+                    requested = bridge.createNewTabStrictly(withUrl: address, windowId: id,
+                                                            focusAfterCreate: true)
+                    if requested { stage = 44 }
+                    return
+                }
+                guard let tab = controller.browserState.focusingTab, tab.url == address else {
+                    if attached != nil { finish(38) }
+                    return
+                }
+                if let attached {
+                    if attached !== tab || windows.count != 1 { finish(39) }
+                    return
+                }
+                stage = 45
+                guard let view = tab.webContentView, let window = view.window else { return }
+                #if ATHENA_LIVE_QA
+                if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                    let shared = CommandLine.arguments.contains("--enable-features=PhiContentSurface")
+                    guard !tab.isLoading, tab.title == "Session handoff" else { return }
+                    guard (controller.browserState.contentSurfaceView != nil) == shared,
+                          !shared || PhiSupportsPairedSurface() else { finish(51) }
+                    if !announced {
+                        announced = true
+                        AgentCDPListener.shared.start()
+                        FileHandle.standardOutput.write(Data("ready\n".utf8))
+                    }
+                    guard let rendezvous else { return }
+                    guard let container = view.superview as? WebContentHostView,
+                          let lease = container.beginRemotePresentation(of: view),
+                          let handle = PhiAttachPairedView(view, rendezvous, 580, 520) else { finish(50) }
+                    restore = {
+                        guard controller.browserState.focusingTab === tab, tab.webContentView === view,
+                              container.window === window else { return false }
+                        let success = lease.finish(restore: true) { PhiLabDetach(handle) }
+                        window.orderBack(nil)
+                        return success && view.window === window
+                    }
+                    view.isHidden = true
+                    session = handle as AnyObject
+                    attached = tab
+                    window.orderOut(nil)
+                    return
+                }
+                #endif
+                guard controller.browserState.contentSurfaceView == nil,
+                      let handle = PhiAttachGuestView(view),
+                      PhiLabResize(handle, size.0, size.1) else { finish(40) }
+                session = handle as AnyObject
+                attached = tab
+                window.orderOut(nil)
+            }
+        }
+    }
+}
+
+// MARK: - Athena multi-page guest
+
+private enum AthenaPageCommand {
+    struct Size {
+        let width: Int32
+        let height: Int32
+    }
+    struct Document {
+        let url: String
+        let token: String
+        let reader: Bool
+        var size: Size
+    }
+    case open(String, Document)
+    case resize(String, Size)
+    case close(String)
+
+    init?(_ line: Data) {
+        guard !line.contains(0), String(data: line, encoding: .utf8) != nil,
+              let fields = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let id = fields["id"] as? String, UUID(uuidString: id)?.uuidString.lowercased() == id,
+              let op = fields["op"] as? String else { return nil }
+        if op == "close", fields.count == 2 {
+            self = .close(id)
+            return
+        }
+        guard let width = Self.dimension(fields["width"]), let height = Self.dimension(fields["height"]) else { return nil }
+        let size = Size(width: width, height: height)
+        if op == "resize", fields.count == 4 {
+            self = .resize(id, size)
+            return
+        }
+        guard op == "open", fields.count == 7,
+              let reader = fields["reader"] as? NSNumber, CFGetTypeID(reader) == CFBooleanGetTypeID(),
+              let token = fields["token"] as? String, token.utf8.count == 64,
+              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let address = fields["url"] as? String, Self.validDocument(address) else { return nil }
+        self = .open(id, Document(url: address, token: token, reader: reader.boolValue, size: size))
+    }
+
+    private static func dimension(_ value: Any?) -> Int32? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let size = number as? Int32, (1...4096).contains(size) else { return nil }
+        return size
+    }
+
+    private static func validDocument(_ address: String) -> Bool {
+        guard address.utf8.allSatisfy({ (33...126).contains($0) && $0 != 92 }),
+              let url = URLComponents(string: address), url.fragment == nil,
+              let port = url.port, (1...65535).contains(port),
+              let folder = url.percentEncodedPath.split(separator: "/").first,
+              let uuid = UUID(uuidString: String(folder)) else { return false }
+        let base = address.prefix { $0 != "?" }
+        return base == "http://127.0.0.1:\(port)/\(uuid.uuidString)/index.html"
+    }
+
+    // Backpressure on the pipe bounds both the input frame and queued UI work.
+    static func readCommands(_ consume: (AthenaPageCommand) -> Void) -> Int32 {
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        var line = Data()
+        while true {
+            let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+            if count == 0 { return line.isEmpty ? 0 : 54 }
+            if count == -1 && errno == EINTR { continue }
+            guard count > 0 else { return 54 }
+            for byte in buffer.prefix(count) {
+                if byte == 10 {
+                    guard let command = AthenaPageCommand(line) else { return 54 }
+                    consume(command)
+                    line.removeAll(keepingCapacity: true)
+                } else {
+                    guard line.count < 8191 else { return 54 }
+                    line.append(byte)
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class AthenaPagePool {
+    private enum Page {
+        case pending(AthenaPageCommand.Document)
+        case attached(AnyObject)
+    }
+    private enum Reply: String {
+        case attached, failed, closed
+    }
+
+    private var channel: AnyObject?
+    private var pages = [String: Page]()
+    private var stableWindow: Int64?
+    private let deadline = ProcessInfo.processInfo.systemUptime + 20
+
+    func start(parent: pid_t) {
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated { self.tick(parent: parent) }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let status = AthenaPageCommand.readCommands { command in
+                DispatchQueue.main.sync { self.receive(command) }
+            }
+            DispatchQueue.main.async { self.finish(status) }
+        }
+    }
+
+    private func tick(parent: pid_t) {
+        guard getppid() == parent else { finish(0) }
+        if channel == nil && ProcessInfo.processInfo.systemUptime > deadline { finish(55) }
+        let windows = BrowserWindowControllersManager.shared.getAllWindows()
+        guard windows.count <= 1 else { finish(39) }
+        guard let controller = windows.first, controller.windowId != 0 else {
+            if channel != nil { finish(37) }
+            stableWindow = nil
+            return
+        }
+        if let window = controller.window, window.isVisible { window.orderOut(nil) }
+        let id = Int64(controller.windowId)
+        if channel == nil {
+            guard ChromiumLauncher.sharedInstance().bridge != nil,
+                  controller.browserState.focusingTab != nil, stableWindow == id else {
+                stableWindow = id
+                return
+            }
+            guard let pool = PhiConnectAthenaPool() else { finish(56) }
+            channel = pool as AnyObject
+            for (key, page) in pages {
+                if case .pending(let doc) = page { attach(key, doc) }
+            }
+        } else {
+            guard stableWindow == id else { finish(37) }
+            for (key, page) in pages {
+                if case .attached(let child) = page, !PhiPairedViewConnected(child) {
+                    end(key, .failed)
+                }
+            }
+        }
+    }
+
+    private func receive(_ command: AthenaPageCommand) {
+        switch command {
+        case let .open(id, document):
+            guard pages[id] == nil, pages.count < 32 else { finish(54) }
+            pages[id] = .pending(document)
+            if channel != nil { attach(id, document) }
+        case let .resize(id, size):
+            // A resize or close can already be in flight when a child disconnects.
+            switch pages[id] {
+            case .pending(var document):
+                document.size = size
+                pages[id] = .pending(document)
+            case .attached(let child):
+                if !PhiLabResize(child, size.width, size.height) { end(id, .failed) }
+            case nil: break
+            }
+        case .close(let id):
+            end(id, .closed)
+        }
+    }
+
+    private func attach(_ id: String, _ doc: AthenaPageCommand.Document) {
+        guard let channel, let child = PhiOpenAthenaView(channel, doc.url, doc.token,
+            "com.phibrowser.athena.view." + id, doc.reader, doc.size.width, doc.size.height) else {
+            end(id, .failed)
+            return
+        }
+        pages[id] = .attached(child as AnyObject)
+        guard PhiPairedViewConnected(child) else { end(id, .failed); return }
+        reply(id, .attached)
+    }
+
+    private func end(_ id: String, _ state: Reply) {
+        guard let page = pages.removeValue(forKey: id) else { return }
+        // A terminal reply permits Athena to unmap the remote view immediately.
+        if case .attached(let child) = page, !PhiLabDetach(child) { finish(57) }
+        reply(id, state)
+    }
+
+    private func reply(_ id: String, _ state: Reply) {
+        // Both fields have fixed alphabets, and the frame fits in one pipe write.
+        let line = "{\"id\":\"\(id)\",\"state\":\"\(state.rawValue)\"}\n"
+        do { try FileHandle.standardOutput.write(contentsOf: Data(line.utf8)) }
+        catch { finish(58) }
+    }
+
+    private func finish(_ status: Int32) -> Never {
+        for page in pages.values {
+            if case .attached(let child) = page { _ = PhiLabDetach(child) }
+        }
+        pages.removeAll()
+        channel = nil
+        exit(status)
+    }
+}
+
+// MARK: - End Athena multi-page guest

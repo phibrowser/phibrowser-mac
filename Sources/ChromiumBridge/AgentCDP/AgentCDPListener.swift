@@ -151,6 +151,10 @@ final class AgentCDPListener {
         ioQueue.async { [weak self] in self?.startOnQueue() }
     }
 
+    func stopDisposableListener() {
+        ioQueue.sync { stopOnQueue() }
+    }
+
     func stop() {
         ioQueue.async { [weak self] in self?.stopOnQueue() }
     }
@@ -259,8 +263,10 @@ final class AgentCDPListener {
             return
         }
 
-        Self.sweepOrphanedSocketDirs(
-            keeping: (paths.socket as NSString).deletingLastPathComponent)
+        if !ApplicationState.isAthenaPage {
+            Self.sweepOrphanedSocketDirs(
+                keeping: (paths.socket as NSString).deletingLastPathComponent)
+        }
         guard Self.prepareSocketDirectory(for: paths.socket) else { return }
         unlink(paths.socket)  // clear a stale socket from a previous run
 
@@ -406,6 +412,16 @@ final class AgentCDPListener {
             ?? AgentPeerIdentity.resolve(socketFD: fd)
             ?? .unresolved
 
+        // The disposable process serves its signed parent only. Never
+        // prompt, accept delegated clients or expose stock DevTools here.
+        if ApplicationState.isTemporarySpace {
+            guard isPhiAgent, getppid() > 1, peerIdentity.pid == getppid(),
+                  peerIdentity.companion != nil,
+                  case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
+                Self.denyAndClose(fd)
+                return
+            }
+        }
         let delegatedSession: AgentDriverSession?
         switch Self.capabilityClaim(inRequestHead: requestHead) {
         case .absent:
@@ -454,7 +470,10 @@ final class AgentCDPListener {
                 agentPid: session.identity.pid,
                 driverPrincipalId: session.principalId,
                 agentCapability: session.capability,
-                companion: session.identity.companion
+                companion: session.identity.companion,
+                handoffRole: delegatedSession == nil ? .init(peer: peerIdentity) : .none,
+                athenaDriver: delegatedSession == nil
+                    ? AgentPeerIdentity.verifiedAthenaDriver(socketFD: fd, peer: peerIdentity) : nil
             ).start()
             return
         }

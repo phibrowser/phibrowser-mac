@@ -191,9 +191,9 @@ class EventBus {
 
     @MainActor
     private func handleWindowEvent<T: AppEvent>(_ event: T, windowId: Int) {
-        guard let browserState = SpaceSessionControllersManager.shared
+        guard let browserState = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId) else {
-            if SpaceSessionControllersManager.shared.isUnmanagedWindow(windowId) {
+            if BrowserWindowControllersManager.shared.isUnmanagedWindow(windowId) {
                 return
             }
             AppLogWarn("Window not found for id: \(windowId)")

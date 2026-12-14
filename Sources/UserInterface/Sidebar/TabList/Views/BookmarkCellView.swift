@@ -702,7 +702,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     private var resolvedBrowserState: BrowserState? {
-        browserState ?? (usesActiveBrowserStateFallback ? SpaceSessionControllersManager.shared.activeWindowController?.browserState : nil)
+        browserState ?? (usesActiveBrowserStateFallback ? BrowserWindowControllersManager.shared.activeWindowController?.browserState : nil)
     }
 
     private func refreshLiveTabs(for bookmark: Bookmark) {
@@ -722,7 +722,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private func configure(viewModel: TabViewModel, with tab: Tab?) {
         viewModel.prepareForReuse()
         guard let tab else { return }
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .controller(for: tab.windowId)?.browserState ?? resolvedBrowserState
         viewModel.configure(with: tab, in: state)
         viewModel.onToggleMute = { [weak tab] in

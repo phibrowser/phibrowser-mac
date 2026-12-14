@@ -1904,3 +1904,58 @@ enum AgentPeerIdentity {
         return dirName.isEmpty ? nil : dirName
     }
 }
+
+extension AgentPeerIdentity {
+    // A companion can own arbitrary subprocesses. Narrow the verified
+    // launcher relationship to its installed Runner and runtime. The
+    // supervisor's live-process response must still match both PIDs.
+    struct AthenaDriver {
+        let host: pid_t
+        let runner: pid_t
+        let service: pid_t
+        let session: String
+
+        var isLive: Bool {
+            parentPID(service) == runner && parentPID(runner) == host &&
+                processStamp(service) == session
+        }
+
+        func matches(requester: pid_t?, fields: [String: Any]) -> Bool {
+            host == requester && runner == fields["runnerPid"] as? pid_t &&
+                service == fields["driverPid"] as? pid_t && isLive
+        }
+    }
+
+    static func verifiedAthenaDriver(socketFD: Int32, peer: AgentIdentity) -> AthenaDriver? {
+        guard peer.companionLauncher == .folio, let host = peer.pid, let identifier = peer.signingId,
+              ["com.phibrowser.athena", "com.phibrowser.canary.athena"].contains(identifier),
+              let token = peerAuditToken(socketFD: socketFD),
+              let root = appBundleRoot(forExecutablePath: peer.executablePath) else { return nil }
+        let service = pid_t(bitPattern: token.val.5)
+        let tokenData = withUnsafeBytes(of: token) { Data($0) } as CFData
+        guard service > 1, let stamp = processStamp(service), let runner = parentPID(service),
+              runner > 1, parentPID(runner) == host, runsPhiAgentBundle(service),
+              let nodePath = executablePath(service), let runnerPath = executablePath(runner),
+              canonicalPath(nodePath) == root + "/Contents/MacOS/runtime/node/bin/node",
+              canonicalPath(runnerPath) == root + "/Contents/MacOS/runner",
+              satisfies(companionCodeRequirement("node"), guestAttributes: [kSecGuestAttributeAudit: tokenData]),
+              satisfies(companionCodeRequirement("runner"), guestAttributes: [kSecGuestAttributePid: runner]),
+              satisfies(companionRequirements[identifier], guestAttributes: [kSecGuestAttributePid: host]),
+              processStamp(service) == stamp else { return nil }
+        return AthenaDriver(host: host, runner: runner, service: service, session: stamp)
+    }
+
+    private static func companionCodeRequirement(_ identifier: String) -> SecRequirement? {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(companionRequirementText(identifier: identifier) as CFString,
+                                             [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    private static func processStamp(_ pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return "\(pid)|\(info.pbi_start_tvsec)|\(info.pbi_start_tvusec)"
+    }
+}

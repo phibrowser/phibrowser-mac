@@ -9,7 +9,7 @@ extension WebContentContainerViewController {
     /// Hosted sessions resolve the shell's panel, even when their own page
     /// tree is dormant or detached. Standalone windows have their own host.
     var floatingSidebarHost: FloatingSidebarHostViewController {
-        browserState?.windowController?.shellSplit?.floatingSidebarHost ?? standaloneFloatingSidebarHost
+        browserState?.sessionWindowController?.shellSplit?.floatingSidebarHost ?? standaloneFloatingSidebarHost
     }
 
     var floatingSidebarContainerView: NSView? { floatingSidebarHost.floatingSidebarContainerView }

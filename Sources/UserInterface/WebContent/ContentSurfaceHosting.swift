@@ -51,6 +51,7 @@ final class ContentSurfaceHosting {
         /// `hosting` no longer holds, even when the web view ends up where it
         /// was.
         weak var superview: NSView?
+        var presentationGeneration: UInt64?
     }
 
     private weak var container: NSView?
@@ -161,7 +162,9 @@ final class ContentSurfaceHosting {
                 hosting.clip = .zero
             }
             let key = ObjectIdentifier(item.address)
+            let generation = (item.webView.superview as? WebContentHostView)?.presentationGeneration
             if sent[key]?.address !== item.address || sent[key]?.hosting != hosting
+                || sent[key]?.presentationGeneration != generation
                 || (sendsPlacement && sent[key]?.superview !== item.webView.superview) {
                 if let sendForTesting {
                     sendForTesting(item.address, hosting)
@@ -202,7 +205,7 @@ final class ContentSurfaceHosting {
                 }
             }
             nowSent[key] = Sent(address: item.address, hosting: hosting,
-                                superview: item.webView.superview)
+                                superview: item.webView.superview, presentationGeneration: generation)
         }
         sent = nowSent
     }
@@ -312,6 +315,7 @@ final class ContentSurfaceHosting {
             addresses
                 .compactMap { item -> MountedWebView? in
                     guard let webView = item.webView, webView.window === window,
+                          !WebContentHostView.isRemotelyPresented(webView),
                           let ancestry = Self.ancestry(of: webView, below: root) else { return nil }
                     return (item.address, webView, root, ancestry)
                 }

@@ -94,7 +94,7 @@ struct CommandDispatcher {
     /// Its workspace is off-limits to the user until they take control.
     @MainActor
     static func isWindowAgentLocked(_ window: NSWindow) -> Bool {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
                 .findControllerWith(window: window)?.browserState else { return false }
         return AgentSpaceManager.shared.isAgentOwned(state.spaceId)
     }
@@ -102,7 +102,7 @@ struct CommandDispatcher {
     @MainActor
     private static func dispatchCommand(_ command: CommandWrapper, to window: NSWindow,
                                         initiatingShortcut: ShortcutsKey? = nil) -> Bool {
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked {
             return true
         }
@@ -117,12 +117,12 @@ struct CommandDispatcher {
             appController.newIncognitoSpaceFromMenu(nil)
             return true
         }
-        guard let windowController = SpaceSessionControllersManager.shared.findControllerWith(window: window) else {
+        guard let windowController = BrowserWindowControllersManager.shared.findControllerWith(window: window) else {
             return false
         }
         if let kioskWindowController = windowController as? KioskBrowserWindowController {
             switch command {
-            case .PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
+            case .IDC_BOOKMARK_THIS_TAB, .PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
                  .PHI_CAPTURE_FULL_PAGE, .PHI_CAPTURE_AREA:
                 // Kiosk already exposes these native page actions through its
                 // menu/toolbar. Run their common handlers below, rather than
@@ -215,19 +215,19 @@ struct CommandDispatcher {
             windowController.goForward(nil)
             return true
         case .IDC_NEW_TAB:
-            windowController.newBrowserTab(nil)
+            (windowController as? SpaceSessionWindowController)?.newBrowserTab(nil)
             return true
         case .IDC_NEW_TAB_TO_RIGHT:
             // Placeholder mode has no active tab, so "to the right" has no
             // meaning — fall back to a plain new tab. Outside placeholder,
             // let Chromium handle it normally (it operates on active_index()).
             if windowController.browserState.isInPlaceholderMode {
-                windowController.newBrowserTab(nil)
+                (windowController as? SpaceSessionWindowController)?.newBrowserTab(nil)
                 return true
             }
             return false
         case .IDC_CLOSE_TAB:
-            if windowController.handleCloseTab() {
+            if (windowController as? SpaceSessionWindowController)?.handleCloseTab() == true {
                 return true
             }
             // Closing the focused pane of a split takes just that pane out,
@@ -266,10 +266,10 @@ struct CommandDispatcher {
             }
             return false
         case .IDC_FOCUS_LOCATION:
-            windowController.openLocationBar(nil)
+            (windowController as? SpaceSessionWindowController)?.openLocationBar(nil)
             return true
         case .IDC_TAB_SEARCH:
-            windowController.toggleSearchTabs()
+            (windowController as? SpaceSessionWindowController)?.toggleSearchTabs()
             return true
         case .IDC_WINDOW_PIN_TAB:
             return true
@@ -338,7 +338,7 @@ struct CommandDispatcher {
             windowController.browserState.swicthTab(.last)
             return true
         case .IDC_FOCUS_SEARCH:
-            windowController.newBrowserTab(nil)
+            (windowController as? SpaceSessionWindowController)?.newBrowserTab(nil)
             return true
         case .IDC_FEEDBACK:
             windowController.showFeedbackWindow()
@@ -371,7 +371,7 @@ struct CommandDispatcher {
             )
             return true
         case let c where c.rawValue >= CommandWrapper.IDC_SELECT_TAB_0.rawValue && c.rawValue <= CommandWrapper.IDC_SELECT_TAB_7.rawValue:
-            SpaceSessionControllersManager.shared.findControllerWith(window: window)?.selectTabWithIndex(c.rawValue - CommandWrapper.IDC_SELECT_TAB_0.rawValue)
+            BrowserWindowControllersManager.shared.findControllerWith(window: window)?.selectTabWithIndex(c.rawValue - CommandWrapper.IDC_SELECT_TAB_0.rawValue)
             return true
         default: break
         }
@@ -379,7 +379,7 @@ struct CommandDispatcher {
     }
 
     @MainActor
-    private static func activateSpace(by step: Int, from windowController: SpaceSessionController) -> Bool {
+    private static func activateSpace(by step: Int, from windowController: BrowserWindowController) -> Bool {
         guard spacesShortcutsEnabled else { return false }
         // The slot's own list: agent Spaces hosted by other windows are not
         // cycled through here (`SpaceWindowSlot.presents`).
@@ -397,7 +397,7 @@ struct CommandDispatcher {
     }
 
     @MainActor
-    private static func activateSpace(at index: Int, from windowController: SpaceSessionController) -> Bool {
+    private static func activateSpace(at index: Int, from windowController: BrowserWindowController) -> Bool {
         guard spacesShortcutsEnabled else { return false }
         guard let slot = windowController.slot else { return false }
         // Indexed into the slot's own list, matching the Spaces menu's
@@ -415,7 +415,7 @@ struct CommandDispatcher {
     
     @MainActor
     static func handleKeyEquivalent(_ event: NSEvent, window: NSWindow) -> Bool {
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked {
             // Keep application lifecycle shortcuts available while every
             // browser command remains frozen behind the migration boundary.
@@ -428,7 +428,7 @@ struct CommandDispatcher {
 
         // Kiosk Space actions have independent keys and take precedence over
         // the ordinary window's menu equivalents only inside Kiosk windows.
-        if let kiosk = SpaceSessionControllersManager.shared
+        if let kiosk = BrowserWindowControllersManager.shared
                 .findControllerWith(window: window) as? KioskBrowserWindowController,
            let command = interceptedKioskCommand(for: event) {
             return kiosk.handleCommand(command)
@@ -471,7 +471,7 @@ struct CommandDispatcher {
         if command == .PHI_NEW_INCOGNITO_SPACE {
             return spacesShortcutsEnabled && AppController.shared != nil
         }
-        guard let controller = SpaceSessionControllersManager.shared.findControllerWith(window: window) else {
+        guard let controller = BrowserWindowControllersManager.shared.findControllerWith(window: window) else {
             return false
         }
         if controller is KioskBrowserWindowController,

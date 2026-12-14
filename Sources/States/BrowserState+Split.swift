@@ -1909,7 +1909,7 @@ extension BrowserState {
     }
 
     private func presentSplitPreview(_ preview: PendingSplitPreview) -> Bool {
-        guard let windowController else { return false }
+        guard let windowController = sessionWindowController else { return false }
         pendingSplitPreview = preview
         // Next turn, after the page container has mounted the preview.
         DispatchQueue.main.async { [weak self, weak windowController] in

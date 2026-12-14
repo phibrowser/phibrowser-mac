@@ -496,11 +496,12 @@ extension CreateSpacePanel {
     /// (Comfortable) — or any window without a usable sidebar surface —
     /// falls back to the standalone window.
     static func requestCreation(initialProfileId: String?) {
-        if let wc = SpaceSessionControllersManager.shared.activeWindowController,
+        if let wc = BrowserWindowControllersManager.shared.activeWindowController
+            as? SpaceSessionWindowController,
            !wc.browserState.layoutMode.isTraditional {
             if !wc.browserState.sidebarCollapsed {
-                let sidebar = wc.mainSplitViewController.sidebarViewController
-                if sidebar.isViewLoaded, sidebar.view.window != nil, sidebar.view.bounds.width > 120 {
+                if let sidebar = wc.mainSplitViewController.sidebarViewController,
+                   sidebar.isViewLoaded, sidebar.view.window != nil, sidebar.view.bounds.width > 120 {
                     sidebar.showCreateSpaceOverlay(initialProfileId: initialProfileId)
                     return
                 }

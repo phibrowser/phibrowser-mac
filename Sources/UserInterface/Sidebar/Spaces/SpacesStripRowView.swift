@@ -56,7 +56,7 @@ final class SpacesStripRowView: NSView {
 
     private let slot: SpaceWindowSlot
     private let manager: SpaceManager
-    private let resolveOwnerController: () -> SpaceSessionController?
+    private let resolveOwnerController: () -> BrowserWindowController?
 
     private let viewport = SpacesStripPassiveView()
     private let content = SpacesStripPassiveView()
@@ -108,7 +108,7 @@ final class SpacesStripRowView: NSView {
     }
 
     init(manager: SpaceManager = .shared, slot: SpaceWindowSlot,
-         resolveOwnerController: @escaping () -> SpaceSessionController?) {
+         resolveOwnerController: @escaping () -> BrowserWindowController?) {
         self.manager = manager
         self.slot = slot
         self.resolveOwnerController = resolveOwnerController

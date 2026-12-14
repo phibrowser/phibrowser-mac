@@ -216,11 +216,6 @@ enum HistoryFailure: Error, LocalizedError, Equatable {
     }
 }
 
-enum HistoryRetention {
-    /// Chromium's default history expiry (`kExpireDaysThreshold`); "All dates" covers this many days.
-    static let days = 90
-}
-
 /// Starts of the local days from the day containing `begin` through the day containing `end`.
 func historyDayStarts(from begin: Date, to end: Date, calendar: Calendar) -> [Date] {
     var days: [Date] = []

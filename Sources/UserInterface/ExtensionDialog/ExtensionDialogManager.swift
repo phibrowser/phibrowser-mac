@@ -72,7 +72,7 @@ final class ExtensionDialogManager {
     private var visibleWindowObserver: NSObjectProtocol?
 
     init(messenger: ExtensionMessagingProtocol = ExtensionMessaging.shared,
-         windowLookup: MainBrowserWindowLookup = SpaceSessionControllersManager.shared) {
+         windowLookup: MainBrowserWindowLookup = BrowserWindowControllersManager.shared) {
         self.messenger = messenger
         self.windowLookup = windowLookup
         visibleWindowObserver = NotificationCenter.default.addObserver(

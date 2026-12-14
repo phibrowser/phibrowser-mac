@@ -171,7 +171,7 @@ final class OverlayToastCenterTests: XCTestCase {
         let peekWindow = try XCTUnwrap(slot.shell?.window)
         let peekState = BrowserState(windowId: 987655, localStore: store,
                                      profileId: state.profileId, spaceId: "peek")
-        let session = SpaceSessionController(window: peekWindow, windowId: peekState.windowId,
+        let session = SpaceSessionWindowController(window: peekWindow, windowId: peekState.windowId,
             profileId: peekState.profileId, spaceId: "peek", account: store.account,
             slot: slot, browserState: peekState, dormant: true)
         slot.registerWindow(session, for: "peek")

@@ -341,7 +341,8 @@ private struct SidebarDownloadsPopoverPresenter: NSViewRepresentable {
                     self?.dismiss()
                     self?.onDismiss?()
                     guard let anchorView, let window = anchorView.window,
-                          let owner = SpaceSessionControllersManager.shared.findControllerWith(window: window) else { return }
+                          let owner = BrowserWindowControllersManager.shared.findControllerWith(window: window)
+                              as? SpaceSessionWindowController else { return }
                     owner.showLibrary(from: anchorView, section: .downloads)
                 }
                     .frame(width: Self.contentSize.width, height: Self.contentSize.height),

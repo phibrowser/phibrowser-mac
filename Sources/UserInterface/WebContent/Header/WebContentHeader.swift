@@ -283,7 +283,7 @@ class WebContentHeader: NSView {
                 self?.downloadButtonClicked()
             },
             onOpenLocationBar: { [weak self] anchorView in
-                self?.owningBrowserState?.windowController?.openLocationBar(anchorView)
+                self?.owningBrowserState?.sessionWindowController?.openLocationBar(anchorView)
             },
             onAnchorResolved: { [weak self] view in
                 self?.addressBarAnchorView = view

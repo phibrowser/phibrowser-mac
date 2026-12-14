@@ -64,7 +64,7 @@ final class ClearTabsTests: XCTestCase {
     private var accountDirectory: URL!
     private var store: LocalStore!
     private var state: ClearTabsRecordingState!
-    private var controller: SpaceSessionController!
+    private var controller: SpaceSessionWindowController!
     private var window: NSWindow!
     private var undoWindow: TestUndoWindow!
 
@@ -80,7 +80,7 @@ final class ClearTabsTests: XCTestCase {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        controller = SpaceSessionController(window: window, windowId: state.windowId,
+        controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: account, browserState: state, dormant: true)
         undoWindow = TestUndoWindow([state])
         TestUndoWindow.install([undoWindow])
@@ -515,7 +515,7 @@ extension ClearTabsTests {
         let browserID = try XCTUnwrap(browser["windowId"] as? NSNumber).intValue
         let live = ClearTabsLiveState(windowId: browserID, localStore: store,
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString, isIncognito: true)
-        let session = SpaceSessionController(window: browserWindow, windowId: browserID, browserType: .incognito,
+        let session = SpaceSessionWindowController(window: browserWindow, windowId: browserID, browserType: .incognito,
             profileId: live.profileId, spaceId: live.spaceId, account: store.account, browserState: live, dormant: true)
         let liveUndoWindow = TestUndoWindow([live])
         TestUndoWindow.install([liveUndoWindow])

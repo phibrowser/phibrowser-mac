@@ -119,7 +119,8 @@ struct SpacesSettingsView: View {
     }
 
     private func manageSpacesInLibrary() {
-        guard let owner = SpaceSessionControllersManager.shared.activeWindowController,
+        guard let owner = BrowserWindowControllersManager.shared.activeWindowController
+                as? SpaceSessionWindowController,
               let window = owner.window,
               let source = window.contentView else { return }
         // Release the focused Spaces list before Settings tears down its

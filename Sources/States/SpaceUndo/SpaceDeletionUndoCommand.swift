@@ -123,7 +123,7 @@ extension SpaceUndoCenter {
     static func frontBrowserState() -> BrowserState? {
         let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
         for window in windows {
-            guard let state = SpaceSessionControllersManager.shared.findControllerWith(window: window)?.browserState,
+            guard let state = BrowserWindowControllersManager.shared.findControllerWith(window: window)?.browserState,
                   !state.isKioskWindow, !state.isIncognito,
                   !AgentSpaceManager.shared.isAgentOwned(state.spaceId) else { continue }
             return state

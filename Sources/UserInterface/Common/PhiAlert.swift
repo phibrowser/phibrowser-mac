@@ -1246,7 +1246,7 @@ extension NSApplication {
         sourceWindow
             ?? keyWindow
             ?? mainWindow
-            ?? SpaceSessionControllersManager.shared.activeWindowController?.window
+            ?? BrowserWindowControllersManager.shared.activeWindowController?.window
     }
 }
 

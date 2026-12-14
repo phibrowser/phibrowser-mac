@@ -10,12 +10,12 @@ import SwiftUI
 final class RendererCrashViewController: NSViewController {
     private let tabId: Int
     private let data: CrashPageData
-    private weak var host: SpaceSessionController?
+    private weak var host: BrowserWindowController?
     private var hostingController: ThemedHostingController<RendererCrashView>?
 
-    var hostForTesting: SpaceSessionController? { host }
+    var hostForTesting: BrowserWindowController? { host }
 
-    init(tabId: Int, data: CrashPageData, host: SpaceSessionController) {
+    init(tabId: Int, data: CrashPageData, host: BrowserWindowController) {
         self.tabId = tabId
         self.data = data
         self.host = host

@@ -31,7 +31,7 @@ import Cocoa
 /// refreshed so hover keeps working.
 ///
 /// Hosted windows keep one positioner on their shell; standalone windows keep
-/// it on `SpaceSessionController`. A layout change restores AppKit's placement
+/// it on `SpaceSessionWindowController`. A layout change restores AppKit's placement
 /// before rebuilding the positioner for the new chrome row.
 @MainActor
 final class TrafficLightPositioner: NSObject {
@@ -83,7 +83,7 @@ final class TrafficLightPositioner: NSObject {
     /// sidebar's outer corner, which is the window's top-right in the
     /// right-sidebar layout.
     convenience init(window: NSWindow, layout: WebContentLayout) {
-        let rowCenter = SpaceSessionController.chromeRowCenter(
+        let rowCenter = SpaceSessionWindowController.chromeRowCenter(
             for: layout.layoutMode,
             edgeToEdgeEnabled: layout.edgeToEdgeEnabled
         )

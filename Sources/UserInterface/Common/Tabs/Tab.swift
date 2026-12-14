@@ -835,17 +835,17 @@ class Tab: WebContentRepresentable {
         // its tabs (the ✕ button, split close, ⌘W all funnel here) — the agent
         // drives tab lifecycle over CDP. Taking control re-enables it.
         if windowId != 0,
-           let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
+           let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId),
            MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(state.spaceId) }) {
             return
         }
         let recordUndo = { [self] in
             guard recordingUndo, windowId != 0,
-                  let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { return }
+                  let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId) else { return }
             MainActor.assumeIsolated { state.expectUndoableClose(of: [self]) }
         }
         if isActive, windowId != 0 {
-            let manager = SpaceSessionControllersManager.shared
+            let manager = BrowserWindowControllersManager.shared
             let state = manager.getBrowserState(for: windowId)
             // Closing the last tab in the active Space via the UI X button:
             // tag the slot so the resulting browser auto-close falls into

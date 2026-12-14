@@ -541,7 +541,7 @@ final class SidebarDockHandOffTests: XCTestCase {
         let window = try XCTUnwrap(split.view.window)
         window.setFrame(NSRect(x: 0, y: 0, width: 1000, height: 420), display: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        let mainSplit = try XCTUnwrap(host.browserState?.windowController?.mainSplitViewController)
+        let mainSplit = try XCTUnwrap(host.browserState?.sessionWindowController?.mainSplitViewController)
         mainSplit.sidebarTabListScrollOffset = NSPoint(x: 0, y: 200)
         let scrolled = mainSplit.sidebarTabListScrollOffset
         XCTAssertGreaterThan(scrolled.y, 50, "precondition: the column's list scrolls")
@@ -566,7 +566,7 @@ final class SidebarDockHandOffTests: XCTestCase {
 
         XCTAssertTrue(host.beginSidebarHandOff(.dock))
 
-        let mainSplit = try XCTUnwrap(host.browserState?.windowController?.mainSplitViewController)
+        let mainSplit = try XCTUnwrap(host.browserState?.sessionWindowController?.mainSplitViewController)
         XCTAssertEqual(mainSplit.sidebarTabListScrollOffset.y, scrolled.y, accuracy: 0.5,
                        "the column the panel fades off shows the same rows")
         host.finishSidebarHandOffImmediately()
@@ -580,7 +580,7 @@ final class SidebarDockHandOffTests: XCTestCase {
         defer { UserDefaults.standard.set(previous, forKey: key) }
         UserDefaults.standard.set(true, forKey: key)
         let (split, host) = try expandedColumn()
-        let shell = try XCTUnwrap(host.browserState?.windowController)
+        let shell = try XCTUnwrap(host.browserState?.sessionWindowController)
         let content = shell.mainSplitViewController.webContentContainerViewController
         let band = try XCTUnwrap(content.view.subviews.compactMap { $0 as? WindowDragNotchView }.first)
         let window = try XCTUnwrap(split.view.window)
@@ -621,7 +621,7 @@ final class SidebarDockHandOffTests: XCTestCase {
         let window = try XCTUnwrap(split.view.window)
         let state = try XCTUnwrap(host.browserState)
         state.themeContext.setTheme(.mint)
-        let content = try XCTUnwrap(state.windowController).mainSplitViewController.webContentContainerViewController
+        let content = try XCTUnwrap(state.sessionWindowController).mainSplitViewController.webContentContainerViewController
         let band = try XCTUnwrap(content.view.subviews.first { $0 is TitlebarAwareHitTestable })
         let frameView = try XCTUnwrap(window.contentView?.superview)
 
@@ -1109,7 +1109,7 @@ final class SidebarDockHandOffTests: XCTestCase {
         }
         state.updateNormalTabs()
         state.focusingTab = tab
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: "first", account: store.account,
             slot: slot, browserState: state, dormant: true)
         slot.registerWindow(session, for: "first")

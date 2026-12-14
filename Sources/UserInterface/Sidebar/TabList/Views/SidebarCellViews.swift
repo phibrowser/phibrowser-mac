@@ -526,7 +526,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
 
     private func closePeekTapped() {
         guard let tab = item as? Tab else { return }
-        SpaceSessionControllersManager.shared
+        BrowserWindowControllersManager.shared
             .controller(for: tab.windowId)?.browserState
             .closePeek(forOpener: tab.guid)
     }
@@ -537,7 +537,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
         cancellables.forEach { $0.cancel() }
         cancellables.removeAll()
 
-        let state = SpaceSessionControllersManager.shared
+        let state = BrowserWindowControllersManager.shared
             .controller(for: tab.windowId)?.browserState
         viewModel.configure(with: tab, in: state)
         // A cell reconfigured in place keeps a registration that may be
@@ -584,7 +584,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
 
     private func configureTabPreview() {
         guard let tab = configuredTab,
-              let state = SpaceSessionControllersManager.shared
+              let state = BrowserWindowControllersManager.shared
                 .controller(for: tab.windowId)?.browserState else {
             tabPreviewRegistration.invalidate()
             return
@@ -1991,7 +1991,7 @@ enum FarringdonOrganizer {
     static func organizeFocusedWindow(eligibleTabCount: Int? = nil) {
         // Buttons and shortcuts share the same eligibility gate; this is the
         // backstop for hidden UI and direct command dispatch.
-        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState() else {
+        guard let state = BrowserWindowControllersManager.shared.getActiveWindowState() else {
             return
         }
         let count = eligibleTabCount ?? Self.eligibleTabCount(in: state.normalTabs)

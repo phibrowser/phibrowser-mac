@@ -56,11 +56,52 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         UserDefaults.standard.set(previousBoundAccount, forKey: SpaceManager.lastBoundAccountUserIDKey)
     }
 
+    func testLeavingDockedCreateFormRestoresSourceThemeBeforeSwitch() async throws {
+        for animated in [true, false] {
+            let slot = try makeSlot(showing: "first", target: "second")
+            let source = try XCTUnwrap(slot.visibleController)
+            let sidebar = try XCTUnwrap(slot.shell?.split.sidebar)
+            let context = source.browserState.themeContext
+            let original = context.currentTheme
+            sidebar.showCreateSpaceOverlay(initialProfileId: source.profileId)
+            XCTAssertTrue(slot.isCreatingSpace)
+            context.setTheme(Theme(id: "draft", name: "Draft", colorPalette: [:]))
+            slot.activate(spaceId: "second", animated: animated, userInitiated: true)
+            XCTAssertEqual(slot.isSwitchAnimationInFlight, animated)
+            XCTAssertFalse(slot.isCreatingSpace)
+            try await waitForSettle(slot)
+            XCTAssertEqual(slot.visibleController?.spaceId, "second")
+            XCTAssertFalse(slot.isCreatingSpace)
+            XCTAssertEqual(context.currentTheme.id, original.id)
+            XCTAssertTrue(sidebar.presentedPage?.state === slot.visibleController?.browserState)
+        }
+    }
+
+    func testCaptureExcludesSharedChromeWhilePresentedSessionIsSlidingIn() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let sidebar = try XCTUnwrap(slot.shell?.split.sidebar)
+        let probe = SidebarCaptureProbe(frame: NSRect(x: 2, y: 2, width: 8, height: 8))
+        sidebar.view.addSubview(probe)
+        defer { probe.removeFromSuperview() }
+        slot.activate(spaceId: "second", userInitiated: true)
+        XCTAssertTrue(slot.isSwitchAnimationInFlight)
+        XCTAssertTrue(target.isPresented)
+        XCTAssertFalse(sidebar.presentedPage?.state === target.browserState)
+        probe.wasDrawn = false
+        XCTAssertNotNil(AgentSpaceRouter.renderWindow(of: target, webImage: nil))
+        XCTAssertFalse(probe.wasDrawn)
+        try await waitForSettle(slot)
+        probe.wasDrawn = false
+        XCTAssertNotNil(AgentSpaceRouter.renderWindow(of: target, webImage: nil))
+        XCTAssertTrue(probe.wasDrawn)
+    }
+
     func testDockedPreviewTracksDistanceAndCancellationRestoresSource() async throws {
         let slot = try makeSlot(showing: "first", target: "second")
         let source = try XCTUnwrap(slot.visibleController)
         let target = try XCTUnwrap(slot.windowController(for: "second"))
-        let surface = source.mainSplitViewController.sidebarViewController
+        let surface = source.mainSplitViewController.sidebarPage
         let width = surface.spaceSwitchBandFrame.width - 8
         XCTAssertTrue(slot.handleSpaceSwipe(.update(distance: -width / 2, velocity: 0, began: true)))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
@@ -85,7 +126,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertTrue(slot.visibleController === source)
         XCTAssertEqual(layer.transform.m41, 0, accuracy: 0.01)
         XCTAssertNil(layer.animation(forKey: "phi.hostedBandSwipePosition"))
-        XCTAssertTrue(target.mainSplitViewController.sidebarViewController.view.isHidden)
+        XCTAssertTrue(target.mainSplitViewController.sidebarPage.view.isHidden)
     }
 
     func testReleaseCommitsOnceAfterSettling() async throws {
@@ -99,7 +140,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertEqual(slot.visibleController?.spaceId, "second")
         XCTAssertEqual(changes.compactMap { $0 }, ["second"])
         let target = try XCTUnwrap(slot.visibleController)
-        for view in target.mainSplitViewController.sidebarViewController.spaceSwitchBandViews {
+        for view in target.mainSplitViewController.sidebarPage.spaceSwitchBandViews {
             XCTAssertNil(view.layer?.animation(forKey: "phi.hostedBandSlide"), "Landing must not replay the normal switch")
             XCTAssertNil(view.layer?.animation(forKey: "phi.hostedBandSwipePosition"))
         }
@@ -120,7 +161,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         let source = try XCTUnwrap(slot.visibleController)
         slot.handleSpaceSwipe(.update(distance: 500, velocity: 0, began: true))
         XCTAssertTrue(slot.isSwitchAnimationInFlight)
-        let layer = try XCTUnwrap(source.mainSplitViewController.sidebarViewController.spaceSwitchBandViews.last?.layer)
+        let layer = try XCTUnwrap(source.mainSplitViewController.sidebarPage.spaceSwitchBandViews.last?.layer)
         XCTAssertLessThan(layer.transform.m41, 60)
         slot.handleSpaceSwipe(.end(distance: 500, velocity: 2000, cancelled: false))
         try await waitForSettle(slot)
@@ -132,7 +173,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         let slot = try makeSlot(showing: "first", target: "second")
         slot.handleSpaceSwipe(.update(distance: -80, velocity: 0, began: true))
         slot.handleSpaceSwipe(.update(distance: 20, velocity: 0, began: false))
-        XCTAssertTrue(slot.windowController(for: "second")!.mainSplitViewController.sidebarViewController.view.isHidden)
+        XCTAssertTrue(slot.windowController(for: "second")!.mainSplitViewController.sidebarPage.view.isHidden)
         NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: slot.shell!.window)
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
         XCTAssertEqual(slot.activeSpaceId, "first")
@@ -149,7 +190,8 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertTrue(split.floatingSidebarHost.isVisible)
         slot.handleSpaceSwipe(.end(distance: -80, velocity: 0, cancelled: true))
         try await waitForSettle(slot)
-        XCTAssertTrue(split.floatingSidebarHost.floatingSidebarViewController === source.mainSplitViewController.floatingSidebarContent)
+        XCTAssertTrue(split.floatingSidebarHost.floatingSidebarViewController?.presentedPage
+            === source.mainSplitViewController.floatingSidebarPage)
         XCTAssertTrue(split.isSidebarCollapsed)
     }
 
@@ -186,7 +228,25 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         slot.evictWindow(for: "second")
         XCTAssertFalse(slot.isSwitchAnimationInFlight)
         XCTAssertEqual(slot.activeSpaceId, "first")
-        XCTAssertFalse(slot.visibleController!.mainSplitViewController.sidebarViewController.view.isHidden)
+        XCTAssertFalse(slot.visibleController!.mainSplitViewController.sidebarPage.view.isHidden)
+    }
+
+    func testGoingBackMidSlideTurnsTheDockedSlideAround() async throws {
+        try await assertGoingBackTurnsTheSlideAround(floating: false)
+    }
+
+    func testGoingBackMidSlideTurnsTheFloatingSlideAround() async throws {
+        try await assertGoingBackTurnsTheSlideAround(floating: true)
+    }
+
+    func testASwipeUnderTheFingersStillDropsOtherSwitches() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        slot.handleSpaceSwipe(.update(distance: -80, velocity: 0, began: true))
+        var dropped = false
+        slot.activate(spaceId: "second", userInitiated: true, onActivationFailed: { dropped = true })
+        XCTAssertTrue(dropped)
+        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertTrue(slot.isSwitchAnimationInFlight)
     }
 
     func testDifferentWindowsTrackTheirOwnSwipe() throws {
@@ -392,7 +452,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         }
     }
 
-    private func makeStandaloneStrip(slot: SpaceWindowSlot, owner: SpaceSessionController? = nil,
+    private func makeStandaloneStrip(slot: SpaceWindowSlot, owner: SpaceSessionWindowController? = nil,
                                      width: CGFloat = 220) throws -> StandaloneStrip {
         let row = SpacesStripRowView(manager: manager, slot: slot, resolveOwnerController: { owner })
         let frame = NSRect(x: 0, y: 0, width: width, height: SpacesStripRowView.height)
@@ -446,8 +506,8 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         media.setActive(true, on: sourceSurface)
 
         let surface: any SpaceSwitchBandSurface = kind == .floating
-            ? source.mainSplitViewController.floatingSidebarContent
-            : source.mainSplitViewController.sidebarViewController
+            ? source.mainSplitViewController.floatingSidebarPage
+            : source.mainSplitViewController.sidebarPage
         let root = kind == .floating ? split.floatingSidebarHost.view : split.sidebarHost.view
         // Settle synchronously so a later AppKit layout cannot repair the missing activation.
         let slide = SpaceWindowSlot.HostedBandSlide(slot: slot, leaving: source,
@@ -465,6 +525,76 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertTrue(slot.visibleController === target)
         XCTAssertEqual(media.activeSurface, targetSurface,
                        "Committing the preview must activate media before another layout or window event")
+    }
+
+    private func assertGoingBackTurnsTheSlideAround(floating: Bool) async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let first = try XCTUnwrap(slot.visibleController)
+        let second = try XCTUnwrap(slot.windowController(for: "second"))
+        let split = try XCTUnwrap(slot.shell?.split)
+        if floating {
+            split.setSidebarCollapsed(true, animated: false)
+            split.floatingSidebarHost.showFloatingSidebar()
+            split.view.layoutSubtreeIfNeeded()
+        }
+        func page(_ session: SpaceSessionWindowController) -> SidebarSpacePageViewController {
+            floating ? session.mainSplitViewController.floatingSidebarPage
+                : session.mainSplitViewController.sidebarPage
+        }
+        func slide(_ session: SpaceSessionWindowController) throws -> (layer: CALayer, animation: CABasicAnimation) {
+            let layer = try XCTUnwrap(page(session).spaceSwitchBandViews.last?.layer)
+            return (layer, try XCTUnwrap(layer.animation(forKey: "phi.hostedBandSlide") as? CABasicAnimation))
+        }
+        var settled: [String] = []
+
+        slot.activate(spaceId: "second", userInitiated: true, onSwapSettled: { settled.append("second") })
+        XCTAssertTrue(slot.visibleController === second)
+        XCTAssertLessThan(try XCTUnwrap(slide(first).animation.toValue as? Double), 0, "the first band leaves")
+        XCTAssertEqual(try XCTUnwrap(slide(second).animation.toValue as? Double), 0, "the second band arrives")
+        XCTAssertEqual(settled, [])
+
+        slot.activate(spaceId: "first", userInitiated: true, onSwapSettled: { settled.append("first") })
+        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertTrue(slot.visibleController === first)
+        XCTAssertTrue(slot.isSwitchAnimationInFlight, "the slide in flight is the one that turned around")
+        XCTAssertEqual(settled, ["second"], "the switch that was interrupted is over")
+        XCTAssertEqual(try XCTUnwrap(slide(first).animation.toValue as? Double), 0, "the first band comes back")
+        XCTAssertEqual(try slide(first).layer.transform.m41, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(try XCTUnwrap(slide(second).animation.toValue as? Double), 0,
+                             "the second band goes back where it came from")
+        XCTAssertFalse(page(first).view.isHidden)
+        XCTAssertFalse(page(second).view.isHidden, "both bands are on screen until the slide lands")
+
+        try await waitForSettle(slot)
+        XCTAssertEqual(settled, ["second", "first"])
+        XCTAssertEqual(slot.activeSpaceId, "first")
+        XCTAssertTrue(slot.visibleController === first)
+        XCTAssertFalse(page(first).view.isHidden)
+        XCTAssertTrue(page(second).view.isHidden)
+        let presentedPage = floating
+            ? split.floatingSidebarHost.floatingSidebarViewController?.presentedPage
+            : split.sidebar?.presentedPage
+        XCTAssertTrue(presentedPage === page(first))
+        XCTAssertTrue(first.isPresented)
+        XCTAssertFalse(second.isPresented)
+        for session in [first, second] {
+            let layer = try XCTUnwrap(page(session).spaceSwitchBandViews.last?.layer)
+            XCTAssertNil(layer.animation(forKey: "phi.hostedBandSlide"))
+            XCTAssertEqual(layer.transform.m41, 0, accuracy: 0.01)
+        }
+        XCTAssertFalse(first.mainSplitViewController.view.isHidden)
+        XCTAssertTrue(second.mainSplitViewController.view.isHidden)
+        XCTAssertEqual(second.mainSplitViewController.view.layer?.opacity, 1,
+                       "a page tree that never landed must not stay transparent")
+        XCTAssertEqual(first.mainSplitViewController.view.layer?.opacity ?? 1, 1)
+
+        // The Space it backed out of is still a switch away.
+        slot.activate(spaceId: "second", userInitiated: true)
+        try await waitForSettle(slot)
+        XCTAssertTrue(slot.visibleController === second)
+        XCTAssertFalse(page(second).view.isHidden)
+        XCTAssertFalse(second.mainSplitViewController.view.isHidden)
+        XCTAssertEqual(second.mainSplitViewController.view.layer?.opacity, 1)
     }
 
     private func waitForSettle(_ slot: SpaceWindowSlot) async throws {
@@ -486,7 +616,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             state.tabs = [Tab(guid: nextWindowId, url: "https://example.test", isActive: true,
                               index: 0, title: id)]
             state.updateNormalTabs()
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: nextWindowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: nextWindowId,
                 profileId: state.profileId, spaceId: id, account: account, slot: slot,
                 browserState: state, dormant: true)
             session.hostSidebarViewInShell()
@@ -505,7 +635,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         let current = try XCTUnwrap(slot.visibleController)
         XCTAssertTrue(current.mainSplitViewController.isViewLoaded)
         if !PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
-            let sidebar = current.mainSplitViewController.sidebarViewController.view
+            let sidebar = current.mainSplitViewController.sidebarPage.view
             XCTAssertTrue(sidebar.window === slot.shell!.window)
             XCTAssertFalse(sidebar.isHiddenOrHasHiddenAncestor)
         }

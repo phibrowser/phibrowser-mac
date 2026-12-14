@@ -19,7 +19,7 @@ extension PhiChromiumCoordinator {
                                     request: UInt64, windowId: Int64) -> Bool {
         guard Thread.isMainThread, let windowID = Int(exactly: windowId) else { return false }
         return MainActor.assumeIsolated {
-            let advanced = SpaceSessionControllersManager.shared.controller(for: windowID)?
+            let advanced = BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.advance(
                     sessionID: sessionID, token: bindingToken, request: request) ?? false
             AppLogDebug("[OmniboxNative] advance request=\(request) ok=\(advanced)")
@@ -31,7 +31,7 @@ extension PhiChromiumCoordinator {
                                   profileId: String, targetTabId: NSNumber?) -> String? {
         guard Thread.isMainThread, let windowID = Int(exactly: windowId), windowID > 0 else { return nil }
         return MainActor.assumeIsolated {
-            guard let state = SpaceSessionControllersManager.shared.controller(for: windowID)?.browserState,
+            guard let state = BrowserWindowControllersManager.shared.controller(for: windowID)?.browserState,
                   let adapter = state.omniboxSearchAdapterIfAvailable() else { return nil }
             let targetID: Int?
             if let targetTabId {
@@ -51,7 +51,7 @@ extension PhiChromiumCoordinator {
             return
         }
         MainActor.assumeIsolated {
-            guard let adapter = SpaceSessionControllersManager.shared.controller(for: windowID)?
+            guard let adapter = BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter else {
                 AppLogDebug("[OmniboxNative] query request=\(request) no adapter")
                 completion(nil, "unavailable")
@@ -90,7 +90,7 @@ extension PhiChromiumCoordinator {
         guard Thread.isMainThread, let windowID = Int(exactly: windowId) else { return }
         AppLogDebug("[OmniboxNative] stop request=\(request)")
         MainActor.assumeIsolated {
-            SpaceSessionControllersManager.shared.controller(for: windowID)?
+            BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.stop(sessionID: sessionID, request: request)
         }
     }
@@ -98,7 +98,7 @@ extension PhiChromiumCoordinator {
     func endNativeOmniboxSession(_ sessionID: String, windowId: Int64) {
         guard Thread.isMainThread, let windowID = Int(exactly: windowId) else { return }
         MainActor.assumeIsolated {
-            SpaceSessionControllersManager.shared.controller(for: windowID)?
+            BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.endSession(sessionID)
         }
     }
@@ -107,7 +107,7 @@ extension PhiChromiumCoordinator {
                                      windowId: Int64, learningText: String) {
         guard Thread.isMainThread, let windowID = Int(exactly: windowId), learningText.utf8.count <= 256 else { return }
         MainActor.assumeIsolated {
-            SpaceSessionControllersManager.shared.controller(for: windowID)?
+            BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.recordOrdinaryChoice(
                     sessionID: sessionID, token: bindingToken, request: request, learningText: learningText)
         }
@@ -130,7 +130,7 @@ extension PhiChromiumCoordinator {
             return
         }
         MainActor.assumeIsolated {
-            let status = SpaceSessionControllersManager.shared.controller(for: windowID)?
+            let status = BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.executeCommand(
                     sessionID: sessionID, token: bindingToken, request: request, commandID: commandId) ?? "stale"
             AppLogDebug("[OmniboxNative] command request=\(request) id=\(commandId) status=\(status)")
@@ -155,7 +155,7 @@ extension PhiChromiumCoordinator {
         }
         AppLogDebug("[OmniboxNative] execute request=\(request) kind=\(entity.kind.rawValue) id=\(entity.entityID)")
         MainActor.assumeIsolated {
-            guard let adapter = SpaceSessionControllersManager.shared.controller(for: windowID)?
+            guard let adapter = BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter else {
                 AppLogDebug("[OmniboxNative] execute request=\(request) rejected: no adapter")
                 completion("stale", nil)

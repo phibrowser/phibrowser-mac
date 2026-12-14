@@ -328,11 +328,11 @@ extension SpaceUndoCenter {
     /// the window has no history to act on.
     static func keyWindow() -> SpaceUndoWindow? {
         guard ApplicationState.shared.canUseBrowser,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
+              !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
               let window = NSApp.keyWindow,
               !(window.firstResponder is NSTextView),
               (window.firstResponder as? NSView)?.inputContext == nil else { return nil }
-        guard let session = SpaceSessionControllersManager.shared.findControllerWith(window: window),
+        guard let session = BrowserWindowControllersManager.shared.findControllerWith(window: window),
               let slot = session.slot else { return nil }
         let state = session.browserState
         guard !state.isKioskWindow, !AgentSpaceManager.shared.isAgentOwned(state.spaceId) else { return nil }

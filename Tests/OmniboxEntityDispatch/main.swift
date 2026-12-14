@@ -46,8 +46,8 @@ final class AccountController {
     static let shared = AccountController()
     var localDataAccount: Account?
 }
-final class SpaceSessionControllersManager {
-    static let shared = SpaceSessionControllersManager()
+final class BrowserWindowControllersManager {
+    static let shared = BrowserWindowControllersManager()
     var isGuestTransitionInteractionBlocked = false
 }
 final class PhiChromiumCoordinator {

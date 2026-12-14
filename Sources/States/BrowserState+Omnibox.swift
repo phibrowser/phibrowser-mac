@@ -68,7 +68,7 @@ extension BrowserState {
               !PhiChromiumCoordinator.shared.isBackupImportInProgress,
               ApplicationState.shared.canUseBrowser,
               !ApplicationState.shared.isOmniboxAuthorityTransitioning,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
+              !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
               let controller = windowController, controller.browserState === self,
               !controller.isDormant, controller.isPresentedOrLegacy,
               controller.lifecycleWindow != nil,

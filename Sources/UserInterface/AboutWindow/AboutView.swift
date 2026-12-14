@@ -373,7 +373,7 @@ private struct AboutAcknowledgementsTextView: NSViewRepresentable {
                 return false
             }
 //            NSWorkspace.shared.open(url)
-            SpaceSessionControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
+            BrowserWindowControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
             return true
         }
     }

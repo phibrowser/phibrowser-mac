@@ -94,6 +94,35 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testKioskBookmarksCurrentPageFromMenuAndCommand() throws {
+        let app = try XCTUnwrap(AppController.shared)
+        try withController(kiosk: true) { controller, window in
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
+            let state = controller.browserState
+            for (index, route) in ["menu", "command"].enumerated() {
+                let url = "https://example.test/bookmark-\(route)"
+                let tab = Tab(guid: 1001 + index, url: url, isActive: true, index: 0, title: route)
+                state.tabs = [tab]
+                state.focusingTab = tab
+                if route == "menu" {
+                    let action = #selector(AppController.bookmarkThisTab(_:))
+                    let item = NSMenuItem(title: "Bookmark This Tab", action: action, keyEquivalent: "d")
+                    item.tag = CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue
+                    XCTAssertTrue(app.validateUserInterfaceItem(item))
+                    XCTAssertTrue(NSApp.sendAction(action, to: app, from: item))
+                } else {
+                    let command = Int32(CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue)
+                    XCTAssertTrue(CommandDispatcher.dispatchCommand(command, window: window))
+                }
+                let deadline = Date().addingTimeInterval(2)
+                while state.bookmarkManager.findBookmark(byURL: url) == nil, Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+                XCTAssertNotNil(state.bookmarkManager.findBookmark(byURL: url), route)
+            }
+        }
+    }
+
     func testDisabledAndReboundCommandsDoNotConsumeTheirOldKey() throws {
         try withController { _, window in
             configure([.PHI_COPY_URL: .disabled])
@@ -137,7 +166,7 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
     func testPageCommandsDoNotClaimSettingsOrOtherNonBrowserWindows() throws {
         let window = makeWindow()
         defer { window.close() }
-        XCTAssertNil(SpaceSessionControllersManager.shared.findControllerWith(window: window))
+        XCTAssertNil(BrowserWindowControllersManager.shared.findControllerWith(window: window))
         for command in [CommandWrapper.PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
                         .PHI_CAPTURE_FULL_PAGE, .PHI_CAPTURE_AREA] {
             assignInspectKey(to: command)
@@ -243,26 +272,26 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
     }
 
     private func withController(kiosk: Bool = false,
-                                _ body: (SpaceSessionController, NSWindow) throws -> Void) throws {
+                                _ body: (BrowserWindowController, NSWindow) throws -> Void) throws {
         let window = makeWindow()
-        let controller: SpaceSessionController
+        let controller: BrowserWindowController
         if kiosk {
             controller = KioskBrowserWindowController(window: window, windowId: 987654322,
                 browserType: .kiosk, profileId: LocalStore.defaultProfileId, account: store.account)
         } else {
             let state = BrowserState(windowId: 987654322, localStore: store,
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString)
-            controller = SpaceSessionController(window: window, windowId: state.windowId,
+            controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: state.spaceId, account: store.account,
                 browserState: state, dormant: true)
         }
         defer {
             OverlayToastCenter.shared.clearWindow(windowId: controller.windowId)
-            if !kiosk { controller.discardDormant() }
+            (controller as? SpaceSessionWindowController)?.discardDormant()
             window.close()
             withExtendedLifetime(controller) {}
         }
-        XCTAssertTrue(SpaceSessionControllersManager.shared.findControllerWith(window: window) === controller)
+        XCTAssertTrue(BrowserWindowControllersManager.shared.findControllerWith(window: window) === controller)
         try body(controller, window)
     }
 

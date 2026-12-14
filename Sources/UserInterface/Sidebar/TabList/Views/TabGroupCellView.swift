@@ -644,7 +644,7 @@ final class TabGroupCellView: SidebarCellView {
 
     override func configureAppearance() {
         guard let groupItem = item as? TabGroupSidebarItem,
-              let state = SpaceSessionControllersManager.shared
+              let state = BrowserWindowControllersManager.shared
                 .controller(for: groupItem.windowId)?.browserState
         else { return }
 

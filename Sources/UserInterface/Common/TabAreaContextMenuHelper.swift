@@ -139,7 +139,7 @@ final class TabAreaContextMenuHelper: NSObject {
     }
 
     @objc private func newTab() {
-        browserState?.windowController?.newBrowserTab(nil)
+        browserState?.sessionWindowController?.newBrowserTab(nil)
     }
 
     /// Mirrors the menu bar's File > Reopen Closed Tab: enabled only while the

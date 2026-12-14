@@ -5,13 +5,14 @@
 
 import AppKit
 
-/// The sidebar surface a vertical Space switch animates on. Two surfaces
-/// exist per window — the docked sidebar (`SidebarViewController`) and the
-/// hover floating panel (`FloatingSidebarViewController`) — and
+/// The sidebar surface a vertical Space switch animates on. A Space has two
+/// — its page (`SidebarSpacePageViewController`) of the window's docked
+/// sidebar and its page of the hover floating panel's — and
 /// `SpaceWindowSlot` drives whichever one is presenting when the switch
-/// fires (see `SpaceWindowSlot.spaceSwitchSurface(of:)`): the band slide
-/// and the swipe edge bounce address the surface, not a concrete
-/// controller.
+/// fires (see `SpaceWindowSlot.spaceSwitchSurface(of:)`): the band slide and
+/// the swipe edge bounce address the surface, not a concrete controller.
+/// The two sidebars themselves (`SidebarViewController`,
+/// `FloatingSidebarViewController`) answer for their presented page.
 ///
 /// Deliberately NOT annotated `@MainActor`: the nonisolated `SpaceWindowSlot`
 /// drives these members synchronously (always on the main thread in

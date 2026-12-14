@@ -201,8 +201,8 @@ final class SpacePairingResetWindowTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func liveWindows() -> [SpaceSessionController] {
-        SpaceSessionControllersManager.shared.getAllWindows()
+    private func liveWindows() -> [SpaceSessionWindowController] {
+        BrowserWindowControllersManager.shared.getAllWindows().compactMap { $0 as? SpaceSessionWindowController }
     }
 
     private func makeShellSlot(showing spaceId: String) -> SpaceWindowSlot {
@@ -214,21 +214,21 @@ final class SpacePairingResetWindowTests: XCTestCase {
 
     /// A dormant session of `spaceId` on `profileId` in `slot`'s shell, queued in the slot's
     /// dormant map (as a pre-built Space is) and not registered as a window.
-    private func makeSession(in slot: SpaceWindowSlot, spaceId: String, profileId: String) -> SpaceSessionController {
+    private func makeSession(in slot: SpaceWindowSlot, spaceId: String, profileId: String) -> SpaceSessionWindowController {
         nextWindowId += 1
         let state = BrowserState(windowId: nextWindowId, localStore: account.localStorage,
                                  profileId: profileId, spaceId: spaceId)
         state.tabs = [Tab(guid: nextWindowId, url: "https://example.test", isActive: true,
                           index: 0, title: spaceId)]
         state.updateNormalTabs()
-        return SpaceSessionController(window: slot.shell!.window, windowId: nextWindowId,
+        return SpaceSessionWindowController(window: slot.shell!.window, windowId: nextWindowId,
             profileId: profileId, spaceId: spaceId, account: account, slot: slot,
             browserState: state, dormant: true)
     }
 
     /// Stands in for the hidden window of the Browser Chromium spawns for `session`: the session
     /// goes live and registers with its slot.
-    private func attachChromiumWindow(to session: SpaceSessionController) {
+    private func attachChromiumWindow(to session: SpaceSessionWindowController) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

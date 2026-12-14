@@ -180,6 +180,18 @@ class SideAddressBar: NSView {
     /// hands the state in instead.
     private weak var boundBrowserState: BrowserState?
 
+    /// Points the bar at another session: a window's one sidebar shows the
+    /// Space the window presents.
+    func bind(to browserState: BrowserState?) {
+        guard boundBrowserState !== browserState else { return }
+        boundBrowserState = browserState
+        // A Space with no tab yet shows no URL, not the last Space's.
+        currentTab = browserState?.focusingTab
+        updateDisplayedURL(displayedTab?.url)
+        guard window != nil else { return }
+        setupObservers()
+    }
+
     /// The bound state, or (for a bar created without one) the window's.
     private var sessionBrowserState: BrowserState? {
         boundBrowserState ?? unsafeBrowserState
@@ -640,7 +652,7 @@ class SideAddressBar: NSView {
    
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        (sessionBrowserState?.windowController ?? unsafeBrowserWindowController)?.openLocationBar(containerView)
+        (sessionBrowserState?.sessionWindowController ?? unsafeSessionWindowController)?.openLocationBar(containerView)
     }
     
     private func setupContainerView() {

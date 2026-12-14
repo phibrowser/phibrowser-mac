@@ -119,17 +119,17 @@ final class PeekPanelAppearFlightTests: XCTestCase {
     /// or a peek revealed minutes later flies out of an unrelated click.
     func testOnlyAFreshlyOpenedPeekMayFly() {
         // Nothing under this opener before: the user just opened it.
-        XCTAssertTrue(SpaceSessionController.isFreshlyOpenedPeek(
+        XCTAssertTrue(SpaceSessionWindowController.isFreshlyOpenedPeek(
             previousPeekTabIdsByOpener: [:], openerTabId: 1, peekTabId: 10))
         // Another opener's peek existing changes nothing for this one.
-        XCTAssertTrue(SpaceSessionController.isFreshlyOpenedPeek(
+        XCTAssertTrue(SpaceSessionWindowController.isFreshlyOpenedPeek(
             previousPeekTabIdsByOpener: [2: 20], openerTabId: 1, peekTabId: 10))
         // Switching back to a peek that was already mounted under its opener.
-        XCTAssertFalse(SpaceSessionController.isFreshlyOpenedPeek(
+        XCTAssertFalse(SpaceSessionWindowController.isFreshlyOpenedPeek(
             previousPeekTabIdsByOpener: [1: 10, 2: 20], openerTabId: 1, peekTabId: 10))
         // Same opener, different peek — the old one ended and a new one
         // opened, so this one is fresh.
-        XCTAssertTrue(SpaceSessionController.isFreshlyOpenedPeek(
+        XCTAssertTrue(SpaceSessionWindowController.isFreshlyOpenedPeek(
             previousPeekTabIdsByOpener: [1: 10], openerTabId: 1, peekTabId: 11))
     }
 

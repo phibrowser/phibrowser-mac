@@ -303,7 +303,7 @@ extension AppController {
     }
     
     private var activeBrowserState: BrowserState? {
-        (NSApp.keyWindow?.windowController as? SpaceSessionController)?.browserState
+        (NSApp.keyWindow?.windowController as? BrowserWindowController)?.browserState
     }
     
     private var activeBrowserIsIncognito: Bool {
@@ -603,7 +603,7 @@ extension AppController {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
 
-        let windowId = SpaceSessionControllersManager.shared.activeWindowController?.windowId ?? 0
+        let windowId = BrowserWindowControllersManager.shared.activeWindowController?.windowId ?? 0
         let samplePayload = """
         {
           "sessionId": "debug-\(UUID().uuidString.prefix(8))",
@@ -773,7 +773,7 @@ extension AppController {
     /// Static so the theme observers need not capture the controller.
     @MainActor
     private static func applyOperatingMaskPreviewPageTheme(windowId: Int) {
-        guard let themeContext = SpaceSessionControllersManager.shared
+        guard let themeContext = BrowserWindowControllersManager.shared
                 .getBrowserState(for: windowId)?.themeContext else { return }
         let appearance = themeContext.currentAppearance
         let color = themeContext.currentTheme.color(

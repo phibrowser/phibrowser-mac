@@ -37,7 +37,7 @@ enum PageScreenshotPresenter {
     }
 
     static func edit(pngData: Data, title: String, windowId: Int) {
-        guard let owner = SpaceSessionControllersManager.shared.controller(for: windowId),
+        guard let owner = BrowserWindowControllersManager.shared.controller(for: windowId),
               owner.isPresentedOrLegacy, let parent = owner.window,
               parent.isVisible, !parent.isMiniaturized else { return }
         Task { @MainActor [weak owner, weak parent] in
@@ -87,7 +87,7 @@ enum PageScreenshotPresenter {
                 }
             }
         }
-        if let window = SpaceSessionControllersManager.shared.controller(for: windowId)?.window,
+        if let window = BrowserWindowControllersManager.shared.controller(for: windowId)?.window,
            window.isVisible {
             panel.beginSheetModal(for: window, completionHandler: completion)
         } else {

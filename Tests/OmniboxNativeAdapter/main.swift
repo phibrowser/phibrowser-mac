@@ -26,14 +26,14 @@ enum OmniboxNativeDispatchEffect: String, Sendable {
     case createdTab = "created_tab", focusedExisting = "focused_existing"
 }
 final class PhiChromiumCoordinator {}
-@MainActor final class SpaceSessionController {
+@MainActor final class BrowserWindowController {
     let browserState: BrowserState
     init(_ state: BrowserState) { browserState = state }
 }
-@MainActor final class SpaceSessionControllersManager {
-    static let shared = SpaceSessionControllersManager()
-    var fixture: SpaceSessionController?
-    func controller(for id: Int) -> SpaceSessionController? {
+@MainActor final class BrowserWindowControllersManager {
+    static let shared = BrowserWindowControllersManager()
+    var fixture: BrowserWindowController?
+    func controller(for id: Int) -> BrowserWindowController? {
         fixture?.browserState.windowId == id ? fixture : nil
     }
 }
@@ -183,7 +183,7 @@ final class PhiChromiumCoordinator {}
         }
         precondition(expiredImmediately, "An old callback must not restart the new deadline")
         state.omniboxNativeSearchAdapter = adapter
-        SpaceSessionControllersManager.shared.fixture = SpaceSessionController(state)
+        BrowserWindowControllersManager.shared.fixture = BrowserWindowController(state)
         let bridge = PhiChromiumCoordinator()
         var rejected = false
         bridge.queryNativeOmniboxSession("two", bindingToken: "wrong", request: 5, windowId: 1) { json, status in

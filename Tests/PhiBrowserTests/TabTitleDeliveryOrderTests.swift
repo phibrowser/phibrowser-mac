@@ -20,7 +20,7 @@ final class TabTitleDeliveryOrderTests: XCTestCase {
     private var accountDirectory: URL?
     private var store: LocalStore?
     private var state: BrowserState?
-    private var controller: SpaceSessionController?
+    private var controller: SpaceSessionWindowController?
     private var window: NSWindow?
 
     override func setUp() async throws {
@@ -41,7 +41,7 @@ final class TabTitleDeliveryOrderTests: XCTestCase {
         self.window = window
         // A dormant session registers itself, so window-scoped bridge calls
         // for `state.windowId` find `state`.
-        controller = SpaceSessionController(window: window, windowId: state.windowId,
+        controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
                                             profileId: state.profileId, spaceId: state.spaceId,
                                             account: account, browserState: state, dormant: true)
     }

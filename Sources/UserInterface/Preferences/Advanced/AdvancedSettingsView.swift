@@ -449,7 +449,7 @@ struct AdvancedSettingsView: View {
     }
 
     private func handleAdditionalBrowserSettingsTap() {
-        SpaceSessionControllersManager
+        BrowserWindowControllersManager
             .shared
             .activeWindowController?
             .browserState

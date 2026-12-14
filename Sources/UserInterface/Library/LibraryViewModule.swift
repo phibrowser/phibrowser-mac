@@ -91,7 +91,8 @@ final class LibraryViewModule: NSViewController {
     override func loadView() {
         let content = LibraryContentView(navigationState: navigationState, openInNewWindow: { [weak self] in
             guard let self else { return }
-            let owner = SpaceSessionControllersManager.shared.controller(for: browserState.windowId)
+            let owner = BrowserWindowControllersManager.shared.controller(for: browserState.windowId)
+                as? SpaceSessionWindowController
             owner?.openLibraryInNewWindow(section: self.navigationState.selection)
         }, browserState: browserState, presentation: presentation,
                                          downloadsManager: downloadsManager) { [weak self] in

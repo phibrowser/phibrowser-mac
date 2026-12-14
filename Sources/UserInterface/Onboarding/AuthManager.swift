@@ -2371,8 +2371,8 @@ class AuthManager {
             ApplicationState.shared.requireLogin()
             // Same as a Sign out the user chose (ADR 0012).
             ChromiumLauncher.sharedInstance().bridge?.markSignOutSessionDiscard()
-            SpaceSessionControllersManager.shared.closeNonBrowserWindows()
-            SpaceSessionControllersManager.shared.closeAllWindows()
+            BrowserWindowControllersManager.shared.closeNonBrowserWindows()
+            BrowserWindowControllersManager.shared.closeAllWindows()
             LoginController.shared.showLoginWindow()
         }
     }

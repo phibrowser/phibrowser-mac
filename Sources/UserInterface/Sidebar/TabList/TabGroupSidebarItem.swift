@@ -159,7 +159,7 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
     @MainActor
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let state = browserState, groupStillExists,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
+              !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
               !AgentSpaceManager.shared.isAgentOwned(state.spaceId) else { return false }
         guard menuItem.action == #selector(closeTabsInDirection(_:)) else { return true }
         guard let direction = BrowserState.TabCloseDirection(rawValue: menuItem.tag) else { return false }
@@ -269,7 +269,7 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] closeGroup windowId=\(windowId) " +
             "token=\(group.token)"
         )
-        SpaceSessionControllersManager.shared.getBrowserState(for: windowId)?
+        BrowserWindowControllersManager.shared.getBrowserState(for: windowId)?
             .expectUndoableGroupClose(token: group.token)
         bridge?.closeGroup(withWindowId: Int64(windowId),
                            tokenHex: group.token)

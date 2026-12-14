@@ -532,7 +532,7 @@ class BookmarkBar: NSView {
               sourceId != state.windowId else {
             return nil
         }
-        return SpaceSessionControllersManager.shared.getBrowserState(for: sourceId)
+        return BrowserWindowControllersManager.shared.getBrowserState(for: sourceId)
     }
 
     // MARK: - Actions

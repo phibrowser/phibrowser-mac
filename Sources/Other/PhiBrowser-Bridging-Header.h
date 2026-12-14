@@ -13,6 +13,9 @@
 // Experimental runtime class present only in the lab framework.
 @protocol PhiGuestViewProvider
 + (BOOL)supportsPairedSurface;
++ (id)connectAthenaPool:(mach_port_t)port;
+- (id)openAthenaView:(NSString *)address token:(NSString *)token service:(NSString *)service
+              reader:(BOOL)reader width:(int)width height:(int)height;
 + (BOOL)configureAthenaDocument:(NSString *)address token:(NSString *)token;
 + (id)attachGuest:(NSView *)page sendPort:(mach_port_t)port
             width:(int)width height:(int)height;
@@ -41,6 +44,21 @@ static inline BOOL PhiLabDetach(id session) {
 }
 
 extern mach_port_t PhiLabTakePort(void);
+static inline id PhiConnectAthenaPool(void) {
+    Class<PhiGuestViewProvider> provider = NSClassFromString(@"PhiNativeViewLab");
+    if (![(id)provider respondsToSelector:@selector(connectAthenaPool:)]) return nil;
+    mach_port_t send = PhiLabTakePort();
+    if (!MACH_PORT_VALID(send)) return nil;
+    return [provider connectAthenaPool:send];
+}
+
+static inline id PhiOpenAthenaView(id pool, NSString *address, NSString *token, NSString *service,
+                                   BOOL reader, int width, int height) {
+    if (![pool respondsToSelector:@selector(openAthenaView:token:service:reader:width:height:)]) return nil;
+    return [(id<PhiGuestViewProvider>)pool openAthenaView:address token:token service:service
+                                                  reader:reader width:width height:height];
+}
+
 static inline id PhiAttachGuestView(NSView *view) {
     Class<PhiGuestViewProvider> provider = NSClassFromString(@"PhiNativeViewLab");
     if (!provider || ![view isKindOfClass:NSView.class]) return nil;

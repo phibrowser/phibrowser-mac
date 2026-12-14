@@ -1251,6 +1251,7 @@ extension AgentDirectChannelRegistry {
         let deadline = ContinuousClock.now + .seconds(10)
         var windowID: Int?
         weak var createdWindow: NSWindow?
+        private weak var preparedTab: Tab?
         var hosted: HostedTab?
         weak var controller: BrowserWindowController?
         weak var original: Tab?
@@ -1371,6 +1372,18 @@ extension AgentDirectChannelRegistry {
                   let current = BrowserWindowControllersManager.shared.controller(for: windowID),
                   current.browserState.tabs.count == 1, let target = tab.webContentWrapper?.devToolsTargetId,
                   !target.isEmpty else { return false }
+            // A never-shown shell misses AppKit's appearance callback. Use
+            // the existing off-screen restore path once, while this exact
+            // tab is focused, then allow a layout pass before lending it.
+            guard let session = current as? SpaceSessionWindowController,
+                  session.isPresentedOrLegacy, let view = tab.webContentView else { return false }
+            if view.window == nil && preparedTab !== tab {
+                preparedTab = tab
+                session.mainSplitViewController.phiHandleRestoreFromMinimized()
+                session.mainSplitViewController.view.layoutSubtreeIfNeeded()
+                return false
+            }
+            guard view.window != nil, view.window === session.window else { return false }
             let preview = PreviewRequest(selectionId: nil, attachmentId: id, targetId: target,
                                          profileId: profile, runnerPid: nil, driverPid: nil,
                                          serviceName: request.service, width: size.0, height: size.1)

@@ -30,6 +30,7 @@
         precondition(work.results[1]?.contains("two") == true)
         let windows = BrowserWindowControllersManager.shared.windows
         precondition(windows.count == 2)
+        precondition(windows.values.allSatisfy { ($0 as? SpaceSessionWindowController)?.mounts == 1 })
         let tab = windows[1]!.focusingTab!, sibling = windows[2]!.focusingTab!
         registry.send(work, 2, "close", ["attachmentId": first])
         precondition(work.results[2] == "error")

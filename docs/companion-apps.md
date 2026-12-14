@@ -259,12 +259,31 @@ then run that command. It points the four shared registrations at the regular
 CRXs and opens the browser. The regular extensions carry their regular OTA URLs.
 ## Experimental Athena user-tab handoff (2026-12-14)
 
-The private direct channel accepts one narrow operation from a verified
-current Athena main executable. `agentSpace.athena.pauseAndDrain` carries
-an attachment UUID, profile ID and live target ID. Delegated connections,
-helpers, legacy identifiers, incognito windows and tabs without a current
-user-space drive are ineligible. The route runs before extension routing
-and grants no view, script or profile access.
+The private direct channel accepts one attachment per verified current
+Athena main executable connection. The route runs before extension
+routing. Delegated connections, helpers, legacy identifiers and anonymous
+peers cannot request a view. The page must already exist and be driven.
+Only the focused user tab in a normal per-tab HTTP(S) host is supported.
+The guest checks both the window and tab profile, the live Chromium target,
+the user-assignable profile list and the original AppKit container.
+Incognito, kiosk, agent Space, split, fullscreen, inspected and shared
+content-surface windows are excluded. No tab is created or navigated.
+
+- `agentSpace.athena.preview` binds the socket, target, profile, attachment
+  UUID and one eligible driver. Its Mach service name must be
+  `com.phibrowser.athena.view.<lowercase attachment UUID>`. The native
+  client independently verifies widget attachment. A successful socket
+  response only reports the browser's side.
+- `agentSpace.athena.pauseAndDrain` requires the same identifiers, driver
+  and service PIDs. It reclaims the tab before requesting the drain.
+- `agentSpace.athena.resize` and `agentSpace.athena.return` require an
+  acknowledged drain on that connection. Sizes are integer points in
+  1 through 4096. Returning restores the original container's current
+  content frame and requests focus. Disconnect or revocation detaches
+  the remote view without activating a different window. The browser
+  must never reinsert a stale view in a host that switched tabs.
+- `agentSpace.athena.revoked` is terminal. Treat a lost connection,
+  changed host, missing widget or unconfirmed drain as a failed transfer.
 
 Phi applies the existing tab reclaim and asks the sole verified first-party
 agent connection to drain its target. The challenge correlates a reply

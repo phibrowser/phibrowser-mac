@@ -722,7 +722,7 @@ extension PhiScriptingDependencies {
 
     private static func makeLiveSystemWindowSnapshots(
         slots: [SpaceWindowSlot],
-        controllers: [SpaceSessionController],
+        controllers: [BrowserWindowController],
         userSpaceIds: Set<String>,
         activeSlot: SpaceWindowSlot?
     ) -> [PhiScriptingSystemWindowSnapshot] {

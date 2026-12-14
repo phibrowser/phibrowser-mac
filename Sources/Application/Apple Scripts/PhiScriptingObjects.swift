@@ -303,7 +303,7 @@ final class PhiScriptingWindow: NSObject {
     }
 
     /// The session of the displayed Space, when its tabs may be exposed.
-    private var displayedSession: SpaceSessionController? {
+    private var displayedSession: SpaceSessionWindowController? {
         guard showsUserSpace,
               let slot,
               let spaceId = slot.activeSpaceId,
@@ -487,7 +487,7 @@ extension PhiScriptingWindow {
     }
 
     /// Tabs may only be changed in a window that shows a normal user Space.
-    fileprivate func userSession() throws -> SpaceSessionController {
+    fileprivate func userSession() throws -> SpaceSessionWindowController {
         _ = try liveNativeWindow()
         guard showsUserSpace else { throw PhiScriptingObjectError.windowShowsPrivateSpace }
         guard let displayedSession else { throw PhiScriptingObjectError.operationFailed }
@@ -640,7 +640,7 @@ extension PhiScriptingTab {
 @MainActor
 enum PhiScriptingCreation {
     enum Request {
-        case tab(window: PhiScriptingWindow, session: SpaceSessionController, url: String)
+        case tab(window: PhiScriptingWindow, session: SpaceSessionWindowController, url: String)
         case window
     }
 

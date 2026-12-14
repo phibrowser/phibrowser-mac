@@ -454,7 +454,8 @@ final class AgentCDPListener {
                 agentPid: session.identity.pid,
                 driverPrincipalId: session.principalId,
                 agentCapability: session.capability,
-                companion: session.identity.companion
+                companion: session.identity.companion,
+                handoffRole: delegatedSession == nil ? .init(peer: peerIdentity) : .none
             ).start()
             return
         }

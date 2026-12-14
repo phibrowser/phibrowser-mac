@@ -518,6 +518,47 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertEqual(strip.selectedPipIds(), ["second"], "Accessibility follows the chip")
     }
 
+    private func addOverflowSpaces() {
+        for id in ["third", "fourth", "fifth", "sixth"] {
+            XCTAssertEqual(manager.createSpace(name: id, colorHex: "#123456", iconName: "circle",
+                                               profileId: "Default", makeDefaultActive: false, spaceId: id), id)
+        }
+    }
+
+    func testControlRowResizeAcrossAPipBoundaryKeepsItsPosition() throws {
+        let slot = try makeSlot(showing: "second", target: "first")
+        addOverflowSpaces()
+        let strip = try makeStandaloneStrip(slot: slot, width: 183)
+        defer { strip.window.close() }
+        strip.row.sitsInControlRow = true
+        strip.row.scrollWheel(with: try wheel(y: -1, flags: []))
+        let before = try strip.pipFrame("second")
+        strip.row.setFrameSize(NSSize(width: 184, height: SpacesStripRowView.height))
+        strip.row.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(abs(try strip.pipFrame("second").minX - before.minX), 1)
+    }
+
+    func testSwipeAndSelectionKeepVisiblePipsInPlaceAfterScrolling() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        addOverflowSpaces()
+        let strip = try makeStandaloneStrip(slot: slot, width: 184)
+        defer { strip.window.close() }
+        let initial = strip.row.snapshot.pipFrames
+        strip.row.setSwipeSelection(source: "first", target: "fourth", progress: 0.5)
+        XCTAssertEqual(strip.row.snapshot.pipFrames, initial)
+        strip.row.clearSwipeSelection()
+        XCTAssertEqual(strip.row.snapshot.pipFrames, initial)
+
+        strip.row.scrollWheel(with: try wheel(y: -1, flags: []))
+        let scrolled = strip.row.snapshot.pipFrames
+        XCTAssertNotEqual(scrolled, initial)
+        slot.activate(spaceId: "second", animated: false)
+        XCTAssertEqual(strip.row.snapshot.pipFrames, scrolled)
+        XCTAssertEqual(try strip.chipFrame().midX, try strip.pipFrame("second").midX, accuracy: 0.001)
+        slot.activate(spaceId: "first", animated: false)
+        XCTAssertEqual(strip.row.snapshot.pipFrames, initial)
+    }
+
     func testOverflowingRowSlidesItsViewportToTheActivePip() throws {
         let slot = try makeSlot(showing: "first", target: "second")
         // 79pt inside the padding: two pips no longer fit beside the trailing slot.
@@ -529,7 +570,7 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         slot.activate(spaceId: "second", animated: false)
         let shown = strip.row.snapshot
         let second = try strip.pipFrame("second")
-        XCTAssertTrue(shown.viewportFrame.contains(second), "The viewport re-centers on the new active pip")
+        XCTAssertTrue(shown.viewportFrame.contains(second), "The viewport reveals the new active pip")
         XCTAssertEqual(try strip.chipFrame().midX, second.midX, accuracy: 0.001,
                        "The chip rides the row, so an overflowing row moves it too")
         XCTAssertFalse(shown.viewportFrame.contains(try strip.pipFrame("first")),

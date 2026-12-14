@@ -48,6 +48,20 @@ struct AdvancedSettingsView: View {
     // cold-start path reads the same pref, so it is the single source of truth.
     @State private var restoreLastSessionEnabled = SessionRestorePreference.isEnabled
 
+    // Backed by Chromium local state through the bridge, like restore last
+    // session: each profile's history service reads the same pref.
+    @State private var historyRetention = HistoryRetentionPreference.value
+
+    private var historyRetentionLabel: String {
+        NSLocalizedString("settings.advanced.historyRetention.title", value: "Keep browsing history", comment: "Advanced settings - Menu for how long Phi keeps browsing history before deleting it automatically")
+    }
+
+    private var historyRetentionHint: String {
+        historyRetention == .forever
+            ? NSLocalizedString("settings.advanced.historyRetention.foreverHint", value: "Phi keeps your browsing history until you delete it.", comment: "Advanced settings - Hint under Keep browsing history when Forever is chosen")
+            : NSLocalizedString("settings.advanced.historyRetention.limitedHint", value: "Phi deletes browsing history older than this from every profile.", comment: "Advanced settings - Hint under Keep browsing history when a number of days is chosen; older history is deleted automatically in every profile")
+    }
+
     private var restoreLastSessionHint: String {
         restoreLastSessionEnabled
             ? NSLocalizedString("settings.advanced.restoreLastSession.enabledHint", value: "Reopen your windows and tabs the next time you open Phi.", comment: "Advanced settings - Hint shown when restore-last-session is on")
@@ -295,6 +309,36 @@ struct AdvancedSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .onChange(of: restoreLastSessionEnabled) { _, newValue in
                 SessionRestorePreference.isEnabled = newValue
+            }
+
+            Divider()
+
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(historyRetentionLabel)
+                        .font(.system(size: 13))
+                        .themedForeground(.textPrimary)
+                    Text(historyRetentionHint)
+                        .font(.system(size: 11))
+                        .themedForeground(.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Picker("", selection: $historyRetention) {
+                    ForEach(HistoryRetention.allCases) { retention in
+                        Text(retention.displayName).tag(retention)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityLabel(historyRetentionLabel)
+                .accessibilityIdentifier("settings.history.retention")
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: historyRetention) { _, newValue in
+                HistoryRetentionPreference.value = newValue
             }
 
             Divider()

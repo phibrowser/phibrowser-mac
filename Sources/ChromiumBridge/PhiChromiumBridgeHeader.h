@@ -2180,6 +2180,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
 
+/// History retention: how many days of browsing history every profile keeps
+/// before Chromium deletes it, held in Chromium local state (absent means 90).
+/// 0 keeps history forever. setHistoryRetentionDays: applies to every loaded
+/// profile at once; negative values are ignored. Main thread only.
+- (NSInteger)historyRetentionDays;
+- (void)setHistoryRetentionDays:(NSInteger)days;
+
 /// MV2 support: the app-level setting that lets Manifest V2 extensions
 /// install and run in every profile, held in Chromium local state (an absent
 /// key means off). It applies only after Phi restarts: setMV2SupportEnabled:

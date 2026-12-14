@@ -380,6 +380,7 @@
 		5A7C0D5E2FF1000000000005 /* SpaceChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */; };
 		8E4FD9BF2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */; };
 		8E571D5030131FEF00E3FBE7 /* SessionRestorePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */; };
+		8E571D5230131FEF00E3FBE7 /* HistoryRetentionPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */; };
 		8E5A0C122FB0000100A1B2C3 /* SpaceRootCellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */; };
 		8E5D8B012FDFFAD30039CBE3 /* WebContentSnapshotter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5D8B002FDFFAD30039CBE3 /* WebContentSnapshotter.swift */; };
 		8E6145822F753114001919BA /* LayoutSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E6145802F753114001919BA /* LayoutSelectionViewController.swift */; };
@@ -1318,6 +1319,7 @@
 		5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceChipView.swift; sourceTree = "<group>"; };
 		8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeroSafeAreaHostingView.swift; sourceTree = "<group>"; };
 		8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRestorePreference.swift; sourceTree = "<group>"; };
+		8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryRetentionPreference.swift; sourceTree = "<group>"; };
 		8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceRootCellView.swift; sourceTree = "<group>"; };
 		8E5D8B002FDFFAD30039CBE3 /* WebContentSnapshotter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebContentSnapshotter.swift; sourceTree = "<group>"; };
 		8E6145802F753114001919BA /* LayoutSelectionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutSelectionViewController.swift; sourceTree = "<group>"; };
@@ -2780,6 +2782,7 @@
 				A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */,
 				7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */,
 				8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */,
+				8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */,
 				E25901000000000000000001 /* TabSharingBridge.swift */,
 				ACDC00000000000000000C01 /* AgentCDP */,
 				8EC5A10A2E5C10AA00B41A01 /* ChromiumAnalyticsRelay.swift */,
@@ -4014,6 +4017,7 @@
 				D1F600062FD6000000000006 /* DiffableOutlineView.swift in Sources */,
 				D1F600082FD6000000000008 /* SidebarDiffableSnapshotBuilder.swift in Sources */,
 				8E571D5030131FEF00E3FBE7 /* SessionRestorePreference.swift in Sources */,
+				8E571D5230131FEF00E3FBE7 /* HistoryRetentionPreference.swift in Sources */,
 				E25901000000000000000002 /* TabSharingBridge.swift in Sources */,
 				CCEB64CB2E98DD520036C763 /* InsetTableRowView.swift in Sources */,
 				37C1B1E42EDEA03400DD4496 /* FeedbackView.swift in Sources */,

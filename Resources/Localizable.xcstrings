@@ -4,6 +4,90 @@
     "" : {
 
     },
+    "settings.advanced.historyRetention.foreverHint" : {
+      "comment" : "Advanced settings - Hint under Keep browsing history when Forever is chosen",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi keeps your browsing history until you delete it."
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.limitedHint" : {
+      "comment" : "Advanced settings - Hint under Keep browsing history when a number of days is chosen; older history is deleted automatically in every profile",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi deletes browsing history older than this from every profile."
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.option.30Days" : {
+      "comment" : "Advanced settings - Keep browsing history option: history older than 30 days is deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "30 days"
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.option.360Days" : {
+      "comment" : "Advanced settings - Keep browsing history option: history older than 360 days is deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "360 days"
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.option.90Days" : {
+      "comment" : "Advanced settings - Keep browsing history option: history older than 90 days is deleted",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "90 days"
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.option.forever" : {
+      "comment" : "Advanced settings - Keep browsing history option: history is never deleted automatically",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Forever"
+          }
+        }
+      }
+    },
+    "settings.advanced.historyRetention.title" : {
+      "comment" : "Advanced settings - Menu for how long Phi keeps browsing history before deleting it automatically",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Keep browsing history"
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },

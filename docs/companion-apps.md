@@ -417,3 +417,12 @@ ownership checks. The fixture substitutes the socket, profile list,
 browser, native views and driver registry. It never opens a real profile.
 Verify signing, simultaneous rendering and return with the paired
 isolated QA process before enabling this path for production.
+
+On 2026-12-15 the signed isolated Space test created a focused Chromium
+tab and loaded its page, but the view had neither a window nor an AppKit
+container. A never-shown window can skip the appearance callback that
+installs the focused-tab observer. The sidebar now runs the existing
+minimized-window content mount once for such a tab, lays out its native
+session and waits for the view to belong to that exact window. This step
+never orders the shell on screen. The isolated fixture starts unmounted
+and requires one preparation per session.

@@ -241,3 +241,20 @@ The named QA check confirmed a non-nil shared surface, visible remote page,
 one document, preserved draft and scroll, original viewport after return
 and a clean guest exit. Multi-window and stale-target acceptance remain
 separate release checks.
+
+### Driven live tab ownership (2026-12-14)
+
+A new tab from makeTab(fromBridgeInfo:windowId:) carries a window ID and
+can have no stored profile. Authenticate its profile against the current
+Chromium profile list, the window's profile, the tab's window identifier
+and membership of that exact object in the visible window's tabs.
+Any explicit conflicting tab profile still vetoes selection. Reading
+the bridge synchronously avoids relying on a potentially empty cached
+list in a fresh process. Never persist names or start sync to make a
+target eligible.
+
+The signed offline driver exercise passed with both compositor modes.
+It requires a real supervised signed Nikai process, checks that the
+browser itself observed the drive, rejects ungranted selection, transfers
+one already-loaded local page, verifies refusal after takeover and returns
+the same document. It uses a temporary user data directory.

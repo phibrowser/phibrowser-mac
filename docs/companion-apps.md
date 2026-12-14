@@ -269,3 +269,38 @@ disposable guest and local live check. The ordinary user browser never
 uses it. Terminating the signed QA host during two-page startup left
 neither guest running after five seconds. This test does not distinguish
 pipe cleanup from the process observer or explain the original timeout.
+
+## Athena sidebar pages (2026-12-15)
+
+The direct Athena main executable role can request a new ordinary browser
+tab from the native sidebar. It uses one verified socket per attachment.
+The existing driven-tab protocol above still requires its driver, profile
+and drain checks. Sidebar requests cannot name existing browser targets,
+inspect another page, read cookies, execute scripts or send agent commands.
+
+Under the `agentSpace.athena.browser.` prefix, `profiles` lists user-assigned
+profiles and supported modes. `open` requires an attachment UUID, its derived
+service name, explicit profile, mode, HTTP(S) URL and bounded dimensions.
+The registry rechecks the selected profile, waits for the exact profile to
+load and requests a new hidden Browser. The returned profile and browser
+type must match before any navigation. Each attached tab owns an independent
+native view lease. Opening expires after ten seconds. Up to 32 connections
+may be opening or attached.
+
+Regular mode uses the selected profile. Incognito uses its standard private
+session, which may be shared with other incognito windows. Temporary mode
+is unavailable. A shadow browser's unique temporary context has no regular
+window or view lease to return to the user. Do not substitute another mode.
+
+The same socket and UUID authorize info, resize, navigate, back, forward,
+reload, stop, close and return. Each operation rechecks the original
+window, tab, profile, native presentation and absence of agent control.
+Return restores the existing view and activates its browser window.
+Disconnect ends the lease. A replacement focused tab is never a command
+target. Do not log URLs, page titles or profile details.
+
+Run `build-scripts/test-athena-sidebar.sh` for isolated protocol and
+ownership checks. The fixture substitutes the socket, profile list,
+browser, native views and driver registry. It never opens a real profile.
+Verify signing, simultaneous rendering and return with the paired
+isolated QA process before enabling this path for production.

@@ -67,6 +67,65 @@ final class TabSpaceMoveUndoCommand: SpaceUndoCommand {
     private static let moveTimeout: TimeInterval = 5
 }
 
+/// Moving a tab group to another Space of the same profile. The group keeps
+/// its token across the move; undo moves it back and the window follows.
+@MainActor
+final class TabGroupSpaceMoveUndoCommand: SpaceUndoCommand {
+    private let token: String
+    private let fromSpaceId: String
+    private let toSpaceId: String
+
+    init(token: String, from fromSpaceId: String, to toSpaceId: String) {
+        self.token = token
+        self.fromSpaceId = fromSpaceId
+        self.toSpaceId = toSpaceId
+    }
+
+    var actionName: String {
+        NSLocalizedString("spaceUndo.action.moveTabGroupToSpace", value: "Move Group to Space", comment: "Edit menu - Undo/Redo action name after moving a tab group to another Space")
+    }
+
+    func undo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        await move(from: toSpaceId, to: fromSpaceId, in: context)
+    }
+
+    func redo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        await move(from: fromSpaceId, to: toSpaceId, in: context)
+    }
+
+    func landingSpaceId(redo: Bool) -> String? {
+        redo ? toSpaceId : fromSpaceId
+    }
+
+    private func move(from source: String, to target: String, in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        guard let state = context.browserState, state.spaceId == source else { return .failed }
+        guard context.window?.spaceExists(target) == true else { return .invalid }
+        let token = SpaceUndoCenter.shared.ids.resolve(token)
+        guard state.groups[token] != nil else {
+            // The last move has not landed yet: try again later.
+            let arriving = context.window?.browserState(forSpace: target)?.groups[token] != nil
+            return arriving ? .failed : .invalid
+        }
+        let moved = await withCheckedContinuation { continuation in
+            var finished = false
+            let finish: (Bool) -> Void = { moved in
+                guard !finished else { return }
+                finished = true
+                continuation.resume(returning: moved)
+            }
+            guard SpaceManager.shared.moveTabGroup(token, from: state, toSpaceId: target, completion: finish) else {
+                finish(false)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.moveTimeout) { finish(false) }
+        }
+        return moved ? .applied : .failed
+    }
+
+    /// How long Undo waits for the window to reach the other Space.
+    private static let moveTimeout: TimeInterval = 5
+}
+
 /// Moving bookmarks to another Space of the same profile. They keep their
 /// guids; undo puts each one back in its folder and place.
 @MainActor
@@ -178,6 +237,13 @@ extension BrowserState {
         guard recordsSpaceUndo, !tabs.isEmpty, isSameProfileSpace(targetSpaceId),
               tabs.allSatisfy(isMovableToSpaceForUndo) else { return nil }
         return TabSpaceMoveUndoCommand(tabIds: tabs.map(\.guid), from: spaceId, to: targetSpaceId)
+    }
+
+    /// The Undo step for moving the tab group `token` to `targetSpaceId`, or
+    /// nil when the move is not undoable.
+    func tabGroupSpaceMoveUndo(_ token: String, to targetSpaceId: String) -> SpaceUndoCommand? {
+        guard recordsSpaceUndo, groups[token] != nil, isSameProfileSpace(targetSpaceId) else { return nil }
+        return TabGroupSpaceMoveUndoCommand(token: token, from: spaceId, to: targetSpaceId)
     }
 
     /// The Undo step for moving the bookmarks under `roots` to

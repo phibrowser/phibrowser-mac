@@ -1603,6 +1603,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    toWindowId:(int64_t)targetWindowId
                    afterTabId:(int64_t)anchorTabId;
 
+/// Cross-window: same as the beforeTabId variant, but lands at strip index
+/// `toIndex` in the target. Works on a target window with no tabs.
+- (void)moveGroupWithWindowId:(int64_t)sourceWindowId
+                     tokenHex:(NSString *)tokenHex
+                   toWindowId:(int64_t)targetWindowId
+                      toIndex:(NSInteger)toIndex;
+
 /// Tear-off: move the group identified by `tokenHex` into a new
 /// Browser window. Group identity, active member, and member order
 /// are preserved. Mirrors upstream `MoveGroupToNewWindow` helper in

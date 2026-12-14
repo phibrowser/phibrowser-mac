@@ -125476,6 +125476,18 @@
         }
       }
     },
+    "sidebar.tabGroupContextMenu.moveToSpaceSubmenu" : {
+      "comment" : "Tab group context menu - Submenu to move the whole group to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Space"
+          }
+        }
+      }
+    },
     "sidebar.tabGroupContextMenu.ungroupAction" : {
       "comment" : "Tab group context menu - Dissolve the group, keeping the tabs",
       "extractionState" : "extracted_with_value",
@@ -130427,6 +130439,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移動分頁"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.moveTabGroupToSpace" : {
+      "comment" : "Edit menu - Undo/Redo action name after moving a tab group to another Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Group to Space"
           }
         }
       }

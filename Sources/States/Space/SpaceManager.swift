@@ -6681,6 +6681,62 @@ final class SpaceManager: ObservableObject {
         return true
     }
 
+    /// Moves the tab group `token` of `sourceState` to another Space and shows
+    /// that Space. Within one profile Chromium moves the group whole; across
+    /// profiles its pages reopen in the target as a new group and the source
+    /// tabs close. `completion(true)` means the target-side command was issued.
+    @discardableResult
+    func moveTabGroup(_ token: String,
+                      from sourceState: BrowserState,
+                      toSpaceId targetSpaceId: String,
+                      completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+        let members = sourceState.normalTabs.filter { $0.groupToken == token }
+        guard !members.isEmpty, let group = sourceState.groups[token],
+              targetSpaceId != sourceState.spaceId else { return false }
+        guard let targetSpace = spaces.first(where: { $0.spaceId == targetSpaceId }) else {
+            AppLogWarn("[SpaceManager] moveTabGroup: unknown target space \(targetSpaceId)")
+            return false
+        }
+        guard let slot = slot(forWindowId: sourceState.windowId) else {
+            AppLogWarn("[SpaceManager] moveTabGroup: no slot owns windowId \(sourceState.windowId)")
+            return false
+        }
+        let sameProfile = !sourceState.isIncognito
+            && targetSpace.profileId == sourceState.profileId
+        if !sameProfile, members.contains(where: { ($0.url ?? "").isEmpty }) {
+            AppLogWarn("[SpaceManager] moveTabGroup: cross-profile move contains an empty URL")
+            return false
+        }
+
+        slot.activate(spaceId: targetSpaceId, onActivationFailed: {
+            MainActor.assumeIsolated { completion(false) }
+        }, onSwapSettled: { [weak slot] in
+            MainActor.assumeIsolated {
+                guard let slot,
+                      let targetState = slot.windowController(for: targetSpaceId)?.browserState else {
+                    AppLogWarn("[SpaceManager] moveTabGroup: target window unavailable after activate")
+                    completion(false)
+                    return
+                }
+                if sameProfile {
+                    completion(sourceState.moveGroup(token, toSpaceWindow: targetState))
+                    return
+                }
+                let memberIds = Set(members.map(\.guid))
+                let splits = sourceState.splits.filter { $0.tabIds.allSatisfy(memberIds.contains) }
+                let activeTabId = sourceState.focusingTab.map(\.guid).flatMap { memberIds.contains($0) ? $0 : nil }
+                guard targetState.openGroupCopy(members: members, group: group,
+                                                splits: splits, activeTabId: activeTabId) else {
+                    completion(false)
+                    return
+                }
+                members.forEach { $0.close(recordingUndo: false) }
+                completion(true)
+            }
+        })
+        return true
+    }
+
     /// Recreates a multi-selection in another Space without changing the
     /// source tabs. Split pairs are opened as splits in their original order;
     /// a wider split reopens as separate tabs (see `reopenSplitPanesFromURLs`).

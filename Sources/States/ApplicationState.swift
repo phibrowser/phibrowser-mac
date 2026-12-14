@@ -39,7 +39,9 @@ final class ApplicationState {
     static let shared = ApplicationState(supportsAuthentication:
         PhiBuildCapabilities.supportsAuthentication && !isAthenaPage)
 
+    static let isTemporarySpace = CommandLine.arguments.dropFirst().first == "--athena-temporary-space"
     static let isAthenaPage: Bool = {
+        if isTemporarySpace { return true }
         #if ATHENA_LIVE_QA
         if CommandLine.arguments.dropFirst().first == "--athena-live-check" { return true }
         #endif

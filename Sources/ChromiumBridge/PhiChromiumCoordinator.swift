@@ -4578,6 +4578,11 @@ private enum AthenaPageGuest {
     // Never run exit handlers on the pipe thread. C++ process statics
     // include the widget registry still used by the main-thread compositor.
     private static func finish(_ status: Int32) -> Never {
+        #if ATHENA_LIVE_QA
+        if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+            AgentCDPListener.shared.stopLiveCheck()
+        }
+        #endif
         if let session { _ = PhiLabDetach(session) }
         session = nil
         exit(status)
@@ -4680,6 +4685,7 @@ private enum AthenaPageGuest {
                     guard !tab.isLoading, tab.title == "Session handoff" else { return }
                     if !announced {
                         announced = true
+                        AgentCDPListener.shared.start()
                         FileHandle.standardOutput.write(Data("ready\n".utf8))
                     }
                     guard let rendezvous else { return }

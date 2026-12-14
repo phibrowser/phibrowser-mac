@@ -220,3 +220,9 @@ The local signed sibling test uses the additional Swift and Objective-C
 ATHENA_LIVE_QA build condition and a clean temporary directory. Its browser
 opens the loopback document first and returns it to the same container on
 detach. The test has no agent or user profile. See Athena mac/docs/phi-ownership.md.
+
+The ATHENA_LIVE_QA transport fixture publishes its own private socket under
+the temporary guest root and skips the ordinary sweep of other browser
+socket directories. The signed host must see an empty list and a rejected
+unbound preview. The guest stops this listener before exit. Ordinary
+document guests do not start this listener.

@@ -277,54 +277,56 @@ enum DataCoreLegacyExport {
     }
 
     /// Leaves out the empty hidden bookmark roots that the legacy client can
-    /// no longer reach, so that such a leftover does not refuse the whole
-    /// store. Two cases, each a root folder that no Profile or Space links,
-    /// that has no children and was never synced or edited:
+    /// no longer show, so that such a leftover does not refuse the whole
+    /// store (docs/data-core-import-check.md, "Rows left out of the export").
+    /// One structural rule; a row is left out when all of these hold:
     ///
-    /// - A Space that moved to another Profile keeps a placeholder root under
-    ///   its former Profile beside its real root. The legacy bookmark list
-    ///   selects by the Space and its owning Profile, so it never shows it.
-    /// - A Profile that the user deleted leaves its hidden root behind: the
-    ///   deletion removes the Profile's row and its rows without a Space,
-    ///   and this root is stamped with the default Space.
+    /// 1. It is a root folder as `LocalStore.bookmarkRoot` makes it: a folder
+    ///    without a parent, at index 0, with the folder placeholder address,
+    ///    the Phi source and no override title. Its title is not compared:
+    ///    it is localized when the root is made.
+    /// 2. It holds nothing and was never synced or edited: no children, no
+    ///    sync identity, no edit stamp, and its GUID is unique.
+    /// 3. No Profile or Space names it as its bookmark root.
+    /// 4. No bookmark list can show it. The legacy list of a Space selects
+    ///    the rows whose `profile` relationship is the Space's Profile and
+    ///    whose `spaceId` is the Space's ID, so a row is shown only when a
+    ///    Space has the row's `spaceId` and the Profile of its relationship.
+    ///    A row whose relationship is empty, or whose Space is gone or
+    ///    belongs to another Profile, is in no list.
     ///
-    /// A root with children, a sync identity or an edit stamp is exported and
-    /// judged by the core as before. The store itself is not changed.
+    /// This covers the root of a Space under a former Profile, the root of a
+    /// deleted Profile, a root made for a Space that no longer exists, and a
+    /// root whose Profile row was deleted and created again. An empty
+    /// unlinked root that a Space's list does show (a duplicate root, or the
+    /// root of a Space that has not linked it yet) is exported and judged by
+    /// the core as before, and so is any root that holds a row, was synced or
+    /// edited, or is named by a pointer. The store itself is not changed.
     static func tabsForExport(_ tabs: [TabDataModel], profiles: [ProfileModel],
                               spaces: [SpaceModel]) -> [TabDataModel] {
-        let roots = Set((profiles.compactMap(\.bookmarkRoot) + spaces.compactMap(\.bookmarkRoot))
+        let named = Set((profiles.compactMap(\.bookmarkRoot) + spaces.compactMap(\.bookmarkRoot))
             .map(\.persistentModelID))
-        let profileIDs = Set(profiles.map(\.profileId))
-        let spacesByID = Dictionary(grouping: spaces, by: \.spaceId)
+        let listed = Set(spaces.map { ListKey(spaceID: $0.spaceId, profileID: $0.profileId) })
         let guidCounts = tabs.reduce(into: [String: Int]()) { $0[$1.guid, default: 0] += 1 }
 
-        func isEmptyUnlinkedRoot(_ tab: TabDataModel) -> Bool {
-            tab.dataType == .bookmarkFolder && tab.parent == nil && tab.children.isEmpty
-                && !roots.contains(tab.persistentModelID) && guidCounts[tab.guid] == 1
-                && tab.syncId == nil && tab.locationUpdatedDate == nil && tab.contentUpdatedDate == nil
-                && tab.source == TabSource.phi.rawValue && tab.index == 0 && tab.overrideTitle == nil
-                && tab.url.absoluteString == "https://bookmark.phi/folder"
-        }
-        func isStaleRootOfMovedSpace(_ tab: TabDataModel) -> Bool {
-            guard let id = tab.spaceId, id != LocalStore.defaultSpaceId,
-                  let matches = spacesByID[id], matches.count == 1, let space = matches.first,
-                  let profileID = tab.profileId, tab.profile?.profileId == profileID,
-                  space.profileId != profileID,
-                  let root = space.bookmarkRoot, root.dataType == .bookmarkFolder,
-                  root.parent == nil, root.spaceId == id, root.profileId == space.profileId,
-                  tab.title == root.title
+        func isLeftoverRoot(_ tab: TabDataModel) -> Bool {
+            guard tab.dataType == .bookmarkFolder, tab.parent == nil, tab.index == 0,
+                  tab.url.absoluteString == "https://bookmark.phi/folder",
+                  tab.source == TabSource.phi.rawValue, tab.overrideTitle == nil,
+                  tab.children.isEmpty, tab.syncId == nil, tab.locationUpdatedDate == nil,
+                  tab.contentUpdatedDate == nil, guidCounts[tab.guid] == 1,
+                  !named.contains(tab.persistentModelID)
             else { return false }
-            return true
+            guard let spaceID = tab.spaceId, let profileID = tab.profile?.profileId else { return true }
+            return !listed.contains(ListKey(spaceID: spaceID, profileID: profileID))
         }
-        func isRootOfDeletedProfile(_ tab: TabDataModel) -> Bool {
-            guard let profileID = tab.profileId, tab.profile == nil, !profileIDs.contains(profileID),
-                  tab.spaceId != nil
-            else { return false }
-            return true
-        }
-        return tabs.filter { tab in
-            !(isEmptyUnlinkedRoot(tab) && (isStaleRootOfMovedSpace(tab) || isRootOfDeletedProfile(tab)))
-        }
+        return tabs.filter { !isLeftoverRoot($0) }
+    }
+
+    /// The selection of one legacy bookmark list: a Space's ID and its Profile.
+    private struct ListKey: Hashable {
+        let spaceID: String
+        let profileID: String
     }
 
     static func records(in context: ModelContext) throws -> [Phi_Host_V1_LegacyExportRecord] {

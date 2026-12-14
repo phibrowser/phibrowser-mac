@@ -83,24 +83,43 @@ It never activates, mounts or writes a claim.
 ### Rows left out of the export
 
 The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
-bookmark roots that the legacy client can no longer reach. Exported, each would
-refuse the whole store (`needs_repair`):
+bookmark roots that no legacy bookmark list can show. Exported, each would
+refuse the whole store (`needs_repair`). A row is left out when all of these
+hold:
+
+1. It is a root folder as `LocalStore.bookmarkRoot` makes it: no parent, index
+   0, the folder placeholder address, the Phi source, no override title. The
+   title is not compared, because it is localized when the root is made.
+2. It holds nothing and was never synced or edited: no children, no sync
+   identity, no edit stamp, and a GUID that no other row has.
+3. No Profile or Space names it as its bookmark root.
+4. No bookmark list shows it. A Space's list selects the rows whose `profile`
+   relationship is the Space's Profile and whose `spaceId` is the Space's ID,
+   so the row is left out only when no Space has its `spaceId` together with
+   the Profile of its relationship (or its relationship is empty).
 
 | Leftover | How it arises | What the core answered |
 | --- | --- | --- |
-| The root of a Space under a former Profile, beside the Space's real root | The Space moved to another Profile. The bookmark list selects by the Space and its owning Profile, so the old root is never shown | `unplaced`, one per root |
+| The root of a Space under another Profile, beside the Space's real root | The Space moved to another Profile, or a window of another Profile (an agent's shadow window, a kiosk window) bound a bookmark list to the Space | `unplaced`, one per root |
 | The hidden root of a Profile that no longer has a row | The user deleted the Profile. `deleteProfileRowCascadeThrowing` removes the Profile's row and its rows without a Space; the root is stamped with the default Space and stays, its relationship emptied | `dangling_reference`, `wrong_kind` and `unplaced`, one of each per root |
+| A root of a Space that no longer exists | `bookmarkRoot(…createIfNeeded: true)` does not check that the Space exists (the import writers do); a bookmark list bound late to a Space whose deletion already ran (`createDefaultRootDir`) makes it | `unplaced` and `dangling_reference`, one of each per root |
+| The root of a Profile whose row was deleted and created again | The deletion keeps the root, its relationship emptied; `profile(with:…createIfNeeded: true)` creates the Profile's row again without linking it | `unplaced` and `wrong_kind`, one of each per root |
 
-A row is left out only when it is a root folder as the legacy client makes it
-(no parent, the folder placeholder address, index 0), has no children, is not
-linked as a root by any Profile or Space, and was never synced or edited (no
-sync identity, no edit stamp, no override title). A leftover that holds
-anything is exported and refused as before, so nothing a user could want is
-dropped silently. The store itself is never changed, and `rows_tab` counts the
-exported rows.
+What stays in the export and is judged by the core as before: every root that
+holds a bookmark or folder, was synced or edited, or is named by a Profile or
+Space; an empty unlinked root that a Space's list does show (a duplicate root,
+or the root of a Space that has not linked it yet, which the list shows as its
+root); every Pin, Pin backup and URL rule. Such a root cannot be filled by sync
+or an import either: both write only into a Space that exists for the root's
+Profile (`importTargetSpaceIsWritable`, and the sync landing's own check), and
+they link the root they write into. So nothing a user can see or made is left
+out. The store itself is never changed, and `rows_tab` counts the exported
+rows.
 
-The first Canary reports (builds 1075 to 1080) showed both patterns; the
-second was found by reading the deletion's code, not a user's store.
+The first Canary reports (builds 1075 to 1080) showed the first two patterns;
+the second was found by reading the deletion's code, not a user's store. The
+last two were found by reading the legacy code after later reports and are
+reproduced in `Tests/DataCoreImportCheck` with synthetic stores.
 
 ### Files
 

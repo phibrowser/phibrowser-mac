@@ -168,7 +168,9 @@
                 [arguments addObject:@"--phi-highlight-link-url=https://stag.phi.to/api/v1/links"];
 #endif
 #if DEBUG
-                [arguments addObject:@"--no-sandbox"];
+                if (![NSProcessInfo.processInfo.arguments containsObject:@"--athena-page-guest"]) {
+                    [arguments addObject:@"--no-sandbox"];
+                }
 #endif
 
                 // The retired PhiRemoteDebuggingPort default used to feed

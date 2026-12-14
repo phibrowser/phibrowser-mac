@@ -163,3 +163,16 @@ refreshes visibility. A hidden widget can accept first responder status
 without receiving a click. The loopback click and cross-tab session tests
 passed on r158. The experiment does not connect to a running user profile
 or establish a production trust boundary.
+
+### Returning a Remote Cocoa tab (2026-12-14)
+
+Use the experimental arm64 framework at `00a15767b936` for the handoff
+fixture. The original native input checks also run with this build.
+Athena starts a disposable guest with a pipe for two fixed commands.
+The take command changes the viewport to the sidebar size. Return calls
+ViewsHostableDetach while retaining the application connection. The shell
+must reinsert the local view into its old container and restore the current
+container bounds. Reusing the attached view frame left a small page in
+the corner. The automated test checks a new key in the restored browser
+after confirming the existing draft and scroll offset survived. This lab
+does not expose a listener or attach to a running personal browser.

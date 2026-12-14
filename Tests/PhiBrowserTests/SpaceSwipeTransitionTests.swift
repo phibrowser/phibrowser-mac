@@ -525,6 +525,47 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         }
     }
 
+    func testBottomDotsStayPutOnHoverAndClickAfterScrolling() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        addOverflowSpaces()
+        let row = SidebarSpaceSwitcherView(manager: manager, slot: slot, resolveOwnerController: { nil })
+        let frame = NSRect(x: 0, y: 0, width: 100, height: SpacesStripRowView.height)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = row
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.orderFront(nil)
+        row.layoutSubtreeIfNeeded()
+        await drain()
+        let viewport = try XCTUnwrap(row.subviews.first)
+        let items = viewport.subviews
+        XCTAssertEqual(items.count, 6)
+        let initial = items.map(\.frame)
+        row.scrollWheel(with: try wheel(y: -1, flags: []))
+        let scrolled = items.map(\.frame)
+        XCTAssertNotEqual(scrolled, initial)
+        let second = try XCTUnwrap(items.first { $0.accessibilityLabel() == "second" })
+        let point = centerInWindow(second)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                             clickCount: 1, pressure: 1))
+        }
+        row.mouseMoved(with: try event(.mouseMoved))
+        XCTAssertEqual(items.map(\.frame), scrolled)
+        row.mouseDown(with: try event(.leftMouseDown))
+        row.mouseUp(with: try event(.leftMouseUp))
+        try await waitForSettle(slot)
+        await drain()
+        XCTAssertEqual(slot.activeSpaceId, "second")
+        XCTAssertTrue(second.isAccessibilitySelected())
+        XCTAssertEqual(items.map(\.frame), scrolled)
+        slot.activate(spaceId: "first", animated: false)
+        await drain()
+        XCTAssertEqual(items.map(\.frame), initial)
+    }
+
     func testControlRowResizeAcrossAPipBoundaryKeepsItsPosition() throws {
         let slot = try makeSlot(showing: "second", target: "first")
         addOverflowSpaces()

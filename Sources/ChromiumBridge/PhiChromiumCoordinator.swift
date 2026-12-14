@@ -3743,7 +3743,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp = PhiApplication.shared
         NSApp.delegate = controller
         controller.startObservingMainMenu()
-        if CommandLine.arguments.dropFirst().first == "--athena-page-guest" {
+        if ApplicationState.isAthenaPage {
             DispatchQueue.main.async { AthenaPageGuest.start() }
         }
         #if PHI_OSS_BUILD && PHI_LAYER_PROBE
@@ -4620,6 +4620,10 @@ private enum RemoteLayerProbe {
 /// Unlike the handoff lab, this guest cannot return a tab to the user.
 @MainActor
 private enum AthenaPageGuest {
+    #if ATHENA_LIVE_QA
+    private static var rendezvous: String?
+    private static var restore: (() -> Bool)?
+    #endif
     private static var session: AnyObject?
     private static var size = (Int32(800), Int32(520))
 
@@ -4637,6 +4641,28 @@ private enum AthenaPageGuest {
         else { exit(32) }
         let parent = getppid()
         DispatchQueue.global(qos: .userInitiated).async {
+            #if ATHENA_LIVE_QA
+            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                guard let address = readLine(), let url = URL(string: address),
+                      url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+                      url.path == "/native-handoff", url.user == nil, url.password == nil
+                else { DispatchQueue.main.async { finish(48) }; return }
+                DispatchQueue.main.async { bind(address, parent: parent) }
+                if let service = readLine() {
+                    DispatchQueue.main.async { rendezvous = service }
+                }
+                while let line = readLine() {
+                    DispatchQueue.main.async {
+                        guard let session, line == "return", PhiLabDetach(session),
+                              restore?() == true else { finish(49) }
+                        self.session = nil
+                        restore = nil
+                    }
+                }
+                DispatchQueue.main.async { finish(0) }
+                return
+            }
+            #endif
             guard let secret = readLine(), secret.utf8.count == 64,
                   let first = readLine(), let url = URL(string: first),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
@@ -4660,6 +4686,9 @@ private enum AthenaPageGuest {
 
     private static func bind(_ address: String, parent: pid_t) {
         var requested = false
+        #if ATHENA_LIVE_QA
+        var announced = false
+        #endif
         var stage: Int32 = 41
         var stableWindow: Int64?
         var attached: Tab?
@@ -4698,6 +4727,31 @@ private enum AthenaPageGuest {
                 stage = 45
                 guard controller.browserState.contentSurfaceView == nil,
                       let view = tab.webContentView, let window = view.window else { return }
+                #if ATHENA_LIVE_QA
+                if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                    guard !tab.isLoading, tab.title == "Session handoff" else { return }
+                    if !announced {
+                        announced = true
+                        FileHandle.standardOutput.write(Data("ready\n".utf8))
+                    }
+                    guard let rendezvous else { return }
+                    guard let container = view.superview,
+                          let handle = PhiAttachPairedView(view, rendezvous, 580, 520) else { finish(50) }
+                    restore = {
+                        guard controller.browserState.focusingTab === tab, tab.webContentView === view,
+                              container.window === window else { return false }
+                        if view.superview == nil { container.addSubview(view) }
+                        view.frame = container.bounds
+                        view.isHidden = false
+                        window.orderBack(nil)
+                        return view.window === window
+                    }
+                    session = handle as AnyObject
+                    attached = tab
+                    window.orderOut(nil)
+                    return
+                }
+                #endif
                 guard let handle = PhiAttachGuestView(view),
                       PhiLabResize(handle, size.0, size.1) else { finish(40) }
                 session = handle as AnyObject

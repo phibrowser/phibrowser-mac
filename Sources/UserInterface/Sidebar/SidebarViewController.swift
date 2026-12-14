@@ -1321,6 +1321,9 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     /// Makes `page` the sidebar's page, and its Space the one the header and
     /// the bottom bar show.
     func present(_ page: SidebarSpacePageViewController) {
+        if page !== presentedPage {
+            dismissCreateSpaceOverlay(animated: false)
+        }
         show(page)
         for other in pageContainerView.pages where other !== page {
             pageContainerView.conceal(other)
@@ -1344,17 +1347,6 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         if page.sidebar === self { page.sidebar = nil }
         if presentedPage === page { presentedPage = nil }
         if createSpaceSourcePage === page { createSpaceSourcePage = nil }
-    }
-
-    /// Runs `body` with `page` showing in place of the presented page, to
-    /// draw the sidebar as it would show a Space that is in the background.
-    func withPageShown<T>(_ page: SidebarSpacePageViewController, _ body: () -> T) -> T {
-        guard pageContainerView.pages.contains(where: { $0 === page }) else { return body() }
-        let hidden = pageContainerView.pages.map { ($0.view, $0.view.isHidden) }
-        for (view, _) in hidden { view.isHidden = view !== page.view }
-        page.view.layoutSubtreeIfNeeded()
-        defer { for (view, wasHidden) in hidden { view.isHidden = wasHidden } }
-        return body()
     }
 
     /// The chrome's own state for the Space now presented; everything that
@@ -1558,7 +1550,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         themeBeforeCreateSpacePreview?.context.setTheme(theme)
     }
 
-    func dismissCreateSpaceOverlay(restorePreviewTheme: Bool = true) {
+    func dismissCreateSpaceOverlay(restorePreviewTheme: Bool = true, animated: Bool = true) {
         guard let host = createSpaceOverlay else { return }
         let backdrop = createSpaceOverlayBackdrop
         let headerBackdrop = createSpaceOverlayHeaderBackdrop
@@ -1579,6 +1571,10 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
             host.removeFromParent()
             backdrop?.removeFromSuperview()
             headerBackdrop?.removeFromSuperview()
+        }
+        guard animated else {
+            teardown()
+            return
         }
         if restorePreviewTheme {
             // Cancel / failure: swipe back to the Space the form came from —

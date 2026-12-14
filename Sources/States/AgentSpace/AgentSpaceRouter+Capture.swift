@@ -127,27 +127,16 @@ extension AgentSpaceRouter {
     /// The window as the user would see it, with `webImage` — the page the
     /// caller captured over CDP — drawn over the page panel.
     ///
-    /// Legacy mode: the window's content view. Hosted mode: the presented
-    /// session is the shell's content view; a background session — the
-    /// usual agent Space — is composed the way the shell shows a Space: the
-    /// window's sidebar in the column, with this session's page of it
-    /// standing in for the presented one, and its page tree in the page
-    /// area. The sidebar's header and bottom bar are the window's and show
-    /// the presented Space. The page tree stays resident in the shell, laid
-    /// out but hidden, and a hidden view draws nothing into a bitmap while
-    /// its unhidden children do — so a hidden tree is drawn child by child,
-    /// each where it sits.
+    /// Only a settled foreground session owns the visible window. During
+    /// a switch both sessions can be on screen. Compose the requested
+    /// session from its own views in that case and for background captures.
+    /// Shared chrome can show another Space's address, media or downloads.
     static func renderWindow(of controller: SpaceSessionWindowController,
                              webImage: NSImage?) -> NSBitmapImageRep? {
         guard let canvas = controller.window?.contentView else { return nil }
         let split = controller.mainSplitViewController
         let panel = split.isViewLoaded ? split.webContentContainerViewController.view : nil
-        guard controller.isHosted else {
-            return render(canvas: canvas, trees: [(canvas, canvas.bounds)],
-                          panel: panel.map { ($0, $0.convert($0.bounds, to: canvas)) },
-                          webImage: webImage)
-        }
-        if controller.isPresented {
+        if !controller.isHosted || (controller.isPresented && controller.slot?.isSwitchAnimationInFlight == false) {
             return render(canvas: canvas, trees: [(canvas, canvas.bounds)],
                           panel: panel.map { ($0, $0.convert($0.bounds, to: canvas)) },
                           webImage: webImage)
@@ -155,22 +144,18 @@ extension AgentSpaceRouter {
         guard let shell = controller.shellSplit,
               let page = layOutPageTreeInShell(of: controller) else { return nil }
         let pageArea = shell.contentHost.view.convert(shell.contentHost.view.bounds, to: canvas)
-        let column = shell.sidebarHost.view.convert(shell.sidebarHost.view.bounds, to: canvas)
         var trees: [(NSView, NSRect)] = []
-        let sidebar = shell.isSidebarCollapsed || column.width < 1 ? nil : shell.sidebar
-        if let sidebar {
-            trees.append((sidebar.view, column))
+        if !shell.isSidebarCollapsed, let sidebarPage = split.sidebarPage.viewIfLoaded,
+           sidebarPage.window === controller.window {
+            sidebarPage.layoutSubtreeIfNeeded()
+            trees.append((sidebarPage, sidebarPage.convert(sidebarPage.bounds, to: canvas)))
         }
         trees.append((page, pageArea))
         let panelRect = panel.map { placement(of: $0, in: canvas, tree: page, treeRect: pageArea) }
-        let draw = {
-            render(canvas: canvas, backdrop: shell.contentHost.backdrop.presentedFillColor,
-                   trees: trees,
-                   panel: panel.flatMap { p in panelRect.map { (p, $0) } },
-                   webImage: webImage)
-        }
-        guard let sidebar else { return draw() }
-        return sidebar.withPageShown(split.sidebarPage, draw)
+        return render(canvas: canvas, backdrop: shell.contentHost.backdrop.presentedFillColor,
+                      trees: trees,
+                      panel: panel.flatMap { p in panelRect.map { (p, $0) } },
+                      webImage: webImage)
     }
 
     /// Draws the `trees` — each at its rect in `canvas` coordinates — over

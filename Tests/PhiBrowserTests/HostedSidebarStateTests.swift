@@ -479,9 +479,30 @@ final class HostedSidebarStateTests: XCTestCase {
         let canvas = try XCTUnwrap(shell.window.contentView)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertFalse(second.isPresented)
+        let sidebar = try XCTUnwrap(split.sidebar)
+        let header = try XCTUnwrap(descendants(of: sidebar.view).first { $0 is SideAddressBar })
+        // Mark the foreground address bar and the background tab list. The
+        // first must never be drawn into the second session's bitmap.
+        let address = SidebarCaptureProbe(frame: NSRect(x: 2, y: 2, width: 8, height: 8))
+        header.addSubview(address)
+        let rows = SidebarCaptureProbe(frame: address.frame)
+        let target = second.mainSplitViewController.sidebarPage
+        target.view.addSubview(rows)
+        defer {
+            address.removeFromSuperview()
+            rows.removeFromSuperview()
+        }
+        XCTAssertNotNil(AgentSpaceRouter.renderWindow(of: first, webImage: nil))
+        XCTAssertTrue(address.wasDrawn)
+        address.wasDrawn = false
+        rows.wasDrawn = false
         // The capture is the whole window the user would see — sidebar column
         // and page area — not the page tree alone.
         let rep = try XCTUnwrap(AgentSpaceRouter.renderWindow(of: second, webImage: nil))
+        XCTAssertFalse(address.wasDrawn)
+        XCTAssertTrue(rows.wasDrawn)
+        XCTAssertTrue(target.view.isHidden)
+        XCTAssertTrue(sidebar.presentedPage === first.mainSplitViewController.sidebarPage)
         XCTAssertEqual(rep.size, canvas.bounds.size)
         XCTAssertGreaterThan(split.sidebarWidth, 0)
         XCTAssertLessThan(second.mainSplitViewController.view.frame.width, canvas.bounds.width)
@@ -1989,6 +2010,16 @@ final class HostedSidebarStateTests: XCTestCase {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+    }
+}
+
+final class SidebarCaptureProbe: NSView {
+    var wasDrawn = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        wasDrawn = true
+        NSColor.magenta.setFill()
+        dirtyRect.fill()
     }
 }
 

@@ -122,7 +122,7 @@ struct CommandDispatcher {
         }
         if let kioskWindowController = windowController as? KioskBrowserWindowController {
             switch command {
-            case .PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
+            case .IDC_BOOKMARK_THIS_TAB, .PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
                  .PHI_CAPTURE_FULL_PAGE, .PHI_CAPTURE_AREA:
                 // Kiosk already exposes these native page actions through its
                 // menu/toolbar. Run their common handlers below, rather than
@@ -362,7 +362,7 @@ struct CommandDispatcher {
             windowController.showImportDataWindow()
             return true
         case .IDC_BOOKMARK_THIS_TAB:
-            (windowController as? SpaceSessionWindowController)?.toggleBookmark(nil)
+            windowController.toggleBookmark(nil)
             return true
         case .IDC_SHOW_BOOKMARK_MANAGER:
             guard !windowController.browserState.isIncognito else { return true }

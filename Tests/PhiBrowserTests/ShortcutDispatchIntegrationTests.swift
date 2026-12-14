@@ -94,6 +94,35 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testKioskBookmarksCurrentPageFromMenuAndCommand() throws {
+        let app = try XCTUnwrap(AppController.shared)
+        try withController(kiosk: true) { controller, window in
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
+            let state = controller.browserState
+            for (index, route) in ["menu", "command"].enumerated() {
+                let url = "https://example.test/bookmark-\(route)"
+                let tab = Tab(guid: 1001 + index, url: url, isActive: true, index: 0, title: route)
+                state.tabs = [tab]
+                state.focusingTab = tab
+                if route == "menu" {
+                    let action = #selector(AppController.bookmarkThisTab(_:))
+                    let item = NSMenuItem(title: "Bookmark This Tab", action: action, keyEquivalent: "d")
+                    item.tag = CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue
+                    XCTAssertTrue(app.validateUserInterfaceItem(item))
+                    XCTAssertTrue(NSApp.sendAction(action, to: app, from: item))
+                } else {
+                    let command = Int32(CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue)
+                    XCTAssertTrue(CommandDispatcher.dispatchCommand(command, window: window))
+                }
+                let deadline = Date().addingTimeInterval(2)
+                while state.bookmarkManager.findBookmark(byURL: url) == nil, Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+                XCTAssertNotNil(state.bookmarkManager.findBookmark(byURL: url), route)
+            }
+        }
+    }
+
     func testDisabledAndReboundCommandsDoNotConsumeTheirOldKey() throws {
         try withController { _, window in
             configure([.PHI_COPY_URL: .disabled])

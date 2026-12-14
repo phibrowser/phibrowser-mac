@@ -12926,6 +12926,11 @@ final class SpaceWindowSlot: ObservableObject {
         guard (interactive || duration > 0), bandFrame.width > 0, bandFrame.height > 0 else {
             return nil
         }
+        // A menu or keyboard switch can leave the create form open. Restore
+        // its source theme before saving the theme the slide will put back.
+        if !interactive, leaving.spaceId != enteringSpaceId {
+            shell.split.sidebar?.dismissCreateSpaceOverlay(animated: false)
+        }
         // Ramp the leaving tree's theme and tint to the entering Space's so
         // the hand-over lands on matching colors; restored afterwards since
         // the leaving tree keeps its own Space.

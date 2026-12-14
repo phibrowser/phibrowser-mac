@@ -595,6 +595,123 @@ extension BrowserWindowController {
         }
     }
 
+    @IBAction func toggleBookmark(_ sender: Any?) {
+        let state = browserState
+
+        guard state.isIncognito == false else { return }
+
+        // The peek in front of the focused tab when one is up — the page the
+        // user is looking at, not the opener behind the panel.
+        guard let tab = state.pageCommandTarget,
+              let url = tab.url, !url.isEmpty else { return }
+
+        // When the focused tab is a pane of a split, bookmark the whole split
+        // (matching the right-click "Add Split to Bookmark"), keyed off the
+        // split's first pane so the toggle round-trips with `openBookmark`.
+        //
+        // Saving never blocks the page: the result is a non-modal toast whose
+        // Edit button opens the editor on demand. A repeat press finds the
+        // existing bookmark, so it never creates a duplicate.
+        if let group = state.splitGroup(forTabId: tab.guid),
+           let primaryTab = state.tabs.first(where: { $0.guid == group.firstTabId }),
+           let primaryURL = primaryTab.url, !primaryURL.isEmpty {
+            let alreadyBookmarked = state.bookmarkManager.findSplitBookmark(byPrimaryURL: primaryURL) != nil
+            guard alreadyBookmarked || state.addSplitBookmarkFromTab(tab, bindLiveSplit: false) else { return }
+            showBookmarkSavedToast(alreadyBookmarked: alreadyBookmarked) { manager in
+                manager.findSplitBookmark(byPrimaryURL: primaryURL)
+            }
+            return
+        }
+
+        let alreadyBookmarked = state.bookmarkManager.findBookmark(byURL: url) != nil
+        if !alreadyBookmarked {
+            state.bookmarkManager.addBookmark(title: tab.title,
+                                              url: url,
+                                              faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
+        }
+        showBookmarkSavedToast(alreadyBookmarked: alreadyBookmarked) { manager in
+            manager.findBookmark(byURL: url)
+        }
+    }
+
+    /// Resolves the bookmark when Edit is clicked rather than up front: a new
+    /// bookmark reaches the tree asynchronously, and it may be gone by then.
+    private func showBookmarkSavedToast(alreadyBookmarked: Bool,
+                                        resolveBookmark: @escaping (BookmarkManager) -> Bookmark?) {
+        OverlayToastCenter.shared.showBookmarkSavedConfirmation(
+            alreadyBookmarked: alreadyBookmarked,
+            in: browserState
+        ) { [weak self] in
+            guard let self,
+                  let bookmark = resolveBookmark(self.browserState.bookmarkManager) else { return }
+            self.presentBookmarkEditor(for: bookmark)
+        }
+    }
+
+    private func presentBookmarkEditor(for bookmark: Bookmark) {
+        let state = browserState
+        let bookmarkGuid = bookmark.guid
+        let originalParentGuid = bookmark.parent?.guid
+        // Pass the existing secondary URL and title into the editor so a split
+        // bookmark shows the Left/Right name + URL fields and preserves the
+        // values when those rows are left untouched.
+        let initialSecondaryUrl = bookmark.secondaryUrl
+        let initialSecondaryTitle = bookmark.secondaryTitle
+
+        EditPinnedTabPresenter.presentModal(
+            mode: .editOrMoveBookmark,
+            title: bookmark.title,
+            urlString: bookmark.url ?? "",
+            secondaryUrlString: initialSecondaryUrl,
+            secondaryTitleString: initialSecondaryTitle,
+            extraPanes: bookmark.splitExtraPanes,
+            modelContainer: state.localStore.container,
+            profileId: state.profileId,
+            spaceId: state.spaceId,
+            initialFolderGuid: originalParentGuid,
+            from: window,
+            onRemove: {
+                state.bookmarkManager.removeBookmark(bookmark)
+            },
+            onCreateFolder: { folderName in
+                let guid = UUID().uuidString
+                state.localStore.createDirectory(
+                    title: folderName, profileId: state.profileId,
+                    parentId: nil, guid: guid, spaceId: state.spaceId
+                )
+                return guid
+            },
+            onSave: { result in
+                // Use double-optional for the split fields: `.none` leaves them
+                // alone (non-split bookmark untouched), `.some(value)` writes —
+                // including `.some("")` to clear.
+                let secondaryUrlUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryUrl ?? "")
+                let secondaryTitleUpdate: String?? = (initialSecondaryUrl == nil) ? nil : .some(result.secondaryTitle ?? "")
+                state.undoGesture(BookmarkEditUndoCommand.editActionName) {
+                    state.bookmarkManager.updateBookmark(
+                        guid: bookmarkGuid,
+                        title: result.title,
+                        url: result.url,
+                        secondaryUrl: secondaryUrlUpdate,
+                        secondaryTitle: secondaryTitleUpdate,
+                        splitExtraPanes: result.extraPanes
+                    )
+                    if let newParentGuid = result.parentFolderGuid,
+                       newParentGuid != originalParentGuid {
+                        if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
+                            state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
+                        } else {
+                            state.localStore.moveBookmark(
+                                bookmarkGuid, profileId: state.profileId,
+                                to: newParentGuid, newIndex: Int.max
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     @discardableResult
     func showFeedbackWindow(
         crashContextTab: Tab? = nil,

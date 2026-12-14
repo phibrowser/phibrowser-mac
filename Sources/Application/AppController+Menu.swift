@@ -1666,8 +1666,7 @@ extension AppController {
     }
 
     @objc func bookmarkThisTab(_ sender: Any?) {
-        (BrowserWindowControllersManager.shared.activeWindowController as? SpaceSessionWindowController)?
-            .toggleBookmark(sender)
+        BrowserWindowControllersManager.shared.activeWindowController?.toggleBookmark(sender)
     }
 
     @objc func bookmarkAllTabs(_ sender: Any?) {

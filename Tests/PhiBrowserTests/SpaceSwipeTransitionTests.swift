@@ -56,6 +56,47 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         UserDefaults.standard.set(previousBoundAccount, forKey: SpaceManager.lastBoundAccountUserIDKey)
     }
 
+    func testLeavingDockedCreateFormRestoresSourceThemeBeforeSwitch() async throws {
+        for animated in [true, false] {
+            let slot = try makeSlot(showing: "first", target: "second")
+            let source = try XCTUnwrap(slot.visibleController)
+            let sidebar = try XCTUnwrap(slot.shell?.split.sidebar)
+            let context = source.browserState.themeContext
+            let original = context.currentTheme
+            sidebar.showCreateSpaceOverlay(initialProfileId: source.profileId)
+            XCTAssertTrue(slot.isCreatingSpace)
+            context.setTheme(Theme(id: "draft", name: "Draft", colorPalette: [:]))
+            slot.activate(spaceId: "second", animated: animated, userInitiated: true)
+            XCTAssertEqual(slot.isSwitchAnimationInFlight, animated)
+            XCTAssertFalse(slot.isCreatingSpace)
+            try await waitForSettle(slot)
+            XCTAssertEqual(slot.visibleController?.spaceId, "second")
+            XCTAssertFalse(slot.isCreatingSpace)
+            XCTAssertEqual(context.currentTheme.id, original.id)
+            XCTAssertTrue(sidebar.presentedPage?.state === slot.visibleController?.browserState)
+        }
+    }
+
+    func testCaptureExcludesSharedChromeWhilePresentedSessionIsSlidingIn() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let sidebar = try XCTUnwrap(slot.shell?.split.sidebar)
+        let probe = SidebarCaptureProbe(frame: NSRect(x: 2, y: 2, width: 8, height: 8))
+        sidebar.view.addSubview(probe)
+        defer { probe.removeFromSuperview() }
+        slot.activate(spaceId: "second", userInitiated: true)
+        XCTAssertTrue(slot.isSwitchAnimationInFlight)
+        XCTAssertTrue(target.isPresented)
+        XCTAssertFalse(sidebar.presentedPage?.state === target.browserState)
+        probe.wasDrawn = false
+        XCTAssertNotNil(AgentSpaceRouter.renderWindow(of: target, webImage: nil))
+        XCTAssertFalse(probe.wasDrawn)
+        try await waitForSettle(slot)
+        probe.wasDrawn = false
+        XCTAssertNotNil(AgentSpaceRouter.renderWindow(of: target, webImage: nil))
+        XCTAssertTrue(probe.wasDrawn)
+    }
+
     func testDockedPreviewTracksDistanceAndCancellationRestoresSource() async throws {
         let slot = try makeSlot(showing: "first", target: "second")
         let source = try XCTUnwrap(slot.visibleController)

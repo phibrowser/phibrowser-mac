@@ -8,6 +8,7 @@ import AppKit
 
 struct AboutView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @State private var currentDate = Date()
     static let contentSize = NSSize(width: 290, height: 392)
 
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
@@ -39,7 +40,7 @@ struct AboutView: View {
     private static let otherOpenSourceLinkMarker = "__PHI_OTHER_OPEN_SOURCE_LINK__"
 
     private var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        Calendar.current.component(.year, from: currentDate)
     }
 
     private var chromiumVersion: String {
@@ -157,11 +158,13 @@ struct AboutView: View {
                 AboutConchView(mapping: selectedMapping)
                     .frame(width: 112, height: 120)
                     .overlay(alignment: .top) {
-                        AboutSantaHat()
-                            .scaleEffect(0.88, anchor: .bottom)
-                            .offset(x: 8, y: -20)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        if AboutSantaHat.isVisible(on: currentDate) {
+                            AboutSantaHat()
+                                .scaleEffect(0.88, anchor: .bottom)
+                                .offset(x: 8, y: -20)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .padding(.bottom, 10)
                     .accessibilityLabel(Text(NSLocalizedString(
@@ -209,6 +212,9 @@ struct AboutView: View {
         .padding(.horizontal, 20)
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(Color(NSColor.windowBackgroundColor))
+        .onAppear { currentDate = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in currentDate = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in currentDate = Date() }
     }
 
     private var selectedMapping: AboutConchMapping {
@@ -218,6 +224,14 @@ struct AboutView: View {
 
 private struct AboutSantaHat: View {
     private let furShadow = Color(red: 0.83, green: 0.80, blue: 0.79)
+
+    static func isVisible(on date: Date, timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.month, .day], from: date)
+        guard let day = components.day else { return false }
+        return components.month == 12 && (1...26).contains(day)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {

@@ -5,6 +5,7 @@
 
 #import "ChromiumLauncher.h"
 #import "ChromiumGuestImage.h"
+#import "PhiEmbeddedViewClient.h"
 #import <objc/runtime.h>
 #import <string.h>
 #import <unistd.h>
@@ -114,9 +115,11 @@ static BOOL isDisposablePage(int argc, const char **argv) {
             id<PhiChromiumBridgeProtocol> bridge = self.bridge;
             if (![bridge conformsToProtocol:@protocol(PhiChromiumBridgeProtocol)] ||
                 bridge.delegate != [PhiChromiumCoordinator shared]) return NO;
+            NSUInteger required = !strcmp(launchArgv[1], "--athena-page-guest")
+                ? PhiGuestInheritedChannel | PhiGuestDocumentPool : PhiGuestPairedSurface;
             self.chromiumHandle = PhiOpenLinkedGuestImage(
                 (__bridge const void *)object_getClass(bridge),
-                (__bridge const void *)NSClassFromString(@"PhiNativeViewLab"));
+                (__bridge const void *)PhiEmbeddedViewProvider(required));
             if (!self.chromiumHandle) return NO;
         } else {
             // Resolve the embedded Chromium framework from the app bundle.

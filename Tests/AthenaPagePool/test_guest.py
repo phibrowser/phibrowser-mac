@@ -27,8 +27,8 @@ def frame(packet):
 
 
 class PagePoolTests(unittest.TestCase):
-    def start(self):
-        self.guest = subprocess.Popen([GUEST], bufsize=0, stdin=subprocess.PIPE,
+    def start(self, *flags):
+        self.guest = subprocess.Popen([GUEST, *flags], bufsize=0, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.cleanup)
 
@@ -152,6 +152,38 @@ class PagePoolTests(unittest.TestCase):
             self.send(page)
             self.expect(page, "attached")
         self.finish()
+
+    def lose_window(self, width):
+        self.start()
+        page = opening()
+        self.send(page)
+        self.expect(page, "attached")
+        self.send(dict(op="resize", id=page["id"], width=width, height=400))
+        for _ in range(4):
+            if self.read(self.guest.stderr) == b"shell gone\n":
+                return
+        self.fail("fixture did not remove the shell")
+
+    def test_quit_before_pool_start_skips_attachment(self):
+        self.start("--quit-before-start")
+        self.send(opening())
+        self.assertFalse(select.select([self.guest.stdout], [], [], 0.5)[0])
+        self.assertEqual(self.finish(), [])
+
+    def test_quit_suspends_window_checks(self):
+        self.lose_window(20)
+        # Keep stdin open past multiple window polls during quit.
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.guest.wait(timeout=0.4)
+        self.finish()
+
+    def test_unexpected_window_loss_is_fatal(self):
+        self.lose_window(19)
+        self.assertEqual(self.guest.wait(timeout=3), 37)
+
+    def test_cancelled_quit_restores_window_checks(self):
+        self.lose_window(21)
+        self.assertEqual(self.guest.wait(timeout=3), 37)
 
     def test_invalid_commands(self):
         valid = opening()

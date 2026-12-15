@@ -273,6 +273,9 @@ extension PhiPreferences {
 
         static let sidebarMediaPresentationModeKey = "sidebarMediaPresentationMode"
 
+        /// Comma-separated `SidebarBottomBarItem` raw values, arranged by dragging.
+        static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
+
         static func loadSidebarMediaPresentationMode(
             from defaults: UserDefaults = .standard
         ) -> SidebarMediaPresentationMode {
@@ -1028,6 +1031,21 @@ extension PhiPreferences {
 
         func save(_ value: Bool) {
             UserDefaults.standard.set(value, forKey: rawValue)
+        }
+    }
+
+    /// Popovers shown only once; each records whether it has been shown.
+    enum OneTimePopover: String, CaseIterable {
+        case sidebarBottomBarArrange
+
+        private var defaultsKey: String { "oneTimePopoverShown.\(rawValue)" }
+
+        var hasShown: Bool {
+            UserDefaults.standard.bool(forKey: defaultsKey)
+        }
+
+        func markShown() {
+            UserDefaults.standard.set(true, forKey: defaultsKey)
         }
     }
 }

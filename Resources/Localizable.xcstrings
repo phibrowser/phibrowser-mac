@@ -118011,6 +118011,18 @@
         }
       }
     },
+    "sidebar.bottomBar.arrangeTip" : {
+      "comment" : "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged out of the window to remove them",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Drag buttons to rearrange them, or drag them out of the window to remove them."
+          }
+        }
+      }
+    },
     "sidebar.chatButton.title" : {
       "comment" : "Sidebar bottom chat button title",
       "extractionState" : "extracted_with_value",

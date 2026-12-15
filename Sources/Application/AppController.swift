@@ -408,6 +408,29 @@ import PostHog
         }
     }
 
+    /// The built-in Sidecar's request from its notice that Athena is not
+    /// reached (`sidecar.openAthena`). The answer says only whether the
+    /// request was taken: the sidebar sees Athena come up by connecting.
+    @MainActor
+    func openTrialAthena(for context: ExtensionMessageContext) -> String {
+        struct Request: Decodable {
+            let session: UUID
+        }
+        guard context.senderId == SidecarAIOutputStateStore.extensionId,
+              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)),
+              ApplicationState.shared.ownsTrialSidebarSession(request.session),
+              PhiPreferences.AthenaSettings.athenaActive else {
+            return #"{"error":"unavailable"}"#
+        }
+        // The sidebar needs Athena's services, not its window: an Athena that
+        // is not running starts as it does at sign-in. One that runs and is
+        // still not reached shows its window, which says how its start goes.
+        let running = !NSRunningApplication
+            .runningApplications(withBundleIdentifier: AthenaCanaryInstaller.identifier).isEmpty
+        requestTrialAthena(running ? .openWindow : .startInBackground)
+        return "{}"
+    }
+
     /// The bundle of an Athena that runs and passes the signing requirement,
     /// wherever it runs from.
     @MainActor

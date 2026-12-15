@@ -244,3 +244,13 @@ Run `build-scripts/test-athena-page-pool.sh` to check the Objective-C ABI
 and Swift pipe loop with a substitute launcher and native provider. A signed
 build must separately verify concurrent painting, input, Reader isolation,
 navigation policy and clean guest termination.
+
+### Embedded recording identity (2026-12-15)
+
+Configure the document pool with the signed host identifier before
+transferring its inherited port. The desktop YouTube player requires
+an HTTPS referrer based on the application bundle identifier. Chromium
+1c641977 applies that identity only to the exact bound YouTube frame
+under the unprivileged player. The article, its URL and user identifiers
+are never used for the referrer. Other documents and providers retain
+their original policy. A missing identity caused provider error 153.

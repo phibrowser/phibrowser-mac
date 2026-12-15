@@ -94,7 +94,12 @@ static inline id _Nullable PhiCheckGuest(id _Nullable child, BOOL document) {
 extern mach_port_t PhiTakeGuestPort(void);
 static inline id _Nullable PhiConnectAthenaPool(void) {
     Class<PhiGuestViewProvider> provider = PhiEmbeddedViewProvider(PhiGuestInheritedChannel | PhiGuestDocumentPool);
-    if (!PhiGuestMethodMatches(provider, @selector(connectAthenaPool:))) return nil;
+    // Supply the same signed host identity for document pools and named
+    // connections. The embedded player has no page-controlled referrer.
+    NSString *peer = PhiDocumentHostIdentifier();
+    if (!peer || !PhiGuestMethodMatches(provider, @selector(configurePeerIdentifier:)) ||
+        !PhiGuestMethodMatches(provider, @selector(connectAthenaPool:)) ||
+        ![provider configurePeerIdentifier:peer]) return nil;
     mach_port_t send = PhiTakeGuestPort();
     if (!MACH_PORT_VALID(send)) return nil;
     return [provider connectAthenaPool:send];

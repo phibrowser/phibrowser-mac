@@ -1,4 +1,10 @@
 import Foundation
+func AppLogInfo(_ value: String) {}
+final class AgentCDPListener {
+    static let shared = AgentCDPListener()
+    func authorizeTemporaryDriver(host: pid_t, runner: pid_t, driver: pid_t) -> Bool { false }
+}
+
 
 // No AppKit, actual profile, socket or Chromium process in this check.
 enum ChromiumBrowserType: UInt { case normal, incognitoSpace }
@@ -16,16 +22,23 @@ final class AgentUserSpaceDriveRegistry {
     var driver: Int?
     var reclaimed: [Int] = []
     var held: Int?
+    var protected: Int?
+    func isReclaimed(tabId: Int) -> Bool { protected == tabId }
+    func authorizeAfterDisconnect(tabId: Int) {
+        if protected == tabId && held == nil { protected = nil }
+    }
     var handBacks: [Int] = []
     func isReclaimedWithDriver(tabId: Int) -> Bool { held == tabId }
     func handBack(tabId: Int) {
         precondition(driver == nil && held == tabId)
+        protected = nil
         handBacks.append(tabId)
         held = nil
         driver = tabId
     }
     func takeControl(tabId: Int) {
         precondition(tabId == driver)
+        protected = tabId
         reclaimed.append(tabId)
         held = tabId
         driver = nil
@@ -44,9 +57,9 @@ final class Tab {
     let webContentView: NativeView? = NativeView()
     var webContentWrapper: Tab? { self }
     var operations = [String]()
-    init(_ id: Int, _ profile: String, _ url: String) {
+    init(_ id: Int, _ profile: String, _ url: String, guid: Int? = nil) {
         windowId = id
-        guid = 100 + id
+        self.guid = guid ?? 100 + id
         profileId = profile
         self.url = url
     }
@@ -70,6 +83,7 @@ final class Space {
     var profileId: String
     var isAnyAgentSpace = false
     var name: String { spaceId }
+    var colorHex = "#FfBb00"
     init(_ id: String, _ profile: String) { spaceId = id; profileId = profile }
 }
 final class SpaceManager {
@@ -154,6 +168,9 @@ class BrowserWindowController {
     var contentSurfaceView: Int?
     var tabs = [Tab]()
     var focusingTab: Tab? { tabs.first }
+    func focusTabWithTabId(_ id: Int) {
+        if let index = tabs.firstIndex(where: { $0.guid == id }) { tabs.swapAt(0, index) }
+    }
     struct Split { var tabIds: [Int] }
     var splits = [Split]()
     init(_ id: Int, _ profile: String, _ type: ChromiumBrowserType) {
@@ -166,6 +183,7 @@ class BrowserWindowController {
 final class BrowserWindowControllersManager {
     static let shared = BrowserWindowControllersManager()
     var windows = [Int: BrowserWindowController]()
+    func getAllWindows() -> [BrowserWindowController] { Array(windows.values) }
     func controller(for id: Int) -> BrowserWindowController? { windows[id] }
 }
 final class ChromiumLauncher {
@@ -189,6 +207,11 @@ final class ChromiumLauncher {
     }
 }
 final class AgentDirectConnection {
+    var agentPid: pid_t? = 123
+    struct Driver { let host: pid_t }
+    var athenaDriver: Driver?
+    var events: [(String,String)] = []
+    func sendEvent(type: String, payloadJson: String) { events.append((type, payloadJson)) }
     let id = UUID().uuidString
     var usedPreview = false
     var results: [Int: String] = [:]
@@ -196,6 +219,10 @@ final class AgentDirectConnection {
     func sendResult(clientId: Int, responseJson: String) { results[clientId] = responseJson }
 }
 final class AgentDirectChannelRegistry {
+    @MainActor private var sidebarExchange = SidebarExchange()
+    @MainActor func related(_ peer: AgentDirectConnection, _ id: Int, _ fields: [String: Any]) {
+        openRelated(peer, clientID: id, fields: fields)
+    }
     @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
     @MainActor func disconnect(_ client: AgentDirectConnection) { abandonSidebarCreation(client.id) }
     @MainActor private var sidebarTabs = [String: SidebarTab]()

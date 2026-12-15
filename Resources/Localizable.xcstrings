@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "agent.controlPill.sendToAthena" : {
+      "comment" : "Agent control pill - Present this browser tab in the Athena sidebar",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send to Athena"
+          }
+        }
+      }
+    },
     "" : {
 
     },

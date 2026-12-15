@@ -69,7 +69,7 @@
         registry.send(personal, 10, "park", ["attachmentId": first])
         precondition(personal.results[10]?.contains("parked") == true)
         precondition(tab.webContentView?.remote == false && sibling.webContentView?.remote == true)
-        for action in ["back", "reload", "park"] {
+        for action in ["back", "reload"] {
             registry.send(personal, 11, action, ["attachmentId": first])
             precondition(personal.results[11] == "error")
         }
@@ -109,8 +109,12 @@
         verify(personal.results[40], tab, true, "parked")
         registry.send(personal, 41, "takeOver", ["attachmentId": first])
         drives.held = nil // The driver disconnected before the user's click arrived.
+        registry.send(personal, 43, "info", ["attachmentId": first])
+        verify(personal.results[43], tab, false, "parked", reclaimed: true)
+        precondition(personal.results[43]?.contains("\"agentAwaitingAuthorization\":true") == true)
         registry.send(personal, 42, "handBackToAgent", ["attachmentId": first])
         verify(personal.results[42], tab, false, "parked")
+        precondition(drives.protected == nil)
         precondition(drives.driver == nil && drives.handBacks == [tab.guid, tab.guid])
         let priorReclaims = drives.reclaimed
         registry.send(personal, 16, "resume", resume(fresh))
@@ -214,6 +218,122 @@
         precondition(denied.results[2] == "error")
         precondition(latest.isAthenaSidebarHidden && latest.returned == nil)
         precondition(hidden.operations == ["close"])
+        ApplicationState.mayPromote = true
+        let watcher = AgentDirectConnection(), driver = AgentDirectConnection()
+        registry.send(watcher, 1, "watch", [:])
+        precondition(watcher.results[1]?.contains("watching") == true)
+        func payload(_ json: String?) -> [String: Any] {
+            guard let json, let result = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+            else { preconditionFailure("Expected JSON result") }
+            return result
+        }
+        func awaitResult(_ receiver: AgentDirectConnection, _ key: Int) async {
+            for _ in 0..<100 where receiver.results[key] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        func freshOpen(_ url: String) -> [String: Any] {
+            var params = initial
+            let token = UUID().uuidString.lowercased()
+            params["attachmentId"] = token
+            params["serviceName"] = "com.phibrowser.athena.view." + token
+            params["url"] = url
+            params["parked"] = true
+            return params
+        }
+        let parent = AgentDirectConnection()
+        let blank = freshOpen("about:blank")
+        registry.send(parent, 1, "open", blank)
+        await awaitResult(parent, 1)
+        let parentInfo = payload(parent.results[1])
+        let parentTab = manager.slots.last!.visibleController!.focusingTab!
+        let parentAttachment = parentInfo["attachmentId"] as! String
+        precondition(parentInfo["windowId"] as? Int == parentTab.windowId)
+        precondition(parentInfo["themeColor"] as? String == "#ffbb00")
+        precondition(parentInfo["state"] as? String == "parked")
+        precondition(parentTab.webContentView?.remote == false)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "navigate",
+                                   fields: ["attachmentId": parentAttachment, "url": "about:blank"]) == nil)
+        parentTab.url = "https://example.test/navigated"
+        registry.send(parent, 2, "info", ["attachmentId": parentAttachment])
+        precondition(payload(parent.results[2])["url"] as? String == parentTab.url)
+        let childURL = "https://example.test/related"
+        registry.related(driver, 1, ["parentTabId": parentTab.guid, "url": childURL])
+        precondition(watcher.events.last?.0 == SidebarCommand.prefix + "openRelated")
+        let childRequest = payload(watcher.events.last!.1)
+        let child = AgentDirectConnection()
+        var childFields = freshOpen(childURL)
+        childFields["requestId"] = childRequest["requestId"]
+        var spoof = childFields
+        spoof["url"] = "https://other.example.test/"
+        registry.send(child, 0, "open", spoof)
+        precondition(child.results[0] == "error")
+        registry.send(child, 1, "open", childFields)
+        await awaitResult(child, 1)
+        let childInfo = payload(child.results[1])
+        let linked = payload(driver.results[1])
+        precondition(linked["tabId"] as? Int == childInfo["tabId"] as? Int)
+        precondition(linked["parentTabId"] as? Int == parentTab.guid)
+        precondition(linked["sidebar"] as? Bool == true && parentTab.operations.isEmpty)
+        let replay = AgentDirectConnection()
+        var secondChild = freshOpen(childURL)
+        secondChild["requestId"] = childRequest["requestId"]
+        registry.send(replay, 1, "open", secondChild)
+        precondition(replay.results[1] == "error")
+        registry.related(driver, 2, ["parentTabId": -1, "url": childURL])
+        precondition(driver.results[2] == "error")
+
+        // The original user's tab and driver survive a browser-initiated offer.
+        drives.driver = sibling.guid
+        registry.offerToAthena(sibling)
+        precondition(watcher.events.last?.0 == SidebarCommand.prefix + "offer")
+        let offer = payload(watcher.events.last!.1)
+        let acceptID = UUID().uuidString.lowercased()
+        let accept: [String: Any] = [
+            "attachmentId": acceptID, "offerId": offer["offerId"]!,
+            "serviceName": "com.phibrowser.athena.view." + acceptID, "width": 400, "height": 280
+        ]
+        let borrowed = AgentDirectConnection()
+        borrowed.agentPid = 321
+        registry.send(borrowed, 0, "accept", accept)
+        precondition(borrowed.results[0] == "error")
+        borrowed.agentPid = watcher.agentPid
+        registry.send(borrowed, 1, "accept", accept)
+        await awaitResult(borrowed, 1)
+        verify(borrowed.results[1], sibling, true)
+        precondition(!registry.canOfferToAthena(sibling))
+        registry.send(borrowed, 2, "close", ["attachmentId": acceptID])
+        precondition(payload(borrowed.results[2])["state"] as? String == "closed")
+        precondition(sibling.webContentView?.remote == false && sibling.operations.isEmpty)
+        precondition(drives.driver == sibling.guid)
+        registry.send(replay, 2, "accept", accept)
+        precondition(replay.results[2] == "error")
+        registry.related(driver, 3, ["parentTabId": sibling.guid, "url": childURL])
+        precondition(payload(driver.results[3])["sidebar"] as? Bool == false)
+        // A Chromium link opens in the same window. Its opener remains
+        // bound to its own tab even after focus moves to the child.
+        let shell = BrowserWindowControllersManager.shared.controller(for: parentTab.windowId)!
+        let popup = Tab(parentTab.windowId, "Default", childURL, guid: 9001)
+        popup.webContentView?.window = shell.window
+        shell.tabs.insert(popup, at: 0)
+        registry.sidebarChildCreated(popup, openerID: parentTab.guid, foreground: true)
+        for _ in 0..<50 where watcher.events.count < 3 { try? await Task.sleep(for: .milliseconds(10)) }
+        let popupOffer = payload(watcher.events.last?.1)
+        precondition(popupOffer["reason"] as? String == "child")
+        precondition(popupOffer["parentTabId"] as? Int == parentTab.guid)
+        precondition(popupOffer["tabId"] as? Int == popup.guid)
+        registry.send(parent, 3, "info", ["attachmentId": parentAttachment])
+        verify(parent.results[3], parentTab, false, "parked")
+        let owner = AgentDirectConnection()
+        var offerFields = accept
+        offerFields["parked"] = true
+        offerFields["offerId"] = popupOffer["offerId"]
+        registry.send(owner, 1, "accept", offerFields)
+        await awaitResult(owner, 1)
+        verify(owner.results[1], popup, false, "parked")
+        precondition(parentTab.operations.isEmpty && popup.operations.isEmpty)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "authorizeDriver",
+                                    fields: ["runnerPid": 123, "driverPid": true]) == nil)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "authorizeDriver",
+                                    fields: ["runnerPid": 123, "driverPid": 456]) != nil)
         print("Sidebar command and ownership checks passed")
     }
 }

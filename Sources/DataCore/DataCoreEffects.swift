@@ -40,15 +40,15 @@ final class DataCoreEffects: @unchecked Sendable {
     private let spaces: DataCoreSpaceEffects?
     private let cleanup: DataCoreCleanupEffects?
     private let deletion: DataCoreAccountDeletionEffects?
-    private let keyAnswers: DataCoreDeviceKeyAnswers?
+    private let tally: DataCoreEffectTally?
     private let note: (@Sendable (String) -> Void)?
 
     /// Without `profiles` the Profile effects are declined, without `spaces`
     /// the Space effects, without `cleanup` the three effects of the
     /// removal, the reset and the reconfiguration (ABI 1.43), and without
     /// `deletion` the two effects of the account deletion (ABI 1.50).
-    /// `keyAnswers` counts the device-key effects answered unavailable
-    /// (`DataCoreCleanupWork`).
+    /// `tally` counts the cleanup steps handed to the app and the device-key
+    /// effects answered unavailable (`DataCoreCleanupWork`).
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
@@ -58,7 +58,7 @@ final class DataCoreEffects: @unchecked Sendable {
          spaces: DataCoreSpaceEffects? = nil,
          cleanup: DataCoreCleanupEffects? = nil,
          deletion: DataCoreAccountDeletionEffects? = nil,
-         keyAnswers: DataCoreDeviceKeyAnswers? = nil,
+         tally: DataCoreEffectTally? = nil,
          note: (@Sendable (String) -> Void)? = nil) {
         self.answers = answers
         self.endpoint = endpoint
@@ -68,7 +68,7 @@ final class DataCoreEffects: @unchecked Sendable {
         self.spaces = spaces
         self.cleanup = cleanup
         self.deletion = deletion
-        self.keyAnswers = keyAnswers
+        self.tally = tally
         self.note = note
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
@@ -78,6 +78,8 @@ final class DataCoreEffects: @unchecked Sendable {
         guard let answers else { return }
         let note = note
         let asked = DispatchTime.now()
+        // Before anything answers it, so that the work that issued it sees it.
+        tally?.handed(effect)
         switch effect.kind {
         case .http?:
             let endpoint = endpoint
@@ -89,10 +91,10 @@ final class DataCoreEffects: @unchecked Sendable {
             }
         case .readDeviceKey?, .createDeviceKey?:
             let deviceKeys = deviceKeys
-            let keyAnswers = keyAnswers
+            let tally = tally
             Task.detached {
                 DataCoreDeviceKey.answer(effect, source: deviceKeys, answers: answers,
-                                         answeredUnavailable: { keyAnswers?.answeredUnavailable() })
+                                         answeredUnavailable: { tally?.answeredDeviceKeyUnavailable() })
                 note?(Self.timing("device key", asked))
             }
         case .openInvalidationStream?:

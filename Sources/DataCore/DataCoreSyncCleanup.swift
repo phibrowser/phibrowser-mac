@@ -302,8 +302,9 @@ enum DataCoreCleanupFailure: Error, Equatable {
     case blocked
     /// The work could not be sent, or failed for another reason.
     case unavailable
-    /// A removal or a reset whose key check could not read the Keychain
-    /// (core ABI 1.67): nothing was changed or kept (`DataCoreCleanupWork`).
+    /// A removal or a reset that the core never began because its key check
+    /// could not read the Keychain (core ABI 1.67): nothing was changed or
+    /// kept (`DataCoreCleanupWork`).
     case deviceKeyUnavailable
 
     init(_ error: Error) {
@@ -315,18 +316,55 @@ enum DataCoreCleanupFailure: Error, Equatable {
     }
 }
 
-/// How many device-key effects of the account's mounts the app answered
-/// `deviceKeyUnavailable` (core ABI 1.67); `DataCoreCleanupWork` compares it
-/// before and after a work. It holds no key. Any thread.
-final class DataCoreDeviceKeyAnswers: @unchecked Sendable {
+/// What the app was handed and answered for the effects of the account's
+/// mounts that a cleanup work's answer is judged by (`DataCoreCleanupWork`):
+/// the cleanup steps that the core issued, counted when the effect is handed
+/// to the app, and the device-key effects answered `deviceKeyUnavailable`
+/// (core ABI 1.67), counted before the answer is completed. It holds no key.
+/// Any thread.
+final class DataCoreEffectTally: @unchecked Sendable {
+    /// The two journaled first steps of a removal and a reset: the
+    /// operation-bound `PUT /keys/v1/revoke-operations/{operation_uuid}` and
+    /// `PUT /keys/v1/reset-operations/{operation_uuid}`, as the core's
+    /// protocol documents them (`include/phi_host.proto`, `RemoveThisDevice`
+    /// and `ResetAccountSyncData`). The core sends either only after it
+    /// journaled the cleanup.
+    static let cleanupStepPaths = ["/keys/v1/revoke-operations/", "/keys/v1/reset-operations/"]
+
+    struct Counts: Equatable {
+        var cleanupSteps = 0
+        var deviceKeyUnavailable = 0
+    }
+
     private let lock = NSLock()
-    private var count = 0
+    private var current = Counts()
 
     init() {}
 
-    var unavailable: Int { lock.withLock { count } }
+    var counts: Counts { lock.withLock { current } }
 
-    func answeredUnavailable() { lock.withLock { count += 1 } }
+    /// Whether `effect` is a step of a cleanup that the core journaled: one of
+    /// the two PUTs above, or the barrier, the artifacts or the device key
+    /// rotation of a removal, a reset or a reconfiguration (ABI 1.43).
+    static func isCleanupStep(_ effect: Phi_Host_V1_Effect) -> Bool {
+        switch effect.kind {
+        case .http(let request)?:
+            request.method == .put && cleanupStepPaths.contains { request.path.hasPrefix($0) }
+        case .quiesceSync?, .syncArtifacts?, .deviceKeyRotation?:
+            true
+        default:
+            false
+        }
+    }
+
+    /// Counts `effect` when it is a cleanup step; called when the effect is
+    /// handed to the app, before anything answers it.
+    func handed(_ effect: Phi_Host_V1_Effect) {
+        guard Self.isCleanupStep(effect) else { return }
+        lock.withLock { current.cleanupSteps += 1 }
+    }
+
+    func answeredDeviceKeyUnavailable() { lock.withLock { current.deviceKeyUnavailable += 1 } }
 }
 
 /// Sends a removal, a reset or a reconfiguration (ABI 1.43) and keeps the
@@ -335,7 +373,7 @@ final class DataCoreDeviceKeyAnswers: @unchecked Sendable {
 /// (step A7b)"). `AccountDataCore` runs every cleanup through it.
 struct DataCoreCleanupWork {
     let record: DataCoreCleanupRecord
-    let keyAnswers: DataCoreDeviceKeyAnswers
+    let tally: DataCoreEffectTally
 
     /// The cleanup that the record keeps as pending; nil when none.
     var pendingMode: Phi_Host_V1_SyncCleanupMode? {
@@ -343,27 +381,28 @@ struct DataCoreCleanupWork {
     }
 
     /// Sends `mode` with `send` and keeps a `pending` answer's mode in the
-    /// record; any other answer of that mode clears it. A removal or a reset
-    /// that the user started (not one that the record keeps) and that
-    /// answers `pending` after the app answered a device-key effect
-    /// `deviceKeyUnavailable` meanwhile is `.deviceKeyUnavailable` instead:
-    /// its key check could not read the Keychain, the core changed nothing,
-    /// and nothing is kept, so nothing is sent again without a new
-    /// confirmation (`keychainUnreadableAtKeyCheck`).
+    /// record only where the core began the cleanup (`unbegun`); any other
+    /// answer of that mode clears it. A removal or a reset that answers
+    /// `pending` without that evidence keeps nothing, so nothing is ever sent
+    /// again without a new confirmation: it is `.deviceKeyUnavailable` when
+    /// the app answered a device-key effect unavailable meanwhile (which only
+    /// chooses the message), otherwise `.unavailable`.
     func run(_ mode: Phi_Host_V1_SyncCleanupMode,
              send: (Phi_Host_V1_SyncCleanupMode) async throws -> Phi_Host_V1_SyncCleanup) async
         -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
         let resent = pendingMode == mode
-        let unavailableBefore = keyAnswers.unavailable
+        let before = tally.counts
         let answer: Phi_Host_V1_SyncCleanup
         do {
             answer = try await send(mode)
         } catch {
             return .failure(DataCoreCleanupFailure(error))
         }
-        if Self.keychainUnreadableAtKeyCheck(mode: mode, outcome: answer.outcome, resent: resent,
-                                             unavailableDuringWork: keyAnswers.unavailable > unavailableBefore) {
-            return .failure(.deviceKeyUnavailable)
+        let after = tally.counts
+        if Self.unbegun(mode: mode, outcome: answer.outcome, resent: resent,
+                        cleanupStepDuringWork: after.cleanupSteps > before.cleanupSteps) {
+            let keychain = after.deviceKeyUnavailable > before.deviceKeyUnavailable
+            return .failure(keychain ? .deviceKeyUnavailable : .unavailable)
         }
         let pending: Int? = switch answer.outcome {
         case .pending: answer.mode.rawValue
@@ -375,29 +414,28 @@ struct DataCoreCleanupWork {
         return .success(answer)
     }
 
-    /// Whether a cleanup's answer is the core's key check finding the
-    /// Keychain unreadable (core ABI 1.67). The core's answer does not say
-    /// so: it is `pending`, as for a work that it journaled. So the app infers
-    /// it from what it can see:
-    /// - only a removal or a reset reads the device key before anything is
-    ///   staged (the reconfiguration never does);
-    /// - the work that the user started, not one that the record keeps:
-    ///   a journaled work resumes without a key check, and a resent work is
-    ///   never taken for this case, so a journaled cleanup is still continued;
-    /// - the app answered a device-key effect `deviceKeyUnavailable` while the
-    ///   work ran. The setup's works run one at a time, so the only other
-    ///   reader of the device key then is the unlock.
-    /// A wrong "yes" (the unlock's read failed while a journaled work of the
-    /// user answered `pending` for another reason) keeps nothing to send
-    /// again: the journal stays in the core, sync stays held by it, and the
-    /// user's next removal or reset of the same kind resumes it after its
-    /// confirmation. A wrong "no" cannot come from the key check, whose
-    /// unavailable answer is counted before it is completed.
-    static func keychainUnreadableAtKeyCheck(mode: Phi_Host_V1_SyncCleanupMode,
-                                             outcome: Phi_Host_V1_SyncCleanupOutcome,
-                                             resent: Bool, unavailableDuringWork: Bool) -> Bool {
+    /// Whether a `pending` answer is of a removal or a reset that the core
+    /// never began, so that nothing is owed and nothing is kept. The core's
+    /// answer does not say: it answers `pending` for a work that it journaled
+    /// and also for one cut off before its journal (its key check waiting for
+    /// the Keychain, or the device list of an imported enrollment waiting for
+    /// the service, when either does not answer usably or the mount closes).
+    /// Such a work is kept only on positive evidence that the core began it:
+    /// while it ran, the app was handed one of its journaled steps
+    /// (`DataCoreEffectTally.isCleanupStep`), which the core issues only after
+    /// it journaled the cleanup. The setup's works run one at a time, so those
+    /// steps are this work's. Not judged here: a resend of the work that the
+    /// record keeps (it stays pending), the reconfiguration (journaled before
+    /// its first effect), `otherPending` (the core read a journaled cleanup of
+    /// the named kind), `busy` and every final outcome. The rule fails towards
+    /// sending nothing without the user: were the evidence ever missed for a
+    /// journaled cleanup, the journal stays in the core and holds sync, and the
+    /// user's next removal or reset of that kind continues it after its
+    /// confirmation.
+    static func unbegun(mode: Phi_Host_V1_SyncCleanupMode, outcome: Phi_Host_V1_SyncCleanupOutcome,
+                        resent: Bool, cleanupStepDuringWork: Bool) -> Bool {
         (mode == .removeThisDevice || mode == .resetAccountSyncData)
-            && outcome == .pending && !resent && unavailableDuringWork
+            && outcome == .pending && !resent && !cleanupStepDuringWork
     }
 
     /// `run(_:send:)` with the session's own work of `mode`.

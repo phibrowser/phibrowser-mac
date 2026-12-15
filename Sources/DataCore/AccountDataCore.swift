@@ -165,13 +165,13 @@ final class AccountDataCore: @unchecked Sendable {
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
-    /// The device-key effects of this account's mounts that the app answered
-    /// unavailable, which tells a cleanup whose key check could not read the
-    /// Keychain (`DataCoreCleanupWork`).
-    private let deviceKeyAnswers = DataCoreDeviceKeyAnswers()
+    /// The cleanup steps and the unavailable device-key answers of this
+    /// account's mounts, by which a cleanup's `pending` answer is judged
+    /// (`DataCoreCleanupWork`).
+    private let effectTally = DataCoreEffectTally()
     /// Every cleanup of this store goes through it (step A7b, core ABI 1.67).
     var cleanupWork: DataCoreCleanupWork {
-        DataCoreCleanupWork(record: cleanupRecord, keyAnswers: deviceKeyAnswers)
+        DataCoreCleanupWork(record: cleanupRecord, tally: effectTally)
     }
     /// The app's durable record of "use your account's data" at the pairing:
     /// the operation and the Profiles of the work until the pairing after it.
@@ -364,8 +364,8 @@ final class AccountDataCore: @unchecked Sendable {
     /// Sends a cleanup work (ABI 1.43) through `cleanupWork`, which keeps a
     /// `pending` answer's mode in the record, so that the next mount sends the
     /// same work again; any other answer of that mode clears it, and a
-    /// removal or reset that could not read the Keychain keeps nothing. Nil
-    /// without a mount that may sync.
+    /// removal or reset that the core never began keeps nothing. Nil without
+    /// a mount that may sync.
     func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async -> Phi_Host_V1_SyncCleanup? {
         try? await runCleanupResult(mode).get()
     }
@@ -381,6 +381,8 @@ final class AccountDataCore: @unchecked Sendable {
             AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
         case .failure(.deviceKeyUnavailable):
             AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode): the Keychain could not be read; nothing kept")
+        case .failure(.unavailable):
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer or was not begun; nothing kept")
         case .failure(let failure):
             AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer: \(failure)")
         }
@@ -649,7 +651,7 @@ final class AccountDataCore: @unchecked Sendable {
                                                   keys: DataCoreKeychainDeviceKeys(accountID: accountID),
                                                   marker: removalMarker,
                                                   note: { AppLogInfo($0) }) : nil,
-                                              keyAnswers: deviceKeyAnswers,
+                                              tally: effectTally,
                                               note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus

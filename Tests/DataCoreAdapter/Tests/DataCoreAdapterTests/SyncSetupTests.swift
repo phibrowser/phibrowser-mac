@@ -28,6 +28,10 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var revoked: Set<String> = []
     nonisolated(unsafe) private static var revokeOutcomes: [String: [String: Any]] = [:]
     nonisolated(unsafe) private static var dropOnce: [String] = []
+    /// Requests that wait until their semaphore is signalled and then get no
+    /// answer, and how many wait now.
+    nonisolated(unsafe) private static var holdOnce: [(prefix: String, release: DispatchSemaphore)] = []
+    nonisolated(unsafe) private static var holding = 0
     /// The account's join requests (core ABI 1.59/1.60), legacy and
     /// operation-bound in one list, as sync-service `8c5b3d8` keeps them:
     /// `request_id`, `requesting_public_key`, `name`, `platform`, `status`,
@@ -53,6 +57,8 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
             revoked = []
             revokeOutcomes = [:]
             dropOnce = []
+            holdOnce = []
+            holding = 0
             joins = []
             Self.offline = offline
         }
@@ -72,6 +78,15 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     }
     /// The next request whose path starts with `prefix` gets no answer.
     static func dropNext(_ prefix: String) { lock.withLock { dropOnce.append(prefix) } }
+    /// The next request whose path starts with `prefix` waits until the
+    /// answered semaphore is signalled, then gets no answer.
+    static func holdNext(_ prefix: String) -> DispatchSemaphore {
+        let release = DispatchSemaphore(value: 0)
+        lock.withLock { holdOnce.append((prefix, release)) }
+        return release
+    }
+    /// How many held requests wait now.
+    static var heldRequests: Int { lock.withLock { holding } }
     /// Another device reset the account (core open point 63): the service
     /// holds no keys, no Profile key and no device.
     static func resetElsewhere() {
@@ -150,6 +165,18 @@ final class FakeKeyService: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let url = request.url, let client else { return }
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read) ?? Data()
+        let hold = Self.lock.withLock { () -> DispatchSemaphore? in
+            guard let index = Self.holdOnce.firstIndex(where: { url.path.hasPrefix($0.prefix) }) else { return nil }
+            Self.log.append("\(request.httpMethod ?? "GET") \(url.path)")
+            Self.holding += 1
+            return Self.holdOnce.remove(at: index).release
+        }
+        if let hold {
+            hold.wait()
+            Self.lock.withLock { Self.holding -= 1 }
+            client.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         guard let (status, data) = Self.answer(method: request.httpMethod ?? "GET", path: url.path, body: body) else {
             client.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return

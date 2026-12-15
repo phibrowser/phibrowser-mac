@@ -401,8 +401,8 @@ final class LegacySyncImportTests: XCTestCase {
             keys = RecordingKeyStore(MemoryKeyStore(active: key))
             keys.unreadable = unreadable
             let record = DataCoreCleanupRecord(fileURL: account.directory.appendingPathComponent("core/sync-cleanup.json"))
-            let keyAnswers = DataCoreDeviceKeyAnswers()
-            work = DataCoreCleanupWork(record: record, keyAnswers: keyAnswers)
+            let tally = DataCoreEffectTally()
+            work = DataCoreCleanupWork(record: record, tally: tally)
             let chromiumKeys = DataCoreChromiumKeys(notify: {})
             effects = DataCoreEffects(
                 answers: session, endpoint: endpoint(),
@@ -417,7 +417,7 @@ final class LegacySyncImportTests: XCTestCase {
                                                 artifacts: DataCoreBranchSyncArtifacts(keys: chromiumKeys),
                                                 keys: keys, handover: session,
                                                 quiesce: { chromiumKeys.dropAll() }, note: { _ in }),
-                keyAnswers: keyAnswers)
+                tally: tally)
             relay.attach { [effects] in effects.handle($0) }
             feed.begin(mount: 1)
             session.onSyncStatus { [feed] in feed.take($0, mount: 1) }
@@ -1111,6 +1111,149 @@ final class LegacySyncImportTests: XCTestCase {
         await third.close()
     }
 
+    /// The mounts after a cleanup that kept nothing: none sends a cleanup,
+    /// the unlock reaches `state` (ready with the account's key), and the
+    /// service removed and deleted nothing.
+    @MainActor
+    private func laterMountsSendNothing(_ account: Account, service: ServiceAccount, path: String,
+                                        key: Curve25519.KeyAgreement.PrivateKey?? = .none,
+                                        state: DataCoreSyncState = .ready, _ label: String) async throws {
+        for _ in 0..<2 {
+            let mounted = try await Mounted(account, key: key ?? service.key)
+            let atMount = try await mounted.mountWork()
+            XCTAssertNil(atMount, "\(label): no cleanup is sent at a later mount")
+            await mounted.waitFor(state)
+            XCTAssertEqual(mounted.feed.state, state, "\(label)")
+            await mounted.close()
+        }
+        XCTAssertFalse(FakeKeyService.requests.contains { $0.contains(path) },
+                       "\(label): \(FakeKeyService.requests.filter { $0.contains("operations") })")
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty, "\(label)")
+        XCTAssertTrue(FakeKeyService.holdsAccountKeys, "\(label): the account's keys are kept")
+        XCTAssertFalse(FakeKeyService.profileIDs.isEmpty, "\(label): the account's sync data is kept")
+    }
+
+    /// The user confirms a removal or a reset while the Keychain's answer is
+    /// still outstanding, and the mount closes (a sign-out, a quit) before it
+    /// comes: the core answers `pending` for a work that it never began.
+    /// Nothing is kept, and no later mount sends it.
+    @MainActor
+    private func closeWhileTheKeyCheckWaits(_ mode: Phi_Host_V1_SyncCleanupMode, otherDevice: Bool) async throws {
+        let service = try await serviceAccount()
+        if otherDevice { FakeKeyService.addOtherDevice() }
+        let (account, _) = try importedAccount(.paired, service: service)
+        let path = mode == .removeThisDevice ? "revoke-operations" : "reset-operations"
+        let first = try await Mounted(account, key: service.key)
+        let firstMount = try await first.mountWork()
+        XCTAssertNil(firstMount)
+        await first.waitFor(.ready)
+        let release = first.keys.holdNextRead()
+        let sent = Task { await first.cleanup(mode) }
+        await eventually(5) { first.keys.holding }
+        XCTAssertTrue(first.keys.holding, "\(mode): the key check waits for the Keychain")
+        let closing = Task { await first.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        release.signal()
+        await closing.value
+        let result = await sent.value
+        XCTAssertEqual(result.failure, .unavailable, "\(mode): \(result)")
+        XCTAssertNil(first.work.pendingMode, "\(mode): nothing is kept to send again")
+        try await laterMountsSendNothing(account, service: service, path: path, "\(mode)")
+    }
+
+    @MainActor
+    func testAResetCutOffByACloseBeforeTheKeyCheckIsNeverSentAgain() async throws {
+        try await closeWhileTheKeyCheckWaits(.resetAccountSyncData, otherDevice: false)
+    }
+
+    @MainActor
+    func testARemovalCutOffByACloseBeforeTheKeyCheckIsNeverSentAgain() async throws {
+        try await closeWhileTheKeyCheckWaits(.removeThisDevice, otherDevice: true)
+    }
+
+    /// The device list that a removal or a reset of an imported account
+    /// whose key the store does not know reads before anything is staged (here
+    /// the Keychain holds no key, so the store never learned it) gets no
+    /// answer: the core answers `pending` with nothing journaled. Nothing is
+    /// kept; the user starts it again.
+    @MainActor
+    func testADeviceListThatGetsNoAnswerKeepsNothing() async throws {
+        for (mode, otherDevice) in [(Phi_Host_V1_SyncCleanupMode.resetAccountSyncData, false),
+                                    (.removeThisDevice, true)] {
+            let service = try await serviceAccount()
+            if otherDevice { FakeKeyService.addOtherDevice() }
+            let (account, _) = try importedAccount(.paired, service: service)
+            let path = mode == .removeThisDevice ? "revoke-operations" : "reset-operations"
+            let first = try await Mounted(account, key: nil)
+            let firstMount = try await first.mountWork()
+            XCTAssertNil(firstMount)
+            await first.waitFor(.deviceKeyMissing)
+            let before = FakeKeyService.requests.count
+            FakeKeyService.dropNext("/keys/v1/devices")
+            let result = await first.cleanup(mode)
+            XCTAssertTrue(FakeKeyService.requests.dropFirst(before).contains("GET /keys/v1/devices"),
+                          "\(mode): \(FakeKeyService.requests.dropFirst(before))")
+            XCTAssertEqual(result.failure, .unavailable, "\(mode): \(result)")
+            XCTAssertNil(first.work.pendingMode, "\(mode)")
+            await first.close()
+            try await laterMountsSendNothing(account, service: service, path: path, key: .some(nil),
+                                             state: .deviceKeyMissing, "\(mode)")
+        }
+    }
+
+    /// A reset whose PUT got no answer was begun by the core (it is
+    /// journaled): it is kept and the next mount sends it again, which
+    /// finishes it.
+    @MainActor
+    func testAResetWhosePutGotNoAnswerIsKeptAndContinued() async throws {
+        let service = try await serviceAccount()
+        let (account, _) = try importedAccount(.paired, service: service)
+        let first = try await Mounted(account, key: service.key)
+        let firstMount = try await first.mountWork()
+        XCTAssertNil(firstMount)
+        await first.waitFor(.ready)
+        FakeKeyService.dropNext("/keys/v1/reset-operations")
+        let result = await first.cleanup(.resetAccountSyncData)
+        XCTAssertEqual(try result.get().outcome, .pending)
+        XCTAssertEqual(first.work.pendingMode, .resetAccountSyncData)
+        await first.close()
+        let second = try await Mounted(account, key: service.key)
+        let finished = try await second.mountWork()
+        XCTAssertEqual(try finished?.get().outcome, .accountSyncDataDeleted)
+        XCTAssertNil(second.work.pendingMode)
+        await second.close()
+    }
+
+    /// A mount that closes while a removal's PUT is outstanding: the core
+    /// began the cleanup, so it is kept and the next mount finishes it.
+    @MainActor
+    func testAMountClosedWhileTheRemovalsPutWaitsKeepsIt() async throws {
+        let service = try await serviceAccount()
+        FakeKeyService.addOtherDevice()
+        let (account, _) = try importedAccount(.paired, service: service)
+        let first = try await Mounted(account, key: service.key)
+        let firstMount = try await first.mountWork()
+        XCTAssertNil(firstMount)
+        await first.waitFor(.ready)
+        let release = FakeKeyService.holdNext("/keys/v1/revoke-operations")
+        let sent = Task { await first.cleanup(.removeThisDevice) }
+        await eventually(10) { FakeKeyService.heldRequests == 1 }
+        XCTAssertEqual(FakeKeyService.heldRequests, 1, "the PUT waits")
+        let closing = Task { await first.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        release.signal()
+        await closing.value
+        let result = await sent.value
+        XCTAssertEqual(try result.get().outcome, .pending)
+        XCTAssertEqual(first.work.pendingMode, .removeThisDevice)
+        let second = try await Mounted(account, key: service.key)
+        let finished = try await second.mountWork()
+        XCTAssertEqual(try finished?.get().outcome, .deviceRemoved)
+        XCTAssertNil(second.work.pendingMode)
+        XCTAssertEqual(FakeKeyService.revokedIDs, [service.deviceID])
+        await second.close()
+    }
+
     /// A pending cleanup's button says what it continues, so that it is
     /// never taken for the unlock's "Try Again"; the Keychain case has its
     /// own message.
@@ -1121,22 +1264,51 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertEqual(DataCoreCleanupText.message(.deviceKeyUnavailable), Self.keychainNothingChanged)
     }
 
-    /// The rule that tells the Keychain case apart, case by case.
-    func testOnlyAStartedRemovalOrResetThatMetAnUnreadableKeychainIsTheKeychainCase() {
+    /// The rule that keeps a pending removal or reset only on evidence that
+    /// the core began it, case by case.
+    func testOnlyAStartedRemovalOrResetWithoutACleanupStepIsUnbegun() {
         let modes: [Phi_Host_V1_SyncCleanupMode] = [.removeThisDevice, .resetAccountSyncData, .reconfigure]
         let outcomes: [Phi_Host_V1_SyncCleanupOutcome] = [.pending, .otherPending, .busy, .deviceRemoved]
         for mode in modes {
             for outcome in outcomes {
                 for resent in [false, true] {
-                    for unavailable in [false, true] {
-                        let expected = mode != .reconfigure && outcome == .pending && !resent && unavailable
-                        XCTAssertEqual(DataCoreCleanupWork.keychainUnreadableAtKeyCheck(
-                            mode: mode, outcome: outcome, resent: resent, unavailableDuringWork: unavailable),
-                                       expected, "\(mode) \(outcome) resent \(resent) unavailable \(unavailable)")
+                    for step in [false, true] {
+                        let expected = mode != .reconfigure && outcome == .pending && !resent && !step
+                        XCTAssertEqual(DataCoreCleanupWork.unbegun(
+                            mode: mode, outcome: outcome, resent: resent, cleanupStepDuringWork: step),
+                                       expected, "\(mode) \(outcome) resent \(resent) step \(step)")
                     }
                 }
             }
         }
+    }
+
+    /// The cleanup steps are the two documented PUTs and the three cleanup
+    /// effects; a GET of the device list, another PUT and other effects are not.
+    func testOnlyTheJournaledStepsOfACleanupCountAsEvidence() {
+        func http(_ method: Phi_Host_V1_HttpMethod, _ path: String) -> Phi_Host_V1_Effect {
+            var effect = Phi_Host_V1_Effect()
+            effect.http.method = method
+            effect.http.path = path
+            return effect
+        }
+        XCTAssertTrue(DataCoreEffectTally.isCleanupStep(http(.put, "/keys/v1/revoke-operations/1f03")))
+        XCTAssertTrue(DataCoreEffectTally.isCleanupStep(http(.put, "/keys/v1/reset-operations/a1f7")))
+        XCTAssertFalse(DataCoreEffectTally.isCleanupStep(http(.get, "/keys/v1/revoke-operations/1f03")))
+        XCTAssertFalse(DataCoreEffectTally.isCleanupStep(http(.get, "/keys/v1/devices")))
+        XCTAssertFalse(DataCoreEffectTally.isCleanupStep(http(.put, "/keys/v1/account")))
+        var quiesce = Phi_Host_V1_Effect()
+        quiesce.quiesceSync = Phi_Host_V1_QuiesceSync()
+        var artifacts = Phi_Host_V1_Effect()
+        artifacts.syncArtifacts = Phi_Host_V1_SyncArtifacts()
+        var rotation = Phi_Host_V1_Effect()
+        rotation.deviceKeyRotation = Phi_Host_V1_DeviceKeyRotation()
+        var read = Phi_Host_V1_Effect()
+        read.readDeviceKey = Phi_Host_V1_Empty()
+        XCTAssertTrue(DataCoreEffectTally.isCleanupStep(quiesce))
+        XCTAssertTrue(DataCoreEffectTally.isCleanupStep(artifacts))
+        XCTAssertTrue(DataCoreEffectTally.isCleanupStep(rotation))
+        XCTAssertFalse(DataCoreEffectTally.isCleanupStep(read))
     }
 
     /// The refusal classes of the sync state take the existing needs-repair
@@ -1236,6 +1408,14 @@ final class LegacySyncImportTests: XCTestCase {
     }
 }
 
+private extension Result {
+    /// The failure, or nil for a success.
+    var failure: Failure? {
+        if case .failure(let failure) = self { return failure }
+        return nil
+    }
+}
+
 private final class NoteLines: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
@@ -1250,6 +1430,8 @@ final class RecordingKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
     private let lock = NSLock()
     private var creates: [Bool] = []
     private var failure: OSStatus?
+    private var hold: DispatchSemaphore?
+    private var waiting = false
 
     init(_ inner: MemoryKeyStore) { self.inner = inner }
 
@@ -1265,10 +1447,28 @@ final class RecordingKeyStore: DataCoreDeviceKeyStore, @unchecked Sendable {
         set { lock.withLock { failure = newValue } }
     }
 
+    /// The next ask of the active key waits until the answered semaphore is
+    /// signalled, as a slow or locked Keychain does.
+    func holdNextRead() -> DispatchSemaphore {
+        let release = DispatchSemaphore(value: 0)
+        lock.withLock { hold = release }
+        return release
+    }
+
+    /// Whether an ask waits for its release now.
+    var holding: Bool { lock.withLock { waiting } }
+
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
-        let failure = lock.withLock { () -> OSStatus? in
+        let (failure, held) = lock.withLock { () -> (OSStatus?, DispatchSemaphore?) in
             creates.append(create)
-            return self.failure
+            let held = hold
+            hold = nil
+            if held != nil { waiting = true }
+            return (self.failure, held)
+        }
+        if let held {
+            held.wait()
+            lock.withLock { waiting = false }
         }
         if let failure { throw NSError(domain: NSOSStatusErrorDomain, code: Int(failure)) }
         return try inner.deviceKey(create: create)

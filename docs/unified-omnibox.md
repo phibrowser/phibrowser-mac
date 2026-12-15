@@ -130,15 +130,15 @@ Phi serves native data only for the window's current context
 - the window is presented (not dormant or hidden) and its LocalStore is open and
   accepted by `SpaceManager`;
 - no group overview, split preview or visible Peek; the focused tab is not
-  grouped or waiting to become a split.
+  waiting to become a split.
 
 Bookmarks come from the current profile and Space. Pins come from the current
 pin scope (Space, profile or app). The scope, account, store, profile, Space and
 target tab form a binding. Each binding carries a token that Chromium stores;
 a revoke with an old token cannot close a newer binding.
 
-When the focused tab is in a split, bookmarks and pins are reported as
-`unavailable`; commands are still offered.
+When the focused tab belongs to a tab group or a split, bookmarks and pins
+are reported as `unavailable`. Search and commands remain available.
 
 ### Split pins and bookmarks
 

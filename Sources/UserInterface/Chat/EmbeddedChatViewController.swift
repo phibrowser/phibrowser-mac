@@ -127,7 +127,7 @@ class EmbeddedChatViewController: NSViewController {
         guard ApplicationState.shared.ownsTrialSidebarSession(session),
               PhiPreferences.AISettings.phiAIEnabled.loadValue(),
               PhiPreferences.AthenaSettings.athenaActive,
-              let controller = SpaceSessionControllersManager.shared.activeWindowController,
+              let controller = BrowserWindowControllersManager.shared.activeWindowController,
               controller.isPresentedOrLegacy,
               let window = controller.window, window.isKeyWindow else { return }
 

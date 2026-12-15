@@ -336,7 +336,7 @@ import PostHog
             // broadcast carries no account or selection data.
             _ = bridge?.broadcastMessageToExtensions(withType: "athenaSidebarIdentityChanged", payload: "{}")
         }
-        for window in SpaceSessionControllersManager.shared.getAllWindows() {
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
             window.browserState.applyTrialSidebarPolicy(enabled: enabled, identity: change)
         }
         if !enabled { bridge?.disablePhiExtensions(false) }

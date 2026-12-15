@@ -3870,7 +3870,7 @@ class WebContentViewController: NSViewController {
             guard panel.guid == request.chatId,
                   let tab = self.associatedTab, tab.guid == request.tabId,
                   self.browserState?.focusingTab === tab,
-                  self.browserState?.windowController === SpaceSessionControllersManager.shared.activeWindowController
+                  self.browserState?.windowController === BrowserWindowControllersManager.shared.activeWindowController
             else { return }
             EmbeddedChatViewController.focusVisibleSidebar(
                 tabId: request.tabId, session: request.session, shortcutPanel: request.chatId

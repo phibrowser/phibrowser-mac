@@ -190,6 +190,10 @@ struct WebContentLayout: Equatable {
 
     var sidebarOnRight: Bool { !layoutMode.isTraditional && sidebarPosition == .right }
 
+    var titlebarLayoutDirection: NSUserInterfaceLayoutDirection {
+        sidebarOnRight ? .rightToLeft : .leftToRight
+    }
+
     func pageInsets(sidebarCollapsed: Bool) -> (leading: CGFloat, trailing: CGFloat) {
         let sidebarVisible = !layoutMode.isTraditional && !sidebarCollapsed
         return (

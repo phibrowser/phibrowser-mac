@@ -600,15 +600,17 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
 
     @MainActor
     func updateTrafficLightPlacement(fullScreen: Bool) {
+        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionWindowController)?.browserState)
         guard !fullScreen else {
             // AppKit rebuilds the titlebar across the transition and restores
-            // the default placement on its own.
+            // the default placement on its own. The direction still follows
+            // the layout: the Comfortable strip aligns to the zoom button.
             trafficLightPositioner?.stop(restoringPlacement: false)
             trafficLightPositioner = nil
             trafficLightLayout = nil
+            window.setTitlebarLayoutDirection(layout.titlebarLayoutDirection)
             return
         }
-        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionWindowController)?.browserState)
         guard trafficLightLayout != layout || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)
         let positioner = TrafficLightPositioner(window: window, layout: layout)

@@ -731,7 +731,7 @@ struct WebsiteSettingsButton: View {
         menu.addItem(.separator())
 
         addMenuItem(title: NSLocalizedString("extensions.popover.siteSettings.openAction", value: "More Settings", comment: "Extension list - Website settings item to open more settings")) {
-            let url = URLProcessor.processUserInput("chrome://settings/content/siteDetails?site=\(rawURLString)")
+            let url = URLProcessor.siteSettingsURL(for: rawURLString)
             browserState.createTab(url)
         }
 

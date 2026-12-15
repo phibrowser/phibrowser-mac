@@ -76,6 +76,32 @@ public struct URLProcessor {
         return displayHost
     }
     
+    /// Builds the Settings route for the page's HTTP(S) origin, not its full URL.
+    static func siteSettingsURL(for pageURL: String) -> String {
+        let settings = "chrome://settings/content"
+        guard let page = URLComponents(string: pageURL),
+              let scheme = page.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = page.host?.lowercased(),
+              !host.isEmpty else {
+            return settings
+        }
+
+        var origin = URLComponents()
+        origin.scheme = scheme
+        origin.host = host
+        if let port = page.port, port != (scheme == "https" ? 443 : 80) {
+            guard (0...65535).contains(port) else { return settings }
+            origin.port = port
+        }
+
+        let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        guard let encodedOrigin = origin.url?.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+            return settings
+        }
+        return "\(settings)/siteDetails?site=\(encodedOrigin)"
+    }
+
     static func phiBrandEnsuredUrlString(_ string: String) -> String {
         guard string.hasPrefix("chrome://") else { return string }
         let startIndex = string.index(string.startIndex, offsetBy: "chrome://".count)

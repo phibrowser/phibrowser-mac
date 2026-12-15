@@ -604,16 +604,15 @@ struct WebsiteContentBlockingButton: View {
                     Text(SiteContentBlockingToggle.title)
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
-
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.secondary)
                         .opacity(toggle.isBlocking == true ? 1 : 0)
                 }
-                .frame(height: 22)
+                .frame(minHeight: 22)
                 .padding(.horizontal, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 6)

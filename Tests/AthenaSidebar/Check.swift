@@ -32,10 +32,42 @@
         precondition(windows.count == 2)
         precondition(windows.values.allSatisfy { ($0 as? SpaceSessionWindowController)?.mounts == 1 })
         let tab = windows[1]!.focusingTab!, sibling = windows[2]!.focusingTab!
+        let drives = AgentUserSpaceDriveRegistry.shared
+        drives.driver = tab.guid
+        // Observe through at least one 250 ms validation pass.
+        try? await Task.sleep(for: .milliseconds(550))
+        registry.send(personal, 30, "info", ["attachmentId": first])
+        guard personal.results[30] != "error", tab.webContentView?.remote == true,
+              tab.operations.isEmpty else {
+            print("Driven sidebar lost its original attachment: \(tab.operations)")
+            exit(1)
+        }
+        func verify(_ response: String?, _ current: Tab, _ driven: Bool, _ state: String = "attached") {
+            guard let response, let fields = try? JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any]
+            else { preconditionFailure("expected metadata") }
+            precondition(fields["tabId"] as? Int == current.guid)
+            precondition(fields["agentDriven"] as? Bool == driven)
+            precondition(fields["state"] as? String == state)
+        }
+        verify(personal.results[30], tab, true)
+        verify(personal.results[1], tab, false)
+        registry.send(personal, 31, "resize", ["attachmentId": first, "width": 700, "height": 400])
+        verify(personal.results[31], tab, true)
+        for operation in ["back", "forward", "reload", "stop", "navigate"] {
+            var fields = ["attachmentId": first]
+            if operation == "navigate" { fields["url"] = "https://example.test/blocked" }
+            registry.send(personal, 32, operation, fields)
+            verify(personal.results[32], tab, true)
+        }
+        precondition(tab.operations.isEmpty && tab.url == "https://example.test/")
+        let injected: [String: Any] = ["attachmentId": first, "tabId": sibling.guid]
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "takeOver", fields: injected) == nil)
+        registry.send(work, 33, "takeOver", ["attachmentId": first])
+        precondition(work.results[33] == "error" && drives.driver == tab.guid)
         registry.send(personal, 10, "park", ["attachmentId": first])
         precondition(personal.results[10]?.contains("parked") == true)
         precondition(tab.webContentView?.remote == false && sibling.webContentView?.remote == true)
-        for action in ["back", "reload", "park", "info", "return"] {
+        for action in ["back", "reload", "park"] {
             registry.send(personal, 11, action, ["attachmentId": first])
             precondition(personal.results[11] == "error")
         }
@@ -47,12 +79,19 @@
         registry.send(personal, 12, "resume", resume(second))
         precondition(personal.results[12] == "error")
         let fresh = UUID().uuidString.lowercased()
-        AgentUserSpaceDriveRegistry.shared.driver = tab.guid
-        registry.send(personal, 13, "resume", resume(fresh))
-        precondition(personal.results[13] == "error")
-        AgentUserSpaceDriveRegistry.shared.driver = nil
+        drives.driver = nil
+        registry.send(personal, 13, "info", ["attachmentId": first])
+        verify(personal.results[13], tab, false, "parked")
+        drives.driver = tab.guid
+        registry.send(personal, 13, "info", ["attachmentId": first])
+        verify(personal.results[13], tab, true, "parked")
         registry.send(personal, 14, "resume", resume(fresh))
-        precondition(personal.results[14]?.contains("attached") == true)
+        verify(personal.results[14], tab, true)
+        registry.send(personal, 34, "takeOver", ["attachmentId": first])
+        verify(personal.results[34], tab, false)
+        registry.send(personal, 35, "takeOver", ["attachmentId": first])
+        verify(personal.results[35], tab, false)
+        precondition(drives.reclaimed == [tab.guid])
         precondition(tab.webContentView?.remote == true && windows[1]!.focusingTab === tab)
         registry.send(personal, 15, "park", ["attachmentId": first])
         registry.send(personal, 16, "resume", resume(fresh))
@@ -73,13 +112,20 @@
         precondition(tab.operations == ["back", "forward", "reload", "stop"] && sibling.operations.isEmpty)
         AgentUserSpaceDriveRegistry.shared.driver = tab.guid
         registry.send(personal, 5, "info", ["attachmentId": first])
-        precondition(personal.results[5] == "error")
-        AgentUserSpaceDriveRegistry.shared.driver = nil
+        verify(personal.results[5], tab, true)
+        drives.driver = nil
         registry.send(personal, 6, "close", ["attachmentId": first])
         precondition(tab.operations.last == "close")
         precondition(ApplicationState.promotions == 0)
         precondition(windows.values.allSatisfy { $0.slot?.isAthenaSidebarHidden == true })
+        drives.driver = sibling.guid
         registry.send(work, 7, "return", ["attachmentId": second])
+        verify(work.results[7], sibling, true, "returned")
+        precondition(drives.driver == sibling.guid && drives.reclaimed == [tab.guid])
+        precondition(windows[2]!.window?.focusedPage == false && sibling.webContentView?.remote == false)
+        registry.send(work, 71, "takeOver", ["attachmentId": second])
+        precondition(work.results[71] == "error" && drives.driver == sibling.guid)
+        drives.driver = nil
         precondition(ApplicationState.promotions == 1)
         precondition(windows[2]!.slot?.isAthenaSidebarHidden == false)
         precondition(windows[1]!.slot?.isAthenaSidebarHidden == true)
@@ -125,11 +171,17 @@
         precondition(own.results[2]?.contains(requested) == true)
         precondition(ApplicationState.promotions == 1)
         ApplicationState.isTemporarySpace = true
-        registry.send(own, 3, "return", ["attachmentId": first])
+        let parked = manager.slots.last!.visibleController!.focusingTab!
+        registry.send(own, 3, "park", ["attachmentId": first])
+        drives.driver = parked.guid
+        registry.send(own, 4, "return", ["attachmentId": first])
+        verify(own.results[4], parked, true, "returned")
+        precondition(drives.driver == parked.guid && drives.reclaimed == [tab.guid])
+        drives.driver = nil
         precondition(ApplicationState.promotions == 2)
         precondition(AgentDirectChannelRegistry.returnedTemporarySpace)
         ApplicationState.isTemporarySpace = false
-        precondition(own.results[3]?.contains("returned") == true)
+        precondition(own.results[3]?.contains("parked") == true)
         registry.disconnect(own)
         precondition(manager.spaces.last?.spaceId == requested)
         let denied = AgentDirectConnection()

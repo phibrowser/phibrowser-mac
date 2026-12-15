@@ -4429,7 +4429,6 @@ extension Int {
 /// Chromium's CALayerHost contextId is SPI. Keep this out of shipping builds.
 @MainActor
 private enum RemoteLayerProbe {
-    private static var nativeSession: AnyObject?
     static func start() {
         guard CommandLine.arguments.contains("--athena-layer-probe"),
               let profile = FileSystemUtils.launchUserDataDirectory,
@@ -4439,11 +4438,7 @@ private enum RemoteLayerProbe {
               page.port != nil, page.user == nil, page.password == nil else { return }
         let base = URL(fileURLWithPath: profile).deletingLastPathComponent()
         let output = base.appendingPathComponent("surface")
-        let native = CommandLine.arguments.contains("--athena-native-lab")
-        let seed = page.deletingLastPathComponent().appendingPathComponent("native-session").absoluteString
-        let handoff = native && page.path == "/native-handoff"
-        let needsSession = native && (page.path == "/native-input-test" || handoff)
-        var requested: String?
+        var requested = false
         var bound: Tab?
         var current = ""
         let parent = getppid()
@@ -4451,44 +4446,12 @@ private enum RemoteLayerProbe {
             MainActor.assumeIsolated {
                 guard getppid() == parent else { exit(0) }
                 let controller = BrowserWindowControllersManager.shared.getAllWindows().first
-                if requested != address {
+                if !requested {
                     guard let controller, controller.windowId != 0,
                           let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
-                    // Create the synthetic session in a separate, local tab.
-                    // Only the second tab can be bound to the remote view.
-                    if requested == seed {
-                        guard let tab = controller.browserState.focusingTab,
-                              tab.url == seed, tab.title == "Lab session ready" else { return }
-                    }
-                    let next = needsSession && requested == nil ? seed : address
-                    requested = next
-                    bridge.createNewTab(withUrl: next, windowId: Int64(controller.windowId),
+                    requested = true
+                    bridge.createNewTab(withUrl: address, windowId: Int64(controller.windowId),
                                         customGuid: nil, focusAfterCreate: true)
-                    return
-                }
-                if native {
-                    guard let controller, controller.browserState.contentSurfaceView == nil,
-                          let tab = controller.browserState.focusingTab, tab.url == address,
-                          let view = tab.webContentView, view.window != nil else {
-                        if bound != nil { exit(21) }
-                        return
-                    }
-                    if let bound {
-                        if tab !== bound { exit(22) }
-                        return
-                    }
-                    bound = tab
-                    guard let session = PhiAttachGuestView(view) else {
-                        fputs("Phi native lab: failed to attach guest\n", stderr)
-                        exit(23)
-                    }
-                    nativeSession = session as AnyObject
-                    if handoff {
-                        guard PhiLabResize(session, 420, 300) else { exit(24) }
-                        readHandoff(view)
-                    }
-                    view.window?.orderOut(nil)
-                    fputs("Phi native lab: guest attached\n", stderr)
                     return
                 }
                 guard let controller, controller.browserState.contentSurfaceView == nil,
@@ -4513,64 +4476,6 @@ private enum RemoteLayerProbe {
                     current = description
                     fputs("Phi probe published a page layer.\n", stderr)
                 } catch { exit(1) }
-            }
-        }
-    }
-
-    // Only the disposable loopback lab inherits this pipe. Keep page
-    // input in Chromium. The pipe carries two ownership commands.
-    private static func readHandoff(_ view: NSView) {
-        guard let container = view.superview, let window = view.window else { exit(25) }
-        DispatchQueue.global(qos: .userInitiated).async {
-            while let command = readLine() {
-                DispatchQueue.main.async {
-                    guard let session = nativeSession else { exit(26) }
-                    switch command {
-                    case "take":
-                        guard PhiLabResize(session, 580, 520) else { exit(27) }
-                    case "return":
-                        guard view.superview === container, view.window === window,
-                              PhiLabDetach(session) else { exit(28) }
-                        if view.superview == nil { container.addSubview(view) }
-                        view.autoresizingMask = [.width, .height]
-                        view.frame = container.bounds
-                        view.isHidden = false
-                        window.makeKeyAndOrderFront(nil)
-                        NSApp.activate(ignoringOtherApps: true)
-                        window.makeFirstResponder(view)
-                        NSLog("Phi native lab: restored local window %ld", window.windowNumber)
-                        if ProcessInfo.processInfo.environment["ATHENA_TEST_HANDOFF"] == "1" {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                                verifyLocalInput(view, in: window)
-                            }
-                        }
-                    default: exit(29)
-                    }
-                }
-                if command == "return" { break }
-            }
-        }
-    }
-
-    // Exercise the restored local widget only on the disposable input fixture.
-    private static func verifyLocalInput(_ view: NSView, in window: NSWindow) {
-        guard view.window === window, window.isKeyWindow else { return }
-        let y = view.isFlipped ? 104 : view.bounds.height - 104
-        let point = view.convert(NSPoint(x: 154, y: y), to: nil)
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
-            window.sendEvent(event)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard let target = window.firstResponder as? NSView, target.isDescendant(of: view) else { return }
-            for kind in [NSEvent.EventType.keyDown, .keyUp] {
-                guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, characters: "7", charactersIgnoringModifiers: "7",
-                    isARepeat: false, keyCode: 26) else { return }
-                window.sendEvent(event)
             }
         }
     }
@@ -4620,16 +4525,14 @@ private enum RemoteLayerProbe {
 }
 #endif
 
-/// The host passes one local document on stdin and only dimensions thereafter.
-/// Unlike the handoff lab, this guest cannot return a tab to the user.
+/// Production documents use the shared pool. Only the QA fixture can lend a synthetic tab.
 @MainActor
 private enum AthenaPageGuest {
     #if ATHENA_LIVE_QA
     private static var rendezvous: String?
     private static var restore: (() -> Bool)?
-    #endif
     private static var session: AnyObject?
-    private static var size = (Int32(800), Int32(520))
+    #endif
 
     // Never run exit handlers on the pipe thread. C++ process statics
     // include the widget registry still used by the main-thread compositor.
@@ -4638,10 +4541,10 @@ private enum AthenaPageGuest {
         if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
             AgentCDPListener.shared.stopDisposableListener()
         }
+        if let session { _ = PhiDetachGuest(session) }
+        session = nil
         #endif
         if ApplicationState.isTemporarySpace { AgentCDPListener.shared.stopDisposableListener() }
-        if let session { _ = PhiLabDetach(session) }
-        session = nil
         exit(status)
     }
 
@@ -4659,9 +4562,9 @@ private enum AthenaPageGuest {
             AthenaPagePool().start(parent: parent)
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async {
-            #if ATHENA_LIVE_QA
-            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+        #if ATHENA_LIVE_QA
+        if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+            DispatchQueue.global(qos: .userInitiated).async {
                 guard let address = readLine(), let url = URL(string: address),
                       url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
                       url.path == "/native-handoff", url.user == nil, url.password == nil
@@ -4679,28 +4582,11 @@ private enum AthenaPageGuest {
                     }
                 }
                 DispatchQueue.main.async { finish(0) }
-                return
             }
-            #endif
-            guard let secret = readLine(), secret.utf8.count == 64,
-                  let first = readLine(), let url = URL(string: first),
-                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
-                  url.user == nil, url.password == nil, url.lastPathComponent == "index.html"
-            else { DispatchQueue.main.async { finish(33) }; return }
-            DispatchQueue.main.async {
-                guard PhiBindTrustedDocument(first, secret) else { finish(46) }
-                bind(first, parent: parent)
-            }
-            while let line = readLine() {
-                let numbers = line.split(separator: " ").compactMap { Int32($0) }
-                guard numbers.count == 2, numbers.allSatisfy({ (1...4096).contains($0) }) else { DispatchQueue.main.async { finish(34) }; return }
-                DispatchQueue.main.async {
-                    size = (numbers[0], numbers[1])
-                    if let session, !PhiLabResize(session, size.0, size.1) { finish(35) }
-                }
-            }
-            DispatchQueue.main.async { finish(0) }
+            return
         }
+        #endif
+        finish(33)
     }
 
     /// This browser has its own empty data directory and one control
@@ -4748,11 +4634,10 @@ private enum AthenaPageGuest {
         }
     }
 
+    #if ATHENA_LIVE_QA
     private static func bind(_ address: String, parent: pid_t) {
         var requested = false
-        #if ATHENA_LIVE_QA
         var announced = false
-        #endif
         var stage: Int32 = 41
         var stableWindow: Int64?
         var attached: Tab?
@@ -4763,11 +4648,7 @@ private enum AthenaPageGuest {
                 // Once the signed fixture has advertised its socket, its
                 // owner may run unrelated workspace checks before attaching
                 // a driver. The parent pipe and watchdog still bound its life.
-                #if ATHENA_LIVE_QA
                 let waitingForStartup = attached == nil && !announced
-                #else
-                let waitingForStartup = attached == nil
-                #endif
                 if waitingForStartup && ProcessInfo.processInfo.systemUptime > deadline { finish(stage) }
                 let windows = BrowserWindowControllersManager.shared.getAllWindows()
                 guard let controller = windows.first, controller.windowId != 0 else {
@@ -4798,68 +4679,81 @@ private enum AthenaPageGuest {
                 }
                 stage = 45
                 guard let view = tab.webContentView, let window = view.window else { return }
-                #if ATHENA_LIVE_QA
-                if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
-                    let shared = CommandLine.arguments.contains("--enable-features=PhiContentSurface")
-                    guard !tab.isLoading, tab.title == "Session handoff" else { return }
-                    guard (controller.browserState.contentSurfaceView != nil) == shared,
-                          !shared || PhiSupportsPairedSurface() else { finish(51) }
-                    if !announced {
-                        announced = true
-                        AgentCDPListener.shared.start()
-                        FileHandle.standardOutput.write(Data("ready\n".utf8))
-                    }
-                    guard let rendezvous else { return }
-                    guard let container = view.superview as? WebContentHostView,
-                          let lease = container.beginRemotePresentation(of: view),
-                          let handle = PhiAttachPairedView(view, rendezvous, 580, 520) else { finish(50) }
-                    restore = {
-                        guard controller.browserState.focusingTab === tab, tab.webContentView === view,
-                              container.window === window else { return false }
-                        let success = lease.finish(restore: true) { PhiLabDetach(handle) }
-                        window.orderBack(nil)
-                        return success && view.window === window
-                    }
-                    view.isHidden = true
-                    session = handle as AnyObject
-                    attached = tab
-                    window.orderOut(nil)
-                    return
+                let shared = CommandLine.arguments.contains("--enable-features=PhiContentSurface")
+                guard !tab.isLoading, tab.title == "Session handoff" else { return }
+                guard (controller.browserState.contentSurfaceView != nil) == shared,
+                      !shared || PhiSupportsPairedSurface() else { finish(51) }
+                if !announced {
+                    announced = true
+                    AgentCDPListener.shared.start()
+                    FileHandle.standardOutput.write(Data("ready\n".utf8))
                 }
-                #endif
-                guard controller.browserState.contentSurfaceView == nil,
-                      let handle = PhiAttachGuestView(view),
-                      PhiLabResize(handle, size.0, size.1) else { finish(40) }
+                guard let rendezvous else { return }
+                guard let container = view.superview as? WebContentHostView,
+                      let lease = container.beginRemotePresentation(of: view),
+                      let handle = PhiAttachPairedView(view, rendezvous, 580, 520) else { finish(50) }
+                restore = {
+                    guard controller.browserState.focusingTab === tab, tab.webContentView === view,
+                          container.window === window else { return false }
+                    let success = lease.finish(restore: true) { PhiDetachGuest(handle) }
+                    window.orderBack(nil)
+                    return success && view.window === window
+                }
+                view.isHidden = true
                 session = handle as AnyObject
                 attached = tab
                 window.orderOut(nil)
             }
         }
     }
+    #endif
 }
 
 // MARK: - Athena multi-page guest
 
 private enum AthenaPageCommand {
+    static let messageLimit = 16 * 1024 * 1024
+    static let resourceLimit = 32 * 1024 * 1024
+    static let frameLimit = 44 * 1024 * 1024
+
     struct Size {
         let width: Int32
         let height: Int32
     }
     struct Document {
         let url: String
-        let token: String
+        let playerURL: String?
         let reader: Bool
         var size: Size
     }
     case open(String, Document)
     case resize(String, Size)
     case close(String)
+    case reply(String, String, Data?)
+    case event(String, String)
 
     init?(_ line: Data) {
         guard !line.contains(0), String(data: line, encoding: .utf8) != nil,
               let fields = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              let id = fields["id"] as? String, UUID(uuidString: id)?.uuidString.lowercased() == id,
-              let op = fields["op"] as? String else { return nil }
+              let id = Self.identifier(fields["id"]), let op = fields["op"] as? String else { return nil }
+        if op == "reply", fields.count == 4, let requestID = Self.identifier(fields["requestID"]) {
+            if fields["data"] is NSNull {
+                self = .reply(id, requestID, nil)
+            } else {
+                guard let encoded = fields["data"] as? String, let data = Data(base64Encoded: encoded),
+                      data.count <= Self.resourceLimit else { return nil }
+                self = .reply(id, requestID, data)
+            }
+            return
+        }
+        if op == "event", fields.count == 3 {
+            guard let encoded = fields["data"] as? String, let data = Data(base64Encoded: encoded),
+                  data.count <= Self.messageLimit, let json = String(data: data, encoding: .utf8),
+                  !json.isEmpty else { return nil }
+            self = .event(id, json)
+            return
+        }
+        guard line.count < 8192 else { return nil }
         if op == "close", fields.count == 2 {
             self = .close(id)
             return
@@ -4870,12 +4764,17 @@ private enum AthenaPageCommand {
             self = .resize(id, size)
             return
         }
-        guard op == "open", fields.count == 7,
+        let player = fields["playerURL"] as? String
+        guard op == "open", fields.count == (player == nil ? 6 : 7),
               let reader = fields["reader"] as? NSNumber, CFGetTypeID(reader) == CFBooleanGetTypeID(),
-              let token = fields["token"] as? String, token.utf8.count == 64,
-              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let address = fields["url"] as? String, Self.validDocument(address) else { return nil }
-        self = .open(id, Document(url: address, token: token, reader: reader.boolValue, size: size))
+              let url = fields["url"] as? String,
+              Self.validDocument(url, reader: reader.boolValue, player: player) else { return nil }
+        self = .open(id, Document(url: url, playerURL: player, reader: reader.boolValue, size: size))
+    }
+
+    private static func identifier(_ value: Any?) -> String? {
+        guard let id = value as? String, UUID(uuidString: id)?.uuidString.lowercased() == id else { return nil }
+        return id
     }
 
     private static func dimension(_ value: Any?) -> Int32? {
@@ -4884,34 +4783,45 @@ private enum AthenaPageCommand {
         return size
     }
 
-    private static func validDocument(_ address: String) -> Bool {
-        guard address.utf8.allSatisfy({ (33...126).contains($0) && $0 != 92 }),
-              let url = URLComponents(string: address), url.fragment == nil,
-              let port = url.port, (1...65535).contains(port),
-              let folder = url.percentEncodedPath.split(separator: "/").first,
-              let uuid = UUID(uuidString: String(folder)) else { return false }
-        let base = address.prefix { $0 != "?" }
-        return base == "http://127.0.0.1:\(port)/\(uuid.uuidString)/index.html"
+    private static func validDocument(_ address: String, reader: Bool, player: String?) -> Bool {
+        guard address.utf8.allSatisfy({ (33...126).contains($0) && $0 != 92 && $0 != 35 }) else { return false }
+        switch address.prefix(while: { $0 != "?" }) {
+        case "chrome-untrusted://athena-chat/", "chrome-untrusted://athena-settings/":
+            return !reader && player == nil
+        case "chrome-untrusted://athena-reader/":
+            return reader && player == nil
+        case "chrome-untrusted://athena-player/":
+            guard reader, let player else { return false }
+            // Only the two canonical Reader embed formats can leave the guest.
+            let youtube = #"\Ahttps://www\.youtube-nocookie\.com/embed/[A-Za-z0-9_-]{11}\?autoplay=1&playsinline=1&start=[0-9]{1,9}\z"#
+            let bilibili = #"\Ahttps://player\.bilibili\.com/player\.html\?bvid=BV[a-zA-Z0-9]{10}&page=[0-9]{1,9}&autoplay=1&t=[0-9]{1,9}\z"#
+            return [youtube, bilibili].contains { player.range(of: $0, options: .regularExpression) != nil }
+        default:
+            return false
+        }
     }
 
-    // Backpressure on the pipe bounds both the input frame and queued UI work.
+    // Read in chunks. A full resource response can span thousands of reads.
+    // Consume synchronously so the pipe limits queued main-thread work.
     static func readCommands(_ consume: (AthenaPageCommand) -> Void) -> Int32 {
-        var buffer = [UInt8](repeating: 0, count: 8192)
+        var buffer = [UInt8](repeating: 0, count: 65536)
         var line = Data()
         while true {
             let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
             if count == 0 { return line.isEmpty ? 0 : 54 }
             if count == -1 && errno == EINTR { continue }
             guard count > 0 else { return 54 }
-            for byte in buffer.prefix(count) {
-                if byte == 10 {
-                    guard let command = AthenaPageCommand(line) else { return 54 }
-                    consume(command)
-                    line.removeAll(keepingCapacity: true)
-                } else {
-                    guard line.count < 8191 else { return 54 }
-                    line.append(byte)
-                }
+            var remaining = buffer.prefix(count)
+            while !remaining.isEmpty {
+                let end = remaining.firstIndex(of: 10) ?? remaining.endIndex
+                let chunk = remaining[..<end]
+                guard line.count + chunk.count < frameLimit else { return 54 }
+                line.append(contentsOf: chunk)
+                if end == remaining.endIndex { break }
+                guard let command = AthenaPageCommand(line) else { return 54 }
+                consume(command)
+                line = Data()
+                remaining = remaining[(end + 1)...]
             }
         }
     }
@@ -4927,6 +4837,15 @@ private final class AthenaPagePool {
         case attached, failed, closed
     }
 
+    private struct Request {
+        let page: String
+        let resource: Bool
+        let deadline: TimeInterval
+        let reply: (Data?) -> Void
+    }
+    private let output = DispatchQueue(label: "Phi.AthenaDocumentWriter")
+    private var queuedBytes = 0
+    private var requests = [String: Request]()
     private var channel: AnyObject?
     private var pages = [String: Page]()
     private var stableWindow: Int64?
@@ -4946,7 +4865,11 @@ private final class AthenaPagePool {
 
     private func tick(parent: pid_t) {
         guard getppid() == parent else { finish(0) }
-        if channel == nil && ProcessInfo.processInfo.systemUptime > deadline { finish(55) }
+        let now = ProcessInfo.processInfo.systemUptime
+        for (key, request) in requests where now >= request.deadline {
+            requests.removeValue(forKey: key)?.reply(nil)
+        }
+        if channel == nil && now > deadline { finish(55) }
         let windows = BrowserWindowControllersManager.shared.getAllWindows()
         guard windows.count <= 1 else { finish(39) }
         guard let controller = windows.first, controller.windowId != 0 else {
@@ -4990,17 +4913,28 @@ private final class AthenaPagePool {
                 document.size = size
                 pages[id] = .pending(document)
             case .attached(let child):
-                if !PhiLabResize(child, size.width, size.height) { end(id, .failed) }
+                if !PhiResizeGuest(child, size.width, size.height) { end(id, .failed) }
             case nil: break
             }
         case .close(let id):
             end(id, .closed)
+        case let .reply(id, key, data):
+            guard let request = requests[key], request.page == id else { return }
+            requests.removeValue(forKey: key)
+            let limit = request.resource ? AthenaPageCommand.resourceLimit : AthenaPageCommand.messageLimit
+            request.reply((data?.count ?? 0) <= limit ? data : nil)
+        case let .event(id, json):
+            guard case .attached(let child) = pages[id] else { return }
+            if !PhiPushAthenaEvent(child, json) { end(id, .failed) }
         }
     }
 
     private func attach(_ id: String, _ doc: AthenaPageCommand.Document) {
-        guard let channel, let child = PhiOpenAthenaView(channel, doc.url, doc.token,
-            "com.phibrowser.athena.view." + id, doc.reader, doc.size.width, doc.size.height) else {
+        guard let channel, let child = PhiOpenAthenaView(channel, doc.url, doc.playerURL,
+            { [weak self] method, data, reply in
+                guard let self else { reply(nil); return }
+                self.send(id, method: method, data: data, reply: reply)
+            }, "com.phibrowser.athena.view." + id, doc.reader, doc.size.width, doc.size.height) else {
             end(id, .failed)
             return
         }
@@ -5009,25 +4943,63 @@ private final class AthenaPagePool {
         reply(id, .attached)
     }
 
+    private func send(_ id: String, method: String, data: Data, reply: @escaping (Data?) -> Void) {
+        guard pages[id] != nil, ["resource", "request", "ready", "open"].contains(method),
+              data.count <= AthenaPageCommand.messageLimit, requests.count < 256 else {
+            reply(nil)
+            return
+        }
+        let requestID = UUID().uuidString.lowercased()
+        let fields = ["op": "send", "id": id, "requestID": requestID,
+                      "method": method, "data": data.base64EncodedString()]
+        guard let frame = try? JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes),
+              queuedBytes + frame.count < AthenaPageCommand.frameLimit else {
+            reply(nil)
+            return
+        }
+        // The host can extend a picker request for up to ten minutes.
+        let timeout: TimeInterval = method == "request" ? 610 : 60
+        requests[requestID] = Request(page: id, resource: method == "resource",
+                                     deadline: ProcessInfo.processInfo.systemUptime + timeout, reply: reply)
+        write(frame)
+    }
+
+    private func cancelRequests(_ id: String) {
+        for (key, request) in requests where request.page == id {
+            requests.removeValue(forKey: key)?.reply(nil)
+        }
+    }
+
     private func end(_ id: String, _ state: Reply) {
         guard let page = pages.removeValue(forKey: id) else { return }
+        cancelRequests(id)
         // A terminal reply permits Athena to unmap the remote view immediately.
-        if case .attached(let child) = page, !PhiLabDetach(child) { finish(57) }
+        if case .attached(let child) = page, !PhiDetachGuest(child) { finish(57) }
         reply(id, state)
     }
 
     private func reply(_ id: String, _ state: Reply) {
-        // Both fields have fixed alphabets, and the frame fits in one pipe write.
-        let line = "{\"id\":\"\(id)\",\"state\":\"\(state.rawValue)\"}\n"
-        do { try FileHandle.standardOutput.write(contentsOf: Data(line.utf8)) }
-        catch { finish(58) }
+        write(Data("{\"id\":\"\(id)\",\"state\":\"\(state.rawValue)\"}".utf8))
+    }
+
+    // Keep the UI thread available to drain input while stdout is full.
+    // A single writer preserves order across lifecycle and document frames.
+    private func write(_ frame: Data) {
+        let line = frame + Data([10])
+        queuedBytes += line.count
+        guard queuedBytes <= AthenaPageCommand.frameLimit else { finish(58) }
+        output.async {
+            do { try FileHandle.standardOutput.write(contentsOf: line) }
+            catch { DispatchQueue.main.async { self.finish(58) }; return }
+            DispatchQueue.main.async { self.queuedBytes -= line.count }
+        }
     }
 
     private func finish(_ status: Int32) -> Never {
-        for page in pages.values {
-            if case .attached(let child) = page { _ = PhiLabDetach(child) }
+        while let id = pages.keys.first, let page = pages.removeValue(forKey: id) {
+            cancelRequests(id)
+            if case .attached(let child) = page { _ = PhiDetachGuest(child) }
         }
-        pages.removeAll()
         channel = nil
         exit(status)
     }

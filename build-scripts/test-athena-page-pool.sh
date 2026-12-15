@@ -11,10 +11,7 @@ fixture="$root/Tests/AthenaPagePool"
     echo 'MainActor.assumeIsolated { AthenaPagePool().start(parent: getppid()) }'
     echo 'RunLoop.main.run()'
 } > "$work/main.swift"
-{
-    echo '#import <Cocoa/Cocoa.h>'
-    sed -n '/^#import <mach/,$p' "$root/Sources/Other/PhiBrowser-Bridging-Header.h"
-} > "$work/Bridge.h"
+cp "$root/Sources/ChromiumBridge/PhiEmbeddedViewClient.h" "$work/Bridge.h"
 clang -fobjc-arc -Wall -Werror -framework Cocoa -I"$work" "$fixture/TestBridgeABI.m" -o "$work/bridge"
 "$work/bridge"
 swiftc -warnings-as-errors -typecheck -D CHECK_NATIVE_BRIDGE -import-objc-header "$work/Bridge.h" "$work/main.swift"

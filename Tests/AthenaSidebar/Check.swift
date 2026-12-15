@@ -293,6 +293,8 @@
 
         // The original user's tab and driver survive a browser-initiated offer.
         drives.driver = sibling.guid
+        let source = windows[2]!
+        source.window?.isVisible = true
         registry.offerToAthena(sibling)
         precondition(watcher.events.last?.0 == SidebarCommand.prefix + "offer")
         let offer = payload(watcher.events.last!.1)
@@ -310,9 +312,12 @@
         await awaitResult(borrowed, 1)
         verify(borrowed.results[1], sibling, true)
         precondition(!registry.canOfferToAthena(sibling))
+        precondition(source.normalTabs.isEmpty && sibling.isLentToAthena)
+        precondition(source.window?.isVisible == false && source.tabs.first === sibling)
         registry.send(borrowed, 2, "close", ["attachmentId": acceptID])
         precondition(payload(borrowed.results[2])["state"] as? String == "closed")
         precondition(sibling.webContentView?.remote == false && sibling.operations.isEmpty)
+        precondition(source.window?.isVisible == true && source.normalTabs.first === sibling)
         precondition(drives.driver == sibling.guid)
         registry.send(replay, 2, "accept", accept)
         precondition(replay.results[2] == "error")
@@ -344,6 +349,47 @@
                                     fields: ["runnerPid": 123, "driverPid": true]) == nil)
         precondition(SidebarCommand(type: SidebarCommand.prefix + "authorizeDriver",
                                     fields: ["runnerPid": 123, "driverPid": 456]) != nil)
+        // A loan leaves both normal neighbors usable and the driver's tab
+        // anchored at its original position through park, resume and return.
+        let before = Tab(2, "Default", "https://example.test/before", guid: 1001)
+        let after = Tab(2, "Default", "https://example.test/after", guid: 1002)
+        source.tabs = [before, sibling, after]
+        source.focusTabWithTabId(sibling.guid)
+        let order = source.tabs.map(\.guid)
+        for handBack in [true, false] {
+            registry.offerToAthena(sibling)
+            let replacement = AgentDirectConnection()
+            var loan = accept
+            let acceptID = UUID().uuidString.lowercased()
+            loan["attachmentId"] = acceptID
+            loan["serviceName"] = "com.phibrowser.athena.view." + acceptID
+            loan["offerId"] = payload(watcher.events.last?.1)["offerId"]
+            registry.send(replacement, 1, "accept", loan)
+            await awaitResult(replacement, 1)
+            verify(replacement.results[1], sibling, true)
+            precondition(source.normalTabs.map(\.guid) == [before.guid, after.guid])
+            precondition(source.window?.isVisible == true && source.focusingTab === before)
+            source.focusTabWithTabId(after.guid)
+            try? await Task.sleep(for: .milliseconds(350))
+            registry.send(replacement, 2, "park", ["attachmentId": acceptID])
+            verify(replacement.results[2], sibling, true, "parked")
+            registry.send(replacement, 3, "resume", [
+                "attachmentId": acceptID, "width": 600, "height": 320,
+                "serviceName": "com.phibrowser.athena.view." + UUID().uuidString.lowercased()])
+            verify(replacement.results[3], sibling, true)
+            precondition(source.focusingTab === after && sibling.isLentToAthena)
+            if handBack {
+                registry.send(replacement, 4, "return", ["attachmentId": acceptID])
+                verify(replacement.results[4], sibling, true, "returned")
+                precondition(source.focusingTab === sibling)
+            } else {
+                registry.disconnect(replacement)
+                precondition(source.focusingTab === after)
+            }
+            precondition(source.tabs.map(\.guid) == order && source.normalTabs.map(\.guid) == order)
+            precondition(drives.driver == sibling.guid && sibling.operations.isEmpty)
+            precondition(!sibling.isLentToAthena && sibling.webContentView?.remote == false)
+        }
         print("Sidebar command and ownership checks passed")
     }
 }

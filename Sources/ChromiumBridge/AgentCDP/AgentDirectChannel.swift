@@ -1523,6 +1523,8 @@ extension AgentDirectChannelRegistry {
         private weak var originalView: NSView?
         private weak var originalContainer: NSView?
         private weak var originalWindow: NSWindow?
+        private var carrier: AthenaTabCarrier?
+        private var concealedWindow = false
         var hosted: HostedTab? {
             if case .attached(let page) = presentation { return page }
             return nil
@@ -1608,7 +1610,7 @@ extension AgentDirectChannelRegistry {
             guard state.isIncognito == request.incognito, !state.isAgentSpace, !state.isKioskWindow,
                   state.profileId.utf8.elementsEqual(profile.utf8),
                   state.contentSurfaceView == nil || PhiSupportsPairedSurface(),
-                  let tab = parked ? original : state.focusingTab, tab.guid >= 0, tab.windowId == windowID,
+                  let tab = (parked || carrier != nil) ? original : state.focusingTab, tab.guid >= 0, tab.windowId == windowID,
                   state.tabs.contains(where: { $0 === tab }),
                   tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
                   !tab.devToolsAttached, !tab.isInContentFullscreen,
@@ -1675,6 +1677,12 @@ extension AgentDirectChannelRegistry {
                 return false
             }
             guard view.window != nil, view.window === session.window else { return false }
+            let loan = borrowed ? AthenaTabCarrier(page: view) : nil
+            if borrowed && loan == nil { return false }
+            // Roll back a failed native attachment before retrying it.
+            defer {
+                if carrier == nil { loan?.releasePage(restoreHere: true) }
+            }
             if request.initiallyParked {
                 guard !WebContentHostView.isRemotelyPresented(view) else { return false }
                 presentation = .parked
@@ -1691,16 +1699,30 @@ extension AgentDirectChannelRegistry {
             originalContainer = view.superview
             originalWindow = view.window
             self.target = target
+            if let loan {
+                carrier = loan
+                tab.isLentToAthena = true
+                let state = current.browserState
+                state.updateNormalTabs()
+                if let next = state.tabs.first(where: { !$0.isLentToAthena }) {
+                    next.webContentWrapper?.setAsActiveTab()
+                    state.focusTabWithTabId(next.guid)
+                } else {
+                    concealedWindow = current.window?.isVisible == true
+                    current.window?.orderOut(nil)
+                }
+            }
             return true
         }
 
         func current() -> Tab? {
             guard let tab = candidate(), original === tab, let target, let controller,
-                  let window = originalWindow, controller.window === window,
+                  let window = originalWindow,
+                  controller.window === (carrier?.sourceWindow ?? window),
                   tab.webContentWrapper?.devToolsTargetId == target else { return nil }
             // A parked tab may be unmounted when its foreground child opens.
             // Keep the exact model and Chromium target, never a replacement.
-            if parked && controller.browserState.focusingTab !== tab { return tab }
+            if parked && carrier == nil && controller.browserState.focusingTab !== tab { return tab }
             guard let view = originalView, let container = originalContainer,
                   tab.webContentView === view, view.window === window,
                   view.superview === container else { return nil }
@@ -1725,7 +1747,7 @@ extension AgentDirectChannelRegistry {
         func resume(_ tab: Tab, command: SidebarCommand) -> Bool {
             guard parked, let target, let size = command.size, let serviceID = command.newServiceID,
                   usedServices.insert(serviceID).inserted else { return false }
-            if let controller, controller.browserState.focusingTab !== tab {
+            if carrier == nil, let controller, controller.browserState.focusingTab !== tab {
                 controller.browserState.focusTabWithTabId(tab.guid)
                 guard controller.browserState.focusingTab === tab else { return false }
                 if let session = controller as? SpaceSessionWindowController {
@@ -1773,24 +1795,38 @@ extension AgentDirectChannelRegistry {
             self.windowID = nil
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)
             let tab = original
-            if parked && activate, let tab, window === controller {
+            if carrier == nil && parked && activate, let tab, window === controller {
                 window?.browserState.focusTabWithTabId(tab.guid)
             }
             let same = window === controller && tab != nil &&
                 (window?.browserState.focusingTab === tab ||
-                 (parked && !activate && window?.browserState.tabs.contains(where: { $0 === tab }) == true))
+                 ((carrier != nil || parked && !activate) &&
+                  window?.browserState.tabs.contains(where: { $0 === tab }) == true))
             let restored = parked || hosted?.restore(sameTab: same, activate: false) == true
             presentation = .opening
             if borrowed {
-                // An offered browser tab always stays in its original window.
-                // Closing or losing the sidebar releases the lease only.
-                guard restored && same else { return false }
-                if activate {
-                    guard ApplicationState.promoteAthenaBrowser() else { return false }
-                    window?.window?.makeKeyAndOrderFront(nil)
-                    NSApp.activate(ignoringOtherApps: true)
+                // Even a lost remote channel must release the local loan.
+                // Never close, replace or navigate a tab the user lent us.
+                let stillFocused = same && window?.browserState.focusingTab === tab
+                carrier?.releasePage(restoreHere: stillFocused)
+                carrier = nil
+                tab?.isLentToAthena = false
+                controller?.browserState.updateNormalTabs()
+                guard same, let tab, let window else { return false }
+                if activate || concealedWindow {
+                    if !stillFocused {
+                        tab.webContentWrapper?.setAsActiveTab()
+                        window.browserState.focusTabWithTabId(tab.guid)
+                    }
+                    if activate {
+                        guard ApplicationState.promoteAthenaBrowser() else { return false }
+                        window.window?.makeKeyAndOrderFront(nil)
+                        NSApp.activate(ignoringOtherApps: true)
+                    } else {
+                        window.window?.orderFront(nil)
+                    }
                 }
-                return true
+                return restored
             }
             if activate && restored && same, let session = controller as? SpaceSessionWindowController,
                slot?.returnSidebarSession(session) == true {

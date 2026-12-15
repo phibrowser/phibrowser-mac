@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import Combine
 import CryptoKit
 import Darwin
 import Foundation
@@ -200,7 +201,20 @@ final class AgentDirectChannelRegistry {
     @MainActor private var claims: [String: TabClaim] = [:]
     private var pending: [String: Pending] = [:]
 
-    private init() {}
+    private var menuObserver: NSObjectProtocol?
+
+    private init() {
+        menuObserver = NotificationCenter.default.addObserver(
+            forName: .init("PhiPageContextMenuRequest"), object: nil, queue: nil
+        ) { [weak self] notification in
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated { self?.requestSidebarMenu(notification) }
+        }
+    }
+
+    deinit {
+        if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+    }
 
     var hasConnections: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -1187,7 +1201,7 @@ extension Notification.Name {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, watch, authorizeDriver, accept, createIncognito, open, info, resize, takeOver, handBackToAgent, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
+        case spaces, watch, authorizeDriver, accept, createIncognito, open, info, resize, takeOver, handBackToAgent, contextMenuAction, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1198,6 +1212,8 @@ private struct SidebarCommand {
     var incognito = false
     var service: String?
     var newServiceID: UUID?
+    var menuID: UUID?
+    var menuCommand: String?
     var initiallyParked = false
     var offerID: UUID?
     var requestID: UUID?
@@ -1283,6 +1299,12 @@ private struct SidebarCommand {
                   service == prefix + next.uuidString.lowercased() else { return nil }
             self.service = service
             newServiceID = next
+        case .contextMenuAction:
+            guard fields.count == 3, let key = Self.uuid(fields["menuId"]),
+                  let command = fields["command"] as? String, !command.isEmpty,
+                  command.utf8.count <= 32 else { return nil }
+            menuID = key
+            menuCommand = command
         case .navigate: guard fields.count == 2 else { return nil }
         case .resize: guard fields.count == 3 else { return nil }
         default: guard fields.count == 1 else { return nil }
@@ -1309,6 +1331,92 @@ private struct SidebarCommand {
 
 extension AgentDirectChannelRegistry {
     @MainActor private(set) static var returnedTemporarySpace = false
+
+    // Both callbacks originate in the loaded Chromium framework. Only the
+    // inert menu ID and a bounded set of menu fields go over the socket.
+    private final class SidebarMenu {
+        typealias Claim = @convention(block) () -> Void
+        typealias Perform = @convention(block) (NSString) -> Void
+        static let allowed: Set<String> = [
+            "undo", "redo", "cut", "copy", "paste", "pastePlain", "delete", "selectAll",
+            "copyLink", "copyLinkText", "saveLink", "copyImage", "copyImageURL", "saveImage", "savePage"
+        ]
+
+        let id = UUID()
+        let deadline = ContinuousClock.now + .seconds(30)
+        let commands: Set<String>
+        let perform: Perform
+        weak var source: NSView?
+        var invalidation: AnyCancellable?
+
+        init(source: NSView, commands: Set<String>, perform: @escaping Perform) {
+            self.source = source
+            self.commands = commands
+            self.perform = perform
+        }
+
+        // Foundation erases Objective-C block signatures in dictionaries.
+        // Only cast objects from the native block class hierarchy, using
+        // the exact signatures agreed with the in-process menu provider.
+        static func block(_ value: Any?) -> AnyObject? {
+            guard let object = value as? NSObject, let type = NSClassFromString("NSBlock"),
+                  object.isKind(of: type) else { return nil }
+            return object
+        }
+    }
+
+    @MainActor
+    fileprivate func requestSidebarMenu(_ notification: Notification) {
+        guard let source = notification.object as? NSView,
+              let request = notification.userInfo?["request"] as? [String: Any],
+              let claim = SidebarMenu.block(request["claim"]) else { return }
+        let matches = sidebarTabs.values.filter { $0.ownsMenuSource(source) }
+        guard matches.count == 1, let page = matches.first, page.permitted(),
+              let tab = page.current(), isLive(connectionId: page.owner) else { return }
+
+        // Claim synchronously even if a drive just started. In particular,
+        // never let a denied request pop a native menu on the hidden shell.
+        unsafeBitCast(claim, to: SidebarMenu.Claim.self)()
+        page.menu = nil
+        let drives = AgentUserSpaceDriveRegistry.shared
+        guard !drives.isDriven(tabId: tab.guid),
+              let x = SidebarCommand.integer(request["x"]), x <= 4096,
+              let y = SidebarCommand.integer(request["y"]), y <= 4096,
+              let offered = request["commands"] as? [String],
+              let editable = request["isEditable"] as? Bool,
+              let raw = SidebarMenu.block(request["perform"]) else { return }
+        let commands = offered.filter { SidebarMenu.allowed.contains($0) }
+        let menu = SidebarMenu(source: source, commands: Set(commands),
+                               perform: unsafeBitCast(raw, to: SidebarMenu.Perform.self))
+        var payload: [String: Any] = [
+            "attachmentId": page.id.uuidString.lowercased(), "menuId": menu.id.uuidString.lowercased(),
+            "x": x, "y": y, "commands": commands, "isEditable": editable
+        ]
+        for key in ["linkURL", "imageURL"] {
+            if let value = request[key] as? String, SidebarCommand.http(value) { payload[key] = value }
+        }
+        if let text = request["linkText"] as? String { payload["linkText"] = String(text.prefix(1024)) }
+        if let selected = request["hasSelection"] as? Bool { payload["hasSelection"] = selected }
+
+        page.menu = menu
+        // A reload can commit the same URL. Likewise a drive can start and
+        // stop while a menu is open. Invalidate on the transitions themselves.
+        let tabID = tab.guid
+        menu.invalidation = Publishers.Merge3(
+            tab.$url.removeDuplicates().dropFirst().map { _ in () },
+            tab.$isLoading.removeDuplicates().dropFirst().map { _ in () },
+            drives.driveStateChanged.filter { $0 == tabID }.map { _ in () }
+        ).sink { [weak page, weak menu] _ in
+            if page?.menu === menu { page?.menu = nil }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak page, weak menu] in
+            if page?.menu === menu { page?.menu = nil }
+        }
+        if !send(type: SidebarCommand.prefix + "contextMenu", payloadJson: TabClaim.encode(payload),
+                 connectionId: page.owner) {
+            page.menu = nil
+        }
+    }
 
     @MainActor
     private final class SidebarExchange {
@@ -1543,6 +1651,33 @@ extension AgentDirectChannelRegistry {
         private weak var preparedTab: Tab?
         private enum Presentation { case opening, attached(HostedTab), parked }
         private var presentation = Presentation.opening
+        var menu: SidebarMenu?
+
+        func ownsMenuSource(_ source: NSView) -> Bool {
+            guard hosted != nil, let view = originalView, let window = originalWindow,
+                  source.window === window, view.window === window else { return false }
+            // Never accept a shared window root. The original direct host
+            // is the only ancestor dedicated to this view.
+            return source === view || source.isDescendant(of: view) ||
+                (source === originalContainer && view.superview === source)
+        }
+
+        func performMenu(_ request: SidebarCommand, tab: Tab) -> Bool {
+            guard let menu, request.menuID == menu.id else { return false }
+            self.menu = nil // Consume before Chromium can synchronously re-enter.
+            guard menu.deadline > .now, let source = menu.source, ownsMenuSource(source),
+                  let action = request.menuCommand,
+                  !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid) else { return false }
+            if action == "consume" || action == "cancel" {
+                // Athena validates its local actions here before dispatching them.
+                menu.perform("cancel")
+                return action == "consume"
+            }
+            guard menu.commands.contains(action) else { return false }
+            menu.perform(action as NSString)
+            return true
+        }
+
         var target: String?
         private(set) var usedServices = Set<UUID>()
         private weak var originalView: NSView?
@@ -1762,6 +1897,7 @@ extension AgentDirectChannelRegistry {
         }
 
         func park(_ tab: Tab) -> Bool {
+            menu = nil
             if parked { return current() === tab }
             guard let page = hosted, borrowed || originalWindow?.isVisible == false,
                   page.restore(sameTab: true, activate: false) else { return false }
@@ -1793,18 +1929,20 @@ extension AgentDirectChannelRegistry {
             return current() === tab
         }
 
-        func result(_ tab: Tab, state: String? = nil) -> String {
+        func result(_ tab: Tab, state: String? = nil, menuPerformed: Bool? = nil) -> String {
             let drives = AgentUserSpaceDriveRegistry.shared
             let driven = drives.isDriven(tabId: tab.guid)
             let awaiting = !driven && !drives.isReclaimedWithDriver(tabId: tab.guid) && drives.isReclaimed(tabId: tab.guid)
             let reclaimed = !driven && (awaiting || drives.isReclaimedWithDriver(tabId: tab.guid))
-            return TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
+            var fields: [String: Any] = ["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
                              "mode": request.incognito ? "incognito" : "regular",
                              "state": state ?? (parked ? "parked" : "attached"),
                              "tabId": tab.guid, "windowId": tab.windowId, "themeColor": Self.themeColor(space),
                              "agentDriven": driven, "agentReclaimed": reclaimed, "agentAwaitingAuthorization": awaiting,
                              "url": tab.url ?? "", "title": String(tab.title.prefix(512)),
-                             "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading])
+                             "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading]
+            if let menuPerformed { fields["menuPerformed"] = menuPerformed }
+            return TabClaim.encode(fields)
         }
 
         static func themeColor(_ space: Space) -> String {
@@ -1816,6 +1954,7 @@ extension AgentDirectChannelRegistry {
 
         @discardableResult
         func finish(activate: Bool) -> Bool {
+            menu = nil
             guard let windowID else { return false }
             self.windowID = nil
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)
@@ -1990,7 +2129,7 @@ extension AgentDirectChannelRegistry {
         let drives = AgentUserSpaceDriveRegistry.shared
         if page.parked {
             switch command.operation {
-            case .info, .takeOver, .handBackToAgent, .park, .resume, .restore, .close: break
+            case .info, .contextMenuAction, .takeOver, .handBackToAgent, .park, .resume, .restore, .close: break
             default: return reject()
             }
         }
@@ -1998,6 +2137,7 @@ extension AgentDirectChannelRegistry {
         // first drive report, so return current state without navigating.
         switch command.operation {
         case .navigate, .back, .forward, .reload, .stop:
+            page.menu = nil
             if drives.isDriven(tabId: tab.guid) {
                 client.sendResult(clientId: clientID, responseJson: page.result(tab))
                 return
@@ -2031,6 +2171,10 @@ extension AgentDirectChannelRegistry {
             client.sendResult(clientId: clientID, responseJson: result)
             return
         case .info: break
+        case .contextMenuAction:
+            let performed = page.performMenu(command, tab: tab)
+            client.sendResult(clientId: clientID, responseJson: page.result(tab, menuPerformed: performed))
+            return
         case .takeOver:
             // Resolve the tab from this socket's validated attachment. A
             // delayed click after driving ended must not create a new hold.

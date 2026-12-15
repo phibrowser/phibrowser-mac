@@ -641,3 +641,31 @@ sidebar suite checks identity mismatches, unsafe schemes, parked pages
 and the normal navigation boundary. On a signed pair, verify source and
 inspection from the actual context menu, close each panel and verify the
 original widget still responds without changing its target ID.
+
+### Routing the page context menu (2026-12-15)
+
+Chromium posts `PhiPageContextMenuRequest` synchronously on the main thread
+when a page leaves its default context menu to the browser. Phi claims it
+only for a uniquely matched hosted page and its live attachment. This
+keeps the menu off the hidden browser window. A driven page suppresses
+the menu entirely. Normal browser tabs keep Chromium's menu.
+
+Only the attachment's own socket receives
+`agentSpace.athena.browser.contextMenu`. The event carries the attachment
+and menu UUIDs, top-left content coordinates, offered commands, edit and
+selection flags, and optional HTTP(S) URLs and bounded link text.
+Selection text and native callbacks stay in the browser process.
+
+The same socket can send `contextMenuAction` with `attachmentId`, `menuId`
+and `command` once within 30 seconds. A new menu, navigation, loading or
+drive transition, parking or detachment invalidates the previous request.
+Phi dispatches only offered editing, copy and save commands. Chromium
+checks the command again before execution. For a local Athena action,
+`consume` validates the menu and releases the native callback with
+`cancel`. Athena must wait for `menuPerformed: true` before proceeding.
+An explicit `cancel` returns false.
+
+The isolated suite exercises synchronous notification delivery with
+simulated views, sockets and callbacks. On a signed pair, verify the
+clipboard or saved file directly. A successful dispatch alone cannot
+confirm that Chromium completed the operation.

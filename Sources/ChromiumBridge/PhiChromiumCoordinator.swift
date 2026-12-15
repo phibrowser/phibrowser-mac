@@ -4615,6 +4615,8 @@ private enum AthenaPageGuest {
             let command = readLine()
             DispatchQueue.main.async {
                 guard AgentDirectChannelRegistry.returnedTemporarySpace else { finish(0) }
+                // Athena keeps stdin open across handback while it owns the
+                // driver. Losing that pipe revokes the remaining agent access.
                 AgentCDPListener.shared.stop()
                 #if ATHENA_LIVE_QA
                 // A signed fixture can exercise closing the returned guest

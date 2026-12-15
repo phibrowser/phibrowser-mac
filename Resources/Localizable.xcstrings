@@ -9,6 +9,18 @@
             "state" : "translated",
             "value" : "Send to Athena"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 Athena"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送到 Athena"
+          }
         }
       }
     },

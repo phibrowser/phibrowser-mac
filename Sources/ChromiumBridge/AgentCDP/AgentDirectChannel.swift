@@ -1959,6 +1959,9 @@ extension AgentDirectChannelRegistry {
             let result = page.result(tab, state: returning ? "returned" : "closed")
             sidebarTabs[client.id] = nil
             guard page.finish(activate: returning) else { return reject() }
+            // The same driver still owns the tab. No drive-state change
+            // announces that its view can now be sent back to Athena.
+            NotificationCenter.default.post(name: .athenaSidebarAvailabilityChanged, object: nil)
             if returning && ApplicationState.isTemporarySpace {
                 // The parent closes stdin only after receiving this response.
                 // Closing the listener here could race the terminal write.

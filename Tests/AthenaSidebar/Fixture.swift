@@ -14,6 +14,12 @@ func PhiResizeGuest(_ session: AnyObject, _ w: Int32, _ h: Int32) -> Bool { true
 final class AgentUserSpaceDriveRegistry {
     static let shared = AgentUserSpaceDriveRegistry()
     var driver: Int?
+    var reclaimed: [Int] = []
+    func takeControl(tabId: Int) {
+        precondition(tabId == driver)
+        reclaimed.append(tabId)
+        driver = nil
+    }
     func isDriven(tabId: Int) -> Bool { driver == tabId }
 }
 final class Tab {
@@ -45,7 +51,8 @@ final class NSWindow {
     var isVisible = false
     func close() {}
     func makeKeyAndOrderFront(_ sender: Any?) {}
-    func makeFirstResponder(_ value: Any?) {}
+    var focusedPage = false
+    func makeFirstResponder(_ value: Any?) { focusedPage = value != nil }
 }
 enum NSApp { static func activate(ignoringOtherApps: Bool) {} }
 final class Space {

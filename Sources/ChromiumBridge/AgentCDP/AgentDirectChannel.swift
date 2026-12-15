@@ -914,6 +914,7 @@ extension AgentDirectChannelRegistry {
             guard let tab = state.focusingTab, drives.isDriven(tabId: tab.guid), !drives.isReclaimed(tabId: tab.guid),
                   let target = tab.webContentWrapper?.devToolsTargetId, targets.contains(target),
                   previews[target] == nil, claims[target] == nil,
+                  !sidebarTabs.values.contains(where: { $0.target == target }),
                   liveTab(target: target, profile: state.profileId) === tab,
                   let host = displayHost(tab), let view = tab.webContentView,
                   let container = view.superview as? WebContentHostView,
@@ -1176,7 +1177,7 @@ extension AgentDirectChannelRegistry {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, createIncognito, open, info, resize, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
+        case spaces, createIncognito, open, info, resize, takeOver, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1364,7 +1365,6 @@ extension AgentDirectChannelRegistry {
                   tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
                   !tab.devToolsAttached, !tab.isInContentFullscreen,
                   !state.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
-                  !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
                   let url = tab.url, SidebarCommand.http(url) else { return nil }
             return tab
         }
@@ -1473,9 +1473,11 @@ extension AgentDirectChannelRegistry {
             return current() === tab
         }
 
-        func result(_ tab: Tab, state: String = "attached") -> String {
+        func result(_ tab: Tab, state: String? = nil) -> String {
             TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
-                             "mode": request.incognito ? "incognito" : "regular", "state": state,
+                             "mode": request.incognito ? "incognito" : "regular",
+                             "state": state ?? (parked ? "parked" : "attached"),
+                             "tabId": tab.guid, "agentDriven": AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
                              "url": tab.url ?? "", "title": String(tab.title.prefix(512)),
                              "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading])
         }
@@ -1491,7 +1493,9 @@ extension AgentDirectChannelRegistry {
             presentation = .opening
             if activate && restored && same, let session = controller as? SpaceSessionWindowController,
                slot?.returnSidebarSession(session) == true {
-                if let view = tab?.webContentView { session.window?.makeFirstResponder(view) }
+                // The native drive mask owns focus while the agent is operating.
+                if let tab, !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
+                   let view = tab.webContentView { session.window?.makeFirstResponder(view) }
                 return true
             }
             // A failed explicit promotion must also release the hidden tab.
@@ -1598,7 +1602,23 @@ extension AgentDirectChannelRegistry {
         }
         guard let page = sidebarTabs[client.id], page.id == id,
               let tab = page.current(), page.permitted() else { return reject() }
-        if page.parked && command.operation != .resume && command.operation != .close { return reject() }
+        let drives = AgentUserSpaceDriveRegistry.shared
+        if page.parked {
+            switch command.operation {
+            case .info, .takeOver, .resume, .restore, .close: break
+            default: return reject()
+            }
+        }
+        // A drive changes input ownership only. A toolbar click may race the
+        // first drive report, so return current state without navigating.
+        switch command.operation {
+        case .navigate, .back, .forward, .reload, .stop:
+            if drives.isDriven(tabId: tab.guid) {
+                client.sendResult(clientId: clientID, responseJson: page.result(tab))
+                return
+            }
+        default: break
+        }
         switch command.operation {
         case .spaces, .createIncognito, .open: return reject()
         case .park:
@@ -1623,6 +1643,10 @@ extension AgentDirectChannelRegistry {
             client.sendResult(clientId: clientID, responseJson: result)
             return
         case .info: break
+        case .takeOver:
+            // Resolve the tab from this socket's validated attachment. A
+            // delayed click after driving ended must not create a new hold.
+            if drives.isDriven(tabId: tab.guid) { drives.takeControl(tabId: tab.guid) }
         case .resize:
             guard let size = command.size, let hosted = page.hosted, PhiResizeGuest(hosted.session, size.0, size.1)
             else { return reject() }

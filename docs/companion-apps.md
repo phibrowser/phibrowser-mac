@@ -428,11 +428,25 @@ A shadow browser's unique temporary context has no regular window or view
 lease to return to the user. Do not substitute another mode.
 
 The same socket and UUID authorize info, resize, navigate, back, forward,
-reload, stop, close and return. Each operation rechecks the original
-window, tab, profile, native presentation and absence of agent control.
+reload, stop, close, takeOver and return. Each operation rechecks the
+original window, tab, profile, Space, target and native presentation.
 Return restores the existing view and activates its browser window.
 Disconnect ends the lease. A replacement focused tab is never a command
 target. Do not log URLs, page titles or profile details.
+
+Since 2026-12-15 the sidebar retains its attachment when an agent begins
+driving the tab. Invalidating it previously closed the tab on the next
+observer tick. Metadata includes the integer `tabId` and boolean
+`agentDriven`. Poll `info` on the owning connection, including while
+parked. While driven, navigation commands on an attached page return
+current metadata without changing the page. Athena must shield local
+input because Phi's native mask and control pill stay in the browser
+window. Returning a tab preserves its driver and leaves focus with the
+mask. A sidebar target cannot also be selected for a driven-tab preview.
+
+`agentSpace.athena.browser.takeOver` accepts only `attachmentId` and
+uses the same user reclaim as Phi's control pill. A late click after the
+agent stops returns current metadata without installing a new hold.
 
 Run `build-scripts/test-athena-sidebar.sh` for isolated protocol and
 ownership checks. The fixture substitutes the socket, profile list,
@@ -456,11 +470,11 @@ disconnected the first widget even though the original Space, tab, view,
 window, target and presentation lease all still matched. Park the current
 page before attaching another. Parking returns its view to the hidden
 Space session without activation. Keep the original tab and verified
-socket alive. The only permitted commands while parked are close and
+socket alive. While parked, allow info, takeOver, return, close and
 resume. Resume requires a new one-use rendezvous UUID and bounds. The
 public attachment ID stays the same throughout. Both observation and
 resume verify the original target, view, container, window, slot, Space,
-profile and absence of a competing driver. The offline suite exercises
+and profile. The offline suite exercises
 multiple transitions, repeated and cross-session service names, command
 rejection while parked and closing a parked page.
 

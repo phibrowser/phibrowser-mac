@@ -181,12 +181,33 @@ version newer than the versions in the Canary profiles being upgraded.
 
 The build script produces Sidecar, Lexington, Kensington and
 Mirage from that Athena revision using its locked dependencies and staging
-signing keys. The external install descriptors retain the existing Canary IDs.
+signing keys. Only Sidecar's `@sidecar/extension pack:crx` receives
+`SIDECAR_ATHENA_TRIAL=1`; the browser separately enforces the
+[sidebar broker boundary](service-broker-extension-boundary.md#athena-sidebar-internal-trial-2026-12-14).
+The external install descriptors retain the existing Canary IDs.
 The Athena staging builds append ` Athena` to their extension names. Hold
 Option and open Help → Extension Info to see which builds the profile loaded.
 The trial CRXs omit the regular staging update feed. Ship updates in a newer
 trial bundle. Replace the staged framework's `Versions/Current/Default Apps`
 directory with the output and sign the framework before the enclosing app.
+
+On 2026-12-14 the trial added `sidecar.focusSelection` because opening an
+already expanded chat leaves the keyboard on the web page. Only the built-in
+Sidecar requests it on a web selection menu press, with the source `tabId`
+and login generation `session`. Phi checks the sender, current authenticated
+Athena session, key window and focused source tab before moving the keyboard
+from its web view to its visible chat (shared by split panes). No panel is
+opened by this message. Late or unsupported requests need no retry.
+
+When a shortcut reopens an existing Full panel, the focused pane hands off
+the keyboard once, as soon as the chat is visible. Waiting for the slide
+to finish lost early keystrokes (2026-12-14). The normal animations and
+Reduce Motion setting still apply. The request is bound to that window's
+source tab, panel and login. AppKit
+can leave the key window itself as first responder on collapse. Only the
+native shortcut can also take focus from that idle window, never another
+control. Page messages still require the source web view. A restored tab
+or mirrored split expansion is not a shortcut.
 
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
@@ -239,6 +260,19 @@ closed. If Athena is already running, Phi leaves its windows as they are.
 Choose Open Athena in Settings to bring up the main window. Background startup
 defaults to on once Athena mode is chosen. Athena owns its Runner, service updates
 and chat UI.
+
+In the trial, native settings include `athenaSidebarSession` only when
+authenticated. This non-secret random UUID identifies a login generation,
+not an account or a credential. It changes on a direct account switch,
+sign-out and process restart, not token renewal or a Cloud chat/Athena mode
+change. On sign-in, switch and sign-out the browser broadcasts
+`athenaSidebarIdentityChanged` with payload `{}` to extensions. Delivery is
+best effort, especially when disabling Sidecar. Sidecar must discard its
+selection inbox on this event and check the current generation on use, even
+after a worker restart. It owns any persisted drafts. Each window discards
+old panel pages on sign-out or switch; a direct signed-in switch alone
+[restores expanded panels on new chats](architecture/ai-chat-panel-undo-close.md#panel-record).
+
 Guest sessions only open the browser. For a signed-in user in Athena mode,
 the existing authenticated Service Broker client resolves the current account's
 Athena engine data socket. The storage root is

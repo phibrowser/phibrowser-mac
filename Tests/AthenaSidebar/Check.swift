@@ -142,7 +142,17 @@
         precondition(ApplicationState.promotions == 0)
         precondition(windows.values.allSatisfy { $0.slot?.isAthenaSidebarHidden == true })
         drives.driver = sibling.guid
+        let control = AgentDirectConnection()
+        registry.send(control, 1, "watch", [:])
+        precondition(!registry.canOfferToAthena(sibling))
+        final class Refresh: @unchecked Sendable { var count = 0 }
+        let refresh = Refresh()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .athenaSidebarAvailabilityChanged, object: nil, queue: nil
+        ) { _ in refresh.count += 1 }
         registry.send(work, 7, "return", ["attachmentId": second])
+        NotificationCenter.default.removeObserver(observer)
+        precondition(refresh.count == 1 && registry.canOfferToAthena(sibling))
         verify(work.results[7], sibling, true, "returned")
         precondition(drives.driver == sibling.guid && drives.reclaimed == priorReclaims)
         precondition(windows[2]!.window?.focusedPage == false && sibling.webContentView?.remote == false)

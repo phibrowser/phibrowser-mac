@@ -484,6 +484,9 @@ class BrowserState {
     }
     @Published var aiChatCollapsed = true
     private var pendingAIChatSidebarOpenTrigger: AIChatSidebarOpenTrigger = .restore
+    #if ATHENA_CANARY_TRIAL
+    private var pendingSidebarShortcut: (tabId: Int, chatId: Int, session: UUID)?
+    #endif
     @Published var isInFullScreenMode = false
     /// The content container owns this window's docked Transcript presentation.
     /// Docked consoles retain normal page padding without changing the preference.
@@ -1625,10 +1628,33 @@ class BrowserState {
     /// extension side panel gets closed (the panel ↔ chat mutex).
     func prepareAIChatSidebarOpen(trigger: AIChatSidebarOpenTrigger) {
         pendingAIChatSidebarOpenTrigger = trigger
+        #if ATHENA_CANARY_TRIAL
+        // Only a reused panel needs an explicit handoff. New panels already
+        // take focus when their web content becomes ready.
+        pendingSidebarShortcut = nil
+        if trigger == .shortcut, let tab = focusingTab, tab.aiChatCollapsed,
+           let chat = aiChatTabs[chatIdentifier(for: tab)] {
+            pendingSidebarShortcut = (tab.guid, chat.guid, ApplicationState.shared.trialSidebarSession)
+        }
+        #endif
         closeExtensionSidePanelForAIChatExpandIfNeeded()
     }
 
+    #if ATHENA_CANARY_TRIAL
+    // Split partners mirror the open, not the request to take the keyboard.
+    func sidebarShortcut(for tab: Tab?, athenaActive: Bool) -> (tabId: Int, chatId: Int, session: UUID)? {
+        guard athenaActive, let request = pendingSidebarShortcut,
+              let tab, tab === focusingTab, tab.guid == request.tabId,
+              request.session == ApplicationState.shared.trialSidebarSession,
+              aiChatTabs[chatIdentifier(for: tab)]?.guid == request.chatId else { return nil }
+        return request
+    }
+    #endif
+
     func consumeAIChatSidebarOpenTrigger() -> AIChatSidebarOpenTrigger {
+        #if ATHENA_CANARY_TRIAL
+        pendingSidebarShortcut = nil
+        #endif
         defer { pendingAIChatSidebarOpenTrigger = .restore }
         return pendingAIChatSidebarOpenTrigger
     }

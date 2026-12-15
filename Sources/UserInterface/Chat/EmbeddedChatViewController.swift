@@ -118,8 +118,13 @@ class EmbeddedChatViewController: NSViewController {
             let session: UUID
         }
         guard context.senderId == SidecarAIOutputStateStore.extensionId,
-              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)),
-              ApplicationState.shared.ownsTrialSidebarSession(request.session),
+              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)) else { return }
+        focusVisibleSidebar(tabId: request.tabId, session: request.session)
+    }
+
+    @MainActor
+    static func focusVisibleSidebar(tabId: Int, session: UUID, shortcutPanel: Int? = nil) {
+        guard ApplicationState.shared.ownsTrialSidebarSession(session),
               PhiPreferences.AISettings.phiAIEnabled.loadValue(),
               PhiPreferences.AthenaSettings.athenaActive,
               let controller = SpaceSessionControllersManager.shared.activeWindowController,
@@ -128,17 +133,28 @@ class EmbeddedChatViewController: NSViewController {
 
         let state = controller.browserState
         guard !state.isInPlaceholderMode, state.groupOverviewState == nil,
-              let tab = state.focusingTab, tab.guid == request.tabId, !tab.aiChatCollapsed,
+              let tab = state.focusingTab, tab.guid == tabId, !tab.aiChatCollapsed,
               let source = tab.webContentView,
-              let responder = window.firstResponder as? NSView,
-              responder === source || responder.isDescendant(of: source),
               let chat = state.aiChatTabs[state.chatIdentifier(for: tab)],
+              shortcutPanel == nil || shortcutPanel == chat.guid else { return }
+
+        guard canTransferFocus(in: window, from: source, shortcut: shortcutPanel != nil),
               let view = chat.webContentView, view.window === window,
               !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
               let wrapper = chat.webContentWrapper,
               wrapper.responds(to: #selector(WebContentWrapper.restoreFocus)),
               window.makeFirstResponder(view) else { return }
         wrapper.restoreFocus()
+    }
+
+    @MainActor
+    static func canTransferFocus(in window: NSWindow, from source: NSView, shortcut: Bool) -> Bool {
+        // AppKit can leave the key window itself as first responder on
+        // collapse. A web selection still requires the source view.
+        guard source.window === window else { return false }
+        if window.firstResponder === window { return shortcut }
+        guard let responder = window.firstResponder as? NSView else { return false }
+        return responder === source || responder.isDescendant(of: source)
     }
     #endif
 

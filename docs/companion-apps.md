@@ -199,6 +199,16 @@ Athena session, key window and focused source tab before moving the keyboard
 from its web view to its visible chat (shared by split panes). No panel is
 opened by this message. Late or unsupported requests need no retry.
 
+When a shortcut reopens an existing Full panel, the focused pane hands off
+the keyboard once, as soon as the chat is visible. Waiting for the slide
+to finish lost early keystrokes (2026-12-14). The normal animations and
+Reduce Motion setting still apply. The request is bound to that window's
+source tab, panel and login. AppKit
+can leave the key window itself as first responder on collapse. Only the
+native shortcut can also take focus from that idle window, never another
+control. Page messages still require the source web view. A restored tab
+or mirrored split expansion is not a shortcut.
+
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
 Athena (the companion runs and Sidecar shows its chat page, full mode). The

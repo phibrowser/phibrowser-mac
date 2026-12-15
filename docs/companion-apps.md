@@ -209,6 +209,21 @@ native shortcut can also take focus from that idle window, never another
 control. Page messages still require the source web view. A restored tab
 or mirrored split expansion is not a shortcut.
 
+On 2026-12-15 the trial added `sidecar.openAthena`, because a sidebar that
+cannot reach Athena could only tell the person to open it: Athena starts its
+own Runner and the Service Broker stands on that, so nothing an extension can
+reach starts it. Only the built-in Sidecar may ask, with the login generation
+`session`, from its notice that Athena is not reached. Phi checks the sender,
+that the session is the current authenticated one and that the mode is
+Athena, and answers `{}` at once, or `{"error":"unavailable"}`. An Athena
+that is not running is prepared and started in the background, as at
+sign-in, whatever the background startup preference says: the person asked.
+One that is already running gets its main window, as Open Athena in Settings
+does, since its window shows how its start is going. The answer does not say
+whether Athena came up, and a failure shows no alert unless Settings is open;
+Sidecar sees Athena by connecting and offers the request again after a
+minute. A browser from before this message does not answer it at all.
+
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
 Athena (the companion runs and Sidecar shows its chat page, full mode). The

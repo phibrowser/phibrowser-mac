@@ -15,6 +15,9 @@ struct AIChatPanelRecord: Equatable {
 
     let isExpanded: Bool
     let conversationId: String?
+    #if ATHENA_CANARY_TRIAL
+    let trialSession = ApplicationState.shared.trialSidebarSession
+    #endif
 
     /// The record a page tab has: an expanded panel, or a collapsed one that
     /// shows a conversation. A collapsed panel without one has no record.
@@ -28,12 +31,20 @@ struct AIChatPanelRecord: Equatable {
         let v: Int
         let expanded: Bool
         let conversationId: String?
+        #if ATHENA_CANARY_TRIAL
+        let trialSession: UUID
+        #endif
     }
 
     var encoded: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
+        #if ATHENA_CANARY_TRIAL
+        let value = Encoding(v: Self.currentVersion, expanded: isExpanded, conversationId: conversationId,
+                             trialSession: trialSession)
+        #else
         let value = Encoding(v: Self.currentVersion, expanded: isExpanded, conversationId: conversationId)
+        #endif
         guard let data = try? encoder.encode(value) else {
             assertionFailure("AIChatPanelRecord did not encode")
             return ""
@@ -51,6 +62,9 @@ struct AIChatPanelRecord: Equatable {
             return nil
         }
         self.init(isExpanded: value.expanded, conversationId: value.conversationId)
+        #if ATHENA_CANARY_TRIAL
+        guard value.trialSession == trialSession else { return nil }
+        #endif
     }
 
     /// The conversation a panel page shows, read off its URL. Chromium hands
@@ -206,6 +220,13 @@ extension BrowserState {
     func restoreAIChatPanel(of tab: Tab, isActiveAtCreation: Bool) {
         guard let record = tab.restoredAIChatPanel else { return }
         tab.restoredAIChatPanel = nil
+        #if ATHENA_CANARY_TRIAL
+        // This tab may have been decoded and queued before the switch.
+        guard record.trialSession == ApplicationState.shared.trialSidebarSession else {
+            aiChatPanelBridge.setAIChatPanelRecord(nil, forTabId: tab.guid)
+            return
+        }
+        #endif
         let isAIEnabled = PhiPreferences.AISettings.phiAIEnabled.loadValue()
         let isGuest = guestModeOverrideForTesting ?? ApplicationState.shared.isGuest
         guard isAIEnabled, !isGuest else {
@@ -268,6 +289,9 @@ extension BrowserState {
     /// Returns false when it was not shown, for the caller's fallback.
     @MainActor
     func showCardConversationInAIChatPanel(_ conversationId: String) async -> Bool {
+        #if ATHENA_CANARY_TRIAL
+        let session = ApplicationState.shared.trialSidebarSession
+        #endif
         let owner: String?
         do {
             owner = try await APIClient.shared.getChatOwnerProfileId(chatId: conversationId)
@@ -275,6 +299,9 @@ extension BrowserState {
             AppLogInfo("[AIChat] card conversation owner unknown, not opening in the panel: \(error)")
             return false
         }
+        #if ATHENA_CANARY_TRIAL
+        guard session == ApplicationState.shared.trialSidebarSession else { return false }
+        #endif
         guard owner == nil || owner == profileId else {
             AppLogInfo("[AIChat] card conversation belongs to another Profile, not opening in the panel")
             return false

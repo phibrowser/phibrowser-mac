@@ -243,7 +243,7 @@ final class ServiceBrokerWebSocket: @unchecked Sendable {
         let decodedComponents = decoded.split(separator: "/", omittingEmptySubsequences: true)
         guard let rawServiceID = rawComponents.first,
               let service = BrokerService(rawValue: String(rawServiceID)),
-              service != .broker,
+              service.allowsGenericRouting,
               !decodedComponents.contains("."), !decodedComponents.contains("..") else {
             throw ServiceBrokerWebSocketError.invalidRequest
         }

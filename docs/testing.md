@@ -83,6 +83,16 @@ Feature scripts under [build-scripts](../build-scripts) exercise selected native
 code with controlled dependencies. Read the script or suite README before use;
 these scripts are not interchangeable with application-hosted tests.
 
+Run `bash build-scripts/test-athena-sidebar.sh` to check trial packaging and
+the native sidebar broker policy with and without `ATHENA_CANARY_TRIAL`.
+It exercises identity changes and phi-agent credential forwarding with
+synthetic sessions and injected transports. It does not build CRXs, access
+accounts or test live IPC. For actual panel state transitions, the hosted
+`BrowserStateAIChatPanelRecordTests` require the trial flag on both targets.
+With matching trial binaries, check that sign-out hides entries and closes
+panels immediately and that switching accounts replaces expanded panels with
+new chats without restoring the old draft, selection or conversation on undo.
+
 `bash build-scripts/test-sidebar-native-menu.sh` checks the toolbar menu's actual
 AppKit item builder: standard item views, submenu checkmarks, symbols, separators,
 disabled actions, and selected IDs. It does not open a live menu; visual material,

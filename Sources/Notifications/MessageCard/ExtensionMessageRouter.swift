@@ -163,6 +163,13 @@ final class ExtensionMessageRouter {
             return nil
         }
 
+        #if ATHENA_CANARY_TRIAL
+        register(type: "sidecar.focusSelection") { context in
+            MainActor.assumeIsolated { EmbeddedChatViewController.focusSelection(context) }
+            return "{}"
+        }
+        #endif
+
         register(type: "sidecar.nativeMenu") { context in
             MainActor.assumeIsolated { SidebarNativeMenu.handle(context) }
         }

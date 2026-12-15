@@ -35,13 +35,15 @@ def build(repo, revision, version, workspace):
         config.write_text(re.sub(r"^UPDATE_SERVER_URL=.*\n?", "", config.read_text(), flags=re.M))
     env = dict(os.environ, DEPLOY_ENV="dev", CI_ENV_NAME="staging",
                AI_EXTENSION_VERSION=version, SIDECAR_VERSION=version, UPDATE_SERVER_URL="")
+    env.pop("SIDECAR_ATHENA_TRIAL", None)
     for directory, command in (
         (workspace, ["--filter=@phi-ai/lexington...", "--filter=@phi-ai/kensington...",
                      "--filter=@phi-ai/mirage...", "run", "build"]),
         (workspace / "sidecar", ["--filter", "@sidecar/extension", "pack:crx"]),
     ):
         subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=directory, env=env, check=True)
-        subprocess.run(["pnpm", *command], cwd=directory, env=env, check=True)
+        build_env = dict(env, SIDECAR_ATHENA_TRIAL="1") if directory == workspace / "sidecar" else env
+        subprocess.run(["pnpm", *command], cwd=directory, env=build_env, check=True)
 
 
 def stage_packages(workspace, version, output):

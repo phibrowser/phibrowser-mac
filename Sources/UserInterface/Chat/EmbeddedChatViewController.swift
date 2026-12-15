@@ -108,6 +108,56 @@ class EmbeddedChatViewController: NSViewController {
         browserState?.windowController?.isPresentedOrLegacy ?? true
     }
 
+    #if ATHENA_CANARY_TRIAL
+    /// Only transfer the keyboard from the requesting page to its existing
+    /// panel. A late menu request must not activate a different tab or window.
+    @MainActor
+    static func focusSelection(_ context: ExtensionMessageContext) {
+        struct Request: Decodable {
+            let tabId: Int
+            let session: UUID
+        }
+        guard context.senderId == SidecarAIOutputStateStore.extensionId,
+              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)) else { return }
+        focusVisibleSidebar(tabId: request.tabId, session: request.session)
+    }
+
+    @MainActor
+    static func focusVisibleSidebar(tabId: Int, session: UUID, shortcutPanel: Int? = nil) {
+        guard ApplicationState.shared.ownsTrialSidebarSession(session),
+              PhiPreferences.AISettings.phiAIEnabled.loadValue(),
+              PhiPreferences.AthenaSettings.athenaActive,
+              let controller = BrowserWindowControllersManager.shared.activeWindowController,
+              controller.isPresentedOrLegacy,
+              let window = controller.window, window.isKeyWindow else { return }
+
+        let state = controller.browserState
+        guard !state.isInPlaceholderMode, state.groupOverviewState == nil,
+              let tab = state.focusingTab, tab.guid == tabId, !tab.aiChatCollapsed,
+              let source = tab.webContentView,
+              let chat = state.aiChatTabs[state.chatIdentifier(for: tab)],
+              shortcutPanel == nil || shortcutPanel == chat.guid else { return }
+
+        guard canTransferFocus(in: window, from: source, shortcut: shortcutPanel != nil),
+              let view = chat.webContentView, view.window === window,
+              !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
+              let wrapper = chat.webContentWrapper,
+              wrapper.responds(to: #selector(WebContentWrapper.restoreFocus)),
+              window.makeFirstResponder(view) else { return }
+        wrapper.restoreFocus()
+    }
+
+    @MainActor
+    static func canTransferFocus(in window: NSWindow, from source: NSView, shortcut: Bool) -> Bool {
+        // AppKit can leave the key window itself as first responder on
+        // collapse. A web selection still requires the source view.
+        guard source.window === window else { return false }
+        if window.firstResponder === window { return shortcut }
+        guard let responder = window.firstResponder as? NSView else { return false }
+        return responder === source || responder.isDescendant(of: source)
+    }
+    #endif
+
     /// Moves focus into the embedded AI Chat content.
     func focusAIChat() {
         guard canLoadAIChat else {

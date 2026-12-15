@@ -39,13 +39,16 @@ final class ApplicationState {
     static let shared = ApplicationState(supportsAuthentication:
         PhiBuildCapabilities.supportsAuthentication && !isAthenaPage)
 
+    // A document has no local presentation or handback. Temporary Spaces
+    // and the signed live-view fixture may still present their own windows.
+    static let isAthenaDocumentGuest = CommandLine.arguments.dropFirst().first == "--athena-page-guest"
     static let isTemporarySpace = CommandLine.arguments.dropFirst().first == "--athena-temporary-space"
     static let isAthenaPage: Bool = {
         if isTemporarySpace { return true }
         #if ATHENA_LIVE_QA
         if CommandLine.arguments.dropFirst().first == "--athena-live-check" { return true }
         #endif
-        return CommandLine.arguments.dropFirst().first == "--athena-page-guest"
+        return isAthenaDocumentGuest
     }()
 
     private static let guestModeEnabledKey = "guestModeEnabled"

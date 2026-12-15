@@ -17,3 +17,10 @@ clang -fobjc-arc -Wall -Werror -framework Cocoa -I"$work" "$fixture/TestBridgeAB
 swiftc -warnings-as-errors -typecheck -D CHECK_NATIVE_BRIDGE -import-objc-header "$work/Bridge.h" "$work/main.swift"
 swiftc -warnings-as-errors "$work/main.swift" -o "$work/guest"
 python3 "$fixture/test_guest.py" "$work/guest"
+swiftc -warnings-as-errors -parse-as-library -D ATHENA_LIVE_QA \
+    "$root/Sources/States/ApplicationState.swift" "$fixture/GuestRole.swift" -o "$work/role"
+"$work/role"
+"$work/role" --athena-page-guest --user-data-dir=/unused --athena-multi-page
+"$work/role" --athena-temporary-space
+"$work/role" --athena-live-check
+"$work/role" --no-first-run --athena-page-guest

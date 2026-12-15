@@ -686,6 +686,7 @@ import PhiDataCore
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !ApplicationState.isAthenaDocumentGuest else { return false }
         // Phi's own Launch Services activation after a sign-in callback
         // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
         // login window, open a browser window or renew credentials.

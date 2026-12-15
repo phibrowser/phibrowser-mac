@@ -3,8 +3,9 @@
 
 import Foundation
 
-/// Moving open tabs to another Space of the same profile. The tabs keep
-/// their ids across the move; undo moves them back and the window follows.
+/// Moving open tabs to another Space. Within a profile the tabs keep their
+/// ids; across profiles they reopen under new ids that `SpaceUndoCenter.ids`
+/// follows. Undo moves them back and the window follows.
 @MainActor
 final class TabSpaceMoveUndoCommand: SpaceUndoCommand {
     private let tabIds: [Int]
@@ -39,8 +40,12 @@ final class TabSpaceMoveUndoCommand: SpaceUndoCommand {
         guard let state = context.browserState, state.spaceId == source else { return .failed }
         guard context.window?.spaceExists(target) == true else { return .invalid }
         let ids = tabIds.compactMap { Int(SpaceUndoCenter.shared.ids.resolve(String($0))) }
+        // A split that took in a tab outside the move since would carry it along.
         let tabs = ids.compactMap { id in state.tabs.first { $0.guid == id } }
-            .filter { state.isMovableToSpaceForUndo($0) }
+            .filter { tab in
+                state.isMovableToSpaceForUndo(tab)
+                    && state.splitGroup(forTabId: tab.guid)?.tabIds.allSatisfy(ids.contains) != false
+            }
         guard !tabs.isEmpty else {
             // The last move has not landed yet: try again later.
             let arriving = context.window?.browserState(forSpace: target)?.tabs
@@ -67,8 +72,9 @@ final class TabSpaceMoveUndoCommand: SpaceUndoCommand {
     private static let moveTimeout: TimeInterval = 5
 }
 
-/// Moving a tab group to another Space of the same profile. The group keeps
-/// its token across the move; undo moves it back and the window follows.
+/// Moving a tab group to another Space. Within a profile the group keeps its
+/// token; across profiles it reopens under a new one that
+/// `SpaceUndoCenter.ids` follows. Undo moves it back and the window follows.
 @MainActor
 final class TabGroupSpaceMoveUndoCommand: SpaceUndoCommand {
     private let token: String
@@ -223,8 +229,12 @@ final class BookmarkSpaceMoveUndoCommand: SpaceUndoCommand {
 extension BrowserState {
     /// An ordinary open tab that a Space move carries as itself.
     func isMovableToSpaceForUndo(_ tab: Tab) -> Bool {
-        !tab.isPinned && splitGroup(forTabId: tab.guid) == nil
+        !tab.isPinned && splitGroup(forTabId: tab.guid)?.isPinned != true
             && (tab.guidInLocalDB?.isEmpty != false || Self.isPeekOpenerGuid(tab.guidInLocalDB))
+    }
+
+    private func isUserSpace(_ spaceId: String) -> Bool {
+        SpaceManager.shared.userSpaces.contains { $0.spaceId == spaceId && !$0.isAnyAgentSpace }
     }
 
     private func isSameProfileSpace(_ spaceId: String) -> Bool {
@@ -234,7 +244,7 @@ extension BrowserState {
     /// The Undo step for moving `tabs` to `targetSpaceId`, or nil when the
     /// move is not undoable as a whole. Make it before the tabs move.
     func tabSpaceMoveUndo(_ tabs: [Tab], to targetSpaceId: String) -> SpaceUndoCommand? {
-        guard recordsSpaceUndo, !tabs.isEmpty, isSameProfileSpace(targetSpaceId),
+        guard recordsSpaceUndo, !tabs.isEmpty, isUserSpace(targetSpaceId),
               tabs.allSatisfy(isMovableToSpaceForUndo) else { return nil }
         return TabSpaceMoveUndoCommand(tabIds: tabs.map(\.guid), from: spaceId, to: targetSpaceId)
     }
@@ -242,7 +252,7 @@ extension BrowserState {
     /// The Undo step for moving the tab group `token` to `targetSpaceId`, or
     /// nil when the move is not undoable.
     func tabGroupSpaceMoveUndo(_ token: String, to targetSpaceId: String) -> SpaceUndoCommand? {
-        guard recordsSpaceUndo, groups[token] != nil, isSameProfileSpace(targetSpaceId) else { return nil }
+        guard recordsSpaceUndo, groups[token] != nil, isUserSpace(targetSpaceId) else { return nil }
         return TabGroupSpaceMoveUndoCommand(token: token, from: spaceId, to: targetSpaceId)
     }
 

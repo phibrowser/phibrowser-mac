@@ -6461,7 +6461,9 @@ final class SpaceManager: ObservableObject {
                             }
                         }
                     } else {
-                        targetState.createTabAtNewTabPosition(url ?? "")
+                        let undo = sourceState.tabSpaceMoveUndo([tab], to: targetSpaceId)
+                        guard targetState.openCopies(of: [tab], activeTabId: tab.guid) else { return }
+                        sourceState.recordSpaceMove([undo], spaceId: targetSpaceId)
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6644,9 +6646,10 @@ final class SpaceManager: ObservableObject {
                             stripOffset += unit.normalTabCount
                         }
                     }
+                    completion(true)
                 } else {
-                    var createdTabCount = 0
-                    for (offset, unit) in movingUnits.enumerated() {
+                    var copiedUnits: [SpaceMoveTabUnit] = []
+                    for unit in movingUnits {
                         if sourceState.travelBackAllowed,
                            let sidebar = unit.tabs.compactMap({ sourceState.carriedConversationSidebar(for: $0) }).first {
                             Task { @MainActor in
@@ -6658,24 +6661,20 @@ final class SpaceManager: ObservableObject {
                             }
                             continue
                         }
-                        switch unit {
-                        case .tab(let tab):
-                            targetState.createTabAtNewTabPosition(tab.url ?? "",
-                                                                  focusAfterCreate: offset == movingUnits.count - 1,
-                                                                  offset: createdTabCount)
-                            createdTabCount += 1
-                            unit.closeSourceTabsAfterCrossProfileMove()
-                        case .split(let panes):
-                            guard Self.reopenSplitPanesFromURLs(panes,
-                                                                in: targetState,
-                                                                logContext: "moveTabs") else {
-                                continue
-                            }
-                            unit.closeSourceTabsAfterCrossProfileMove()
-                        }
+                        copiedUnits.append(unit)
                     }
+                    let copiedTabs = copiedUnits.flatMap(\.tabs)
+                    let copiedIds = Set(copiedTabs.map(\.guid))
+                    let splits = sourceState.splits.filter { $0.tabIds.allSatisfy(copiedIds.contains) }
+                    guard copiedTabs.isEmpty
+                            || targetState.openCopies(of: copiedTabs, splits: splits,
+                                                      activeTabId: copiedTabs.last?.guid) else {
+                        completion(false)
+                        return
+                    }
+                    copiedUnits.forEach { $0.closeSourceTabsAfterCrossProfileMove() }
+                    completion(true)
                 }
-                completion(true)
             }
         })
         return true
@@ -6725,8 +6724,8 @@ final class SpaceManager: ObservableObject {
                 let memberIds = Set(members.map(\.guid))
                 let splits = sourceState.splits.filter { $0.tabIds.allSatisfy(memberIds.contains) }
                 let activeTabId = sourceState.focusingTab.map(\.guid).flatMap { memberIds.contains($0) ? $0 : nil }
-                guard targetState.openGroupCopy(members: members, group: group,
-                                                splits: splits, activeTabId: activeTabId) else {
+                guard targetState.openCopies(of: members, group: group,
+                                             splits: splits, activeTabId: activeTabId) else {
                     completion(false)
                     return
                 }

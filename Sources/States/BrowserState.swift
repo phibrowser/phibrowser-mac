@@ -7570,12 +7570,15 @@ class BrowserState {
         return true
     }
 
-    /// Opens `members` of another profile's `group` in this window as a new
-    /// group with the same title, color and splits, at the new-tab position.
-    /// The pages load in the background; `activeTabId`'s copy is selected.
-    /// Returns false when nothing opened.
-    func openGroupCopy(members: [Tab], group: WebContentGroupInfo, splits: [SplitGroup], activeTabId: Int?) -> Bool {
-        var order: [[AnyHashable: Any]] = members.map { tab in
+    /// Opens copies of another profile's `tabs` in this window at the new-tab
+    /// position, with their `splits` and, when given, as a new `group` with
+    /// the same title and color. The pages load in the background;
+    /// `activeTabId`'s copy is selected. Space Undo follows the originals'
+    /// ids and group token to the copies. Returns false when nothing opened.
+    @MainActor
+    func openCopies(of tabs: [Tab], group: WebContentGroupInfo? = nil, splits: [SplitGroup] = [],
+                    activeTabId: Int?) -> Bool {
+        var order: [[AnyHashable: Any]] = tabs.map { tab in
             var entry: [AnyHashable: Any] = ["key": String(tab.guid), "url": tab.url ?? "", "title": tab.title]
             if let customTitle = tab.storedTitle, !customTitle.isEmpty {
                 entry["customTitle"] = customTitle
@@ -7588,12 +7591,12 @@ class BrowserState {
         if opensNewTabsAtTop, let firstTab = normalTabs.first {
             order.append(["tabId": firstTab.guid])
         }
-        let groups: [[AnyHashable: Any]] = [[
-            "keys": members.map { String($0.guid) },
-            "title": group.title,
-            "color": group.color.rawValue,
-            "collapsed": group.isCollapsed,
-        ]]
+        let groups: [[AnyHashable: Any]] = group.map { group in
+            [["keys": tabs.map { String($0.guid) },
+              "title": group.title,
+              "color": group.color.rawValue,
+              "collapsed": group.isCollapsed]]
+        } ?? []
         let splitEntries: [[AnyHashable: Any]] = splits.map { split in
             ["keys": split.tabIds.map { String($0) },
              "layout": split.layout.rawValue, "fractions": split.fractions,
@@ -7601,13 +7604,21 @@ class BrowserState {
         }
         let restored = restoreTabs(order: order, groups: groups, splits: splitEntries, loadInBackground: true)
         guard !restored.isEmpty else {
-            AppLogWarn("[TabGroupSpaceMove] openGroupCopy: Chromium restored nothing windowId=\(windowId)")
+            AppLogWarn("[SpaceMove] openCopies: Chromium restored nothing windowId=\(windowId)")
             return false
         }
-        if let activeTabId, let tabId = restored[String(activeTabId)] {
-            // The inserted-tabs snapshot is already queued; the tab exists once it lands.
-            EventBus.shared.enqueue { [weak self] in
-                self?.tabs.first { $0.guid == tabId }?.makeSelfActive()
+        for (key, tabId) in restored {
+            SpaceUndoCenter.shared.ids.alias(key, to: String(tabId))
+        }
+        // The inserted-tabs snapshot is already queued; the copies exist once it lands.
+        EventBus.shared.enqueue { [weak self] in
+            guard let self else { return }
+            if let group, let copyToken = restored.values.lazy
+                .compactMap({ id in self.tabs.first { $0.guid == id }?.groupToken }).first {
+                SpaceUndoCenter.shared.ids.alias(group.token, to: copyToken)
+            }
+            if let activeTabId, let tabId = restored[String(activeTabId)] {
+                self.tabs.first { $0.guid == tabId }?.makeSelfActive()
             }
         }
         return true

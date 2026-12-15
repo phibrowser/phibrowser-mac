@@ -188,6 +188,14 @@
     return _promoted;
 }
 
+// Allow the paired chooser to accept keyboard input without promoting
+// an accessory process to a regular browser.
+- (void)activateFilePanel:(NSSavePanel *)panel {
+    if (!panel || panel.sheetParent) return;
+    [super activateIgnoringOtherApps:YES];
+    [panel makeKeyAndOrderFront:nil];
+}
+
 - (void)activate {
     if (_promoted) [super activate];
 }

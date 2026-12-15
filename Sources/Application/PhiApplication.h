@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PhiBackgroundApplication : PhiApplication
 @property(nonatomic, readonly) BOOL promoted;
 - (BOOL)promoteBrowser;
+- (void)activateFilePanel:(NSSavePanel *)panel;
 @end
 
 NS_ASSUME_NONNULL_END

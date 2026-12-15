@@ -44,6 +44,42 @@ final class ApplicationState {
     private let notificationCenter: NotificationCenter
     private let supportsAuthentication: Bool
     private let stateLock = NSLock()
+
+    #if ATHENA_CANARY_TRIAL
+    enum TrialIdentityChange { case unchanged, signedIn, signedOut, switched }
+
+    private var trialSidebarSubject: Data?
+    private var trialSidebarGeneration = UUID()
+
+    /// Chromium can return a panel or undo record after the owning session has ended.
+    var trialSidebarSession: UUID {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return trialSidebarGeneration
+    }
+
+    @MainActor
+    func ownsTrialSidebarSession(_ session: UUID) -> Bool {
+        guard isAuthenticated else { return false }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return trialSidebarSubject != nil && trialSidebarGeneration == session
+    }
+
+    @MainActor
+    func reconcileTrialIdentity(subject: String?) -> TrialIdentityChange {
+        let next = isAuthenticated ? subject.map { Data($0.utf8) } : nil
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard trialSidebarSubject != next else { return .unchanged }
+        let hadAccount = trialSidebarSubject != nil
+        trialSidebarSubject = next
+        if hadAccount { trialSidebarGeneration = UUID() }
+        if next == nil { return .signedOut }
+        return hadAccount ? .switched : .signedIn
+    }
+    #endif
+
     private var omniboxAuthorityTransitionDepth = 0
 
     var isOmniboxAuthorityTransitioning: Bool {

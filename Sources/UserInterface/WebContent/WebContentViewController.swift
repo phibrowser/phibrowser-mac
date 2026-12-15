@@ -3853,7 +3853,38 @@ class WebContentViewController: NSViewController {
                              until: .aiChatTransition(transition))
         }
 
+        #if ATHENA_CANARY_TRIAL
+        // Capture before KVO consumes the trigger. AppKit slides a clip
+        // over a full-size chat: the split resizes, not the chat view.
+        var shortcut = expanding ? browserState?.sidebarShortcut(
+            for: associatedTab, athenaActive: PhiPreferences.AthenaSettings.athenaActive
+        ) : nil
+        let handoff = { [weak self, weak splitViewItem] in
+            guard let self, let request = shortcut, transition == self.aiChatTransitionCount,
+                  splitViewItem?.isCollapsed == false,
+                  let panel = self.embeddedChatViewController?.currentAIChatTab,
+                  let view = panel.webContentView, !view.isHiddenOrHasHiddenAncestor,
+                  !view.visibleRect.isEmpty else { return }
+            // One attempt on first exposure, even if another control owns focus.
+            shortcut = nil
+            guard panel.guid == request.chatId,
+                  let tab = self.associatedTab, tab.guid == request.tabId,
+                  self.browserState?.focusingTab === tab,
+                  self.browserState?.windowController === BrowserWindowControllersManager.shared.activeWindowController
+            else { return }
+            EmbeddedChatViewController.focusVisibleSidebar(
+                tabId: request.tabId, session: request.session, shortcutPanel: request.chatId
+            )
+        }
+        let resize = shortcut == nil || reduceMotion ? nil : NotificationCenter.default
+            .publisher(for: NSSplitView.didResizeSubviewsNotification, object: contentSplitViewController.splitView)
+            .sink { _ in handoff() }
+        #endif
+
         let finish = { [weak self, weak splitViewItem] in
+            #if ATHENA_CANARY_TRIAL
+            resize?.cancel()
+            #endif
             guard let self else { return }
             if let savedMinThickness, let splitViewItem {
                 splitViewItem.minimumThickness = savedMinThickness
@@ -3877,6 +3908,10 @@ class WebContentViewController: NSViewController {
                 // controller expands the pane while it is still appearing
                 // itself (a tab that comes with its panel expanded).
                 self.embeddedChatViewController?.setupIfNeeded()
+                #if ATHENA_CANARY_TRIAL
+                // Reduced motion or a panel that became visible only at completion.
+                handoff()
+                #endif
             }
         }
         if reduceMotion {

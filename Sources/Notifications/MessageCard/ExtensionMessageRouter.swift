@@ -168,6 +168,9 @@ final class ExtensionMessageRouter {
             MainActor.assumeIsolated { EmbeddedChatViewController.focusSelection(context) }
             return "{}"
         }
+        register(type: "sidecar.openAthena") { context in
+            MainActor.assumeIsolated { AppController.shared.openTrialAthena(for: context) }
+        }
         #endif
 
         register(type: "sidecar.nativeMenu") { context in

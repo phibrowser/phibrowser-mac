@@ -83,11 +83,20 @@ final class SpaceManager {
 }
 final class SpaceWindowSlot {
     var returned: String?
-    func presentRequestedSession(_ controller: SpaceSessionWindowController) { returned = controller.spaceId }
+    var isAthenaSidebarHidden = false
+    weak var visibleController: SpaceSessionWindowController?
+    var windowsBySpaceId = [String: SpaceSessionWindowController]()
+    func presentRequestedSession(_ controller: SpaceSessionWindowController) {
+        precondition(!isAthenaSidebarHidden)
+        returned = controller.spaceId
+    }
     func spawnSidebarBrowser(space: Space, bridge: ChromiumLauncher) -> [String: Any]? {
         let mode: ChromiumBrowserType = SpaceManager.isIncognitoSpaceId(space.spaceId) ? .incognitoSpace : .normal
         let result = bridge.createBrowser(withWindowType: mode, profileId: space.profileId, hidden: true)
         let window = BrowserWindowControllersManager.shared.windows[(result!["windowId"] as! NSNumber).intValue]!
+        isAthenaSidebarHidden = true
+        visibleController = window as? SpaceSessionWindowController
+        windowsBySpaceId[space.spaceId] = visibleController
         window.slot = self
         window.spaceId = space.spaceId
         return result
@@ -209,4 +218,13 @@ final class AgentDirectChannelRegistry {
     }
 }
 
-enum ApplicationState { static let isTemporarySpace = false }
+@MainActor
+enum ApplicationState {
+    static var isTemporarySpace = false
+    static var mayPromote = true
+    static var promotions = 0
+    static func promoteAthenaBrowser() -> Bool {
+        promotions += 1
+        return mayPromote
+    }
+}

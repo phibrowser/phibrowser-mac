@@ -18,6 +18,22 @@ import Settings
 import PostHog
 import PhiDataCore
 
+extension ApplicationState {
+    @MainActor
+    static var isAthenaBackgroundHidden: Bool {
+        startsHidden && (NSApp as? PhiBackgroundApplication)?.promoted != true
+    }
+
+    @MainActor
+    static func promoteAthenaBrowser() -> Bool {
+        guard !isAthenaDocumentGuest else { return false }
+        guard isAthenaBackgroundHidden else { return true }
+        guard let app = NSApp as? PhiBackgroundApplication, app.promoteBrowser() else { return false }
+        AppController.shared?.didPromoteAthenaBrowser()
+        return true
+    }
+}
+
 @objc class AppController: NSObject, NSApplicationDelegate {
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
@@ -133,6 +149,13 @@ import PhiDataCore
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
     }
     
+    @MainActor
+    fileprivate func didPromoteAthenaBrowser() {
+        #if !PHI_OSS_BUILD && !DEBUG
+        if !ApplicationState.isAthenaPage && updater == nil { setupSparkle() }
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ApplicationState.isAthenaPage {
             // No login, token recovery, telemetry, updates or Agent listener.
@@ -202,7 +225,7 @@ import PhiDataCore
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
         #if !PHI_OSS_BUILD && !DEBUG
-        setupSparkle()
+        if !ApplicationState.isAthenaBackgroundHidden { setupSparkle() }
         #endif
         setupKinfisherCache()
         
@@ -325,6 +348,8 @@ import PhiDataCore
 
     @MainActor
     private func reconcileTrialAthenaSession() {
+        // The parent already owns the active companion session.
+        guard !ApplicationState.isAthenaBackgroundHidden else { return }
         applyTrialAthenaExtensionPolicy()
         guard ApplicationState.shared.isAuthenticated else {
             if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.mode == .full {
@@ -686,7 +711,11 @@ import PhiDataCore
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard !ApplicationState.isAthenaDocumentGuest else { return false }
+        if ApplicationState.isAthenaBackgroundHidden {
+            // A temporary Space is only exposed through explicit handback.
+            guard ApplicationState.isAthenaBackground, hasFinishedLaunching,
+                  ApplicationState.promoteAthenaBrowser() else { return false }
+        }
         // Phi's own Launch Services activation after a sign-in callback
         // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
         // login window, open a browser window or renew credentials.

@@ -20,8 +20,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-// Only the authenticated document process uses this application class.
-@interface PhiDocumentGuestApplication : PhiApplication
+// Only signed companion launches start in accessory mode. An explicit
+// handback or user reopen can turn a browser into a regular application.
+@interface PhiBackgroundApplication : PhiApplication
+@property(nonatomic, readonly) BOOL promoted;
+- (BOOL)promoteBrowser;
 @end
 
 NS_ASSUME_NONNULL_END

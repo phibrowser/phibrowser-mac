@@ -496,3 +496,30 @@ observer scales the one active viewport to fit the original host, preserving
 the aspect ratio. It does not negotiate a second page size. Revocation,
 removal or return detaches the observer before the local carrier can
 resume input.
+
+### Background browser presentation (2026-12-15)
+
+Athena may start the matching installed daily browser as a direct child
+with only `--athena-background`. The executable verifies the same-channel
+signed parent before normal startup. Untrusted, duplicate or conflicting
+arguments fail closed. The daily profile and its process singleton remain
+in use. Chromium receives `--no-startup-window` to suppress a second
+window even if a racing launch is forwarded to the singleton. The agent
+socket remains the normal profile's `CDPAgentSocket` pointer.
+
+Document, temporary Space and background launches use an accessory app
+that cannot activate itself. A temporary Space can only become visible
+through explicit handback. Reopening a background daily browser or handing
+a page back restores the regular activation policy. Hidden daily browsers
+quit gracefully if the parent exits. Sparkle starts only after promotion.
+Each sidebar session keeps its own shell hidden even when the daily browser
+already has a foreground window. Only an explicit return releases that
+session's visibility restriction.
+
+For isolated signed QA builds with `ATHENA_LIVE_QA`, the verified parent
+can append `--user-data-dir=/absolute/AthenaPage-…/profile` to the
+background switch. The working directory must match the profile's parent
+and the profile must be new. This fixture only accepts the signed parent
+on its private agent socket and skips normal account and update startup.
+Use that fixture to check focus, window visibility, keyboard input and
+handback without opening the user's profile.

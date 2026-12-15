@@ -69,13 +69,24 @@ static BOOL matchesDocumentHost(void) {
 // Chromium can be inside startup before the AppKit document timer and
 // stdin reader exist. Keep the lifetime of this disposable process tied
 // to the verified parent even if its main run loop never finishes startup.
-static BOOL observeDocumentHost(pid_t parent) {
+static BOOL observeDocumentHost(pid_t parent, BOOL backgroundBrowser) {
     static dispatch_source_t parentExit;
     if (parent <= 1 || getppid() != parent) return NO;
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
     parentExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, queue);
     if (!parentExit) return NO;
     dispatch_source_set_event_handler(parentExit, ^{
+        if (backgroundBrowser) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // A promoted daily browser now belongs to the user. A hidden
+                // one still owns real profiles, so quit through Chromium.
+                if (![NSApp isKindOfClass:PhiBackgroundApplication.class] ||
+                    !((PhiBackgroundApplication *)NSApp).promoted) {
+                    [NSApp terminate:nil];
+                }
+            });
+            return;
+        }
         // Give normal pipe teardown a chance. On an orphan only, avoid
         // running Chromium's process destructors from a background queue.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), queue, ^{
@@ -87,6 +98,26 @@ static BOOL observeDocumentHost(pid_t parent) {
 }
 
 int main(int argc, const char * argv[]) {
+    BOOL backgroundBrowser = argc > 1 && !strcmp(argv[1], "--athena-background");
+    for (int i = 1; i < argc; ++i) {
+        if (!strncmp(argv[i], "--athena-background", strlen("--athena-background")) &&
+            (i != 1 || !backgroundBrowser)) return 31;
+    }
+    BOOL fixture = NO;
+#if ATHENA_LIVE_QA
+    fixture = backgroundBrowser && argc == 3 &&
+        !strncmp(argv[2], "--user-data-dir=/", strlen("--user-data-dir=/"));
+#endif
+    if (backgroundBrowser) {
+#if PHI_OSS_BUILD
+        return 47;
+#else
+        if (argc != 2 && !fixture) return 31;
+        pid_t launcher = getppid();
+        if (!matchesDocumentHost() || launcher != getppid()) return 47;
+        if (!fixture && !observeDocumentHost(launcher, YES)) return 48;
+#endif
+    }
     BOOL temporarySpace = argc > 1 && !strcmp(argv[1], "--athena-temporary-space");
     BOOL pageGuest = argc > 1 && !strcmp(argv[1], "--athena-page-guest");
 #if ATHENA_LIVE_QA
@@ -101,7 +132,7 @@ int main(int argc, const char * argv[]) {
             strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir="))) return 31;
     }
     @try {
-        if (pageGuest || liveCheck || temporarySpace) {
+        if (pageGuest || liveCheck || temporarySpace || fixture) {
             pid_t launcher = getppid();
             NSString *path = FileSystemUtils.launchUserDataDirectory;
             NSString *parent = path.stringByDeletingLastPathComponent;
@@ -110,7 +141,7 @@ int main(int argc, const char * argv[]) {
                 ![parent.stringByResolvingSymlinksInPath isEqualToString:
                     NSFileManager.defaultManager.currentDirectoryPath.stringByResolvingSymlinksInPath] ||
                 [NSFileManager.defaultManager fileExistsAtPath:path]) return 47;
-            if (!observeDocumentHost(launcher)) return 48;
+            if (!observeDocumentHost(launcher, fixture)) return 48;
             // A disposable guest must never run maintenance on the user's browser.
             [[ChromiumLauncher sharedInstance] launchChromiumWithArgc:argc argv:argv];
             return 0;
@@ -156,7 +187,7 @@ int main(int argc, const char * argv[]) {
         
         AppLogInfo(@"ChromiumLauncher singleton created (Chromium will initialize after app launch)");
         [launcher launchChromiumWithArgc:argc argv:(const char **)argv];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (!backgroundBrowser) [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     } @catch (NSException *exception) {
         AppLogError(@"Exception in main: %@ - %@", exception.name, exception.reason);
         AppLogError(@"Exception callstack: %@", exception.callStackSymbols);

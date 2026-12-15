@@ -14,6 +14,15 @@ the format (`AIChatPanelRecord`, JSON with a version `v`); Chromium stores the
 string without reading it. A record in another version, or one that does not
 parse, counts as none.
 
+In the [Athena trial](../companion-apps.md#athena-canary-internal-trial)
+only, the record also requires `trialSession` and the transient panel
+`customGuid` carries the same session UUID after `ai-chat-for:`. A late
+creation or undo from another login must not attach to a reused tab ID
+(2026-12-14). The browser discards unscoped and stale records in this build.
+A direct signed-in account switch clears even collapsed panels and pending
+conversation IDs, then requests fresh pages without `conv_id` for the
+expanded tabs, sharing one page per split as usual. There is no disk migration.
+
 The conversation is read off the panel tab's URL. Chromium hands it over as
 `chrome://conversation/<uuid>?...` (the page itself is
 `index.html?...&conv_id=<uuid>`); both forms are read. Until a restored tab's panel

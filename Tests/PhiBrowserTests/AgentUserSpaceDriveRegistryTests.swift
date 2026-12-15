@@ -115,6 +115,22 @@ final class AgentUserSpaceDriveRegistryTests: XCTestCase {
         XCTAssertTrue(registry.isReclaimedWithDriver(tabId: 11))
     }
 
+    func testAuthorizationAfterDisconnectReleasesOnlyTheExactTabWithoutCreatingADrive() {
+        registry.didOperate(tabId: 11, windowId: 1, sessionId: 100)
+        registry.takeControl(tabId: 11)
+        registry.authorizeAfterDisconnect(tabId: 11)
+        XCTAssertTrue(registry.isReclaimedWithDriver(tabId: 11))
+        registry.didStop(tabId: 11, sessionId: 100)
+        XCTAssertTrue(registry.isReclaimed(tabId: 11))
+        XCTAssertFalse(registry.isReclaimedWithDriver(tabId: 11))
+        registry.authorizeAfterDisconnect(tabId: 12)
+        XCTAssertTrue(registry.isReclaimed(tabId: 11))
+        registry.authorizeAfterDisconnect(tabId: 11)
+        XCTAssertFalse(registry.isReclaimed(tabId: 11))
+        XCTAssertFalse(registry.isDriven(tabId: 11))
+        XCTAssertFalse(AgentAnimationManager.shared.isActive(for: 11))
+    }
+
     func testHandBackUnblocksTheDriverAndRestoresTheMask() {
         registry.didOperate(tabId: 11, windowId: 1, sessionId: 100)
         registry.takeControl(tabId: 11)

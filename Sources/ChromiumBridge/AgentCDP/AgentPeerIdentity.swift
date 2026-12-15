@@ -1928,6 +1928,38 @@ extension AgentPeerIdentity {
         }
     }
 
+    // Called only for an explicit grant from the authenticated parent.
+    // Pin the process start time here. At connection time the actual peer
+    // still has to prove its audit token, executable, signatures and ancestry.
+    static func pinAthenaDriver(host: pid_t, runner: pid_t, driver: pid_t) -> AthenaDriver? {
+        guard host > 1, runner > 1, driver > 1, let stamp = processStamp(driver) else { return nil }
+        let pin = AthenaDriver(host: host, runner: runner, service: driver, session: stamp)
+        return pin.isLive ? pin : nil
+    }
+
+    // macOS can attribute a supervised service to a launcher other than
+    // Athena. The isolated browser instead knows its authenticated parent
+    // and the exact Runner/service pair that parent explicitly granted.
+    static func verifiedPinnedDriver(socketFD: Int32, pin: AthenaDriver) -> AgentIdentity? {
+        let companion = AgentCompanion.folio
+        guard pin.host == getppid(), pin.isLive, let token = peerAuditToken(socketFD: socketFD),
+              pid_t(bitPattern: token.val.5) == pin.service,
+              let channel = companion.acceptedChannels.first(where: {
+                  $0.appIdentifier == "com.phibrowser.canary.athena" || $0.appIdentifier == "com.phibrowser.athena"
+              }),
+              let host = companionApp(companion, channel: channel, pid: pin.host),
+              let launch = processArgsAndEnv(pin.service),
+              AgentCompanion.environmentIsClean(launch.env, runtimeVariables: true) else { return nil }
+        let identity = AgentIdentity(key: companion.agentKey, displayName: companion.displayName,
+                                     teamId: FileSystemUtils.teamId, signingId: channel.appIdentifier,
+                                     verified: true, executablePath: host.executablePath, pid: pin.host,
+                                     firstParty: false, companion: nil, companionLauncher: companion)
+        guard let verified = verifiedAthenaDriver(socketFD: socketFD, peer: identity),
+              verified.host == pin.host, verified.runner == pin.runner, verified.service == pin.service,
+              verified.session == pin.session, verified.isLive else { return nil }
+        return identity
+    }
+
     static func verifiedAthenaDriver(socketFD: Int32, peer: AgentIdentity) -> AthenaDriver? {
         guard peer.companionLauncher == .folio, let host = peer.pid, let identifier = peer.signingId,
               ["com.phibrowser.athena", "com.phibrowser.canary.athena"].contains(identifier),

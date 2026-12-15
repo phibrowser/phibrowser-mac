@@ -101,6 +101,28 @@ final class AgentCDPListener {
     private var loggedCompanionPasses = Set<String>()
     private let grantsLock = NSLock()
 
+    private var temporaryDriver: AgentPeerIdentity.AthenaDriver?
+
+    @MainActor
+    func authorizeTemporaryDriver(host: pid_t, runner: pid_t, driver: pid_t) -> Bool {
+        guard ApplicationState.isTemporarySpace || ApplicationState.isAthenaBackgroundFixture,
+              host == getppid(),
+              let pin = AgentPeerIdentity.pinAthenaDriver(host: host, runner: runner, driver: driver)
+        else { return false }
+        grantsLock.lock()
+        defer { grantsLock.unlock() }
+        temporaryDriver = pin
+        return true
+    }
+
+    private func temporaryDriverIdentity(_ fd: Int32) -> AgentIdentity? {
+        grantsLock.lock()
+        let pin = temporaryDriver
+        grantsLock.unlock()
+        guard let pin else { return nil }
+        return AgentPeerIdentity.verifiedPinnedDriver(socketFD: fd, pin: pin)
+    }
+
     private init() {}
 
     // MARK: - Lifecycle
@@ -407,20 +429,26 @@ final class AgentCDPListener {
         // same reason (see AgentPeerIdentity.firstPartyCompanion): it is part
         // of the product, not an agent for the walk to name and the user to
         // be asked about. Every other peer falls through to the walk.
-        let peerIdentity = AgentPeerIdentity.firstPartyAgent(socketFD: fd)
-            ?? AgentPeerIdentity.firstPartyCompanion(socketFD: fd)
-            ?? AgentPeerIdentity.resolve(socketFD: fd)
-            ?? .unresolved
-
-        // The disposable process serves its signed parent only. Never
-        // prompt, accept delegated clients or expose stock DevTools here.
+        let peerIdentity: AgentIdentity
         if ApplicationState.isTemporarySpace || ApplicationState.isAthenaBackgroundFixture {
-            guard isPhiAgent, getppid() > 1, peerIdentity.pid == getppid(),
-                  peerIdentity.companion != nil,
-                  case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
+            guard case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
                 Self.denyAndClose(fd)
                 return
             }
+            if isPhiAgent, let parent = AgentPeerIdentity.firstPartyCompanion(socketFD: fd),
+               getppid() > 1, parent.pid == getppid(), parent.companion != nil {
+                peerIdentity = parent
+            } else if let driver = temporaryDriverIdentity(fd) {
+                peerIdentity = driver
+            } else {
+                Self.denyAndClose(fd)
+                return
+            }
+        } else {
+            peerIdentity = AgentPeerIdentity.firstPartyAgent(socketFD: fd)
+                ?? AgentPeerIdentity.firstPartyCompanion(socketFD: fd)
+                ?? AgentPeerIdentity.resolve(socketFD: fd)
+                ?? .unresolved
         }
         let delegatedSession: AgentDriverSession?
         switch Self.capabilityClaim(inRequestHead: requestHead) {

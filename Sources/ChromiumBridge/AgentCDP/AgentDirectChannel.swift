@@ -195,6 +195,7 @@ final class AgentDirectChannelRegistry {
     @MainActor private var selections: [String: [Selection]] = [:]
     @MainActor private var previews: [String: HostedTab] = [:]
     @MainActor private var sidebarTabs: [String: SidebarTab] = [:]
+    @MainActor private var sidebarExchange = SidebarExchange()
     @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
     @MainActor private var claims: [String: TabClaim] = [:]
     private var pending: [String: Pending] = [:]
@@ -240,6 +241,7 @@ final class AgentDirectChannelRegistry {
         DispatchQueue.main.async { [weak self] in
             if let self {
                 self.discoveries[closedID] = nil
+                self.sidebarExchange.disconnected(closedID)
                 #if ATHENA_LIVE_QA
                 self.sidebarTabs[closedID]?.report("socket-closed")
                 #endif
@@ -1040,6 +1042,10 @@ extension AgentDirectChannelRegistry {
         guard isLive(connectionId: connection.id),
               let fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
         else { return reject() }
+        if type == SidebarCommand.prefix + "openRelated" {
+            guard connection.handoffRole == .nikai || connection.athenaDriver?.isLive == true else { return reject() }
+            return openRelated(connection, clientID: clientId, fields: fields)
+        }
         if type.hasPrefix(SidebarCommand.prefix) {
             guard connection.handoffRole == .athena,
                   let command = SidebarCommand(type: type, fields: fields) else { return reject() }
@@ -1173,11 +1179,15 @@ extension AgentDirectChannelRegistry {
 
 // MARK: - Athena sidebar commands
 
-/// A sidebar request can never name an existing browser target.
+extension Notification.Name {
+    static let athenaSidebarAvailabilityChanged = Notification.Name("athenaSidebarAvailabilityChanged")
+}
+
+/// Existing tabs require a one-use browser offer. No target ID is accepted.
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, createIncognito, open, info, resize, takeOver, handBackToAgent, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
+        case spaces, watch, authorizeDriver, accept, createIncognito, open, info, resize, takeOver, handBackToAgent, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1188,12 +1198,38 @@ private struct SidebarCommand {
     var incognito = false
     var service: String?
     var newServiceID: UUID?
+    var initiallyParked = false
+    var offerID: UUID?
+    var requestID: UUID?
+    var runner: pid_t?
+    var driver: pid_t?
+
+    static func uuid(_ raw: Any?) -> UUID? {
+        guard let text = raw as? String, let uuid = UUID(uuidString: text),
+              text == uuid.uuidString.lowercased() else { return nil }
+        return uuid
+    }
+
+    static func integer(_ value: Any?) -> Int? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              let result = n as? Int, result >= 0 else { return nil }
+        return result
+    }
 
     init?(type: String, fields: [String: Any]) {
         guard type.hasPrefix(Self.prefix), let operation = Operation(rawValue: String(type.dropFirst(Self.prefix.count)))
         else { return nil }
         self.operation = operation
-        if operation == .spaces || operation == .createIncognito {
+        if operation == .authorizeDriver {
+            guard fields.count == 2,
+                  let r = Self.integer(fields["runnerPid"]), let runner = pid_t(exactly: r), runner > 1,
+                  let d = Self.integer(fields["driverPid"]), let driver = pid_t(exactly: d), driver > 1 else { return nil }
+            self.runner = runner
+            self.driver = driver
+            id = nil
+            return
+        }
+        if operation == .spaces || operation == .createIncognito || operation == .watch {
             guard fields.isEmpty else { return nil }
             id = nil
             return
@@ -1201,17 +1237,35 @@ private struct SidebarCommand {
         guard let raw = fields["attachmentId"] as? String, let uuid = UUID(uuidString: raw),
               uuid.uuidString.lowercased() == raw else { return nil }
         id = uuid
+        var count = fields.count
+        if operation == .open || operation == .accept, let parked = fields["parked"] {
+            guard CFGetTypeID(parked as CFTypeRef) == CFBooleanGetTypeID(), let flag = parked as? Bool else { return nil }
+            initiallyParked = flag
+            count -= 1
+        }
+        if operation == .open, let rawRequest = fields["requestId"] {
+            guard let key = Self.uuid(rawRequest) else { return nil }
+            requestID = key
+            count -= 1
+        }
         if operation == .open || operation == .navigate {
-            guard let value = fields["url"] as? String, Self.http(value) else { return nil }
+            guard let value = fields["url"] as? String,
+                  Self.http(value) || (operation == .open && value == "about:blank") else { return nil }
             url = value
         }
-        if operation == .open || operation == .resize || operation == .resume {
+        if operation == .open || operation == .accept || operation == .resize || operation == .resume {
             guard let w = Self.dimension(fields["width"]), let h = Self.dimension(fields["height"]) else { return nil }
             size = (w, h)
         }
         switch operation {
+        case .accept:
+            guard count == 5, let key = Self.uuid(fields["offerId"]),
+                  let service = fields["serviceName"] as? String,
+                  service == "com.phibrowser.athena.view." + raw else { return nil }
+            offerID = key
+            self.service = service
         case .open:
-            guard fields.count == 8, let space = fields["spaceId"] as? String,
+            guard count == 8, let space = fields["spaceId"] as? String,
                   (1...256).contains(space.utf8.count), !space.utf8.contains(0),
                   let profile = fields["profileId"] as? String,
                   (1...256).contains(profile.utf8.count), !profile.contains("/"), !profile.utf8.contains(0),
@@ -1257,6 +1311,199 @@ extension AgentDirectChannelRegistry {
     @MainActor private(set) static var returnedTemporarySpace = false
 
     @MainActor
+    private final class SidebarExchange {
+        weak var watcher: AgentDirectConnection?
+        var offers: [UUID: Offer] = [:]
+        var requests: [UUID: Related] = [:]
+
+        struct Offer {
+            weak var tab: Tab?
+            weak var controller: BrowserWindowController?
+            let space: Space
+            let target: String
+            let store: UUID
+            let watcher: String
+            let expires = ContinuousClock.now + .seconds(15)
+        }
+
+        struct Related {
+            weak var requester: AgentDirectConnection?
+            weak var parent: SidebarTab?
+            let watcher: String
+            let clientID: Int
+            let url: String
+            var child: UUID?
+        }
+
+        func disconnected(_ owner: String) {
+            if watcher?.id == owner {
+                watcher = nil
+                NotificationCenter.default.post(name: .athenaSidebarAvailabilityChanged, object: nil)
+            }
+            offers = offers.filter { $0.value.watcher != owner }
+            for (key, request) in requests where request.requester?.id == owner || request.watcher == owner {
+                fail(key)
+            }
+        }
+
+        func fail(_ key: UUID) {
+            guard let request = requests.removeValue(forKey: key) else { return }
+            request.requester?.sendError(clientId: request.clientID, error: "browser_unavailable")
+        }
+    }
+
+    @MainActor
+    func canOfferToAthena(_ tab: Tab) -> Bool {
+        guard let watcher = sidebarExchange.watcher, isLive(connectionId: watcher.id),
+              !sidebarTabs.values.contains(where: { $0.original === tab }),
+              let target = tab.webContentWrapper?.devToolsTargetId, !target.isEmpty,
+              previews[target] == nil, !tab.isInContentFullscreen, !tab.devToolsAttached,
+              let controller = BrowserWindowControllersManager.shared.controller(for: tab.windowId),
+              controller.browserState.focusingTab === tab, controller.slot != nil,
+              !controller.browserState.isAgentSpace, !controller.browserState.isKioskWindow,
+              let url = tab.url, SidebarCommand.http(url) else { return false }
+        return true
+    }
+
+    @MainActor
+    func offerToAthena(_ tab: Tab, parentTabID: Int? = nil) {
+        guard canOfferToAthena(tab), let watcher = sidebarExchange.watcher,
+              let target = tab.webContentWrapper?.devToolsTargetId,
+              let controller = BrowserWindowControllersManager.shared.controller(for: tab.windowId),
+              let store = SpaceManager.shared.storeIdentifier,
+              let choice = SidebarTab.catalog().first(where: {
+                  $0.space.spaceId == controller.spaceId && $0.space.profileId == controller.profileId &&
+                  $0.incognito == controller.browserState.isIncognito
+              }) else { return }
+        let token = UUID()
+        sidebarExchange.offers = sidebarExchange.offers.filter {
+            $0.value.tab != nil && $0.value.tab !== tab && $0.value.expires > .now
+        }
+        guard sidebarExchange.offers.count < 32 else { return }
+        sidebarExchange.offers[token] = .init(tab: tab, controller: controller, space: choice.space,
+                                              target: target, store: store, watcher: watcher.id)
+        var payload: [String: Any] = [
+            "offerId": token.uuidString.lowercased(), "tabId": tab.guid, "windowId": tab.windowId,
+            "profileId": controller.profileId, "spaceId": controller.spaceId,
+            "mode": choice.incognito ? "incognito" : "regular",
+            "reason": parentTabID == nil ? "control" : "child",
+            "url": tab.url ?? "", "title": String(tab.title.prefix(512))
+        ]
+        if let parentTabID { payload["parentTabId"] = parentTabID }
+        watcher.sendEvent(type: SidebarCommand.prefix + "offer", payloadJson: TabClaim.encode(payload))
+        AppLogInfo("[AthenaSidebar] offer=\(token) tab=\(tab.guid) window=\(tab.windowId)")
+    }
+
+    // Called before the foreground-tab notification can unmount its
+    // opener. A browser-created child must carry a real opener identity.
+    @MainActor
+    func sidebarChildCreated(_ child: Tab, openerID: Int, foreground: Bool) {
+        guard let parent = sidebarTabs.values.first(where: { $0.original?.guid == openerID }),
+              let opener = parent.original, parent.permitted(), child !== opener,
+              child.windowId == opener.windowId, child.guid >= 0,
+              let watcher = sidebarExchange.watcher, isLive(connectionId: watcher.id) else { return }
+        if foreground && !parent.parked && !parent.park(opener) { return }
+        // Registration of the new tab and its target follows this callback.
+        let deadline = ContinuousClock.now + .seconds(3)
+        func offerWhenReady() {
+            guard sidebarTabs[parent.owner] === parent, parent.permitted(),
+                  sidebarExchange.watcher === watcher,
+                  child.windowId == opener.windowId, ContinuousClock.now < deadline else { return }
+            if canOfferToAthena(child) {
+                offerToAthena(child, parentTabID: openerID)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { offerWhenReady() }
+        }
+        DispatchQueue.main.async { offerWhenReady() }
+    }
+
+    @MainActor
+    private func acceptOffer(_ command: SidebarCommand, client: AgentDirectConnection, id: UUID) -> SidebarTab? {
+        guard let key = command.offerID, let offer = sidebarExchange.offers[key],
+              let watcher = sidebarExchange.watcher, watcher.id == offer.watcher,
+              let pid = client.agentPid, pid == watcher.agentPid, offer.expires > .now,
+              let tab = offer.tab, let controller = offer.controller,
+              let slot = controller.slot, tab.webContentWrapper?.devToolsTargetId == offer.target,
+              canOfferToAthena(tab) else { return nil }
+        sidebarExchange.offers[key] = nil
+        var request = command
+        request.incognito = controller.browserState.isIncognito
+        let page = SidebarTab(id: id, request: request, owner: client.id, profile: controller.profileId,
+                              space: offer.space, storeID: offer.store)
+        page.controller = controller
+        page.slot = slot
+        page.windowID = controller.windowId
+        page.original = tab
+        page.target = offer.target
+        guard page.permitted(), page.candidate() === tab else { return nil }
+        AppLogInfo("[AthenaSidebar] accepted=\(key) attachment=\(id) tab=\(tab.guid)")
+        return page
+    }
+
+    @MainActor
+    private func openRelated(_ driver: AgentDirectConnection, clientID: Int, fields: [String: Any]) {
+        func fail() { driver.sendError(clientId: clientID, error: "browser_unavailable") }
+        guard fields.count == 2, let parentID = SidebarCommand.integer(fields["parentTabId"]),
+              let url = fields["url"] as? String, SidebarCommand.http(url) || url == "about:blank",
+              !AgentUserSpaceDriveRegistry.shared.isReclaimed(tabId: parentID) else { return fail() }
+        guard let parent = sidebarTabs.values.first(where: { $0.original?.guid == parentID }) else {
+            guard let controller = BrowserWindowControllersManager.shared.getAllWindows().first(where: { controller in
+                controller.browserState.tabs.contains(where: { $0.guid == parentID && $0.windowId == controller.windowId })
+            }), !controller.browserState.isAgentSpace, !controller.browserState.isKioskWindow,
+                  SidebarTab.catalog().contains(where: {
+                      $0.space.spaceId == controller.spaceId && $0.space.profileId == controller.profileId
+                  }) else { return fail() }
+            driver.sendResult(clientId: clientID, responseJson: TabClaim.encode([
+                "sidebar": false, "parentTabId": parentID, "windowId": controller.windowId,
+                "profileId": controller.profileId, "spaceId": controller.spaceId]))
+            return
+        }
+        guard parent.permitted(), let tab = parent.current(), tab.guid == parentID,
+              let watcher = sidebarExchange.watcher, isLive(connectionId: watcher.id),
+              driver.athenaDriver == nil || driver.athenaDriver?.host == watcher.agentPid,
+              sidebarExchange.requests.count < 32 else { return fail() }
+        let key = UUID()
+        sidebarExchange.requests[key] = .init(requester: driver, parent: parent, watcher: watcher.id,
+                                               clientID: clientID, url: url)
+        watcher.sendEvent(type: SidebarCommand.prefix + "openRelated", payloadJson: TabClaim.encode([
+            "requestId": key.uuidString.lowercased(), "parentTabId": parentID, "url": url,
+            "windowId": tab.windowId, "profileId": parent.profile, "spaceId": parent.space.spaceId,
+            "mode": parent.request.incognito ? "incognito" : "regular"]))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.sidebarExchange.fail(key) }
+    }
+
+    @MainActor
+    private func validateRelated(_ child: SidebarTab, client: AgentDirectConnection) -> Bool {
+        guard let key = child.request.requestID else { return true }
+        guard let pending = sidebarExchange.requests[key], pending.child == nil,
+              let watcher = sidebarExchange.watcher, watcher.id == pending.watcher,
+              let host = client.agentPid, host == watcher.agentPid,
+              let driver = pending.requester, isLive(connectionId: driver.id),
+              let parent = pending.parent, sidebarTabs[parent.owner] === parent, parent.permitted(),
+              let tab = parent.current(), !AgentUserSpaceDriveRegistry.shared.isReclaimed(tabId: tab.guid),
+              parent.space === child.space, parent.profile == child.profile,
+              parent.request.incognito == child.request.incognito, pending.url == child.request.url else { return false }
+        sidebarExchange.requests[key]?.child = child.id
+        return true
+    }
+
+    @MainActor
+    private func completeRelated(_ child: SidebarTab, tab: Tab) {
+        guard let key = child.request.requestID, let pending = sidebarExchange.requests[key],
+              pending.child == child.id else { return }
+        guard let parent = pending.parent, sidebarTabs[parent.owner] === parent, parent.permitted(),
+              let original = parent.current(), !AgentUserSpaceDriveRegistry.shared.isReclaimed(tabId: original.guid)
+        else { return sidebarExchange.fail(key) }
+        sidebarExchange.requests[key] = nil
+        pending.requester?.sendResult(clientId: pending.clientID, responseJson: TabClaim.encode([
+            "sidebar": true, "tabId": tab.guid, "windowId": tab.windowId,
+            "profileId": child.profile, "spaceId": child.space.spaceId, "parentTabId": original.guid]))
+        AppLogInfo("[AthenaSidebar] related=\(key) parent=\(original.guid) child=\(tab.guid)")
+    }
+
+
+    @MainActor
     private final class SidebarTab {
         let id: UUID
         let request: SidebarCommand
@@ -1271,7 +1518,7 @@ extension AgentDirectChannelRegistry {
         private weak var preparedTab: Tab?
         private enum Presentation { case opening, attached(HostedTab), parked }
         private var presentation = Presentation.opening
-        private(set) var target: String?
+        var target: String?
         private(set) var usedServices = Set<UUID>()
         private weak var originalView: NSView?
         private weak var originalContainer: NSView?
@@ -1325,6 +1572,7 @@ extension AgentDirectChannelRegistry {
         }
 
         var browserType: ChromiumBrowserType { request.incognito ? .incognitoSpace : .normal }
+        var borrowed: Bool { request.operation == .accept }
 
         func spawn() -> Bool {
             guard windowID == nil, permitted(), let url = request.url, let bridge = ChromiumLauncher.sharedInstance().bridge
@@ -1360,12 +1608,13 @@ extension AgentDirectChannelRegistry {
             guard state.isIncognito == request.incognito, !state.isAgentSpace, !state.isKioskWindow,
                   state.profileId.utf8.elementsEqual(profile.utf8),
                   state.contentSurfaceView == nil || PhiSupportsPairedSurface(),
-                  let tab = state.focusingTab, tab.guid >= 0, tab.windowId == windowID,
+                  let tab = parked ? original : state.focusingTab, tab.guid >= 0, tab.windowId == windowID,
                   state.tabs.contains(where: { $0 === tab }),
                   tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
                   !tab.devToolsAttached, !tab.isInContentFullscreen,
                   !state.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
-                  let url = tab.url, SidebarCommand.http(url) else { return nil }
+                  let url = tab.url, SidebarCommand.http(url) || (request.url == "about:blank" && url == "about:blank")
+            else { return nil }
             return tab
         }
 
@@ -1410,7 +1659,9 @@ extension AgentDirectChannelRegistry {
             #endif
             guard let windowID, let tab = candidate(), let size = request.size,
                   let current = BrowserWindowControllersManager.shared.controller(for: windowID),
-                  current.browserState.tabs.count == 1, let target = tab.webContentWrapper?.devToolsTargetId,
+                  (borrowed ? original === tab : current.browserState.tabs.count == 1),
+                  let target = tab.webContentWrapper?.devToolsTargetId,
+                  self.target == nil || self.target == target,
                   !target.isEmpty else { return false }
             // A never-shown shell misses AppKit's appearance callback. Use
             // the existing off-screen restore path once, while this exact
@@ -1424,37 +1675,48 @@ extension AgentDirectChannelRegistry {
                 return false
             }
             guard view.window != nil, view.window === session.window else { return false }
-            let preview = PreviewRequest(selectionId: nil, attachmentId: id, targetId: target,
-                                         profileId: profile, runnerPid: nil, driverPid: nil,
-                                         serviceName: request.service, width: size.0, height: size.1)
-            guard let page = HostedTab(request: preview, requester: owner, driver: "", tab: tab) else { return false }
+            if request.initiallyParked {
+                guard !WebContentHostView.isRemotelyPresented(view) else { return false }
+                presentation = .parked
+            } else {
+                let preview = PreviewRequest(selectionId: nil, attachmentId: id, targetId: target,
+                                             profileId: profile, runnerPid: nil, driverPid: nil,
+                                             serviceName: request.service, width: size.0, height: size.1)
+                guard let page = HostedTab(request: preview, requester: owner, driver: "", tab: tab) else { return false }
+                presentation = .attached(page)
+            }
             controller = current
             original = tab
             originalView = view
             originalContainer = view.superview
             originalWindow = view.window
             self.target = target
-            presentation = .attached(page)
             return true
         }
 
         func current() -> Tab? {
             guard let tab = candidate(), original === tab, let target, let controller,
-                  let view = originalView, let container = originalContainer, let window = originalWindow,
-                  controller.window === window, tab.webContentView === view, view.window === window,
-                  view.superview === container, tab.webContentWrapper?.devToolsTargetId == target else { return nil }
+                  let window = originalWindow, controller.window === window,
+                  tab.webContentWrapper?.devToolsTargetId == target else { return nil }
+            // A parked tab may be unmounted when its foreground child opens.
+            // Keep the exact model and Chromium target, never a replacement.
+            if parked && controller.browserState.focusingTab !== tab { return tab }
+            guard let view = originalView, let container = originalContainer,
+                  tab.webContentView === view, view.window === window,
+                  view.superview === container else { return nil }
             switch presentation {
             case .opening: return nil
             case .attached(let page): return page.matches(tab) ? tab : nil
             case .parked:
-                guard !window.isVisible, !view.isHiddenOrHasHiddenAncestor,
+                guard borrowed || !window.isVisible, !view.isHiddenOrHasHiddenAncestor,
                       !WebContentHostView.isRemotelyPresented(view) else { return nil }
                 return tab
             }
         }
 
         func park(_ tab: Tab) -> Bool {
-            guard let page = hosted, originalWindow?.isVisible == false,
+            if parked { return current() === tab }
+            guard let page = hosted, borrowed || originalWindow?.isVisible == false,
                   page.restore(sameTab: true, activate: false) else { return false }
             presentation = .parked
             return current() === tab
@@ -1463,6 +1725,17 @@ extension AgentDirectChannelRegistry {
         func resume(_ tab: Tab, command: SidebarCommand) -> Bool {
             guard parked, let target, let size = command.size, let serviceID = command.newServiceID,
                   usedServices.insert(serviceID).inserted else { return false }
+            if let controller, controller.browserState.focusingTab !== tab {
+                controller.browserState.focusTabWithTabId(tab.guid)
+                guard controller.browserState.focusingTab === tab else { return false }
+                if let session = controller as? SpaceSessionWindowController {
+                    session.mainSplitViewController.phiHandleRestoreFromMinimized()
+                    session.mainSplitViewController.view.layoutSubtreeIfNeeded()
+                }
+                guard let view = tab.webContentView, view === originalView,
+                      view.window === originalWindow else { return false }
+                originalContainer = view.superview
+            }
             // The pipe receives a new one-shot rendezvous name. The page,
             // its authenticated socket and its public attachment ID stay put.
             let next = PreviewRequest(selectionId: nil, attachmentId: serviceID, targetId: target,
@@ -1476,13 +1749,22 @@ extension AgentDirectChannelRegistry {
         func result(_ tab: Tab, state: String? = nil) -> String {
             let drives = AgentUserSpaceDriveRegistry.shared
             let driven = drives.isDriven(tabId: tab.guid)
-            let reclaimed = !driven && drives.isReclaimedWithDriver(tabId: tab.guid)
+            let awaiting = !driven && !drives.isReclaimedWithDriver(tabId: tab.guid) && drives.isReclaimed(tabId: tab.guid)
+            let reclaimed = !driven && (awaiting || drives.isReclaimedWithDriver(tabId: tab.guid))
             return TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
                              "mode": request.incognito ? "incognito" : "regular",
                              "state": state ?? (parked ? "parked" : "attached"),
-                             "tabId": tab.guid, "agentDriven": driven, "agentReclaimed": reclaimed,
+                             "tabId": tab.guid, "windowId": tab.windowId, "themeColor": Self.themeColor(space),
+                             "agentDriven": driven, "agentReclaimed": reclaimed, "agentAwaitingAuthorization": awaiting,
                              "url": tab.url ?? "", "title": String(tab.title.prefix(512)),
                              "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading])
+        }
+
+        static func themeColor(_ space: Space) -> String {
+            let raw = space.colorHex.lowercased()
+            let hex = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
+            guard hex.count == 6 && hex.allSatisfy({ $0.isHexDigit }) else { return "#808080" }
+            return "#" + hex
         }
 
         @discardableResult
@@ -1491,9 +1773,25 @@ extension AgentDirectChannelRegistry {
             self.windowID = nil
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)
             let tab = original
-            let same = window === controller && tab != nil && window?.browserState.focusingTab === tab
+            if parked && activate, let tab, window === controller {
+                window?.browserState.focusTabWithTabId(tab.guid)
+            }
+            let same = window === controller && tab != nil &&
+                (window?.browserState.focusingTab === tab ||
+                 (parked && !activate && window?.browserState.tabs.contains(where: { $0 === tab }) == true))
             let restored = parked || hosted?.restore(sameTab: same, activate: false) == true
             presentation = .opening
+            if borrowed {
+                // An offered browser tab always stays in its original window.
+                // Closing or losing the sidebar releases the lease only.
+                guard restored && same else { return false }
+                if activate {
+                    guard ApplicationState.promoteAthenaBrowser() else { return false }
+                    window?.window?.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                return true
+            }
             if activate && restored && same, let session = controller as? SpaceSessionWindowController,
                slot?.returnSidebarSession(session) == true {
                 // The native drive mask owns focus while the agent is operating.
@@ -1541,6 +1839,20 @@ extension AgentDirectChannelRegistry {
         let manager = SpaceManager.shared
         let mayCreate = !client.usedPreview && manager.acceptsStoreAction() &&
             pendingSidebarSpaces[client.id] == nil && pendingSidebarSpaces.count + sidebarTabs.count < 32
+        if command.operation == .watch {
+            guard !client.usedPreview else { return reject() }
+            sidebarExchange.watcher = client
+            NotificationCenter.default.post(name: .athenaSidebarAvailabilityChanged, object: nil)
+            client.sendResult(clientId: clientID, responseJson: TabClaim.encode(["watching": true]))
+            return
+        }
+        if command.operation == .authorizeDriver {
+            guard let host = client.agentPid, let runner = command.runner, let driver = command.driver,
+                  AgentCDPListener.shared.authorizeTemporaryDriver(host: host, runner: runner, driver: driver)
+            else { return reject() }
+            client.sendResult(clientId: clientID, responseJson: TabClaim.encode(["authorized": true]))
+            return
+        }
         if command.operation == .spaces {
             let choices = SidebarTab.catalog().filter { choice in
                 !pendingSidebarSpaces.contains { $0.key != client.id && $0.value.id == choice.space.spaceId }
@@ -1566,11 +1878,20 @@ extension AgentDirectChannelRegistry {
             return
         }
         guard let id = command.id else { return reject() }
-        if command.operation == .open {
-            guard let profile = command.profile, !client.usedPreview, sidebarTabs.count < 32, sidebarTabs[client.id] == nil,
+        if command.operation == .open || command.operation == .accept {
+            guard !client.usedPreview, sidebarTabs.count < 32, sidebarTabs[client.id] == nil,
                   !sidebarTabs.values.contains(where: { $0.usedServices.contains(id) }),
-                  !previews.values.contains(where: { $0.request.attachmentId == id }),
-                  let bridge = ChromiumLauncher.sharedInstance().bridge else { return reject() }
+                  !previews.values.contains(where: { $0.request.attachmentId == id }) else { return reject() }
+        }
+        if command.operation == .accept {
+            guard let page = acceptOffer(command, client: client, id: id) else { return reject() }
+            client.usedPreview = true
+            sidebarTabs[client.id] = page
+            observeSidebar(page, client: client, opening: clientID)
+            return
+        }
+        if command.operation == .open {
+            guard let profile = command.profile, let bridge = ChromiumLauncher.sharedInstance().bridge else { return reject() }
             guard let spaceID = command.spaceID, let storeID = SpaceManager.shared.storeIdentifier,
                   let space = SidebarTab.catalog().first(where: {
                       $0.space.spaceId.utf8.elementsEqual(spaceID.utf8) && $0.incognito == command.incognito
@@ -1580,7 +1901,7 @@ extension AgentDirectChannelRegistry {
             } else if pendingSidebarSpaces.values.contains(where: { $0.id == spaceID }) { return reject() }
             let page = SidebarTab(id: id, request: command, owner: client.id, profile: profile,
                                   space: space, storeID: storeID)
-            guard page.permitted() else { return reject() }
+            guard page.permitted(), validateRelated(page, client: client) else { return reject() }
             client.usedPreview = true
             sidebarTabs[client.id] = page
             let loadedProfile: (Bool) -> Void = { [weak self, weak page] loaded in
@@ -1608,7 +1929,7 @@ extension AgentDirectChannelRegistry {
         let drives = AgentUserSpaceDriveRegistry.shared
         if page.parked {
             switch command.operation {
-            case .info, .takeOver, .handBackToAgent, .resume, .restore, .close: break
+            case .info, .takeOver, .handBackToAgent, .park, .resume, .restore, .close: break
             default: return reject()
             }
         }
@@ -1623,7 +1944,7 @@ extension AgentDirectChannelRegistry {
         default: break
         }
         switch command.operation {
-        case .spaces, .createIncognito, .open: return reject()
+        case .spaces, .watch, .authorizeDriver, .createIncognito, .open, .accept: return reject()
         case .park:
             guard page.park(tab) else { return reject() }
             client.sendResult(clientId: clientID, responseJson: page.result(tab, state: "parked"))
@@ -1651,10 +1972,12 @@ extension AgentDirectChannelRegistry {
             // delayed click after driving ended must not create a new hold.
             if drives.isDriven(tabId: tab.guid) { drives.takeControl(tabId: tab.guid) }
         case .handBackToAgent:
-            // Only resume a driver still holding this attachment's exact tab.
-            // A delayed click after disconnect must not undo the reclaim.
-            if !drives.isDriven(tabId: tab.guid), drives.isReclaimedWithDriver(tabId: tab.guid) {
-                drives.handBack(tabId: tab.guid)
+            if !drives.isDriven(tabId: tab.guid) {
+                if drives.isReclaimedWithDriver(tabId: tab.guid) {
+                    drives.handBack(tabId: tab.guid)
+                } else {
+                    drives.authorizeAfterDisconnect(tabId: tab.guid)
+                }
             }
         case .resize:
             guard let size = command.size, let hosted = page.hosted, PhiResizeGuest(hosted.session, size.0, size.1)
@@ -1702,7 +2025,10 @@ extension AgentDirectChannelRegistry {
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
                 return
             }
-            if let opening { client.sendResult(clientId: opening, responseJson: page.result(tab)) }
+            if let opening {
+                self.completeRelated(page, tab: tab)
+                client.sendResult(clientId: opening, responseJson: page.result(tab))
+            }
             self.observeSidebar(page, client: client, opening: nil)
         }
     }

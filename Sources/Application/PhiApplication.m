@@ -26,6 +26,9 @@
             [(ShellWindow *)event.window routeSideButtonToSidebar:event]) {
             return;
         }
+        if ([KioskBrowserToolbar routeSwipe:event]) {
+            return;
+        }
         CGFloat dx = event.deltaX;
         if (dx > 0.0) {
             AppLogDebug(@"Swipe detected → Back (dx=%f)", dx);

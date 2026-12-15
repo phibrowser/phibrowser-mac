@@ -872,7 +872,10 @@ class WebContentViewController: NSViewController {
         // so the pill over a browser-reported drive follows this instead.
         NotificationCenter.default.publisher(for: .athenaSidebarAvailabilityChanged)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateAgentSpaceOverlay() }
+            .sink { [weak self] _ in
+                self?.updateAgentAnimationOverlay()
+                self?.updateAgentSpaceOverlay()
+            }
             .store(in: &cancellables)
         AgentUserSpaceDriveRegistry.shared.driveStateChanged
             .receive(on: DispatchQueue.main)

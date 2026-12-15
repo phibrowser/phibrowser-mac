@@ -46,8 +46,15 @@ final class ShellWindow: NSWindow {
         (windowController as? SpaceSessionWindowController)?.isDormant == true
     }
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeKey: Bool { !ApplicationState.isAthenaDocumentGuest }
+    override var canBecomeMain: Bool { !ApplicationState.isAthenaDocumentGuest }
+
+    // Block startup and later visibility reconciliation at the shell itself.
+    // Polling orderOut after presentation leaves a visible, focusable frame.
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        guard place == .out || !ApplicationState.isAthenaDocumentGuest else { return }
+        super.order(place, relativeTo: otherWin)
+    }
 
     /// Same contract as the Chromium browser window's property of this name:
     /// an `NSUserInterfaceLayoutDirection` raw value, nil keeps AppKit's.

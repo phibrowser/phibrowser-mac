@@ -572,6 +572,9 @@ extension PhiPreferences {
             }
             #if ATHENA_CANARY_TRIAL
             result["athenaEnabled"] = AthenaSettings.athenaActive
+            if ApplicationState.shared.isAuthenticated {
+                result["athenaSidebarSession"] = ApplicationState.shared.trialSidebarSession.uuidString
+            }
             // Kensington's AI mail check needs Athena; without it the mail
             // guard would only say it could not check each message.
             if !AthenaSettings.athenaActive {

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 func AppLogInfo(_ value: String) {}
 final class AgentCDPListener {
     static let shared = AgentCDPListener()
@@ -19,7 +20,13 @@ func PhiSupportsPairedSurface() -> Bool { false }
 func PhiResizeGuest(_ session: AnyObject, _ w: Int32, _ h: Int32) -> Bool { true }
 final class AgentUserSpaceDriveRegistry {
     static let shared = AgentUserSpaceDriveRegistry()
-    var driver: Int?
+    let driveStateChanged = PassthroughSubject<Int, Never>()
+    var driver: Int? {
+        didSet {
+            if let oldValue { driveStateChanged.send(oldValue) }
+            if let driver { driveStateChanged.send(driver) }
+        }
+    }
     var reclaimed: [Int] = []
     var held: Int?
     var protected: Int?
@@ -49,11 +56,12 @@ final class Tab {
     let guid: Int
     let windowId: Int
     var profileId: String?
-    var url: String?
+    @Published var url: String?
     var title = "Example"
     var isLentToAthena = false
     func setAsActiveTab() {}
-    var isLoading = false, canGoBack = true, canGoForward = true
+    @Published var isLoading = false
+    var canGoBack = true, canGoForward = true
     var devToolsAttached = false, isInContentFullscreen = false
     var devToolsTargetId: String? { String(guid) }
     let webContentView: NativeView? = NativeView()
@@ -163,6 +171,7 @@ final class NativeView {
     lazy var superview: NativeView? = NativeView()
     var isHiddenOrHasHiddenAncestor = false
     var remote = false
+    func isDescendant(of view: NSView) -> Bool { superview === view }
     weak var window: NSWindow?
     func layoutSubtreeIfNeeded() {}
 }
@@ -254,6 +263,11 @@ final class AgentDirectChannelRegistry {
         abandonSidebarCreation(client.id)
     }
     @MainActor private var sidebarTabs = [String: SidebarTab]()
+    @MainActor var emittedMenus: [(owner: String, type: String, json: String)] = []
+    @MainActor func send(type: String, payloadJson: String, connectionId: String) -> Bool {
+        emittedMenus.append((connectionId, type, payloadJson))
+        return true
+    }
     var previews = [String: HostedTab]()
     struct PreviewRequest {
         let selectionId: String?, attachmentId: UUID, targetId: String, profileId: String

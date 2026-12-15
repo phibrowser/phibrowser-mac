@@ -1,6 +1,6 @@
 @main struct Check {
     @MainActor static func main() async {
-        let registry = AgentDirectChannelRegistry()
+        let registry = AgentDirectChannelRegistry.shared
         let personal = AgentDirectConnection(), work = AgentDirectConnection()
         let first = UUID().uuidString.lowercased(), second = UUID().uuidString.lowercased()
         func open(_ id: String, _ profile: String, _ mode: String) -> [String: Any] {
@@ -50,6 +50,76 @@
         precondition(registry.sidebarInspectionTab(windowID: 1, tabID: tab.guid) == nil)
         tab.devToolsAttached = false
         let drives = AgentUserSpaceDriveRegistry.shared
+        // Chromium keeps the callback. Only a current command on this
+        // attachment's socket can spend it, at most once.
+        var claims = 0
+        var performed = [String]()
+        func menu(_ source: NativeView) -> String? {
+            let claim: @convention(block) () -> Void = { claims += 1 }
+            let perform: @convention(block) (NSString) -> Void = { performed.append($0 as String) }
+            let request: NSDictionary = [
+                "claim": claim as AnyObject, "perform": perform as AnyObject,
+                "commands": ["copy", "print", "translate", "search", "copyImageURL"],
+                "hasSelection": true, "selection": "private text", "isEditable": false,
+                "linkURL": "https://example.test/article", "imageURL": "file:///local",
+                "x": 40, "y": 250
+            ]
+            let count = registry.emittedMenus.count
+            NotificationCenter.default.post(name: .init("PhiPageContextMenuRequest"),
+                                            object: source, userInfo: ["request": request])
+            guard registry.emittedMenus.count > count, let event = registry.emittedMenus.last else { return nil }
+            precondition(event.owner == personal.id && event.type == SidebarCommand.prefix + "contextMenu")
+            let info = payload(event.json)
+            precondition(info["attachmentId"] as? String == first)
+            precondition(info["commands"] as? [String] == ["copy", "copyImageURL"])
+            precondition(info["selection"] == nil && info["hasSelection"] as? Bool == true)
+            precondition(info["imageURL"] == nil && info["linkURL"] as? String == "https://example.test/article")
+            precondition(info["x"] as? Int == 40 && info["y"] as? Int == 250)
+            return info["menuId"] as? String
+        }
+        func act(_ key: String, _ command: String) -> Bool {
+            registry.send(personal, 50, "contextMenuAction", ["attachmentId": first, "menuId": key, "command": command])
+            return payload(personal.results[50])["menuPerformed"] as? Bool == true
+        }
+        let native = tab.webContentView!
+        let inner = NativeView()
+        inner.window = native.window
+        inner.superview = native
+        let outside = NativeView()
+        outside.window = native.window
+        precondition(menu(outside) == nil && claims == 0)
+        let firstMenu = menu(inner)!
+        precondition(claims == 1)
+        registry.send(work, 50, "contextMenuAction", ["attachmentId": second, "menuId": firstMenu, "command": "copy"])
+        precondition(performed.isEmpty)
+        precondition(act(firstMenu, "copy") && !act(firstMenu, "copy"))
+        precondition(!act(menu(native)!, "paste"))
+        precondition(!act(menu(native)!, "print"))
+        native.superview!.window = native.window
+        precondition(!act(menu(native.superview!)!, "cancel"))
+        let localMenu = menu(native)!
+        precondition(act(localMenu, "consume") && !act(localMenu, "consume"))
+        precondition(!act(menu(native)!, "openLink"))
+        precondition(performed == ["copy", "cancel", "cancel"])
+        let old = menu(native)!
+        let latestMenu = menu(native)!
+        precondition(!act(old, "copy") && act(latestMenu, "copy"))
+        let reloaded = menu(native)!
+        tab.isLoading = true
+        tab.isLoading = false
+        precondition(!act(reloaded, "consume"))
+        let changed = menu(native)!
+        let priorURL = tab.url
+        tab.url = "https://example.test/other"
+        tab.url = priorURL
+        precondition(!act(changed, "copy"))
+        let beforeDrive = menu(native)!
+        drives.driver = tab.guid
+        let previousClaims = claims
+        precondition(menu(native) == nil && claims == previousClaims + 1)
+        drives.driver = nil
+        precondition(!act(beforeDrive, "copy"))
+        precondition(performed == ["copy", "cancel", "cancel", "copy"])
         drives.driver = tab.guid
         // Observe through at least one 250 ms validation pass.
         try? await Task.sleep(for: .milliseconds(550))
@@ -83,7 +153,12 @@
         precondition(SidebarCommand(type: SidebarCommand.prefix + "handBackToAgent", fields: injected) == nil)
         registry.send(work, 33, "takeOver", ["attachmentId": first])
         precondition(work.results[33] == "error" && drives.driver == tab.guid)
+        drives.driver = nil
+        let beforePark = menu(native)!
         registry.send(personal, 10, "park", ["attachmentId": first])
+        precondition(!act(beforePark, "copy"))
+        let claimsBeforePark = claims
+        precondition(menu(native) == nil && claims == claimsBeforePark)
         precondition(personal.results[10]?.contains("parked") == true)
         precondition(registry.sidebarInspectionTab(windowID: 1, tabID: tab.guid) == nil)
         precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL, openerID: tab.guid) == nil)

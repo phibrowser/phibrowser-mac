@@ -47,8 +47,11 @@ final class ShellWindow: NSWindow {
     }
 
     private var hiddenByAthena: Bool {
-        ApplicationState.isAthenaBackgroundHidden ||
-            (delegate as? ShellWindowCoordinator)?.slot?.isAthenaSidebarHidden == true
+        if ApplicationState.isAthenaBackgroundHidden ||
+            (delegate as? ShellWindowCoordinator)?.slot?.isAthenaSidebarHidden == true { return true }
+        guard let browser = windowController as? SpaceSessionWindowController else { return false }
+        let tabs = browser.browserState.tabs
+        return !tabs.isEmpty && tabs.allSatisfy(\.isLentToAthena)
     }
 
     override var canBecomeKey: Bool { !hiddenByAthena }

@@ -2947,6 +2947,7 @@ class WebContentViewController: NSViewController {
     }
 
     private func addWebContentView(_ contentView: NSView, tabId: Int) {
+        guard !AthenaTabCarrier.contains(contentView) else { return }
         // A page waiting, where a drop left it, for a split whose other pane
         // is not ready yet stays there; the split's arrival or the hold's
         // timeout moves it. Any other creation preview ends here, its page
@@ -4687,5 +4688,52 @@ final class PageCardPaneView: NSView {
             }
         }
         super.layout()
+    }
+}
+
+// Keep a borrowed page mounted while its browser window presents another
+// tab. The private carrier is never ordered onscreen and has no Chromium
+// window ID. Moving WebContents between browsers would drop its driver.
+@MainActor
+final class AthenaTabCarrier {
+    private final class Host: WebContentHostView {}
+    private let host: Host
+    private let panel: NSWindow
+    private weak var source: WebContentHostView?
+    private weak var page: NSView?
+    weak var sourceWindow: NSWindow?
+
+    static func contains(_ page: NSView) -> Bool { page.superview is Host }
+
+    init?(page: NSView) {
+        guard let source = page.superview as? WebContentHostView,
+              let window = source.window, source.subviews.count == 1,
+              !source.isFrameSyncPaused, !page.isHiddenOrHasHiddenAncestor,
+              !WebContentHostView.isRemotelyPresented(page) else { return nil }
+        self.source = source
+        self.sourceWindow = window
+        self.page = page
+        let frame = NSRect(origin: .zero, size: page.frame.size)
+        host = Host(frame: frame)
+        panel = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isExcludedFromWindowsMenu = true
+        panel.contentView = host
+        page.removeFromSuperview()
+        host.addSubview(page)
+        page.frame = host.bounds
+    }
+
+    func releasePage(restoreHere: Bool) {
+        if let page, page.superview === host {
+            page.removeFromSuperview()
+            if restoreHere, let source, let sourceWindow,
+               source.window === sourceWindow, source.subviews.isEmpty {
+                page.frame = source.contentFrame
+                source.addSubview(page)
+                page.isHidden = false
+            }
+        }
+        panel.close()
     }
 }

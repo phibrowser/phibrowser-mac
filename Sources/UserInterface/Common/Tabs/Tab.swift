@@ -285,6 +285,9 @@ class Tab: WebContentRepresentable {
     /// Persisted layout for a pinned split. Nil for ordinary pinned tabs;
     /// legacy paired rows without a value are interpreted as side-by-side.
     var splitLayout: SplitLayout?
+    // The Chromium tab, its driver and its order survive a sidebar loan.
+    // Only the local visual projection excludes the lent tab.
+    var isLentToAthena = false
     var webContentView: NSView? { webContentWrapper?.nativeView }
     
     private var cancellables = Set<AnyCancellable>()

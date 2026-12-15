@@ -51,6 +51,8 @@ final class Tab {
     var profileId: String?
     var url: String?
     var title = "Example"
+    var isLentToAthena = false
+    func setAsActiveTab() {}
     var isLoading = false, canGoBack = true, canGoForward = true
     var devToolsAttached = false, isInContentFullscreen = false
     var devToolsTargetId: String? { String(guid) }
@@ -73,7 +75,9 @@ final class Tab {
 final class NSWindow {
     var isVisible = false
     func close() {}
-    func makeKeyAndOrderFront(_ sender: Any?) {}
+    func makeKeyAndOrderFront(_ sender: Any?) { isVisible = true }
+    func orderOut(_ sender: Any?) { isVisible = false }
+    func orderFront(_ sender: Any?) { isVisible = true }
     var focusedPage = false
     func makeFirstResponder(_ value: Any?) { focusedPage = value != nil }
 }
@@ -137,6 +141,24 @@ typealias NSView = NativeView
 enum WebContentHostView {
     static func isRemotelyPresented(_ view: NSView) -> Bool { view.remote }
 }
+final class AthenaTabCarrier {
+    let sourceWindow: NSWindow?
+    let panel = NSWindow()
+    let page: NativeView
+    let original: NativeView?
+    init?(page: NativeView) {
+        self.page = page
+        original = page.superview
+        sourceWindow = page.window
+        page.window = panel
+        page.superview = NativeView()
+    }
+    func releasePage(restoreHere: Bool) {
+        precondition(!page.remote)
+        page.window = sourceWindow
+        page.superview = original
+    }
+}
 final class NativeView {
     lazy var superview: NativeView? = NativeView()
     var isHiddenOrHasHiddenAncestor = false
@@ -167,9 +189,12 @@ class BrowserWindowController {
     var isAgentSpace = false, isKioskWindow = false
     var contentSurfaceView: Int?
     var tabs = [Tab]()
-    var focusingTab: Tab? { tabs.first }
+    private weak var selected: Tab?
+    var focusingTab: Tab? { selected ?? tabs.first }
+    var normalTabs = [Tab]()
+    func updateNormalTabs() { normalTabs = tabs.filter { !$0.isLentToAthena } }
     func focusTabWithTabId(_ id: Int) {
-        if let index = tabs.firstIndex(where: { $0.guid == id }) { tabs.swapAt(0, index) }
+        selected = tabs.first(where: { $0.guid == id && !$0.isLentToAthena })
     }
     struct Split { var tabIds: [Int] }
     var splits = [Split]()
@@ -224,7 +249,10 @@ final class AgentDirectChannelRegistry {
         openRelated(peer, clientID: id, fields: fields)
     }
     @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
-    @MainActor func disconnect(_ client: AgentDirectConnection) { abandonSidebarCreation(client.id) }
+    @MainActor func disconnect(_ client: AgentDirectConnection) {
+        sidebarTabs.removeValue(forKey: client.id)?.finish(activate: false)
+        abandonSidebarCreation(client.id)
+    }
     @MainActor private var sidebarTabs = [String: SidebarTab]()
     var previews = [String: HostedTab]()
     struct PreviewRequest {

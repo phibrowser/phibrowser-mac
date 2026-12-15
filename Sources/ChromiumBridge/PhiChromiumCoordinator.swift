@@ -3453,6 +3453,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             MainActor.assumeIsolated {
                 AgentUserSpaceDriveRegistry.shared.noteTabCreated(
                     tabId: id, windowId: windowId.intValue)
+                if let opener = creationContext.openerTabId ?? creationContext.sourceTabId,
+                   creationContext.creationKind == .linkForeground || creationContext.creationKind == .linkBackground {
+                    AgentDirectChannelRegistry.shared.sidebarChildCreated(
+                        tab, openerID: opener, foreground: creationContext.isActiveAtCreation)
+                }
             }
         }
         if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {

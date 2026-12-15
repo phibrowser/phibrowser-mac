@@ -451,8 +451,12 @@ When the user has control and a driver remains attached, `agentReclaimed`
 is true and `agentDriven` is false. To resume that driver, send
 `agentSpace.athena.browser.handBackToAgent` with only `attachmentId`.
 Phi uses its native hand-back action to unblock browser commands and
-restore the drive mask. A duplicate request or one received after the
-driver disconnects returns current metadata without starting a new drive.
+restore the drive mask. If the driver disconnects during a user takeover,
+the browser continues refusing new commands for the remainder of its
+existing reclaim window. Both `agentReclaimed` and
+`agentAwaitingAuthorization` report true. An explicit hand-back then
+clears the refusal without inventing a running driver. Repeated clicks
+afterward only return metadata.
 
 Run `build-scripts/test-athena-sidebar.sh` for isolated protocol and
 ownership checks. The fixture substitutes the socket, profile list,
@@ -477,7 +481,7 @@ window, target and presentation lease all still matched. Park the current
 page before attaching another. Parking returns its view to the hidden
 Space session without activation. Keep the original tab and verified
 socket alive. While parked, allow info, takeOver, handBackToAgent,
-return, close and resume. Resume requires a new one-use rendezvous UUID and bounds. The
+return, close, another park and resume. Resume requires a new one-use rendezvous UUID and bounds. The
 public attachment ID stays the same throughout. Both observation and
 resume verify the original target, view, container, window, slot, Space,
 and profile. The offline suite exercises
@@ -539,7 +543,49 @@ session's visibility restriction.
 For isolated signed QA builds with `ATHENA_LIVE_QA`, the verified parent
 can append `--user-data-dir=/absolute/AthenaPage-…/profile` to the
 background switch. The working directory must match the profile's parent
-and the profile must be new. This fixture only accepts the signed parent
-on its private agent socket and skips normal account and update startup.
+and the profile must be new. This fixture admits the signed parent and
+its authorized driver on a private socket, skipping normal account and
+update startup.
 Use that fixture to check focus, window visibility, keyboard input and
 handback without opening the user's profile.
+
+### Sending an existing page and opening related tabs (2026-12-15)
+
+The signed Athena app registers one `agentSpace.athena.browser.watch`
+connection per browser. The browser's control pill can then offer its
+own focused user tab to that process. The `offer` event carries a UUID
+valid for 15 seconds. A fresh connection from the same app process can
+use `accept` with that UUID, its attachment ID, service name and bounds.
+Phi checks the original store, Space, profile, tab object, window and
+Chromium target. Closing the sidebar releases a borrowed view and keeps
+the user's original tab and driver in Phi. A borrowed tab never enters the
+ordinary cleanup path for a newly created disposable sidebar tab.
+
+Opening and accepting support `parked: true` to keep the tab in its own
+browser until Athena requests the widget. The initial URL for a new tab
+can also be `about:blank`. Other navigation requests still require HTTP
+or HTTPS. Metadata includes the browser window ID and the Space's RGB
+theme color. Identity follows the tab through navigation.
+
+A verified Nikai service can request `openRelated` with a parent tab ID
+and URL. For a sidebar parent Phi sends the request to the signed watcher
+and waits up to 12 seconds for a matching `open` on a fresh connection.
+The request ID is single-use, scoped to that watcher, parent, store,
+profile, Space and URL. Returning the child tab ID requires attachment
+and a second parent check. For a normal tab the reply describes its
+existing window and Space. Unknown or reclaimed parents fail closed.
+A foreground link created by Chromium in the same window can also offer
+its own tab with its original opener ID. A child that never acquires a
+focused native view cannot be offered this way. Correlate offer, request,
+tab and window IDs in the browser logs without recording page content.
+
+### Driving an isolated temporary Space (2026-12-15)
+
+Temporary Spaces use their own disposable browser and agent socket.
+Only the signed parent may send `authorizeDriver` naming both supervised
+PIDs. Phi pins the service start time and checks the kernel's socket
+audit token, the live service to Runner to parent chain, exact signed
+executables and runtime launch environment before accepting that service
+on either CDP or the direct agent channel. An agent capability does not
+authorize a delegated helper in this browser. Daily browser admission
+keeps its existing consent policy.

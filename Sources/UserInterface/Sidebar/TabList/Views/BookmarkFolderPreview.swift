@@ -109,9 +109,13 @@ enum BookmarkFolderPreviewLastOpened {
 enum BookmarkFolderPreviewLayout {
     static let width: CGFloat = 280
     static let cornerRadius: CGFloat = 12
-    static let headerHeight: CGFloat = 48
+    static var headerHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkFolderPreviewHeader)
+    }
     static let separatorHeight: CGFloat = 1
-    static let rowHeight: CGFloat = 44
+    static var rowHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkFolderPreviewRow, lines: 2)
+    }
     static let maximumVisibleRows = 5
     static let listVerticalInset: CGFloat = 4
     static let rowHorizontalInset: CGFloat = 4
@@ -123,7 +127,7 @@ enum BookmarkFolderPreviewLayout {
     static let textLeading: CGFloat = 36
     static let textTrailing: CGFloat = 12
     static let lastOpenedSpacing: CGFloat = 2
-    static let emptyStateHeight: CGFloat = 40
+    static var emptyStateHeight: CGFloat { InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkFolderPreviewEmptyState) }
     static let anchorGap: CGFloat = 4
     static let screenMargin: CGFloat = 4
 
@@ -137,7 +141,9 @@ enum BookmarkFolderPreviewLayout {
     }
 
     /// Distance from the panel's top edge to the first row's vertical center.
-    static let firstRowCenterFromTop = headerHeight + separatorHeight + listVerticalInset + rowHeight / 2
+    static var firstRowCenterFromTop: CGFloat {
+        headerHeight + separatorHeight + listVerticalInset + rowHeight / 2
+    }
 
     /// Places the panel beside the anchor (the row's visible background), on
     /// the side facing the window content, with its first row level with the
@@ -571,7 +577,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func setUpSearchHeader(placeholder: String) {
-        let font = NSFont.systemFont(ofSize: 13)
+        let font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         searchIcon.contentTintColor = .secondaryLabelColor
@@ -645,7 +651,7 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
                                                object: scrollView.contentView)
         addSubview(scrollView)
 
-        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
         emptyLabel.lineBreakMode = .byTruncatingTail
@@ -933,13 +939,14 @@ final class BookmarkFolderPreviewCell: NSTableCellView {
     init() {
         super.init(frame: .zero)
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        titleLabel.font = .systemFont(ofSize: 13)
+        let textSize = InterfaceTextSize.current
+        titleLabel.font = textSize.font(InterfaceTextSize.Base.Font.title)
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.usesSingleLineMode = true
         titleLabel.maximumNumberOfLines = 1
         titleLabel.cell?.truncatesLastVisibleLine = true
-        lastOpenedLabel.font = .systemFont(ofSize: 11)
+        lastOpenedLabel.font = textSize.font(InterfaceTextSize.Base.Font.caption)
         lastOpenedLabel.textColor = .secondaryLabelColor
         lastOpenedLabel.lineBreakMode = .byTruncatingTail
         lastOpenedLabel.usesSingleLineMode = true

@@ -104,6 +104,7 @@
 		37686A992F10B46800DC3990 /* ThemedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37686A982F10B46800DC3990 /* ThemedImage.swift */; };
 		37686A9C2F10D61E00DC3990 /* UserDefaultsRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37686A9B2F10D61E00DC3990 /* UserDefaultsRegistration.swift */; };
 		3769C2E82EF9437A00A94DE0 /* ArcDataParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3769C2E72EF9437A00A94DE0 /* ArcDataParser.swift */; };
+		A17E0C1E2F9E000100ABCDEF /* InterfaceTextSize.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E0C1D2F9E000100ABCDEF /* InterfaceTextSize.swift */; };
 		3769C6B32EFA540300A94DE0 /* GradientColorLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3769C6B22EFA540300A94DE0 /* GradientColorLabel.swift */; };
 		3769C6ED2EFA6CBE00A94DE0 /* GaussianEffectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3769C6EC2EFA6CBE00A94DE0 /* GaussianEffectView.swift */; };
 		376B66B03000ABBA004BEA29 /* PhiSparkleUpdateViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376B66AF3000ABBA004BEA29 /* PhiSparkleUpdateViewController.swift */; };
@@ -1045,6 +1046,7 @@
 		37686A9A2F10C27E00DC3990 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		37686A9B2F10D61E00DC3990 /* UserDefaultsRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDefaultsRegistration.swift; sourceTree = "<group>"; };
 		3769C2E72EF9437A00A94DE0 /* ArcDataParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcDataParser.swift; sourceTree = "<group>"; };
+		A17E0C1D2F9E000100ABCDEF /* InterfaceTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InterfaceTextSize.swift; sourceTree = "<group>"; };
 		3769C6B22EFA540300A94DE0 /* GradientColorLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GradientColorLabel.swift; sourceTree = "<group>"; };
 		3769C6EC2EFA6CBE00A94DE0 /* GaussianEffectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GaussianEffectView.swift; sourceTree = "<group>"; };
 		376B66AF3000ABBA004BEA29 /* PhiSparkleUpdateViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiSparkleUpdateViewController.swift; sourceTree = "<group>"; };
@@ -3365,6 +3367,7 @@
 				37C1B28E2EE1364D00DD4496 /* EnvironmentChecker.swift */,
 				37C1B3312EE691E700DD4496 /* LottieAnimationView.swift */,
 				3769C6B22EFA540300A94DE0 /* GradientColorLabel.swift */,
+				A17E0C1D2F9E000100ABCDEF /* InterfaceTextSize.swift */,
 				3769C6EC2EFA6CBE00A94DE0 /* GaussianEffectView.swift */,
 				8EB020253020000000000025 /* AccountVerificationCodeEntry.swift */,
 				8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */,
@@ -4229,6 +4232,7 @@
 				B02586F52E42FD97001B08FC /* ChromiumLauncher.m in Sources */,
 				37686A9C2F10D61E00DC3990 /* UserDefaultsRegistration.swift in Sources */,
 				3769C6B32EFA540300A94DE0 /* GradientColorLabel.swift in Sources */,
+				A17E0C1E2F9E000100ABCDEF /* InterfaceTextSize.swift in Sources */,
 				376581FB2EEA9D6200D3E031 /* BookmarkRowView.swift in Sources */,
 				8EA1FD942FEA95140060DCFF /* CrashPageData.swift in Sources */,
 				37C76E162F8FAD510042FE45 /* SharedTokenLock.swift in Sources */,

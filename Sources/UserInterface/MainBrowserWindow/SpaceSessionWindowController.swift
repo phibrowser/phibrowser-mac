@@ -152,6 +152,8 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// The layout the live positioner was built for, so the titlebar is
     /// only handed back and re-shifted when the layout actually changes.
     private var trafficLightLayout: WebContentLayout?
+    /// Balanced centers the lights on the page header, whose height follows the text size.
+    private var trafficLightTextSize: InterfaceTextSize?
     override var tabStripView: TabStrip? {
         mainSplitViewController.webContentContainerViewController.tabStripView
     }
@@ -1218,7 +1220,7 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// distance from the top of the window.
     ///
     /// Vertical layouts share the sidebar control row's placement;
-    /// `.comfortable` is the horizontal tab strip, whose 32pt tab row starts
+    /// `.comfortable` is the horizontal tab strip, whose tab row starts
     /// `WebContentConstant.edgesSpacing - 2` below the top of the window.
     static func chromeRowCenter(
         for layoutMode: LayoutMode,
@@ -1228,7 +1230,7 @@ class SpaceSessionWindowController: BrowserWindowController {
         case .performance, .balanced:
             return SidebarHeaderView.controlRowTopOffset(for: layoutMode, edgeToEdgeEnabled: edgeToEdgeEnabled) + 12
         case .comfortable:
-            return 22
+            return WebContentConstant.edgesSpacing - 2 + TabStripMetrics.Strip.tabHeight / 2
         }
     }
 
@@ -1267,13 +1269,16 @@ class SpaceSessionWindowController: BrowserWindowController {
             window.setTitlebarLayoutDirection(layout.titlebarLayoutDirection)
             return
         }
+        let textSize = InterfaceTextSize.current
         guard trafficLightLayout != layout
+                || trafficLightTextSize != textSize
                 || trafficLightPositioner == nil else { return }
 
         trafficLightPositioner?.stop(restoringPlacement: true)
         let positioner = TrafficLightPositioner(window: window, layout: layout)
         trafficLightPositioner = positioner
         trafficLightLayout = layout
+        trafficLightTextSize = textSize
         positioner.start()
     }
 

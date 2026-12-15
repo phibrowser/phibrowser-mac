@@ -83,7 +83,7 @@ class BookmarkItemView: NSView {
         titleLabel.isEditable = false
         titleLabel.isBordered = false
         titleLabel.drawsBackground = false
-        titleLabel.font = NSFont.systemFont(ofSize: 12)
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle)
         titleLabel.maximumNumberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
         return titleLabel

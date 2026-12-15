@@ -86,9 +86,13 @@ struct AIChatSidebarMetricsSession {
 
 enum WebContentConstant {
     static let edgesSpacing: CGFloat = 8.0
-    static let headerHeight: CGFloat = 40  // WebContentHeader
-    static let topBarHeight: CGFloat = TabStripMetrics.Strip.height  // horizontal tab strip
-    static let bookmarkBarHeight: CGFloat = 32
+    static var headerHeight: CGFloat {  // WebContentHeader
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.webContentHeader)
+    }
+    static var topBarHeight: CGFloat { TabStripMetrics.Strip.height }  // horizontal tab strip
+    static var bookmarkBarHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkBar)
+    }
     static let contentEdgeSpacing = 4
 
     static func titleAwareAreaHeight(for layoutMode: LayoutMode) -> CGFloat {

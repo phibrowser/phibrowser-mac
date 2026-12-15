@@ -388,7 +388,7 @@ final class TabItemView: NSView {
         addSubview(titleHostingView)
         paneCountBadge.isHidden = true
         addSubview(paneCountBadge)
-        splitNameLabel.font = NSFont.systemFont(ofSize: 13)
+        splitNameLabel.font = TabStripMetrics.Content.titleFont
         splitNameLabel.textColor = .labelColor
         splitNameLabel.lineBreakMode = .byClipping
         splitNameLabel.maximumNumberOfLines = 1
@@ -873,7 +873,7 @@ final class TabItemView: NSView {
         closeButtonHostingView.isHidden = true
         shareInsteadButtonHostingView.isHidden = true
         splitNameLabel.isHidden = true
-        let height: CGFloat = 22
+        let height = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)
         field.isHidden = false
         field.frame = CGRect(
             x: startX,

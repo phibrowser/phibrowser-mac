@@ -131,7 +131,7 @@ final class SpaceRootCellView: SidebarCellView {
             $0.width.equalTo(16)
             $0.height.equalTo(20)
         }
-        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        applyInterfaceTextSize()
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.snp.makeConstraints {
             $0.leading.equalTo(chevron.snp.trailing).offset(8)
@@ -148,6 +148,10 @@ final class SpaceRootCellView: SidebarCellView {
         setAccessibilityChildren([])
         chevron.setAccessibilityElement(false)
         titleLabel.setAccessibilityElement(false)
+    }
+
+    override func applyInterfaceTextSize() {
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: .medium)
     }
 
     override func configure(with item: SidebarItem) {

@@ -1557,6 +1557,7 @@ final class InlineTitleEditor: NSObject, NSTextFieldDelegate {
             return
         }
         initialTitle = target.currentTitle()
+        field.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         field.stringValue = initialTitle
         onEditingChanged?(true)
         let id = target.id

@@ -4,6 +4,66 @@
     "" : {
 
     },
+    "settings.general.appearance.textSize" : {
+      "comment" : "General settings - Row title for choosing the text size of tabs, bookmarks, the address bar and the Omnibox",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text size"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.description" : {
+      "comment" : "General settings - Description below the text size row; web page zoom is separate",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to tabs, bookmarks, the address bar and the Omnibox."
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.standard" : {
+      "comment" : "General settings - Text size option keeping the default size",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.large" : {
+      "comment" : "General settings - Text size option one step larger than default",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.larger" : {
+      "comment" : "General settings - Text size option two steps larger than default",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Larger"
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },

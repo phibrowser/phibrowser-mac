@@ -379,14 +379,14 @@ struct UnifiedTabTitleTextView: View {
     let isShimmering: Bool
     let isPressed: Bool
 
-    private static let titleFontSize: CGFloat = 13
-    private static let titleFont = NSFont.systemFont(ofSize: titleFontSize)
-    private static let titleHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
+
     private static let fadeWidth: CGFloat = 24
 
     var body: some View {
         titleContent
-            .frame(height: Self.titleHeight)
+            .frame(height: textSize.lineHeight(InterfaceTextSize.Base.Font.title))
             .frame(maxWidth: .infinity, alignment: .leading)
             .tabTitleShimmer(
                 active: isShimmering,
@@ -418,7 +418,7 @@ struct UnifiedTabTitleTextView: View {
 
     private var titleText: some View {
         Text(displayTitle)
-            .font(.system(size: Self.titleFontSize))
+            .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title)))
             .lineLimit(1)
             .transaction { transaction in
                 transaction.animation = nil

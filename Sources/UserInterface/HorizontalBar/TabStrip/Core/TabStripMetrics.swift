@@ -8,9 +8,11 @@ import AppKit
 enum TabStripMetrics {
     // Global constants for the tab strip container.
     enum Strip {
-        static let tabHeight: CGFloat = 32
+        static var tabHeight: CGFloat {
+            InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.tabStripTab)
+        }
         static let bottomSpacing: CGFloat = 4
-        static let height: CGFloat = tabHeight + bottomSpacing
+        static var height: CGFloat { tabHeight + bottomSpacing }
         static let insets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         static let backgroundColor = NSColor.clear
 
@@ -58,9 +60,8 @@ enum TabStripMetrics {
         static let faviconCornerRadius: CGFloat = 4
         static let faviconLeading: CGFloat = 6
 
-        static let titleFontSize: CGFloat = 13
-        static let titleFont = NSFont.systemFont(ofSize: titleFontSize, weight: .regular)
-        static let titleHeight: CGFloat = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+        static var titleFont: NSFont { InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title) }
+        static var titleHeight: CGFloat { InterfaceTextSize.current.lineHeight(InterfaceTextSize.Base.Font.title) }
         static let titleToFavicon: CGFloat = 8
         static let titleTrailing: CGFloat = 10
         static let titleToCloseButton: CGFloat = 6

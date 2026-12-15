@@ -30,6 +30,30 @@ class SidebarCellView: NSTableCellView {
         return shadow
     }()
     
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        observeInterfaceTextSize()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        observeInterfaceTextSize()
+    }
+
+    private func observeInterfaceTextSize() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(interfaceTextSizeDidChange),
+            name: InterfaceTextSize.didChangeNotification, object: nil)
+    }
+
+    @objc private func interfaceTextSizeDidChange() {
+        applyInterfaceTextSize()
+    }
+
+    /// Reapplies text-size dependent fonts and metrics; called on every
+    /// `InterfaceTextSize` change.
+    func applyInterfaceTextSize() {}
+
     override func prepareForReuse() {
         super.prepareForReuse()
         cancellables.forEach { $0.cancel() }
@@ -844,6 +868,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
     }
 
     private let isInGroup: Bool
+    private var nameEditorHeight: Constraint?
 
     init(frame frameRect: NSRect = .zero, isInGroup: Bool = false) {
         self.isInGroup = isInGroup
@@ -855,6 +880,17 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         isInGroup = false
         super.init(coder: coder)
         setupViews()
+    }
+
+    override func applyInterfaceTextSize() {
+        let size = InterfaceTextSize.current
+        let font = size.font(InterfaceTextSize.Base.Font.title)
+        nameLabel.font = font
+        nameEditorHeight?.update(offset: size.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField))
+        for segment in segments {
+            segment.titleLabel.font = font
+        }
+        needsLayout = true
     }
 
     func handledPaneClick(onMouseDown event: NSEvent) -> Bool {
@@ -966,7 +1002,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
             make.size.equalTo(CGSize(width: Self.closeButtonSize, height: Self.closeButtonSize))
         }
 
-        nameLabel.font = NSFont.systemFont(ofSize: 13)
+        nameLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         nameLabel.phi.setTextColor(.textPrimary)
         nameLabel.lineBreakMode = .byClipping
         nameLabel.maximumNumberOfLines = 1
@@ -989,7 +1025,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         nameView.addSubview(field)
         field.snp.makeConstraints { make in
             make.centerY.equalToSuperview()
-            make.height.equalTo(22)
+            nameEditorHeight = make.height.equalTo(InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)).constraint
             make.leading.equalTo(nameLabel)
             make.trailing.equalToSuperview().offset(-Self.titleTrailingSpacing)
         }
@@ -1156,7 +1192,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         }
 
         let title = segment.titleLabel
-        title.font = NSFont.systemFont(ofSize: 13)
+        title.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         title.phi.setTextColor(.textPrimary)
         title.lineBreakMode = .byClipping
         title.maximumNumberOfLines = 1
@@ -2234,10 +2270,14 @@ class NewTabButtonCellView: SidebarCellView {
 
     private var titleLabel: NSTextField = {
         let titleLabel = NSTextField(labelWithString: NSLocalizedString("sidebar.newTabRow.title", value: "New Tab", comment: "side bar new tab button text"))
-        titleLabel.font = NSFont.systemFont(ofSize: 13)
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         titleLabel.phi.setTextColor(.textTertiary)
         return titleLabel
     }()
+
+    override func applyInterfaceTextSize() {
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+    }
     
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

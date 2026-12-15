@@ -50,7 +50,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         label.textColor = NSColor.labelColor.withAlphaComponent(0.9)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.85) <> NSColor.white.withAlphaComponent(0.85)
         label.lineBreakMode = .byTruncatingTail
@@ -67,7 +67,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.3) <> NSColor.white.withAlphaComponent(0.3)
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.truncatesLastVisibleLine = true
@@ -439,7 +439,7 @@ class SwitchToTabView: NSView {
         l.isEditable = false
         l.isBordered = false
         l.drawsBackground = false
-        l.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        l.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle, weight: .medium)
         l.textColor = .tertiaryLabelColor
         l.lineBreakMode = .byTruncatingTail
         l.usesSingleLineMode = true

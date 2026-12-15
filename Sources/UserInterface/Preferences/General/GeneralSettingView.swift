@@ -146,6 +146,16 @@ private struct AppearanceSectionView: View {
     @AppStorage(PhiPreferences.ThemeSettings.userAppearanceChoice.rawValue)
     private var selectedAppearance: UserAppearanceChoice = .system
 
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var interfaceTextSize: InterfaceTextSize = .standard
+
+    private var selectedInterfaceTextSize: Binding<InterfaceTextSize> {
+        Binding(
+            get: { interfaceTextSize },
+            set: { PhiPreferences.GeneralSettings.saveInterfaceTextSize($0) }
+        )
+    }
+
     private var selectedLayoutMode: Binding<LayoutMode> {
         Binding(
             get: { LayoutMode(rawValue: layoutModeRawValue) ?? PhiPreferences.GeneralSettings.loadLayoutMode() },
@@ -194,6 +204,30 @@ private struct AppearanceSectionView: View {
 
                 GeneralRowView(
                     title: NSLocalizedString(
+                        "settings.general.appearance.textSize",
+                        value: "Text size",
+                        comment: "General settings - Row title for choosing the text size of tabs, bookmarks, the address bar and the Omnibox"
+                    ),
+                    subtitle: NSLocalizedString(
+                        "settings.general.appearance.textSize.description",
+                        value: "Applies to tabs, bookmarks, the address bar and the Omnibox.",
+                        comment: "General settings - Description below the text size row; web page zoom is separate"
+                    )
+                ) {
+                    Picker("", selection: selectedInterfaceTextSize) {
+                        ForEach(InterfaceTextSize.allCases, id: \.self) { size in
+                            Text(interfaceTextSizeTitle(for: size)).tag(size)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+
+                Divider()
+
+                GeneralRowView(
+                    title: NSLocalizedString(
                         "settings.general.appearance.edgeToEdgeWebContent",
                         value: "Edge-to-edge content",
                         comment: "General settings - Toggle removing outer page margins while keeping the normal Comfortable top layout; full screen also removes rounded corners"
@@ -225,6 +259,17 @@ private struct AppearanceSectionView: View {
             return .tabLayoutBalanced
         case .comfortable:
             return .tabLayoutComfortable
+        }
+    }
+
+    private func interfaceTextSizeTitle(for size: InterfaceTextSize) -> String {
+        switch size {
+        case .standard:
+            return NSLocalizedString("settings.general.appearance.textSize.standard", value: "Default", comment: "General settings - Text size option keeping the default size")
+        case .large:
+            return NSLocalizedString("settings.general.appearance.textSize.large", value: "Large", comment: "General settings - Text size option one step larger than default")
+        case .larger:
+            return NSLocalizedString("settings.general.appearance.textSize.larger", value: "Larger", comment: "General settings - Text size option two steps larger than default")
         }
     }
 

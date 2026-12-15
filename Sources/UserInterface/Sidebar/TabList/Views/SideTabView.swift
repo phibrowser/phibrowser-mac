@@ -157,6 +157,9 @@ final class SideTabView: NSView {
                 self?.needsLayout = true
             }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.needsLayout = true }
+            .store(in: &cancellables)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -289,7 +292,7 @@ final class SideTabView: NSView {
         titleView.isHidden = isEditingTitle
         if let titleEditor {
             titleEditor.isHidden = !isEditingTitle
-            let editorHeight: CGFloat = 22
+            let editorHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)
             titleEditor.frame = NSRect(
                 x: x,
                 y: midY - editorHeight / 2,
@@ -787,9 +790,9 @@ final class SideTabRecordingBadgeView: SideTabPassthroughView {
 /// The tab title: one clipped line that fades out at its trailing edge,
 /// with a moving shimmer while the page loads.
 final class SideTabTitleView: SideTabPassthroughView {
-    private static let font = NSFont.systemFont(ofSize: 13)
-    private static let emphasizedFont = NSFont.systemFont(ofSize: 13, weight: .medium)
-    static let titleHeight = ceil(font.ascender - font.descender + font.leading)
+    static var titleHeight: CGFloat {
+        InterfaceTextSize.current.lineHeight(InterfaceTextSize.Base.Font.title)
+    }
     private static let fadeWidth: CGFloat = 24
     private static let shimmerDuration: CFTimeInterval = 1.5
     private static let shimmerBandSize: CGFloat = 0.5
@@ -810,7 +813,7 @@ final class SideTabTitleView: SideTabPassthroughView {
         layer?.masksToBounds = true
         shimmerView.wantsLayer = true
         addSubview(shimmerView)
-        label.font = Self.font
+        label.font = Self.font(emphasized: false)
         label.lineBreakMode = .byClipping
         label.maximumNumberOfLines = 1
         label.cell?.truncatesLastVisibleLine = false
@@ -838,11 +841,19 @@ final class SideTabTitleView: SideTabPassthroughView {
     func setEmphasized(_ emphasized: Bool) {
         guard emphasized != isEmphasized else { return }
         isEmphasized = emphasized
-        label.font = emphasized ? Self.emphasizedFont : Self.font
+        label.font = Self.font(emphasized: emphasized)
         label.phi.setTextColor(emphasized ? .textPrimaryStrong : .textPrimary)
     }
 
+    private static func font(emphasized: Bool) -> NSFont {
+        InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: emphasized ? .medium : .regular)
+    }
+
     func render(title: String, isShimmering: Bool) {
+        let font = Self.font(emphasized: isEmphasized)
+        if label.font != font {
+            label.font = font
+        }
         if label.stringValue != title {
             label.stringValue = title
         }

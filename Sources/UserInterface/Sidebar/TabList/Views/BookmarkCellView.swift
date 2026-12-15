@@ -107,7 +107,7 @@ extension NSTextField {
         // Borderless NSTextField still draws text a little high by default, so
         // use a custom cell to keep the visible text and live editor centered.
         cell = VerticallyCenteredBookmarkTextFieldCell()
-        font = NSFont.systemFont(ofSize: 13)
+        font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         textColor = .labelColor
         isEditable = true
         isSelectable = true
@@ -419,7 +419,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
             make.leading.equalToSuperview().offset(leadingOffset)
             make.trailing.equalToSuperview().inset(WebContentConstant.edgesSpacing + 8)
             make.centerY.equalToSuperview()
-            make.height.equalTo(22)
+            make.height.equalTo(InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField))
         }
     }
 
@@ -946,6 +946,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         updateEditFieldLayout()
 
         if isEditing {
+            editField.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
             editField.isHidden = false
             editField.stringValue = bookmark.title
             DispatchQueue.main.async { [weak self] in
@@ -1046,11 +1047,12 @@ final class SidebarBookmarkRowContentView: NSView {
     private static let faviconSlotSize: CGFloat = 16
     private static let folderIconSize: CGFloat = 20
     private static let trailingInset: CGFloat = 8
-    private static let titleAreaHeight: CGFloat = 30
+    private static var titleAreaHeight: CGFloat { InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarBookmarkTitleArea) }
     /// How far the title rises, and the hint sits below center, while the
     /// favicon's hover hint shows.
-    private static let titleHintLift: CGFloat = 7
-    private static let hintDrop: CGFloat = 8
+    private static var titleHintLift: CGFloat { 7 + InterfaceTextSize.current.rowGrowth / 2 }
+    private static var hintDrop: CGFloat { 8 + InterfaceTextSize.current.rowGrowth / 2 }
+    private static var hintFont: NSFont { InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.sidebarBookmarkHint) }
     private static let separatorInset: CGFloat = 6
     /// The row already leaves 9 points after the favicon image (8-point
     /// spacing plus the slot's 1-point inset); shift back by half to center.
@@ -1172,7 +1174,7 @@ final class SidebarBookmarkRowContentView: NSView {
         titleAreaView.wantsLayer = true
         titleAreaView.layer?.masksToBounds = false
         titleAreaView.addSubview(titleView)
-        hintLabel.font = NSFont.systemFont(ofSize: 9)
+        hintLabel.font = Self.hintFont
         hintLabel.lineBreakMode = .byTruncatingTail
         hintLabel.maximumNumberOfLines = 1
         hintLabel.phi.setTextColor(.textTertiary)
@@ -1237,6 +1239,12 @@ final class SidebarBookmarkRowContentView: NSView {
                 guard let self, self.showsOpenIndicators != shows else { return }
                 self.showsOpenIndicators = shows
                 self.needsLayout = true
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in
+                self?.hintLabel.font = Self.hintFont
+                self?.needsLayout = true
             }
             .store(in: &cancellables)
     }

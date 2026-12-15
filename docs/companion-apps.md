@@ -589,3 +589,10 @@ executables and runtime launch environment before accepting that service
 on either CDP or the direct agent channel. An agent capability does not
 authorize a delegated helper in this browser. Daily browser admission
 keeps its existing consent policy.
+
+When Athena hands a driven temporary tab to Phi, it keeps the launch
+pipe open while the driver and watcher still need the connection.
+Closing stdin revokes both channels. On 2026-12-15 the browser also
+began refreshing the control pill and input shield after detachment.
+A continuing driver does not emit a new ownership transition, so the
+browser explicitly checks whether the tab can be sent back to Athena.

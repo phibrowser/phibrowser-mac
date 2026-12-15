@@ -297,25 +297,23 @@ import PostHog
     }
 
     #if ATHENA_CANARY_TRIAL
-    private var handledTrialAthenaSignIn = false
     private var trialAthenaOperation: Task<Void, Never>?
     private var trialAthenaPreparation: Task<AthenaCanaryInstaller.Prepared, Error>?
     private var trialAthenaSessionGeneration = 0
     @Published private(set) var preparingTrialAthena = false
 
     @MainActor
-    private func reconcileTrialAthenaSession() {
-        applyTrialAthenaExtensionPolicy()
-        guard ApplicationState.shared.isAuthenticated else {
-            if handledTrialAthenaSignIn && PhiPreferences.AthenaSettings.mode == .full {
-                requestTrialAthena(.quit)
-            }
-            handledTrialAthenaSignIn = false
-            return
-        }
-        guard !handledTrialAthenaSignIn else { return }
-        handledTrialAthenaSignIn = true
-        if PhiPreferences.AthenaSettings.mode == .full {
+    private func reconcileTrialAthenaSession(onlyIfChanged: Bool = false) {
+        let change = ApplicationState.shared.reconcileTrialIdentity(subject: AccountController.shared.account?.userID)
+        if onlyIfChanged && change == .unchanged { return }
+        applyTrialAthenaExtensionPolicy(change)
+        guard PhiPreferences.AthenaSettings.mode == .full else { return }
+        switch change {
+        case .unchanged, .switched:
+            break
+        case .signedOut:
+            requestTrialAthena(.quit)
+        case .signedIn:
             requestTrialAthena(PhiPreferences.AthenaSettings.openAtStartup.loadValue() ? .startInBackground : .installOnly)
         }
     }
@@ -328,15 +326,20 @@ import PostHog
     }
 
     @MainActor
-    private func applyTrialAthenaExtensionPolicy() {
+    private func applyTrialAthenaExtensionPolicy(_ change: ApplicationState.TrialIdentityChange = .unchanged) {
         let bridge = ChromiumLauncher.sharedInstance().bridge
         let enabled = PhiPreferences.AthenaSettings.browserAIEnabled
         PhiPreferences.AthenaSettings.publishBrowserAI(enabled)
-        if enabled {
-            bridge?.enablePhiExtensions()
-        } else {
-            bridge?.disablePhiExtensions(false)
+        if enabled { bridge?.enablePhiExtensions() }
+        if change != .unchanged {
+            // Send before disabling Sidecar or creating a replacement panel. The
+            // broadcast carries no account or selection data.
+            _ = bridge?.broadcastMessageToExtensions(withType: "athenaSidebarIdentityChanged", payload: "{}")
         }
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
+            window.browserState.applyTrialSidebarPolicy(enabled: enabled, identity: change)
+        }
+        if !enabled { bridge?.disablePhiExtensions(false) }
         bridge?.nativeSettingsChanged(PhiPreferences.AISettings.buildConfig())
     }
 
@@ -1577,10 +1580,15 @@ import PostHog
     }
 
     @objc private func browserAccessStateDidChange(_ notification: Notification) {
-        Task { @MainActor in
-            #if ATHENA_CANARY_TRIAL
+        #if ATHENA_CANARY_TRIAL
+        // Browser access is published synchronously on main. Sign-out closes
+        // windows in this same turn; do not wait for UserDefaults or a Task.
+        MainActor.assumeIsolated {
             if hasFinishedLaunching { reconcileTrialAthenaSession() }
-            #else
+        }
+        #endif
+        Task { @MainActor in
+            #if !ATHENA_CANARY_TRIAL
             AuthenticatedSentinelSessionLifecycle.reconcile()
             #endif
             guard ApplicationState.shared.canUseBrowser,
@@ -1614,7 +1622,16 @@ import PostHog
     }
 
     @objc private func mainAccountChanged(_ notification: Notification) {
+        #if ATHENA_CANARY_TRIAL
+        let wasSignedIn = ApplicationState.shared.isAuthenticated
+        #endif
         resolveBrowserAccessFromAuthentication(checkChromiumLaunchStatus: false)
+        #if ATHENA_CANARY_TRIAL
+        // A direct A -> B switch does not publish a browser-access edge.
+        if wasSignedIn && ApplicationState.shared.isAuthenticated && hasFinishedLaunching {
+            MainActor.assumeIsolated { reconcileTrialAthenaSession(onlyIfChanged: true) }
+        }
+        #endif
     }
 
     private func bindChromiumBridgeIfNeeded() {

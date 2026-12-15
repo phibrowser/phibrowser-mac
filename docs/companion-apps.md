@@ -428,7 +428,7 @@ A shadow browser's unique temporary context has no regular window or view
 lease to return to the user. Do not substitute another mode.
 
 The same socket and UUID authorize info, resize, navigate, back, forward,
-reload, stop, close, takeOver and return. Each operation rechecks the
+reload, stop, close, takeOver, handBackToAgent and return. Each operation rechecks the
 original window, tab, profile, Space, target and native presentation.
 Return restores the existing view and activates its browser window.
 Disconnect ends the lease. A replacement focused tab is never a command
@@ -447,6 +447,12 @@ mask. A sidebar target cannot also be selected for a driven-tab preview.
 `agentSpace.athena.browser.takeOver` accepts only `attachmentId` and
 uses the same user reclaim as Phi's control pill. A late click after the
 agent stops returns current metadata without installing a new hold.
+When the user has control and a driver remains attached, `agentReclaimed`
+is true and `agentDriven` is false. To resume that driver, send
+`agentSpace.athena.browser.handBackToAgent` with only `attachmentId`.
+Phi uses its native hand-back action to unblock browser commands and
+restore the drive mask. A duplicate request or one received after the
+driver disconnects returns current metadata without starting a new drive.
 
 Run `build-scripts/test-athena-sidebar.sh` for isolated protocol and
 ownership checks. The fixture substitutes the socket, profile list,
@@ -470,8 +476,8 @@ disconnected the first widget even though the original Space, tab, view,
 window, target and presentation lease all still matched. Park the current
 page before attaching another. Parking returns its view to the hidden
 Space session without activation. Keep the original tab and verified
-socket alive. While parked, allow info, takeOver, return, close and
-resume. Resume requires a new one-use rendezvous UUID and bounds. The
+socket alive. While parked, allow info, takeOver, handBackToAgent,
+return, close and resume. Resume requires a new one-use rendezvous UUID and bounds. The
 public attachment ID stays the same throughout. Both observation and
 resume verify the original target, view, container, window, slot, Space,
 and profile. The offline suite exercises

@@ -15,9 +15,19 @@ final class AgentUserSpaceDriveRegistry {
     static let shared = AgentUserSpaceDriveRegistry()
     var driver: Int?
     var reclaimed: [Int] = []
+    var held: Int?
+    var handBacks: [Int] = []
+    func isReclaimedWithDriver(tabId: Int) -> Bool { held == tabId }
+    func handBack(tabId: Int) {
+        precondition(driver == nil && held == tabId)
+        handBacks.append(tabId)
+        held = nil
+        driver = tabId
+    }
     func takeControl(tabId: Int) {
         precondition(tabId == driver)
         reclaimed.append(tabId)
+        held = tabId
         driver = nil
     }
     func isDriven(tabId: Int) -> Bool { driver == tabId }

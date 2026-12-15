@@ -1177,7 +1177,7 @@ extension AgentDirectChannelRegistry {
 private struct SidebarCommand {
     static let prefix = "agentSpace.athena.browser."
     enum Operation: String {
-        case spaces, createIncognito, open, info, resize, takeOver, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
+        case spaces, createIncognito, open, info, resize, takeOver, handBackToAgent, navigate, back, forward, reload, stop, park, resume, close, restore = "return"
     }
     let operation: Operation
     let id: UUID?
@@ -1474,10 +1474,13 @@ extension AgentDirectChannelRegistry {
         }
 
         func result(_ tab: Tab, state: String? = nil) -> String {
-            TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
+            let drives = AgentUserSpaceDriveRegistry.shared
+            let driven = drives.isDriven(tabId: tab.guid)
+            let reclaimed = !driven && drives.isReclaimedWithDriver(tabId: tab.guid)
+            return TabClaim.encode(["attachmentId": id.uuidString.lowercased(), "profileId": profile, "spaceId": space.spaceId,
                              "mode": request.incognito ? "incognito" : "regular",
                              "state": state ?? (parked ? "parked" : "attached"),
-                             "tabId": tab.guid, "agentDriven": AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
+                             "tabId": tab.guid, "agentDriven": driven, "agentReclaimed": reclaimed,
                              "url": tab.url ?? "", "title": String(tab.title.prefix(512)),
                              "canGoBack": tab.canGoBack, "canGoForward": tab.canGoForward, "loading": tab.isLoading])
         }
@@ -1605,7 +1608,7 @@ extension AgentDirectChannelRegistry {
         let drives = AgentUserSpaceDriveRegistry.shared
         if page.parked {
             switch command.operation {
-            case .info, .takeOver, .resume, .restore, .close: break
+            case .info, .takeOver, .handBackToAgent, .resume, .restore, .close: break
             default: return reject()
             }
         }
@@ -1647,6 +1650,12 @@ extension AgentDirectChannelRegistry {
             // Resolve the tab from this socket's validated attachment. A
             // delayed click after driving ended must not create a new hold.
             if drives.isDriven(tabId: tab.guid) { drives.takeControl(tabId: tab.guid) }
+        case .handBackToAgent:
+            // Only resume a driver still holding this attachment's exact tab.
+            // A delayed click after disconnect must not undo the reclaim.
+            if !drives.isDriven(tabId: tab.guid), drives.isReclaimedWithDriver(tabId: tab.guid) {
+                drives.handBack(tabId: tab.guid)
+            }
         case .resize:
             guard let size = command.size, let hosted = page.hosted, PhiResizeGuest(hosted.session, size.0, size.1)
             else { return reject() }

@@ -42,11 +42,12 @@
             print("Driven sidebar lost its original attachment: \(tab.operations)")
             exit(1)
         }
-        func verify(_ response: String?, _ current: Tab, _ driven: Bool, _ state: String = "attached") {
+        func verify(_ response: String?, _ current: Tab, _ driven: Bool, _ state: String = "attached", reclaimed: Bool = false) {
             guard let response, let fields = try? JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any]
             else { preconditionFailure("expected metadata") }
             precondition(fields["tabId"] as? Int == current.guid)
             precondition(fields["agentDriven"] as? Bool == driven)
+            precondition(fields["agentReclaimed"] as? Bool == reclaimed)
             precondition(fields["state"] as? String == state)
         }
         verify(personal.results[30], tab, true)
@@ -62,6 +63,7 @@
         precondition(tab.operations.isEmpty && tab.url == "https://example.test/")
         let injected: [String: Any] = ["attachmentId": first, "tabId": sibling.guid]
         precondition(SidebarCommand(type: SidebarCommand.prefix + "takeOver", fields: injected) == nil)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "handBackToAgent", fields: injected) == nil)
         registry.send(work, 33, "takeOver", ["attachmentId": first])
         precondition(work.results[33] == "error" && drives.driver == tab.guid)
         registry.send(personal, 10, "park", ["attachmentId": first])
@@ -88,12 +90,29 @@
         registry.send(personal, 14, "resume", resume(fresh))
         verify(personal.results[14], tab, true)
         registry.send(personal, 34, "takeOver", ["attachmentId": first])
-        verify(personal.results[34], tab, false)
+        verify(personal.results[34], tab, false, reclaimed: true)
         registry.send(personal, 35, "takeOver", ["attachmentId": first])
-        verify(personal.results[35], tab, false)
+        verify(personal.results[35], tab, false, reclaimed: true)
         precondition(drives.reclaimed == [tab.guid])
         precondition(tab.webContentView?.remote == true && windows[1]!.focusingTab === tab)
+        registry.send(work, 36, "handBackToAgent", ["attachmentId": first])
+        precondition(work.results[36] == "error" && drives.handBacks.isEmpty)
+        registry.send(personal, 37, "handBackToAgent", ["attachmentId": first])
+        verify(personal.results[37], tab, true)
+        registry.send(personal, 38, "handBackToAgent", ["attachmentId": first])
+        verify(personal.results[38], tab, true)
+        precondition(drives.handBacks == [tab.guid] && drives.driver == tab.guid)
         registry.send(personal, 15, "park", ["attachmentId": first])
+        registry.send(personal, 39, "takeOver", ["attachmentId": first])
+        verify(personal.results[39], tab, false, "parked", reclaimed: true)
+        registry.send(personal, 40, "handBackToAgent", ["attachmentId": first])
+        verify(personal.results[40], tab, true, "parked")
+        registry.send(personal, 41, "takeOver", ["attachmentId": first])
+        drives.held = nil // The driver disconnected before the user's click arrived.
+        registry.send(personal, 42, "handBackToAgent", ["attachmentId": first])
+        verify(personal.results[42], tab, false, "parked")
+        precondition(drives.driver == nil && drives.handBacks == [tab.guid, tab.guid])
+        let priorReclaims = drives.reclaimed
         registry.send(personal, 16, "resume", resume(fresh))
         precondition(personal.results[16] == "error")
         registry.send(personal, 17, "resume", resume(UUID().uuidString.lowercased()))
@@ -121,7 +140,7 @@
         drives.driver = sibling.guid
         registry.send(work, 7, "return", ["attachmentId": second])
         verify(work.results[7], sibling, true, "returned")
-        precondition(drives.driver == sibling.guid && drives.reclaimed == [tab.guid])
+        precondition(drives.driver == sibling.guid && drives.reclaimed == priorReclaims)
         precondition(windows[2]!.window?.focusedPage == false && sibling.webContentView?.remote == false)
         registry.send(work, 71, "takeOver", ["attachmentId": second])
         precondition(work.results[71] == "error" && drives.driver == sibling.guid)
@@ -176,7 +195,7 @@
         drives.driver = parked.guid
         registry.send(own, 4, "return", ["attachmentId": first])
         verify(own.results[4], parked, true, "returned")
-        precondition(drives.driver == parked.guid && drives.reclaimed == [tab.guid])
+        precondition(drives.driver == parked.guid && drives.reclaimed == priorReclaims)
         drives.driver = nil
         precondition(ApplicationState.promotions == 2)
         precondition(AgentDirectChannelRegistry.returnedTemporarySpace)

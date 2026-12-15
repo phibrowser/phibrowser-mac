@@ -1352,6 +1352,31 @@ extension AgentDirectChannelRegistry {
         }
     }
 
+    // Local Chromium delegate callbacks only. Never expose a source or
+    // DevTools WebContents through the sidebar protocol. A window can have
+    // multiple parked tabs, so only the exact active attachment can qualify.
+    @MainActor
+    func sidebarInspectionTab(windowID: Int, tabID: Int) -> Tab? {
+        guard let page = sidebarTabs.values.first(where: {
+            $0.windowID == windowID && $0.original?.guid == tabID && $0.hosted != nil
+        }), page.permitted(), let tab = page.current(), tab.guid == tabID else { return nil }
+        return tab
+    }
+
+    @MainActor
+    func sidebarSourceOwner(windowID: Int, url: String, openerID: Int?) -> Tab? {
+        guard url.hasPrefix("view-source:") else { return nil }
+        let source = String(url.dropFirst("view-source:".count))
+        guard SidebarCommand.http(source) else { return nil }
+        let matches = sidebarTabs.values.compactMap { page -> Tab? in
+            guard page.windowID == windowID, page.hosted != nil, page.permitted(),
+                  let tab = page.current(), openerID == nil || openerID == tab.guid,
+                  tab.url?.utf8.elementsEqual(source.utf8) == true else { return nil }
+            return tab
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     @MainActor
     func canOfferToAthena(_ tab: Tab) -> Bool {
         guard let watcher = sidebarExchange.watcher, isLive(connectionId: watcher.id),

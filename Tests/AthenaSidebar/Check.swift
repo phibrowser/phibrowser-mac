@@ -32,6 +32,23 @@
         precondition(windows.count == 2)
         precondition(windows.values.allSatisfy { ($0 as? SpaceSessionWindowController)?.mounts == 1 })
         let tab = windows[1]!.focusingTab!, sibling = windows[2]!.focusingTab!
+        // Only a native inspection of the currently hosted page qualifies.
+        precondition(registry.sidebarInspectionTab(windowID: 1, tabID: tab.guid) === tab)
+        precondition(registry.sidebarInspectionTab(windowID: 1, tabID: sibling.guid) == nil)
+        let sourceURL = "view-source:" + tab.url!
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL, openerID: tab.guid) === tab)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL, openerID: nil) === tab)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL, openerID: sibling.guid) == nil)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL + "other", openerID: nil) == nil)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: "view-source:file:///tmp", openerID: nil) == nil)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: "view-source:chrome://settings/", openerID: nil) == nil)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "navigate",
+            fields: ["attachmentId": first, "url": sourceURL]) == nil)
+        precondition(SidebarCommand(type: SidebarCommand.prefix + "open",
+            fields: initial.merging(["url": sourceURL]) { $1 }) == nil)
+        tab.devToolsAttached = true
+        precondition(registry.sidebarInspectionTab(windowID: 1, tabID: tab.guid) == nil)
+        tab.devToolsAttached = false
         let drives = AgentUserSpaceDriveRegistry.shared
         drives.driver = tab.guid
         // Observe through at least one 250 ms validation pass.
@@ -68,6 +85,8 @@
         precondition(work.results[33] == "error" && drives.driver == tab.guid)
         registry.send(personal, 10, "park", ["attachmentId": first])
         precondition(personal.results[10]?.contains("parked") == true)
+        precondition(registry.sidebarInspectionTab(windowID: 1, tabID: tab.guid) == nil)
+        precondition(registry.sidebarSourceOwner(windowID: 1, url: sourceURL, openerID: tab.guid) == nil)
         precondition(tab.webContentView?.remote == false && sibling.webContentView?.remote == true)
         for action in ["back", "reload"] {
             registry.send(personal, 11, action, ["attachmentId": first])

@@ -3,12 +3,16 @@
 
 static int detached;
 static BOOL incompatible;
-mach_port_t PhiLabTakePort(void) { return 10; }
+static NSUInteger abi = 1;
+static NSUInteger capabilities = 7;
+static int consumed;
+mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 
 @interface Page : NSObject
 @end
 @implementation Page
 - (BOOL)pairedViewConnected { return YES; }
+- (BOOL)pushAthenaEvent:(NSString *)json { return YES; }
 - (BOOL)resizeGuest:(int)width height:(int)height { return YES; }
 - (void)returnGuest { ++detached; }
 @end
@@ -17,6 +21,7 @@ mach_port_t PhiLabTakePort(void) { return 10; }
 @end
 @implementation IncompatiblePage
 - (BOOL)pairedViewConnected { return YES; }
+- (BOOL)pushAthenaEvent:(NSString *)json { return YES; }
 - (BOOL)resizeGuest:(long)width height:(long)height { abort(); }
 - (void)returnGuest { ++detached; }
 @end
@@ -24,16 +29,21 @@ mach_port_t PhiLabTakePort(void) { return 10; }
 @interface Pool : NSObject
 @end
 @implementation Pool
-- (id)openAthenaView:(NSString *)address token:(NSString *)token service:(NSString *)service
+- (id)openAthenaView:(NSString *)address playerURL:(NSString *)playerURL
+                send:(PhiDocumentSend)send service:(NSString *)service
               reader:(BOOL)reader width:(int)width height:(int)height {
     if (incompatible) return [IncompatiblePage new];
     return [Page new];
 }
 @end
 
-@interface PhiNativeViewLab : NSObject
+@protocol PhiEmbeddedViewBridgeProtocol <NSObject>
 @end
-@implementation PhiNativeViewLab
+@interface PhiEmbeddedViewBridge : NSObject <PhiEmbeddedViewBridgeProtocol>
+@end
+@implementation PhiEmbeddedViewBridge
++ (NSUInteger)bridgeABIVersion { return abi; }
++ (NSUInteger)bridgeCapabilities { return capabilities; }
 + (id)connectAthenaPool:(mach_port_t)port { return [Pool new]; }
 @end
 
@@ -46,14 +56,24 @@ mach_port_t PhiLabTakePort(void) { return 10; }
 int main(void) {
     @autoreleasepool {
         assert(!PhiGuestMethodMatches(IncompatibleProvider.class, @selector(connectAthenaPool:)));
+        abi = 2;
+        assert(!PhiConnectAthenaPool() && !consumed);
+        abi = 1;
+        capabilities = 1;
+        assert(!PhiConnectAthenaPool() && !consumed);
+        capabilities = 3;
         id pool = PhiConnectAthenaPool();
-        assert(pool);
-        assert(!PhiOpenAthenaView([NSObject new], @"", @"", @"", NO, 1, 2));
-        id child = PhiOpenAthenaView(pool, @"", @"", @"", NO, 1, 2);
-        assert(child && PhiLabResize(child, 1, 2) && PhiPairedViewConnected(child));
-        assert(PhiLabDetach(child) && detached == 1);
+        assert(pool && consumed == 1);
+        PhiDocumentSend send = ^(NSString *method, NSData *data, PhiDocumentReply reply) {
+            reply(nil);
+        };
+        assert(!PhiOpenAthenaView([NSObject new], @"", nil, send, @"", NO, 1, 2));
+        id child = PhiOpenAthenaView(pool, @"", nil, send, @"", NO, 1, 2);
+        assert(child && PhiResizeGuest(child, 1, 2) && PhiPairedViewConnected(child));
+        assert(PhiPushAthenaEvent(child, @"{}"));
+        assert(PhiDetachGuest(child) && detached == 1);
         incompatible = YES;
-        assert(!PhiOpenAthenaView(pool, @"", @"", @"", YES, 1, 2));
+        assert(!PhiOpenAthenaView(pool, @"", nil, send, @"", YES, 1, 2));
         assert(detached == 2);
     }
 }

@@ -10,7 +10,7 @@ enum ProfileManager {
     static func userAssignableProfiles(in profiles: [PhiBrowserProfile]) -> [PhiBrowserProfile] { profiles }
 }
 func PhiSupportsPairedSurface() -> Bool { false }
-func PhiLabResize(_ session: AnyObject, _ w: Int32, _ h: Int32) -> Bool { true }
+func PhiResizeGuest(_ session: AnyObject, _ w: Int32, _ h: Int32) -> Bool { true }
 final class AgentUserSpaceDriveRegistry {
     static let shared = AgentUserSpaceDriveRegistry()
     var driver: Int?

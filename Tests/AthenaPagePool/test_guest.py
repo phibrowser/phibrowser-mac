@@ -1,5 +1,6 @@
 """Run the production Swift pipe loop with the isolated bridge substitute."""
 
+import base64
 import json
 import select
 import subprocess
@@ -9,11 +10,14 @@ import uuid
 
 
 GUEST = sys.argv.pop(1)
-URL = f"http://127.0.0.1:8080/{str(uuid.uuid4()).upper()}/index.html"
+URL = "chrome-untrusted://athena-chat/"
+READER = "chrome-untrusted://athena-reader/"
+PLAYER = "chrome-untrusted://athena-player/"
+EMBED = "https://www.youtube-nocookie.com/embed/abc_1234-XY?autoplay=1&playsinline=1&start=1"
 
 
 def opening(**kwargs):
-    packet = dict(op="open", id=str(uuid.uuid4()), token="af"*32,
+    packet = dict(op="open", id=str(uuid.uuid4()),
                   width=1, height=4096, reader=False, url=URL)
     return dict(packet, **kwargs)
 
@@ -54,7 +58,7 @@ class PagePoolTests(unittest.TestCase):
 
     def test_pending_close_resize_and_eof(self):
         self.start()
-        first, second = opening(), opening(reader=True, url=URL+"?a=b%20c")
+        first, second = opening(), opening(reader=True, url=READER+"?a=b%20c")
         self.send(first, second, dict(op="close", id=first["id"]),
                   dict(op="resize", id=second["id"], width=200, height=300))
         self.expect(first, "closed")
@@ -107,14 +111,58 @@ class PagePoolTests(unittest.TestCase):
         self.assertEqual(err.count(b"detach "), 32)
         self.assertTrue(err.endswith(b"released\n"))
 
+    def test_webui_requests_are_scoped_and_cancelled(self):
+        self.start()
+        first, second = opening(url=URL+"?send"), opening(url=READER+"?send", reader=True)
+        ids = []
+        for page in (first, second):
+            self.send(page)
+            request = json.loads(self.read(self.guest.stdout))
+            ids.append(request["requestID"])
+            self.assertEqual(request, dict(op="send", id=page["id"], requestID=ids[-1],
+                                            method="resource", data=base64.b64encode(b"index.html").decode()))
+            self.expect(page, "attached")
+        payload = base64.b64encode(b"." * 65537).decode()
+        reply = dict(op="reply", id=first["id"], requestID=ids[0], data=payload)
+        self.send(dict(reply, id=second["id"]), reply, reply,
+                  dict(op="event", id=second["id"], data="e30="),
+                  dict(op="close", id=second["id"]),
+                  dict(reply, id=second["id"], requestID=ids[1]))
+        self.expect(second, "closed")
+        log = self.finish()
+        self.assertEqual([line for line in log if line.startswith(("reply ", "event "))],
+                         [f"reply {first['id']} 65537", f"event {second['id']} {{}}", f"reply {second['id']} -1"])
+
+    def test_rejected_event_fails_only_its_page(self):
+        self.start()
+        peer, target = opening(), opening()
+        for page in (peer, target):
+            self.send(page)
+            self.expect(page, "attached")
+        self.send(dict(op="event", id=target["id"], data=base64.b64encode(b"reject").decode()))
+        self.expect(target, "failed")
+        self.send(dict(op="close", id=peer["id"]))
+        self.expect(peer, "closed")
+        self.finish()
+
+    def test_player_and_settings(self):
+        self.start()
+        for page in (opening(url=PLAYER, reader=True, playerURL=EMBED),
+                     opening(url="chrome-untrusted://athena-settings/")):
+            self.send(page)
+            self.expect(page, "attached")
+        self.finish()
+
     def test_invalid_commands(self):
         valid = opening()
         malformed = [dict(op="unknown"), dict(reader=1), dict(reader=None), dict(unexpected=True),
                      dict(id=str(uuid.uuid4()).upper()), dict(width=True), dict(height=2.5),
                      dict(width=0), dict(height=4097), dict(token="AA"*32), dict(token="ab")]
-        for url in [URL.replace("127.0.0.1", host) for host in ("localhost", "user@127.0.0.1")]+[
-                URL+"#fragment", URL+"/", URL.lower(), URL.replace("8080", "0"),
-                URL.replace("8080", "65536"), URL.replace("/index", "/../index")]:
+        malformed.extend([dict(reader=True), dict(url=READER), dict(url=PLAYER, reader=True),
+                          dict(playerURL=EMBED), dict(url=PLAYER, reader=True, playerURL=EMBED+"&extra=1"),
+                          dict(url=PLAYER, reader=True, playerURL=EMBED.replace(".com/", ".com.example/"))])
+        for url in ["http://127.0.0.1:8080/", URL+"#fragment", URL+"/", URL.upper(),
+                    URL+"../", URL.replace("athena-chat", "other"), URL+"?a#fragment"]:
             malformed.append(dict(url=url))
         frames = [frame(opening(**fields)) for fields in malformed]
         frames.extend([frame(valid).decode().strip().encode("utf-16-le")+b"\n", frame(valid)*2, b" "*8192+b"\n", frame(valid)[:-1], b"\xff\n", b"\n"])

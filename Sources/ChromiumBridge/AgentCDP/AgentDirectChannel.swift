@@ -835,7 +835,7 @@ extension AgentDirectChannelRegistry {
 
         func restore(sameTab: Bool, activate: Bool) -> Bool {
             let valid = sameTab && tab?.webContentView === view
-            let success = lease.finish(restore: valid) { PhiLabDetach(session) }
+            let success = lease.finish(restore: valid) { PhiDetachGuest(session) }
             guard let view, let window else { return false }
             if activate && success {
                 window.makeKeyAndOrderFront(nil)
@@ -1088,7 +1088,7 @@ extension AgentDirectChannelRegistry {
                   page.matches(liveTab(target: target, profile: request.profileId)),
                   registry.isReclaimed(tabId: claim.tabID) else { return reject() }
             if type == "agentSpace.athena.resize" {
-                guard let size = request.size, PhiLabResize(page.session, size.0, size.1) else { return reject() }
+                guard let size = request.size, PhiResizeGuest(page.session, size.0, size.1) else { return reject() }
                 connection.sendResult(clientId: clientId, responseJson: request.result("interactive"))
             } else {
                 guard endPreview(page, activate: true) else { return reject() }
@@ -1623,7 +1623,7 @@ extension AgentDirectChannelRegistry {
             return
         case .info: break
         case .resize:
-            guard let size = command.size, let hosted = page.hosted, PhiLabResize(hosted.session, size.0, size.1)
+            guard let size = command.size, let hosted = page.hosted, PhiResizeGuest(hosted.session, size.0, size.1)
             else { return reject() }
         case .navigate:
             guard let url = command.url else { return reject() }

@@ -8,6 +8,7 @@
 #import <Cocoa/Cocoa.h>
 #import "PhiApplication.h"
 #import "ChromiumLauncher.h"
+#import "../ChromiumBridge/PhiEmbeddedViewClient.h"
 #import "PhiLogging.h"
 #import "Phi-Swift.h"
 
@@ -17,13 +18,13 @@
 #import <unistd.h>
 // The launcher passes one send right in slot 2. Take it before AppKit
 // initializes, then keep it out of the guest's own child processes.
-static mach_port_t labPort;
-mach_port_t PhiLabTakePort(void) {
-    mach_port_t port = labPort;
-    labPort = MACH_PORT_NULL;
+static mach_port_t guestPort;
+mach_port_t PhiTakeGuestPort(void) {
+    mach_port_t port = guestPort;
+    guestPort = MACH_PORT_NULL;
     return port;
 }
-static mach_port_t inheritLabPort(void) {
+static mach_port_t inheritGuestPort(void) {
     mach_port_array_t ports = NULL;
     mach_msg_type_number_t count = 0;
     if (mach_ports_lookup(mach_task_self(), &ports, &count) != KERN_SUCCESS) return MACH_PORT_NULL;
@@ -46,9 +47,8 @@ static BOOL matchesDocumentHost(void) {
 #else
     pid_t parent = getppid();
     if (parent <= 1) return NO;
-    NSString *channel = NSBundle.mainBundle.bundleIdentifier;
-    NSString *host = [channel isEqualToString:@"com.phibrowser.canary.Mac"]
-        ? @"com.phibrowser.canary.athena" : @"com.phibrowser.athena";
+    NSString *host = PhiDocumentHostIdentifier();
+    if (!host) return NO;
     NSString *policy = [NSString stringWithFormat:
         @"anchor apple generic and identifier \"%@\" and certificate leaf[subject.OU] = \"87DQ3HMK5G\"", host];
     SecCodeRef code = NULL;
@@ -87,12 +87,6 @@ static BOOL observeDocumentHost(pid_t parent) {
 }
 
 int main(int argc, const char * argv[]) {
-#if PHI_OSS_BUILD
-    if (argc > 2 && !strcmp(argv[1], "--athena-native-lab") &&
-        !strcmp(argv[2], "--athena-layer-probe")) {
-        labPort = inheritLabPort();
-    }
-#endif
     BOOL temporarySpace = argc > 1 && !strcmp(argv[1], "--athena-temporary-space");
     BOOL pageGuest = argc > 1 && !strcmp(argv[1], "--athena-page-guest");
 #if ATHENA_LIVE_QA
@@ -102,8 +96,8 @@ int main(int argc, const char * argv[]) {
 #endif
     if ((temporarySpace || liveCheck) && (argc < 3 || strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir=")))) return 31;
     if (pageGuest) {
-        labPort = inheritLabPort();
-        if (!MACH_PORT_VALID(labPort) || argc < 3 ||
+        guestPort = inheritGuestPort();
+        if (!MACH_PORT_VALID(guestPort) || argc < 3 ||
             strncmp(argv[2], "--user-data-dir=", strlen("--user-data-dir="))) return 31;
     }
     @try {

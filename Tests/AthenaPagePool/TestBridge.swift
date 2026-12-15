@@ -35,7 +35,8 @@ func PhiConnectAthenaPool() -> Any? {
     trace("connected")
     return Pool()
 }
-func PhiOpenAthenaView(_ pool: Any, _ address: String, _ token: String, _ service: String,
+func PhiOpenAthenaView(_ pool: Any, _ address: String, _ playerURL: String?,
+                       _ send: @escaping (String, Data, @escaping (Data?) -> Void) -> Void, _ service: String,
                        _ reader: Bool, _ width: Int32, _ height: Int32) -> Any? {
     precondition(pool is Pool && service.hasPrefix("com.phibrowser.athena.view."))
     let id = String(service.suffix(36))
@@ -43,16 +44,25 @@ func PhiOpenAthenaView(_ pool: Any, _ address: String, _ token: String, _ servic
     if address.hasSuffix("?reject") { return nil }
     let child = Child(id)
     if address.hasSuffix("?lost") { child.connected = false }
+    if address.hasSuffix("?send") {
+        send("resource", Data("index.html".utf8)) { response in
+            trace("reply \(id) \(response?.count ?? -1)")
+        }
+    }
     return child
 }
+func PhiPushAthenaEvent(_ child: Any, _ json: String) -> Bool {
+    trace("event \((child as! Child).id) \(json)")
+    return json != "reject"
+}
 func PhiPairedViewConnected(_ child: Any) -> Bool { (child as! Child).connected }
-func PhiLabResize(_ child: Any, _ width: Int32, _ height: Int32) -> Bool {
+func PhiResizeGuest(_ child: Any, _ width: Int32, _ height: Int32) -> Bool {
     let page = child as! Child
     trace("resize \(page.id) \(width) \(height)")
     if width == 17 { page.connected = false }
     return width != 18
 }
-func PhiLabDetach(_ child: Any) -> Bool {
+func PhiDetachGuest(_ child: Any) -> Bool {
     trace("detach \((child as! Child).id)")
     return true
 }

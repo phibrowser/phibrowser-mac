@@ -862,6 +862,10 @@ class WebContentViewController: NSViewController {
 
         // The task publisher never fires for a user Space (there is no task),
         // so the pill over a browser-reported drive follows this instead.
+        NotificationCenter.default.publisher(for: .athenaSidebarAvailabilityChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateAgentSpaceOverlay() }
+            .store(in: &cancellables)
         AgentUserSpaceDriveRegistry.shared.driveStateChanged
             .receive(on: DispatchQueue.main)
             .sink { [weak self] tabId in
@@ -4163,6 +4167,7 @@ class WebContentViewController: NSViewController {
             updateUserSpaceDriveOverlay()
             return
         }
+        agentSpaceOverlay.onSendToAthena = nil
         showAgentSpaceOverlay()
         var display = task
         // Live cursor state streams through `cursorMoved`; the side store
@@ -4190,6 +4195,13 @@ class WebContentViewController: NSViewController {
               AgentUserSpaceDriveRegistry.shared.record(forTabId: tabId) != nil else {
             hideAgentSpaceOverlay()
             return
+        }
+        agentSpaceOverlay.onSendToAthena = nil
+        if let tab = associatedTab, AgentDirectChannelRegistry.shared.canOfferToAthena(tab) {
+            agentSpaceOverlay.onSendToAthena = { [weak self, weak tab] in
+                guard let tab, self?.associatedTab === tab else { return }
+                AgentDirectChannelRegistry.shared.offerToAthena(tab)
+            }
         }
         showAgentSpaceOverlay()
         agentSpaceOverlay.update(with: userSpaceDriveDisplayTask(tabId: tabId))

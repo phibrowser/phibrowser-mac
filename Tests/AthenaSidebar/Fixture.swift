@@ -80,6 +80,19 @@ final class Tab {
     func stopLoading() { operations.append("stop") }
     func close() { operations.append("close") }
 }
+final class NSSavePanel {
+    var collectionBehavior: Set<Behavior> = []
+    enum Behavior { case fullScreenAuxiliary }
+    var cancelled = false
+    func cancel(_ sender: Any?) { cancelled = true }
+    func orderFrontRegardless() {}
+    func makeKeyAndOrderFront(_ sender: Any?) {}
+}
+final class NSWorkspace {
+    static let shared = NSWorkspace()
+    var frontmostApplication: NSWorkspace? { self }
+    var processIdentifier: pid_t = 123
+}
 final class NSWindow {
     var isVisible = false
     func close() {}
@@ -89,7 +102,9 @@ final class NSWindow {
     var focusedPage = false
     func makeFirstResponder(_ value: Any?) { focusedPage = value != nil }
 }
-enum NSApp { static func activate(ignoringOtherApps: Bool) {} }
+class App { func activate(ignoringOtherApps: Bool) {} }
+final class PhiBackgroundApplication: App { func activateFilePanel(_ panel: NSSavePanel) {} }
+let NSApp: App = App()
 final class Space {
     let spaceId: String
     var profileId: String
@@ -276,7 +291,7 @@ final class AgentDirectChannelRegistry {
     class HostedTab {
         let request: PreviewRequest
         let session = NSObject()
-        let view: NativeView
+        let view: NativeView!
         init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) {
             guard let view = tab.webContentView, view.window != nil, !view.remote,
                   request.serviceName == "com.phibrowser.athena.view." + request.attachmentId.uuidString.lowercased()
@@ -297,6 +312,7 @@ final class AgentDirectChannelRegistry {
             String(decoding: try! JSONSerialization.data(withJSONObject: value), as: UTF8.self)
         }
     }
+    func sidebarPeer(_ id: String) -> pid_t? { 123 }
     func isLive(connectionId: String) -> Bool { true }
     @MainActor func send(_ peer: AgentDirectConnection, _ id: Int, _ op: String, _ fields: [String: Any]) {
         let command = SidebarCommand(type: SidebarCommand.prefix + op, fields: fields)!

@@ -202,8 +202,15 @@ final class AgentDirectChannelRegistry {
     private var pending: [String: Pending] = [:]
 
     private var menuObserver: NSObjectProtocol?
+    private var filePanelObserver: NSObjectProtocol?
 
     private init() {
+        filePanelObserver = NotificationCenter.default.addObserver(
+            forName: .init("PhiPageFilePanelRequest"), object: nil, queue: nil
+        ) { [weak self] notification in
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated { self?.requestSidebarPanel(notification) }
+        }
         menuObserver = NotificationCenter.default.addObserver(
             forName: .init("PhiPageContextMenuRequest"), object: nil, queue: nil
         ) { [weak self] notification in
@@ -213,6 +220,7 @@ final class AgentDirectChannelRegistry {
     }
 
     deinit {
+        if let filePanelObserver { NotificationCenter.default.removeObserver(filePanelObserver) }
         if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     }
 
@@ -292,6 +300,11 @@ final class AgentDirectChannelRegistry {
     }
 
     /// Whether the channel `connectionId` is still open.
+    private func sidebarPeer(_ id: String) -> pid_t? {
+        lock.lock(); defer { lock.unlock() }
+        return connections[id]?.agentPid
+    }
+
     func isLive(connectionId: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return connections[connectionId] != nil
@@ -1366,6 +1379,53 @@ extension AgentDirectChannelRegistry {
     }
 
     @MainActor
+    fileprivate func requestSidebarPanel(_ notification: Notification) {
+        guard let parent = notification.object as? NSWindow,
+              let request = notification.userInfo?["request"] as? NSMutableDictionary,
+              let panel = request["panel"] as? NSSavePanel else { return }
+        let matches = sidebarTabs.values.filter { $0.hosted?.view?.window === parent }
+        guard !matches.isEmpty else { return }
+        request["cancel"] = true
+        let drives = AgentUserSpaceDriveRegistry.shared
+        guard matches.count == 1, let page = matches.first, let host = page.hosted,
+              page.permitted(), let tab = page.current(), page.filePanel == nil,
+              !drives.isDriven(tabId: tab.guid), let pid = sidebarPeer(page.owner),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+
+        page.filePanel = panel
+        let tabID = tab.guid
+        page.panelChanges = Publishers.Merge3(
+            tab.$url.removeDuplicates().dropFirst().map { _ in () },
+            tab.$isLoading.removeDuplicates().dropFirst().map { _ in () },
+            drives.driveStateChanged.filter { $0 == tabID }.map { _ in () }
+        ).sink { [weak page] _ in page?.cancelPanel() }
+
+        // The original Chromium delegate retains the security checks and
+        // file selection callback. Never send a file URL over the agent socket.
+        let validate: @convention(block) () -> Bool = { [weak self, weak page, weak host, weak tab, weak panel] in
+            guard let self, let page, let panel, page.filePanel === panel else { return false }
+            page.filePanel = nil
+            page.panelChanges = nil
+            guard let host, let tab, page.hosted === host, self.sidebarPeer(page.owner) == pid,
+                  page.permitted(), page.current() === tab, !drives.isDriven(tabId: tabID) else { return false }
+            return true
+        }
+        request["validate"] = validate as AnyObject
+        request["cancel"] = false
+        panel.collectionBehavior.insert(.fullScreenAuxiliary)
+        DispatchQueue.main.async { [weak page, weak panel] in
+            guard let panel, let page, page.filePanel === panel else { return }
+            panel.orderFrontRegardless()
+            if let app = NSApp as? PhiBackgroundApplication {
+                app.activateFilePanel(panel)
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    @MainActor
     fileprivate func requestSidebarMenu(_ notification: Notification) {
         guard let source = notification.object as? NSView,
               let request = notification.userInfo?["request"] as? [String: Any],
@@ -1652,6 +1712,15 @@ extension AgentDirectChannelRegistry {
         private enum Presentation { case opening, attached(HostedTab), parked }
         private var presentation = Presentation.opening
         var menu: SidebarMenu?
+        weak var filePanel: NSSavePanel?
+        var panelChanges: AnyCancellable?
+
+        func cancelPanel() {
+            let current = filePanel
+            filePanel = nil
+            panelChanges = nil
+            current?.cancel(nil)
+        }
 
         func ownsMenuSource(_ source: NSView) -> Bool {
             guard hosted != nil, let view = originalView, let window = originalWindow,
@@ -1898,6 +1967,7 @@ extension AgentDirectChannelRegistry {
 
         func park(_ tab: Tab) -> Bool {
             menu = nil
+            cancelPanel()
             if parked { return current() === tab }
             guard let page = hosted, borrowed || originalWindow?.isVisible == false,
                   page.restore(sameTab: true, activate: false) else { return false }
@@ -1955,6 +2025,7 @@ extension AgentDirectChannelRegistry {
         @discardableResult
         func finish(activate: Bool) -> Bool {
             menu = nil
+            cancelPanel()
             guard let windowID else { return false }
             self.windowID = nil
             let window = BrowserWindowControllersManager.shared.controller(for: windowID)

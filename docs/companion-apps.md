@@ -669,3 +669,16 @@ The isolated suite exercises synchronous notification delivery with
 simulated views, sockets and callbacks. On a signed pair, verify the
 clipboard or saved file directly. A successful dispatch alone cannot
 confirm that Chromium completed the operation.
+
+### File panels in a hosted tab
+
+A hidden window cannot present a visible sheet. Since 2026-12-15
+the Mac file dialog bridge synchronously posts `PhiPageFilePanelRequest`
+before presenting the system panel. Phi opts in only for a matching
+hosted sidebar window, authenticated foreground peer and user-controlled
+tab. Unmatched browser windows continue down the normal presentation path.
+A rejected request is cancelled. The panel runs independently and its
+completion rechecks the same live host and tab before Chromium receives a
+selection. Navigation, a change of driver, parking or releasing the tab
+invalidates the panel. Chromium owns the delegate, file filters and
+download, and no filenames or cookies cross the sidebar socket.

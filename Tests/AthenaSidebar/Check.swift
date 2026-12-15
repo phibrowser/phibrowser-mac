@@ -82,6 +82,36 @@
             return payload(personal.results[50])["menuPerformed"] as? Bool == true
         }
         let native = tab.webContentView!
+        func panel(_ window: NSWindow, _ file: NSSavePanel) -> NSMutableDictionary {
+            let request = NSMutableDictionary(dictionary: ["panel": file])
+            NotificationCenter.default.post(name: .init("PhiPageFilePanelRequest"),
+                object: window, userInfo: ["request": request])
+            return request
+        }
+        func validate(_ request: NSMutableDictionary) -> Bool {
+            let callback = unsafeBitCast(request["validate"] as AnyObject, to: (@convention(block) () -> Bool).self)
+            return callback()
+        }
+        let panelOwner = native.window!
+        precondition(panel(NSWindow(), NSSavePanel())["cancel"] == nil)
+        NSWorkspace.shared.processIdentifier = 321
+        precondition(panel(panelOwner, NSSavePanel())["cancel"] as? Bool == true)
+        NSWorkspace.shared.processIdentifier = 123
+        let firstPanel = NSSavePanel()
+        let active = panel(panelOwner, firstPanel)
+        precondition(active["cancel"] as? Bool == false)
+        precondition(panel(panelOwner, NSSavePanel())["cancel"] as? Bool == true)
+        precondition(validate(active) && !validate(active))
+        let stale = panel(panelOwner, firstPanel)
+        tab.isLoading = true
+        tab.isLoading = false
+        precondition(firstPanel.cancelled && !validate(stale))
+        let drivenPanel = NSSavePanel()
+        let driving = panel(panelOwner, drivenPanel)
+        drives.driver = tab.guid
+        precondition(drivenPanel.cancelled && !validate(driving))
+        precondition(panel(panelOwner, NSSavePanel())["cancel"] as? Bool == true)
+        drives.driver = nil
         let inner = NativeView()
         inner.window = native.window
         inner.superview = native

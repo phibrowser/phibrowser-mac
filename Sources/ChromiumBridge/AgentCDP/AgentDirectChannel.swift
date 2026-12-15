@@ -838,6 +838,7 @@ extension AgentDirectChannelRegistry {
             let success = lease.finish(restore: valid) { PhiDetachGuest(session) }
             guard let view, let window else { return false }
             if activate && success {
+                guard ApplicationState.promoteAthenaBrowser() else { return false }
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 window.makeFirstResponder(view)
@@ -1487,21 +1488,21 @@ extension AgentDirectChannelRegistry {
             let tab = original
             let same = window === controller && tab != nil && window?.browserState.focusingTab === tab
             let restored = parked || hosted?.restore(sameTab: same, activate: false) == true
-            if activate && restored && same, let session = controller as? SpaceSessionWindowController {
-                slot?.presentRequestedSession(session)
-                session.window?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-                if let view = tab?.webContentView { session.window?.makeFirstResponder(view) }
-            }
             presentation = .opening
-            if !activate, let window {
+            if activate && restored && same, let session = controller as? SpaceSessionWindowController,
+               slot?.returnSidebarSession(session) == true {
+                if let view = tab?.webContentView { session.window?.makeFirstResponder(view) }
+                return true
+            }
+            // A failed explicit promotion must also release the hidden tab.
+            if let window {
                 if same { tab?.webContentWrapper?.close() }
                 else if controller == nil && window.browserState.tabs.count <= 1 &&
                           window.lifecycleWindow === createdWindow { window.closeChromiumWindow() }
-            } else if !activate && controller == nil && window == nil {
+            } else if controller == nil {
                 createdWindow?.close()
             }
-            return restored && same
+            return !activate && restored && same
         }
     }
 

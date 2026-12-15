@@ -18,6 +18,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
     if (argc < 2 || !argv || !argv[1]) return NO;
 #if ATHENA_LIVE_QA
     if (!strcmp(argv[1], "--athena-live-check")) return YES;
+    if (argc == 3 && !strcmp(argv[1], "--athena-background")) return YES;
 #endif
     return !strcmp(argv[1], "--athena-page-guest") || !strcmp(argv[1], "--athena-temporary-space");
 }
@@ -178,6 +179,11 @@ static BOOL isDisposablePage(int argc, const char **argv) {
                 // Build the minimal Chromium argv for the embedded launch.
                 NSMutableArray<NSString *> *arguments = [NSMutableArray array];
                 [arguments addObject:@"Phi"];
+                if (launchArgc == 2 && !strcmp(launchArgv[1], "--athena-background")) {
+                    // A racing second startup reaches the profile singleton.
+                    // Chromium honors this switch on initial and forwarded launches.
+                    [arguments addObject:@"--no-startup-window"];
+                }
 
                 // Set the channel default before forwarding explicit launch overrides.
 #if NIGHTLY_BUILD

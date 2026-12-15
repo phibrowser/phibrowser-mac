@@ -24,3 +24,5 @@ swiftc -warnings-as-errors -parse-as-library -D ATHENA_LIVE_QA \
 "$work/role" --athena-temporary-space
 "$work/role" --athena-live-check
 "$work/role" --no-first-run --athena-page-guest
+"$work/role" --athena-background
+"$work/role" --athena-background --user-data-dir=/unused

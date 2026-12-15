@@ -77,7 +77,12 @@
         AgentUserSpaceDriveRegistry.shared.driver = nil
         registry.send(personal, 6, "close", ["attachmentId": first])
         precondition(tab.operations.last == "close")
+        precondition(ApplicationState.promotions == 0)
+        precondition(windows.values.allSatisfy { $0.slot?.isAthenaSidebarHidden == true })
         registry.send(work, 7, "return", ["attachmentId": second])
+        precondition(ApplicationState.promotions == 1)
+        precondition(windows[2]!.slot?.isAthenaSidebarHidden == false)
+        precondition(windows[1]!.slot?.isAthenaSidebarHidden == true)
         precondition(work.results[7]?.contains("returned") == true && sibling.operations.isEmpty)
         precondition(windows[2]!.slot?.returned == "two")
         let privateWindow = AgentDirectConnection()
@@ -118,10 +123,26 @@
         registry.send(own, 2, "open", chosen)
         for _ in 0..<50 where own.results[2] == nil { try? await Task.sleep(for: .milliseconds(10)) }
         precondition(own.results[2]?.contains(requested) == true)
+        precondition(ApplicationState.promotions == 1)
+        ApplicationState.isTemporarySpace = true
         registry.send(own, 3, "return", ["attachmentId": first])
+        precondition(ApplicationState.promotions == 2)
+        precondition(AgentDirectChannelRegistry.returnedTemporarySpace)
+        ApplicationState.isTemporarySpace = false
         precondition(own.results[3]?.contains("returned") == true)
         registry.disconnect(own)
         precondition(manager.spaces.last?.spaceId == requested)
+        let denied = AgentDirectConnection()
+        registry.send(denied, 1, "open", initial)
+        for _ in 0..<50 where denied.results[1] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        precondition(denied.results[1]?.contains("attached") == true)
+        let latest = manager.slots.last!
+        let hidden = latest.visibleController!.focusingTab!
+        ApplicationState.mayPromote = false
+        registry.send(denied, 2, "return", ["attachmentId": first])
+        precondition(denied.results[2] == "error")
+        precondition(latest.isAthenaSidebarHidden && latest.returned == nil)
+        precondition(hidden.operations == ["close"])
         print("Sidebar command and ownership checks passed")
     }
 }

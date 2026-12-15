@@ -201,9 +201,10 @@ Since 2026-12-15 the document guest uses an accessory application and
 suppresses activation and local shell ordering. Chromium still creates a
 bootstrap window for the session, which must stay offscreen throughout
 startup, tab requests and reopen events. Only Athena presents and focuses
-the Remote Cocoa widgets. The regular browser, signed live fixture and
-temporary Space handback retain normal AppKit activation. The document
-guest skips main menu observers and the normal update and account startup.
+the Remote Cocoa widgets. The regular browser and signed live fixture
+retain normal AppKit activation. A temporary Space stays hidden until
+explicit handback. The document guest skips main menu observers and the
+normal update and account startup.
 
 For a signed pair, check the guest PID's activation policy and onscreen
 windows during startup and while entering text. The guest should have

@@ -3286,7 +3286,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     @objc func windowRequestedPresentation(_ windowId: Int64, activate: Bool) {
         MainActor.assumeIsolated {
-            guard !ApplicationState.isAthenaDocumentGuest else { return }
+            guard !ApplicationState.isAthenaBackgroundHidden else { return }
             // A temporary Space belongs to Athena until explicit handback.
             // Chromium's startup Show must not activate its bootstrap shell.
             // Handback presents the chosen session directly in AgentDirectChannel.
@@ -3745,9 +3745,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         }
         let controller = AppController()
         _Store.app = controller
-        if ApplicationState.isAthenaDocumentGuest {
-            NSApp = PhiDocumentGuestApplication.shared
-            guard NSApp is PhiDocumentGuestApplication, NSApp.setActivationPolicy(.accessory) else { exit(59) }
+        if ApplicationState.startsHidden {
+            NSApp = PhiBackgroundApplication.shared
+            guard NSApp is PhiBackgroundApplication, NSApp.setActivationPolicy(.accessory) else { exit(59) }
         } else {
             NSApp = PhiApplication.shared
         }
@@ -4559,6 +4559,10 @@ private enum AthenaPageGuest {
               URL(fileURLWithPath: profile).deletingLastPathComponent().lastPathComponent.hasPrefix("AthenaPage-")
         else { exit(32) }
         let parent = getppid()
+        if ApplicationState.isAthenaBackgroundFixture {
+            AgentCDPListener.shared.start()
+            return
+        }
         if ApplicationState.isTemporarySpace {
             startTemporarySpace(parent: parent)
             return

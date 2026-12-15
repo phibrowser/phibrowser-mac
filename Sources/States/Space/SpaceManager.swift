@@ -10665,6 +10665,9 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     private(set) var awaitsInitialChromiumShow = false
+    // Unlike a dormant session, a sidebar shell cannot be revealed by
+    // Chromium Show(), even after the process has other visible windows.
+    private(set) var isAthenaSidebarHidden = false
 
     func prepareShellForChromiumWindow(windowId: Int, frame: NSRect,
                                        waitsForShow: Bool) -> ShellWindowCoordinator {
@@ -10921,7 +10924,7 @@ final class SpaceWindowSlot: ObservableObject {
         retitleShell(presenting: controller,
                      inPlaceholderMode: controller.browserState.isInPlaceholderMode)
         Self.setRestoredSiblingConcealedIfSupported(false, windowId: Int64(controller.windowId))
-        if !awaitsInitialChromiumShow {
+        if !awaitsInitialChromiumShow && !isAthenaSidebarHidden {
             if shell.window.isMiniaturized {
                 shell.window.deminiaturize(nil)
             }
@@ -11144,6 +11147,7 @@ final class SpaceWindowSlot: ObservableObject {
               manager.spaces.contains(where: { $0 === space }), windowsBySpaceId.isEmpty,
               activeSpaceId == space.spaceId, !isAwaitingSpawnedWindow else { return nil }
         let incognito = SpaceManager.isIncognitoSpaceId(space.spaceId)
+        isAthenaSidebarHidden = true
         awaitsInitialChromiumShow = true
         manager.currentSpawn = SpaceManager.SpawnContext(slot: self, spaceId: space.spaceId, inheritedFrame: nil)
         defer { manager.currentSpawn = nil }
@@ -11665,11 +11669,21 @@ final class SpaceWindowSlot: ObservableObject {
         visibleController?.isDormant == true
     }
 
+    /// Only the original session's authenticated return may reveal this shell.
+    @MainActor
+    func returnSidebarSession(_ controller: SpaceSessionWindowController) -> Bool {
+        guard isAthenaSidebarHidden, windowsBySpaceId[controller.spaceId] === controller,
+              visibleController === controller, ApplicationState.promoteAthenaBrowser() else { return false }
+        isAthenaSidebarHidden = false
+        presentRequestedSession(controller)
+        return true
+    }
+
     /// Chromium asked for `controller`'s window on screen. Switches to its
     /// Space when it is a background session, then fronts the shell and the
     /// app — what an activating Show() of a real window did.
     func presentRequestedSession(_ controller: SpaceSessionWindowController, activate shouldActivate: Bool = true) {
-        guard windowsBySpaceId[controller.spaceId] === controller else { return }
+        guard !isAthenaSidebarHidden, windowsBySpaceId[controller.spaceId] === controller else { return }
         if restoredSiblingsAwaitingPresent.contains(controller.spaceId) {
             AppLogInfo("[SpaceWindowSlot] presentRequestedSession(\(controller.spaceId)) dropped: restored sibling not yet surfaced")
             return
@@ -13443,7 +13457,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// user is looking at, never key and without activating the app; a
     /// later switch to the Space fronts it through the normal path.
     func orderBackSpawnedWindow(_ controller: SpaceSessionWindowController) {
-        guard let shell else { return }
+        guard !isAthenaSidebarHidden, let shell else { return }
         awaitsInitialChromiumShow = false
         if !shell.window.isVisible {
             shell.window.orderBack(nil)

@@ -197,6 +197,20 @@ inherited Mach right for all views. Each document uses a separate
 WebContents outside the launch tab strip. Chromium owns navigation,
 storage partitioning and Reader isolation.
 
+Since 2026-12-15 the document guest uses an accessory application and
+suppresses activation and local shell ordering. Chromium still creates a
+bootstrap window for the session, which must stay offscreen throughout
+startup, tab requests and reopen events. Only Athena presents and focuses
+the Remote Cocoa widgets. The regular browser, signed live fixture and
+temporary Space handback retain normal AppKit activation. The document
+guest skips main menu observers and the normal update and account startup.
+
+For a signed pair, check the guest PID's activation policy and onscreen
+windows during startup and while entering text. The guest should have
+neither a Dock tile nor an onscreen window. Verify the daily browser
+still activates, a returned temporary Space appears and Chat accepts
+keyboard input with Athena in front.
+
 Each UTF-8 JSON line on stdin carries a lowercase document UUID in `id`
 and an operation in `op`. Open, resize and close are limited to 8192 bytes
 including LF. Open specifies dimensions from 1 to 4096, a Reader boolean

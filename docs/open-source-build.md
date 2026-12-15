@@ -233,6 +233,13 @@ keeps blocked stdout off the UI thread. At most 256 callbacks may be pending.
 Replies for a closed document or a different ID are ignored. EOF cancels
 callbacks, detaches remaining views and exits on the main thread.
 
+Since 2026-12-15 the document pool observes Chromium's synchronous quit
+and cancellation notifications before dispatching startup. During quit
+Chromium closes the hidden shell before AppKit's termination delegate
+runs. Suspend the watchdog while Chromium retires the documents so this
+interval cannot cause exit 37. A cancelled quit restores checks. Unexpected
+loss of a connected shell still exits 37.
+
 Run `build-scripts/test-athena-page-pool.sh` to check the Objective-C ABI
 and Swift pipe loop with a substitute launcher and native provider. A signed
 build must separately verify concurrent painting, input, Reader isolation,

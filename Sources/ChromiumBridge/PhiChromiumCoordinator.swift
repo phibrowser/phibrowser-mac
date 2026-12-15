@@ -3754,6 +3754,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         NSApp.delegate = controller
         if !ApplicationState.isAthenaDocumentGuest { controller.startObservingMainMenu() }
         if ApplicationState.isAthenaPage {
+            // Subscribe before dispatching startup. A quit can arrive before
+            // Chromium finishes creating the hidden browser window.
+            if ApplicationState.isAthenaDocumentGuest {
+                MainActor.assumeIsolated { _ = AthenaPagePool.shared }
+            }
             DispatchQueue.main.async { AthenaPageGuest.start() }
         }
         #if PHI_OSS_BUILD && PHI_LAYER_PROBE
@@ -4547,7 +4552,7 @@ private enum AthenaPageGuest {
         }
         if CommandLine.arguments.dropFirst().first == "--athena-page-guest",
            CommandLine.arguments.dropFirst(3).contains("--athena-multi-page") {
-            AthenaPagePool().start(parent: parent)
+            AthenaPagePool.shared.start(parent: parent)
             return
         }
         #if ATHENA_LIVE_QA
@@ -4816,7 +4821,23 @@ private enum AthenaPageCommand {
 }
 
 @MainActor
-private final class AthenaPagePool {
+private final class AthenaPagePool: NSObject {
+    static let shared = AthenaPagePool()
+    private var quitting = false
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(quitRequested),
+                           name: .init("PhiWillTryToTerminateApplicationNotification"), object: nil)
+        center.addObserver(self, selector: #selector(quitCancelled),
+                           name: .init("PhiDidCancelTerminateApplicationNotification"), object: nil)
+    }
+
+    @objc private func quitRequested(_ note: Notification) { quitting = true }
+    @objc private func quitCancelled(_ note: Notification) { quitting = false }
+
+
     private enum Page {
         case pending(AthenaPageCommand.Document)
         case attached(AnyObject)
@@ -4837,9 +4858,10 @@ private final class AthenaPagePool {
     private var channel: AnyObject?
     private var pages = [String: Page]()
     private var stableWindow: Int64?
-    private let deadline = ProcessInfo.processInfo.systemUptime + 20
+    private var deadline: TimeInterval = 0
 
     func start(parent: pid_t) {
+        deadline = ProcessInfo.processInfo.systemUptime + 20
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated { self.tick(parent: parent) }
         }
@@ -4853,6 +4875,9 @@ private final class AthenaPagePool {
 
     private func tick(parent: pid_t) {
         guard getppid() == parent else { finish(0) }
+        // Chromium closes its windows before AppKit's termination delegate
+        // runs. Let Chromium finish guest teardown without racing exit(37).
+        guard !quitting else { return }
         let now = ProcessInfo.processInfo.systemUptime
         for (key, request) in requests where now >= request.deadline {
             requests.removeValue(forKey: key)?.reply(nil)

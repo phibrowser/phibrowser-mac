@@ -8,7 +8,13 @@ fixture="$root/Tests/AthenaPagePool"
     cat "$fixture/TestBridge.swift"
     sed -n '/^\/\/ MARK: - Athena multi-page guest$/,/^\/\/ MARK: - End Athena multi-page guest$/p' \
         "$root/Sources/ChromiumBridge/PhiChromiumCoordinator.swift"
-    echo 'MainActor.assumeIsolated { AthenaPagePool().start(parent: getppid()) }'
+    echo 'MainActor.assumeIsolated {'
+    echo '    let pool = AthenaPagePool.shared'
+    echo '    if CommandLine.arguments.contains("--quit-before-start") {'
+    echo '        NotificationCenter.default.post(name: .init("PhiWillTryToTerminateApplicationNotification"), object: nil)'
+    echo '    }'
+    echo '    pool.start(parent: getppid())'
+    echo '}'
     echo 'RunLoop.main.run()'
 } > "$work/main.swift"
 cp "$root/Sources/ChromiumBridge/PhiEmbeddedViewClient.h" "$work/Bridge.h"

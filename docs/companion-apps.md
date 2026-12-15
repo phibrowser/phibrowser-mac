@@ -619,3 +619,25 @@ The isolated sidebar suite covers single and multiple tab loans, a local
 switch during a remote lease, parking, resuming, explicit return and
 socket loss. Verify actual view reparenting, painting and the visible
 window list separately on a signed pair.
+
+### Inspecting an attached page (2026-12-15)
+
+Chromium's View Source creates another foreground tab and docked
+DevTools adds a second view to the page host. Either operation previously
+invalidated the sidebar attachment. For an active sidebar tab, Phi now
+presents these browser-created views in independent native panels.
+It leaves the original page, its remote lease and input ownership intact.
+
+A source panel requires the same window, exactly one current attachment
+for the complete HTTP(S) URL and a matching opener when Chromium provides
+one. It shows the WebContents Chromium created, preserving its original
+navigation entry and cache isolation. Only the matching tab and window
+may receive DevTools callbacks. While Phi presents the inspector separately,
+its layout callbacks cannot resize or hide the remote page. Closing a
+panel must never toggle DevTools on a different tab.
+
+These panels grant no new sidebar URL schemes or commands. The offline
+sidebar suite checks identity mismatches, unsafe schemes, parked pages
+and the normal navigation boundary. On a signed pair, verify source and
+inspection from the actual context menu, close each panel and verify the
+original widget still responds without changing its target ID.

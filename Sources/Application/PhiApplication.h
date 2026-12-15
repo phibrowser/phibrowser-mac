@@ -20,4 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// Only the authenticated document process uses this application class.
+@interface PhiDocumentGuestApplication : PhiApplication
+@end
+
 NS_ASSUME_NONNULL_END

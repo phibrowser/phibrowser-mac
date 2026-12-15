@@ -11,6 +11,9 @@ import SwiftUI
 @objc class PhiChromiumCoordinator: NSObject {
     @objc static var shared = PhiChromiumCoordinator()
 
+    @MainActor private var sidebarSources: [Int: SidebarInspectionPanel] = [:]
+    @MainActor private var sidebarInspectors: [Int: SidebarInspectionPanel] = [:]
+
     /// App-scoped download events for aggregate views spanning browser windows.
     let downloadEvents = PassthroughSubject<ChromiumDownloadEvent, Never>()
 
@@ -3441,6 +3444,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         AppLogDebug("[Tab] newTabCreated: \(tabInfo) \n, windowId: \(windowId)")
 
         let (tab, creationContext) = makeTab(fromBridgeInfo: tabInfo, windowId: windowId)
+        if tab.url?.hasPrefix("view-source:") == true, Thread.isMainThread,
+           MainActor.assumeIsolated({
+               showSidebarSource(tab, openerID: creationContext.openerTabId ?? creationContext.sourceTabId)
+           }) { return }
         let id = tab.guid
         AppLogDebug(
             "[NativeTab] mac newTabCreated " +
@@ -3673,6 +3680,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // below must still fire.
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                if sidebarSources[tabId.intValue]?.windowID == windowId.intValue {
+                    sidebarSources.removeValue(forKey: tabId.intValue)?.invalidate()
+                }
+                if sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue {
+                    sidebarInspectors.removeValue(forKey: tabId.intValue)?.invalidate()
+                }
                 // nil window (already torn down) → nothing to detach.
                 let controller = BrowserWindowControllersManager.shared
                     .controller(for: windowId.intValue) as? SpaceSessionWindowController
@@ -3838,6 +3851,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func activeTabChanged(_ tabId: Int64, index: Int32, windowId: Int64) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            sidebarSources[tabId.intValue]?.windowID == windowId.intValue
+        }) { return }
         AppLogDebug("[Tab]: activeTabChanged: \(tabId), atIndex:\(index), window:\(windowId)")
         EventBus.shared
             .send(TabEvent(browserId: windowId.intValue,
@@ -3875,8 +3891,53 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     // DevTools embedding
     // =========================================================================
 
+    // Chromium's native View Source creates a separate foreground tab. Keep
+    // that exact WebContents (including its original cache/isolation state)
+    // out of the main tab presentation so the owner keeps its remote view.
+    @MainActor
+    private func showSidebarSource(_ source: Tab, openerID: Int?) -> Bool {
+        let id = source.guid
+        let window = source.windowId
+        guard id >= 0, sidebarSources[id] == nil,
+              let url = source.url, let view = source.webContentView,
+              let original = AgentDirectChannelRegistry.shared.sidebarSourceOwner(
+                windowID: window, url: url, openerID: openerID),
+              original.guid != id, original.webContentView !== view else { return false }
+        sidebarSources[id] = SidebarInspectionPanel(windowID: window, tabID: id,
+            title: url, view: view) { [weak self, source] in
+            self?.sidebarSources[id] = nil
+            source.webContentWrapper?.close()
+        }
+        return true
+    }
+
+    @MainActor
+    private func showSidebarInspector(_ view: NSView, tabID: Int, windowID: Int) -> Bool {
+        if let panel = sidebarInspectors[tabID], panel.windowID == windowID {
+            panel.present(view)
+            return true
+        }
+        guard let tab = AgentDirectChannelRegistry.shared.sidebarInspectionTab(
+            windowID: windowID, tabID: tabID), tab.webContentView !== view else { return false }
+        sidebarInspectors[tabID] = SidebarInspectionPanel(windowID: windowID, tabID: tabID,
+            title: "DevTools", view: view) { [weak self, weak tab] in
+            self?.sidebarInspectors[tabID] = nil
+            // Chromium delivers detach synchronously when toggled. Never
+            // target a different tab if local focus changed in the meantime.
+            guard let tab, tab.guid == tabID, tab.webContentWrapper?.isDevToolsOpen == true,
+                  BrowserWindowControllersManager.shared.controller(for: windowID)?.browserState.focusingTab === tab
+            else { return }
+            ChromiumLauncher.sharedInstance().bridge?.executeCommand(
+                Int32(CommandWrapper.IDC_DEV_TOOLS.rawValue), windowId: Int64(windowID))
+        }
+        return true
+    }
+
     /// Called by Chromium when DevTools has attached (docked) to a tab.
     func devToolsDidAttach(toTab tabId: Int64, windowId: Int64, devToolsView: NSView) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            showSidebarInspector(devToolsView, tabID: tabId.intValue, windowID: windowId.intValue)
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -3885,6 +3946,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has detached from a tab (closed or undocked).
     func devToolsDidDetach(fromTab tabId: Int64, windowId: Int64) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            guard sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue else { return false }
+            sidebarInspectors.removeValue(forKey: tabId.intValue)?.invalidate()
+            return true
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -3893,6 +3959,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when the inspected page bounds change.
     func updateInspectedPageBounds(_ bounds: CGRect, forTabId tabId: Int64, windowId: Int64, hideInspectedContents hide: Bool) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -5026,3 +5095,58 @@ private final class AthenaPagePool: NSObject {
 }
 
 // MARK: - End Athena multi-page guest
+
+/// A source tab or a DevTools frontend stays in the browser process. Never
+/// insert either into the page's remote host or send it across the bridge.
+@MainActor
+private final class SidebarInspectionPanel: NSPanel, NSWindowDelegate {
+    let windowID: Int
+    let tabID: Int
+    private var dismiss: (() -> Void)?
+
+    init(windowID: Int, tabID: Int, title: String, view: NSView, dismiss: @escaping () -> Void) {
+        self.windowID = windowID
+        self.tabID = tabID
+        self.dismiss = dismiss
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+                   styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        self.title = title
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = false
+        delegate = self
+        contentMinSize = NSSize(width: 320, height: 240)
+        center()
+        present(view)
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    func present(_ view: NSView) {
+        guard let root = contentView else { return }
+        if view.superview !== root {
+            root.subviews.forEach { $0.removeFromSuperview() }
+            view.wantsLayer = true
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.autoresizingMask = [.width, .height]
+            view.frame = root.bounds
+            root.addSubview(view)
+        }
+        view.isHidden = false
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(view)
+    }
+
+    func invalidate() {
+        dismiss = nil
+        close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        contentView?.subviews.forEach { $0.removeFromSuperview() }
+        let action = dismiss
+        dismiss = nil
+        action?()
+    }
+}

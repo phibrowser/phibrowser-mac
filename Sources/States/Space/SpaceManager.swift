@@ -9402,6 +9402,10 @@ final class SpaceWindowSlot: ObservableObject {
     /// just left and dropped on the strip of the Space now shown.
     @Published var stripReorderDraggingId: String?
 
+    /// The bottom Space switcher's scroll position, shared by the docked and
+    /// floating sidebars of this window.
+    var bottomSwitcherScrollOffset: CGFloat = 0
+
     /// The reorder surface of the strip on screen — the presented session's
     /// — for a drag that began as a press in another Space's strip.
     func presentedSpacesStripReorderView() -> SpacesStripReorderView? {

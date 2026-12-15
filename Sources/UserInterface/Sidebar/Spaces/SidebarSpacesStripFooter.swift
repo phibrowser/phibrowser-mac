@@ -71,7 +71,13 @@ final class SidebarSpaceSwitcherView: NSView {
     private var activeSpaceId: String?
     private var hoveredSpaceId: String?
     private var pressedSpaceId: String?
-    private var scrollOffset: CGFloat = 0
+    /// Shared through the slot so the docked and floating switchers keep the
+    /// active Space at the same place.
+    private var scrollOffset: CGFloat {
+        get { slot.bottomSwitcherScrollOffset }
+        set { slot.bottomSwitcherScrollOffset = newValue }
+    }
+    private var appliedScrollOffset: CGFloat?
     private var laidOutSize: NSSize = .zero
     private var needsReload = true
     private var pendingTooltipWork: DispatchWorkItem?
@@ -132,8 +138,12 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func catchUpIfShown() {
-        guard needsReload, isShown else { return }
-        reload(relayout: true)
+        guard isShown else { return }
+        if needsReload {
+            reload(relayout: true)
+        } else if appliedScrollOffset != scrollOffset {
+            applyLayout(animated: false)
+        }
     }
 
     private func bindModel() {
@@ -272,8 +282,20 @@ final class SidebarSpaceSwitcherView: NSView {
 
     override func layout() {
         super.layout()
+        // A hidden switcher's active Space may be stale; revealing it would
+        // move the shared offset under the shown one. Forget the size so the
+        // first layout once shown lays out again.
+        guard isShown else {
+            needsReload = true
+            laidOutSize = .zero
+            return
+        }
         guard bounds.size != laidOutSize else { return }
         laidOutSize = bounds.size
+        if needsReload {
+            reload(relayout: true)
+            return
+        }
         revealActiveSpace()
         applyLayout(animated: false)
     }
@@ -310,6 +332,7 @@ final class SidebarSpaceSwitcherView: NSView {
         let layout = pagination
         viewport.frame = NSRect(x: Layout.edgeInset, y: 0, width: layout.viewport, height: bounds.height)
         scrollOffset = min(scrollOffset, layout.maxScrollOffset)
+        appliedScrollOffset = scrollOffset
         let itemWidth = SidebarSpaceSwitcherItemView.width
         let backgroundSize = Layout.backgroundSize(
             forSlotWidth: Layout.iconSlotWidth(count: items.count, rowWidth: bounds.width))

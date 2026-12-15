@@ -173,17 +173,27 @@
 
 @end
 
-@implementation PhiDocumentGuestApplication
+@implementation PhiBackgroundApplication
 
 // Chromium still needs an offscreen bootstrap NSWindow. Accessory permits
 // that window while keeping the guest out of the Dock and menu bar.
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
-    if (policy != NSApplicationActivationPolicyAccessory) return NO;
+    if (!_promoted && policy != NSApplicationActivationPolicyAccessory) return NO;
     return [super setActivationPolicy:policy];
 }
 
-// Keyboard input belongs to the remote widget in the host application.
-- (void)activate {}
-- (void)activateIgnoringOtherApps:(BOOL)ignoreOtherApps {}
+- (BOOL)promoteBrowser {
+    if (_promoted) return YES;
+    _promoted = [super setActivationPolicy:NSApplicationActivationPolicyRegular];
+    return _promoted;
+}
+
+- (void)activate {
+    if (_promoted) [super activate];
+}
+
+- (void)activateIgnoringOtherApps:(BOOL)ignoreOtherApps {
+    if (_promoted) [super activateIgnoringOtherApps:ignoreOtherApps];
+}
 
 @end

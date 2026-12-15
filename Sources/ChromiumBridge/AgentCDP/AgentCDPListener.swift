@@ -414,7 +414,7 @@ final class AgentCDPListener {
 
         // The disposable process serves its signed parent only. Never
         // prompt, accept delegated clients or expose stock DevTools here.
-        if ApplicationState.isTemporarySpace {
+        if ApplicationState.isTemporarySpace || ApplicationState.isAthenaBackgroundFixture {
             guard isPhiAgent, getppid() > 1, peerIdentity.pid == getppid(),
                   peerIdentity.companion != nil,
                   case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {

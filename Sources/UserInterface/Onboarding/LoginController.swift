@@ -158,6 +158,7 @@ class LoginController {
     
     @MainActor
     func showLoginWindow(activatingApp: Bool = false) {
+        guard !ApplicationState.isAthenaBackgroundHidden else { return }
         guard PhiBuildCapabilities.supportsAuthentication else {
             ApplicationState.shared.enterGuestMode()
             GuestModePreferences.disableAI()

@@ -6,7 +6,7 @@ class BrowserWindowControllersManager {
     var window: BrowserWindowControllersManager? { self }
     var isVisible = true
     func orderOut(_ sender: Any?) { isVisible = false }
-    let windowId = 123
+    var windowId = 123
     var browserState: BrowserWindowControllersManager { self }
     let focusingTab: Int? = 1
     func getAllWindows() -> [BrowserWindowControllersManager] { [self] }
@@ -60,6 +60,17 @@ func PhiResizeGuest(_ child: Any, _ width: Int32, _ height: Int32) -> Bool {
     let page = child as! Child
     trace("resize \(page.id) \(width) \(height)")
     if width == 17 { page.connected = false }
+    if (19...21).contains(width) {
+        let center = NotificationCenter.default
+        if width != 19 {
+            center.post(name: .init("PhiWillTryToTerminateApplicationNotification"), object: nil)
+        }
+        if width == 21 {
+            center.post(name: .init("PhiDidCancelTerminateApplicationNotification"), object: nil)
+        }
+        BrowserWindowControllersManager.shared.windowId = 0
+        trace("shell gone")
+    }
     return width != 18
 }
 func PhiDetachGuest(_ child: Any) -> Bool {

@@ -1347,7 +1347,7 @@ class BrowserState {
                 if openedBookmarkGuids.contains(localGuid) { return (tab, "bookmark") }
             }
             if splitBookmarkBoundTabIds.contains(tab.guid) { return (tab, "bookmark") }
-            if normalGuids.contains(tab.guid) { return (tab, "normal") }
+            if tab.isLentToAthena || normalGuids.contains(tab.guid) { return (tab, "normal") }
             return nil
         }
     }
@@ -1426,7 +1426,7 @@ class BrowserState {
         if restoreTransactionPendingGuids != nil { return }
 
         let tabsByID = Dictionary(tabs.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
-        let projected = normalTabOrder.compactMap { tabsByID[$0] }
+        let projected = normalTabOrder.compactMap { tabsByID[$0] }.filter { !$0.isLentToAthena }
         if normalTabs.count != projected.count || !zip(normalTabs, projected).allSatisfy({ $0 === $1 }) {
             normalTabs = projected
         }
@@ -1823,6 +1823,7 @@ class BrowserState {
     
     @MainActor
     func focuseTab(_ tab: Tab) {
+        guard !tab.isLentToAthena else { return }
         // AI Chat Tab cannot become focusingTab
         if let customGuid = tab.guidInLocalDB, Self.isAIChatId(customGuid) {
             return
@@ -3481,6 +3482,16 @@ class BrowserState {
 
     @MainActor
     func handleChromiumActiveTabChanged(_ tabId: Int) {
+        if tabs.contains(where: { $0.guid == tabId && $0.isLentToAthena }) {
+            // Closing a sibling may make Chromium select the loaned tab.
+            // Keep the local browser on a visible sibling when possible.
+            if let next = tabs.first(where: { !$0.isLentToAthena }) {
+                next.webContentWrapper?.setAsActiveTab()
+            } else {
+                BrowserWindowControllersManager.shared.controller(for: windowId)?.window?.orderOut(nil)
+            }
+            return
+        }
         let t0 = CFAbsoluteTimeGetCurrent()
         let previousActiveTabId = focusingTab?.guid
         let previousActiveText = previousActiveTabId.map(String.init) ?? "nil"
@@ -6542,7 +6553,7 @@ class BrowserState {
             "from=\(currentIdx) to=\(targetIdx) token=\(token)"
         )
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
     }
 
@@ -7106,7 +7117,7 @@ class BrowserState {
         }
 
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         // TODO(P5): verify the strip vs. normal-tabs index conversion. The
@@ -7173,7 +7184,7 @@ class BrowserState {
         normalTabOrder.insert(guid, at: insertIndex)
 
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         if syncChromiumOrder {
@@ -7799,7 +7810,7 @@ class BrowserState {
         newOrder.insert(contentsOf: memberGuidsInOrder, at: insertIndex)
         normalTabOrder = newOrder
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         ChromiumLauncher.sharedInstance().bridge?.moveSplit(

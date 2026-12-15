@@ -596,3 +596,26 @@ Closing stdin revokes both channels. On 2026-12-15 the browser also
 began refreshing the control pill and input shield after detachment.
 A continuing driver does not emit a new ownership transition, so the
 browser explicitly checks whether the tab can be sent back to Athena.
+
+### Hiding a lent browser tab (2026-12-15)
+
+After acceptance the sidebar binds the original page to a private,
+offscreen AppKit carrier. Chromium keeps the same WebContents, tab ID,
+window ID and drive session. A Chromium window transfer would notify
+`tabWillDetach` and remove the drive record. Keeping the old host in
+the visible content area would expose the page and let a local tab switch
+invalidate its remote attachment.
+
+The normal tab strip and sidebar omit lent tabs while preserving their
+place in the canonical order. The agent inventory still includes them.
+Phi focuses an available sibling, or orders out a window with no local
+tabs to show. Parking and resuming operate on the carrier independently
+of local selection. Explicit return activates the original tab. Losing
+the connection restores the row without replacing a selected sibling.
+A source window hidden for a single page returns without taking key.
+All paths release the original page without closing it or navigating.
+
+The isolated sidebar suite covers single and multiple tab loans, a local
+switch during a remote lease, parking, resuming, explicit return and
+socket loss. Verify actual view reparenting, painting and the visible
+window list separately on a signed pair.

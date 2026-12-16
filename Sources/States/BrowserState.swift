@@ -3473,6 +3473,13 @@ class BrowserState {
         return lastGroupIndex.map { $0 + 1 } ?? normalTabs.count
     }
     
+    /// Only layout and user operations use this filter. An authenticated
+    /// agent still resolves an explicitly named tab in its original Space.
+    func permitsUserTabOperation(_ ids: [Int]) -> Bool {
+        windowController?.slot?.isAthenaSidebarHidden != true &&
+            !tabs.contains { $0.isLentToAthena && ids.contains($0.guid) }
+    }
+
     @MainActor
     func focusTabWithTabId(_ tabId: Int) {
         // AI Chat tabs redirect focus back to the associated content tab.
@@ -6708,7 +6715,7 @@ class BrowserState {
 
     /// `recordsUndo` makes the close one entry in the Space's Undo history.
     func closeTabs(_ tabsToClose: [Tab], recordsUndo: Bool = true) {
-        guard !tabsToClose.isEmpty,
+        guard !tabsToClose.isEmpty, permitsUserTabOperation(tabsToClose.map(\.guid)),
               let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.closeTabs(withWindowId:tabIds:))) else {
             AppLogWarn("[TabBatch] Close requires a framework with batch tab commands")
@@ -7152,6 +7159,14 @@ class BrowserState {
         )
     }
 
+    // The strip omits loans while the model keeps their original order.
+    // Translate a drop by its visible neighbor before editing the model.
+    private func normalOrderInsertionIndex(_ index: Int) -> Int {
+        guard normalTabs.count != normalTabOrder.count, index > 0 else { return index }
+        guard normalTabs.indices.contains(index) else { return normalTabOrder.count }
+        return normalTabOrder.firstIndex(of: normalTabs[index].guid) ?? normalTabOrder.count
+    }
+
     /// Reorders normal tabs locally and mirrors their relative order to Chromium.
     /// - Parameters:
     ///   - fromIndex: Source index inside `normalTabs`.
@@ -7161,7 +7176,9 @@ class BrowserState {
     func moveNormalTabLocally(from fromIndex: Int,
                               to toIndex: Int,
                               syncChromiumOrder: Bool = true) {
-        guard fromIndex >= 0, fromIndex < normalTabOrder.count else { return }
+        guard normalTabs.indices.contains(fromIndex),
+              let fromIndex = normalTabOrder.firstIndex(of: normalTabs[fromIndex].guid) else { return }
+        let toIndex = normalOrderInsertionIndex(toIndex)
 
         // Split tabs travel as a unit. If the dragged tab is in a split, move
         // both pair members together via Chromium's MoveSplit so the split
@@ -7220,10 +7237,11 @@ class BrowserState {
                                to toIndex: Int,
                                syncChromiumOrder: Bool = true) {
         var seen = Set<Int>()
+        guard permitsUserTabOperation(tabIds) else { return }
         let requestedIds = tabIds.filter { seen.insert($0).inserted }
         guard requestedIds.count > 1 else {
             if let id = requestedIds.first,
-               let fromIndex = normalTabOrder.firstIndex(of: id) {
+               let fromIndex = normalTabs.firstIndex(where: { $0.guid == id }) {
                 moveNormalTabLocally(from: fromIndex,
                                      to: toIndex,
                                      syncChromiumOrder: syncChromiumOrder)
@@ -7239,7 +7257,7 @@ class BrowserState {
         }
 
         let beforeOrder = normalTabOrder
-        let snappedToIndex = snapDropOutsideSplit(toIndex: toIndex,
+        let snappedToIndex = snapDropOutsideSplit(toIndex: normalOrderInsertionIndex(toIndex),
                                                   fromIndex: firstSourceIndex)
         let clampedToIndex = min(max(0, snappedToIndex), normalTabOrder.count)
         let removedBeforeTarget = normalTabOrder

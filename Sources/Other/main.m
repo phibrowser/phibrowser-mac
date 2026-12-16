@@ -142,6 +142,16 @@ int main(int argc, const char * argv[]) {
                     NSFileManager.defaultManager.currentDirectoryPath.stringByResolvingSymlinksInPath] ||
                 [NSFileManager.defaultManager fileExistsAtPath:path]) return 47;
             if (!observeDocumentHost(launcher, fixture)) return 48;
+#if ATHENA_LIVE_QA
+            // A signed two-process test stages its previous disposable
+            // profile only after the empty destination and parent checks.
+            NSString *prior = [parent stringByAppendingPathComponent:@"restore-prior"];
+            if (fixture && [NSFileManager.defaultManager fileExistsAtPath:prior]) {
+                if (![prior.stringByResolvingSymlinksInPath.stringByDeletingLastPathComponent
+                        isEqualToString:parent.stringByResolvingSymlinksInPath] ||
+                    ![NSFileManager.defaultManager moveItemAtPath:prior toPath:path error:nil]) return 49;
+            }
+#endif
             // A disposable guest must never run maintenance on the user's browser.
             [[ChromiumLauncher sharedInstance] launchChromiumWithArgc:argc argv:argv];
             return 0;

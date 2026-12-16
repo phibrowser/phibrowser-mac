@@ -87820,6 +87820,18 @@
         }
       }
     },
+    "settings.navigations.addressBar.globalShortcut.registered" : {
+      "comment" : "Navigations settings - Status shown after the system-wide address bar shortcut is registered. macOS cannot detect another app using the same keys, so it says how to change them",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This shortcut is available in other apps. If another app, such as a launcher, uses the same keys, it may take the press instead: choose different keys in Shortcuts."
+          }
+        }
+      }
+    },
     "settings.navigations.addressBar.globalShortcut.title" : {
       "comment" : "Navigations settings - Toggle title for enabling the system-wide address bar shortcut; %@ is replaced by the current Open Address Bar from Any App shortcut",
       "extractionState" : "extracted_with_value",

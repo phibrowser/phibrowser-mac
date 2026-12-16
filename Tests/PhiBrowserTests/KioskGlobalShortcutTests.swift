@@ -426,6 +426,21 @@ final class KioskGlobalShortcutTests: XCTestCase {
         XCTAssertTrue(descriptions.allSatisfy { !$0.isEmpty })
     }
 
+    func testAddressBarRegisteredStatusSaysHowToRecoverFromAnotherAppsShortcut() {
+        // macOS accepts the same chord from two processes, so "registered"
+        // can't promise the press reaches Phi; the address bar says so.
+        let registered = NavigationsSettingsView.addressBarGlobalShortcutRegisteredDescription
+        XCTAssertEqual(
+            NavigationsSettingsView.globalShortcutStatusDescription(
+                .registered, registeredDescription: registered, unassignedDescription: nil),
+            registered)
+        XCTAssertNotEqual(registered, NavigationsSettingsView.globalShortcutStatusDescription(.registered))
+        XCTAssertEqual(
+            NavigationsSettingsView.globalShortcutStatusDescription(
+                .unsupported, registeredDescription: registered, unassignedDescription: nil),
+            NavigationsSettingsView.globalShortcutStatusDescription(.unsupported))
+    }
+
     func testSystemRegistrationReportsConflictRecoversAndReleasesOwnership() throws {
         // Reserve a test-only chord without changing user preferences or
         // synthesizing keyboard input. Exercise the real Carbon service.

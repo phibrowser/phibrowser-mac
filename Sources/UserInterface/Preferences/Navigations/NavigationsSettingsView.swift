@@ -115,6 +115,7 @@ struct NavigationsSettingsView: View {
                             ),
                             description: Self.globalShortcutStatusDescription(
                                 addressBarShortcutStatus,
+                                registeredDescription: Self.addressBarGlobalShortcutRegisteredDescription,
                                 unassignedDescription: NSLocalizedString("settings.navigations.addressBar.globalShortcut.unassigned", value: "Assign an Open Address Bar from Any App shortcut in Shortcuts.", comment: "Navigations settings - Status shown when the system-wide address bar shortcut is enabled but has no key assigned")
                             ),
                             isOn: $openAddressBarWithGlobalShortcut,
@@ -266,17 +267,20 @@ struct NavigationsSettingsView: View {
     }
 
     static func globalShortcutStatusDescription(_ status: KioskGlobalShortcutRegistrar.Status) -> String? {
-        globalShortcutStatusDescription(status, unassignedDescription: nil)
+        globalShortcutStatusDescription(status, registeredDescription: nil, unassignedDescription: nil)
     }
 
-    /// `unassignedDescription` names the command to assign; nil names Kiosk's.
+    /// `registeredDescription` and `unassignedDescription` replace Kiosk's
+    /// wording for those states; nil keeps it.
     static func globalShortcutStatusDescription(
         _ status: KioskGlobalShortcutRegistrar.Status,
+        registeredDescription: String?,
         unassignedDescription: String?
     ) -> String? {
         switch status {
         case .disabled: return nil
         case .registered:
+            if let registeredDescription { return registeredDescription }
             return NSLocalizedString("settings.navigations.kiosk.globalShortcut.registered", value: "This shortcut is available in other apps.", comment: "Navigations settings - Status shown after the global Kiosk shortcut is successfully registered")
         case .unassigned:
             if let unassignedDescription { return unassignedDescription }
@@ -312,6 +316,15 @@ struct NavigationsSettingsView: View {
             ),
             shortcutDescription
         )
+    }
+
+    /// macOS doesn't report a key combination another app already holds:
+    /// `RegisterEventHotKey` succeeds in both processes, and the press may
+    /// then reach the other app. The default, Option-Space, is also the
+    /// default of some launchers, so the registered status says how to
+    /// recover instead of only that the shortcut works.
+    static var addressBarGlobalShortcutRegisteredDescription: String {
+        NSLocalizedString("settings.navigations.addressBar.globalShortcut.registered", value: "This shortcut is available in other apps. If another app, such as a launcher, uses the same keys, it may take the press instead: choose different keys in Shortcuts.", comment: "Navigations settings - Status shown after the system-wide address bar shortcut is registered. macOS cannot detect another app using the same keys, so it says how to change them")
     }
 
     private static var currentAddressBarShortcutDescription: String {

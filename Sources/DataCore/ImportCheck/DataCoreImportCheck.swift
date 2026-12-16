@@ -20,7 +20,7 @@ import PhiDataCore
 /// decides when it runs in the app.
 final class DataCoreImportCheck {
     /// The version of the check's logic and event; raised when either changes.
-    static let checkVersion = 1
+    static let checkVersion = 2
     static let eventName = "data_core_import_check_finished"
     /// The one key of the app's standard defaults that the check owns. It is
     /// not a key of the exporter's closed lists, so the import never carries it.
@@ -39,6 +39,8 @@ final class DataCoreImportCheck {
     static let maxSourceBytes: Int64 = 512 << 20
     /// The most entries that `refusal_details` carries.
     static let maxRefusalDetails = 64
+    /// The most entries that `dispositions` carries.
+    static let maxDispositions = 64
     /// The remembered checks (salted digests), oldest first.
     static let rememberedLimit = 32
 
@@ -260,6 +262,15 @@ final class DataCoreImportCheck {
                 out["refusal_details"] = entries
                 out["refusal_details_truncated"] = truncated
             }
+            if let dispositions = found.dispositions {
+                let (entries, truncated) = dispositionEntries(dispositions)
+                out["dispositions"] = entries
+                out["dispositions_truncated"] = truncated
+            }
+            if let differences = found.shownDifferences {
+                out["shown_differences"] = shownDifferenceEntries(differences)
+                out["shown_difference_total"] = Int(clamping: differences.reduce(0) { $0 + $1.count })
+            }
         default:
             break
         }
@@ -288,11 +299,32 @@ final class DataCoreImportCheck {
     /// address, name or identifier.
     static func refusalDetailEntries(_ details: [DataCoreImportCheckDriver.RefusalDetail])
         -> (entries: [String], truncated: Bool) {
+        let all = entries(details.map { ([$0.reason, $0.record], $0.count) })
+        return (Array(all.prefix(maxRefusalDetails)), all.count > maxRefusalDetails)
+    }
+
+    /// The dispositions as the event carries them, in the form of
+    /// `refusalDetailEntries`: `"<reason>:<record kind>:<action>:<count>"`.
+    static func dispositionEntries(_ dispositions: [DataCoreImportCheckDriver.Disposition])
+        -> (entries: [String], truncated: Bool) {
+        let all = entries(dispositions.map { ([$0.reason, $0.record, $0.action], $0.count) })
+        return (Array(all.prefix(maxDispositions)), all.count > maxDispositions)
+    }
+
+    /// The comparison as the event carries it:
+    /// `"<surface>:<kind of difference>:<count>"`. The core has at most one
+    /// entry per pair of its two short enumerations, so nothing is cut.
+    static func shownDifferenceEntries(_ differences: [DataCoreImportCheckDriver.ShownDifference]) -> [String] {
+        entries(differences.map { ([$0.surface, $0.kind], $0.count) })
+    }
+
+    /// One string of decimal numbers joined by `:` per code tuple, the count
+    /// last, counts of equal tuples added, sorted by the codes in order.
+    private static func entries(_ counted: [(codes: [Int], count: UInt64)]) -> [String] {
         var counts: [[Int]: UInt64] = [:]
-        for detail in details { counts[[detail.reason, detail.record], default: 0] += detail.count }
-        let ordered = counts.keys.sorted { $0[0] != $1[0] ? $0[0] < $1[0] : $0[1] < $1[1] }
-        let entries = ordered.prefix(maxRefusalDetails).map { "\($0[0]):\($0[1]):\(counts[$0]!)" }
-        return (Array(entries), ordered.count > maxRefusalDetails)
+        for (codes, count) in counted { counts[codes, default: 0] += count }
+        return counts.sorted { $0.key.lexicographicallyPrecedes($1.key) }
+            .map { ($0.key.map(String.init) + [String($0.value)]).joined(separator: ":") }
     }
 
     static func refusalName(_ value: Phi_Host_V1_MigrationRefusalClass) -> String {

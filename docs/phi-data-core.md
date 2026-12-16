@@ -1327,6 +1327,18 @@ conditions apply as above: no children, no link, no sync identity, no edit stamp
 cases share `DataCoreLegacyExport.tabsForExport`, which the development line's import
 check uses as well.
 
+**Import as shown (2026-12-16, core ABI 1.70).** The core no longer refuses a store whose
+content it can read: it imports a malformed store as the legacy client showed it, leaves out
+what the legacy client did not show, and drops damaged sync bookkeeping without dropping the
+rows (the core's `docs/import-as-shown.md`). The driver logs what was changed or left out
+(`dispositions`) and, after the verification, how the import's display differs from the legacy
+one (`shown differences`), as names of rules and counts, never content; neither stops an
+import. `needsRepair` and `waitsForSyncImport` stay for a store that the core still cannot take.
+A row's leftover that the paragraphs above call refused is now left out by the core when it
+reaches the export. The omnibox searches and shows an imported Pin's override title
+(`PinRecord.searchTitle`), as the legacy reader did; the Pin grid shows the title. The pin names
+an unreleased commit of the core (`source_only`) until its release.
+
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
 which the build of `f86f58a6` could not open (`unreadableSource`, a safe failure: the legacy

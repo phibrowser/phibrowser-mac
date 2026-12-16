@@ -666,5 +666,12 @@ final class PinAdapterRuleTests: XCTestCase {
         XCTAssertEqual(candidates?[1].title, "C | B | D")
         XCTAssertEqual(candidates?[1].lastSeen, Date(timeIntervalSince1970: 3))
         XCTAssertEqual(source.read(PinPlace(profileId: "Q", spaceId: "S")).candidates, [])
+        // An imported Pin's override title is what the omnibox offers; an
+        // empty one counts as none.
+        var renamed = rows
+        renamed[0].overrideTitle = "Mine"
+        renamed[4].overrideTitle = ""
+        renamed[5].overrideTitle = "Right"
+        XCTAssertEqual(DataCorePinSearchSource.candidates(renamed).map(\.title), ["Mine", "C | B | D", "L | Right"])
     }
 }

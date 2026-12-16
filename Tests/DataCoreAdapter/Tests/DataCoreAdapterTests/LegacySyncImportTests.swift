@@ -1311,29 +1311,27 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertFalse(DataCoreEffectTally.isCleanupStep(read))
     }
 
-    /// The refusal classes of the sync state take the existing needs-repair
-    /// outcome with the source retained, and are not repeated by the same
-    /// build: a bookmark's sync identity that no cursor claims (class 11,
-    /// `SyncStateUnsupported`) and a Pin cursor whose owner names no Profile
-    /// or Space (class 10, `PinIdentityDivergent`).
+    /// Damaged sync bookkeeping never refuses a store: a bookmark whose sync
+    /// identity no cursor claims and a Pin cursor whose owner names no
+    /// Profile or Space. The account's rows import, and the source stays.
     @MainActor
-    func testTheSyncStateRefusalsNeedARepairAndLeaveTheSourceUntouched() async throws {
+    func testDamagedSyncBookkeepingImportsTheRowsAndLeavesTheSourceUntouched() async throws {
         let service = try await serviceAccount()
-        for (orphan, pin, expected) in [(true, nil, "syncStateUnsupported"),
-                                        (false, "lineage-lost:nobody", "pinIdentityDivergent")] {
+        for (orphan, pin) in [(true, nil), (false, "lineage-lost:nobody")] {
             let account = try account()
             try writeStore(account, orphan: orphan)
             try writeSyncState(account, service: service, setup: .paired, pinCursor: pin)
             writeDeviceDefaults(account)
             let before = legacyDigests(account)
-            let outcome = driver(account).run()
-            guard case .needsRepair(let classes) = outcome else { return XCTFail("\(expected): \(outcome)") }
-            XCTAssertTrue(classes.contains { $0.hasPrefix(expected + ":") }, "\(classes)")
-            XCTAssertEqual(outcome.problem, .importNeedsRepair)
-            XCTAssertEqual(driver(account).run(), .needsRepair([]), "not repeated by the same build")
+            XCTAssertEqual(driver(account).run(), .activated, "orphan \(orphan)")
             XCTAssertEqual(legacyDigests(account), before)
-            XCTAssertThrowsError(try DataCoreAdmission.request(owner: account.owner,
-                                                               accountDirectory: account.directory))
+            let session = try await AccountSession.open(
+                DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory))
+            let first = await DataCoreFirstData.read(session, families: [.bookmarks])
+            _ = try await session.close()
+            let ids = Set(first.snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+            XCTAssertTrue(ids.isSuperset(of: orphan ? ["published", "unpublished", "orphan"]
+                : ["published", "unpublished"]), "\(ids)")
         }
     }
 

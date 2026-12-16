@@ -356,7 +356,9 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(legacyDigests(account), before)
     }
 
-    func testRootOfADeletedProfileWithAChildOrSyncIdentityStillRefusesImport() throws {
+    /// No legacy list shows such a root or its child: the core leaves them
+    /// out, and the rest imports.
+    func testRootOfADeletedProfileWithAChildOrSyncIdentityIsLeftOut() async throws {
         for hasChild in [true, false] {
             let account = try account()
             try neverSynced(account)
@@ -375,12 +377,16 @@ final class LegacyImportTests: XCTestCase {
                 }
             }
             let before = legacyDigests(account)
-            guard case .needsRepair = driver(account).run() else { return XCTFail("Expected a refusal") }
+            XCTAssertEqual(driver(account).run(), .activated)
+            let snapshots = try await mountedSnapshots(account)
+            let ids = Set(snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+            XCTAssertTrue(ids.isSuperset(of: ["folder", "bookmark"]))
+            XCTAssertTrue(ids.isDisjoint(with: ["stale-root", "root-of-deleted-profile", "child"]))
             XCTAssertEqual(legacyDigests(account), before)
         }
     }
 
-    func testStaleRootWithAChildOrSyncIdentityStillRefusesImport() throws {
+    func testStaleRootWithAChildOrSyncIdentityIsLeftOut() async throws {
         for hasChild in [true, false] {
             let account = try account()
             try neverSynced(account)
@@ -400,7 +406,11 @@ final class LegacyImportTests: XCTestCase {
                 }
             }
             let before = legacyDigests(account)
-            guard case .needsRepair = driver(account).run() else { return XCTFail("Expected a refusal") }
+            XCTAssertEqual(driver(account).run(), .activated)
+            let snapshots = try await mountedSnapshots(account)
+            let ids = Set(snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? [])
+            XCTAssertTrue(ids.isSuperset(of: ["folder", "bookmark"]))
+            XCTAssertTrue(ids.isDisjoint(with: ["stale-root", "root-of-deleted-profile", "child"]))
             XCTAssertEqual(legacyDigests(account), before)
         }
     }
@@ -555,36 +565,66 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["marker.json"])
     }
 
-    func testAStoreWithSyncIdentitiesWaitsForTheSyncImportAndIsNotRepeated() throws {
+    /// A bookmark that kept its sync identity in a store without any sync
+    /// state: the core drops the identity and keeps the bookmark.
+    func testAStoreWithSyncIdentitiesButNoSyncStateImportsItsBookmarks() async throws {
         let account = try account()
         try neverSynced(account, syncIdentity: true)
         let before = legacyDigests(account)
-        XCTAssertEqual(driver(account).run(), .waitsForSyncImport)
-        XCTAssertEqual(legacyDigests(account), before)
-        let claim = account.directory.appendingPathComponent("core/claim.json")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: claim.path))
-        let marker = try marker(account)
-        // The same build and source: the hopeless attempt is not repeated.
-        XCTAssertEqual(driver(account).run(), .waitsForSyncImport)
-        XCTAssertEqual(try self.marker(account).migration, marker.migration)
-        // A newer build begins again from a fresh attempt; the aborted
-        // attempt's sealed copy and export files are gone.
-        XCTAssertEqual(driver(account, build: "2").run(), .waitsForSyncImport)
-        XCTAssertNotEqual(try self.marker(account).migration, marker.migration)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: account.directory.appendingPathComponent("core/migration/\(marker.migration)").path))
+        var notes: [String] = []
+        XCTAssertEqual(driver(account, note: { notes.append($0) }).run(), .activated)
+        XCTAssertTrue(notes.contains { $0.contains("dispositions bookmarkCursorMissing:bookmark:bookkeepingDropped:1") },
+                      "\(notes)")
+        XCTAssertFalse(notes.contains { $0.contains("shown differences") }, "\(notes)")
+        let snapshots = try await mountedSnapshots(account)
+        XCTAssertTrue((snapshots[.bookmarks]?.bookmarks.bookmarks.map(\.id) ?? []).contains("bookmark"))
         XCTAssertEqual(legacyDigests(account), before)
     }
 
-    func testAPlantedDanglingReferenceIsRefusedAndNothingChanges() throws {
+    /// An attempt that the core could not take further (no synthetic store
+    /// reaches that since ABI 1.70, so the host's marker is written as such a
+    /// run leaves it) is not repeated by the same build over the same source;
+    /// a newer build begins a fresh attempt.
+    func testAHopelessAttemptIsNotRepeatedByTheSameBuild() throws {
+        let account = try account()
+        try neverSynced(account)
+        let before = legacyDigests(account)
+        let work = account.directory.appendingPathComponent("core/migration")
+        let exported = {
+            ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []).contains { name in
+                FileManager.default.fileExists(atPath: work.appendingPathComponent(name)
+                    .appendingPathComponent("export/manifest.bin").path)
+            }
+        }
+        XCTAssertEqual(driver(account, isStopped: exported).run(), .stopped)
+        var hopeless = try marker(account)
+        hopeless.outcome = "needsRepair"
+        try JSONEncoder().encode(hopeless).write(to: work.appendingPathComponent("marker.json"))
+        XCTAssertEqual(driver(account).run(), .needsRepair([]))
+        XCTAssertEqual(try marker(account).migration, hopeless.migration)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: account.directory.appendingPathComponent("core/claim.json").path))
+        XCTAssertThrowsError(try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory))
+        XCTAssertEqual(driver(account, build: "2").run(), .activated)
+        XCTAssertNotEqual(try marker(account).migration, hopeless.migration)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work.appendingPathComponent(hopeless.migration).path))
+        XCTAssertEqual(legacyDigests(account), before)
+    }
+
+    /// Two Pins whose split partner names no row: the legacy grid drew each
+    /// alone, and so does the import.
+    func testADanglingSplitPartnerImportsThePinsAlone() async throws {
         let account = try account()
         try neverSynced(account, dangling: true)
         let before = legacyDigests(account)
-        guard case .needsRepair = driver(account).run() else {
-            return XCTFail("a split partner that names no row is refused")
-        }
+        XCTAssertEqual(driver(account).run(), .activated)
         XCTAssertEqual(legacyDigests(account), before)
-        XCTAssertThrowsError(try DataCoreAdmission.request(owner: account.owner, accountDirectory: account.directory))
+        let pins = try await mountedSnapshots(account)[.pins]?.pins.pins ?? []
+        for id in ["pin-left", "pin-right"] {
+            let pin = try XCTUnwrap(pins.first { $0.id == id })
+            XCTAssertFalse(pin.hasPartner)
+            XCTAssertTrue(pin.panes.isEmpty)
+        }
     }
 
     func testAnInterruptionAtEachStepEndsInTheSameActivatedStore() async throws {

@@ -253,6 +253,7 @@ final class DataCoreMigrationDriver {
             return submitChunks(client, attempt: attempt, status: status, digest: digest, source: source)
         case .building:
             if status.hasBuild, status.build.complete {
+                noteDispositions(attempt)
                 return verify(client, attempt: attempt, digest: digest, source: source)
             }
             return ask(client, .buildTarget(.with {
@@ -260,6 +261,7 @@ final class DataCoreMigrationDriver {
                 $0.exportDigest = attempt.exportDigest
             }))
         case .verified:
+            noteShownComparison(attempt)
             return ask(client, .activateTarget(.with {
                 $0.migration = attempt.migration
                 $0.verificationDigest = attempt.verificationDigest
@@ -628,6 +630,23 @@ final class DataCoreMigrationDriver {
         marker.sourceDigest = hex(digest)
         writeMarker(marker)
         return outcome
+    }
+
+    /// What the core changed or left out to import the store as the legacy
+    /// client showed it (ABI 1.70): rules, kinds and counts, never content.
+    private func noteDispositions(_ attempt: Phi_Host_V1_MigrationAttempt) {
+        guard !attempt.dispositions.isEmpty else { return }
+        let entries = attempt.dispositions.map { "\($0.reason):\($0.record):\($0.action):\($0.count)" }
+        note("[PhiDataCore] legacy import of account \(storageID): dispositions \(entries.joined(separator: " "))")
+    }
+
+    /// How what the import shows differs from what the legacy client showed
+    /// (ABI 1.70). It never stops the import.
+    private func noteShownComparison(_ attempt: Phi_Host_V1_MigrationAttempt) {
+        guard attempt.hasShownComparison, !attempt.shownComparison.differences.isEmpty else { return }
+        let entries = attempt.shownComparison.differences.map { "\($0.surface):\($0.kind):\($0.count)" }
+        note("[PhiDataCore] legacy import of account \(storageID): shown differences "
+            + entries.joined(separator: " "))
     }
 
     private func log(_ outcome: Outcome) -> Outcome {

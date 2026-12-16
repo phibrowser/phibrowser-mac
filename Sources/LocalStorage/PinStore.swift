@@ -100,6 +100,14 @@ struct PinRecord: Equatable, Sendable {
     /// The creation date (the HTML export; the core's Pin rows carry it
     /// since ABI 1.35).
     let createdDate: Date?
+    /// The title that the omnibox searches and shows in place of `title`,
+    /// which the Pin grid shows. Only a Pin of an imported legacy store has
+    /// one (ABI 1.70).
+    var overrideTitle: String?
+
+    var searchTitle: String {
+        overrideTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title
+    }
 
     var isSplitMember: Bool {
         splitPartnerId?.isEmpty == false || !splitPaneIds.isEmpty

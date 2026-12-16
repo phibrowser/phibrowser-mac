@@ -58,7 +58,8 @@ final class TerminationAndNoticeTests: XCTestCase {
 
     func testTheNoticeFollowsTheEnrollmentOfAStoreThatSyncs() {
         for state in DataCoreSyncState.allCases {
-            let enrolled = [.unlocking, .resolving, .ready, .waiting, .notSignedIn, .deviceKeyMissing].contains(state)
+            let enrolled = [.unlocking, .resolving, .ready, .waiting, .notSignedIn, .deviceKeyMissing,
+                            .deviceKeyUnavailable].contains(state)
             XCTAssertEqual(DataCoreDeletionNotice.reachesOtherDevices(state: state, syncs: true), enrolled, "\(state)")
             // The guest's store and the open-source build never sync.
             XCTAssertFalse(DataCoreDeletionNotice.reachesOtherDevices(state: state, syncs: false), "\(state)")

@@ -77,8 +77,10 @@ final class DataCoreSyncPaneModel: ObservableObject {
     @Published var confirming: Phi_Host_V1_SyncCleanupMode?
     @Published private(set) var cleanupRunning = false
     @Published private(set) var cleanupMessage: String?
-    /// A cleanup of this store answered `pending`: only its retry is offered.
-    @Published private(set) var cleanupPending = false
+    /// The cleanup of this store that answered `pending` and that the record
+    /// keeps: only its continue button is offered.
+    @Published private(set) var pendingCleanup: Phi_Host_V1_SyncCleanupMode?
+    var cleanupPending: Bool { pendingCleanup != nil }
     /// The setup that the pane shows in a sheet, while it shows it.
     @Published var setup: DataCoreSetupFlow?
     private var observation: DataCoreSyncStatusObservation?
@@ -255,6 +257,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
     /// Sync now: asks the mount for a round.
     func syncNow() { boundCore?.requestSync(.user, reason: "Sync now") }
 
+    /// Try Again after the Keychain could not be read (core ABI 1.67): a new
+    /// unlock, which reads the key anew. The core retries nothing by itself
+    /// in that state.
+    func retryUnlock() {
+        guard state.offersUnlockRetry else { return }
+        boundCore?.startSync(reason: "Try Again")
+    }
+
     /// Whether the list of devices holds no answer of the service: it is
     /// worth reading again when the mount's sync becomes ready.
     private var devicesNeedReading: Bool {
@@ -281,14 +291,14 @@ final class DataCoreSyncPaneModel: ObservableObject {
         case .success(let answer): cleanupMessage = DataCoreCleanupText.message(answer)
         case .failure(let failure): cleanupMessage = DataCoreCleanupText.message(failure)
         }
-        cleanupPending = (try? core.cleanupRecord.read())?.pending != nil
+        pendingCleanup = core.cleanupWork.pendingMode
         await refreshDevices()
     }
 
-    /// Try again for a pending cleanup: the same work as the record keeps.
+    /// The continue button of a pending cleanup: the same work as the record
+    /// keeps.
     func retryPendingCleanup() async {
-        guard let core = boundCore, let raw = (try? core.cleanupRecord.read())?.pending,
-              let mode = Phi_Host_V1_SyncCleanupMode(rawValue: raw) else { return }
+        guard let core = boundCore, let mode = core.cleanupWork.pendingMode else { return }
         await runCleanup(mode)
     }
 
@@ -346,7 +356,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         }
         account = .signedIn
         boundCore = signedIn.dataCore
-        cleanupPending = (try? signedIn.dataCore.cleanupRecord.read())?.pending != nil
+        pendingCleanup = signedIn.dataCore.cleanupWork.pendingMode
         Task { await refreshDevices() }
         // On the main thread already (`AccountDataCore.startOverNotices`).
         noticeObservation = signedIn.dataCore.startOverNotices.sink { [weak self] in
@@ -428,6 +438,11 @@ struct DataCoreSyncPaneView: View {
                                 button(NSLocalizedString("sync.status.syncNow", value: "Sync Now",
                                                          comment: "Sync settings - button that asks this Mac to sync all content now")) {
                                     model.syncNow()
+                                }
+                            } else if model.state.offersUnlockRetry {
+                                button(NSLocalizedString("sync.core.status.tryAgain", value: "Try Again",
+                                                         comment: "Sync settings - button shown when this Mac's sync key could not be read for now; starts sync on this Mac again")) {
+                                    model.retryUnlock()
                                 }
                             }
                         }
@@ -575,8 +590,8 @@ struct DataCoreDevicesCard: View {
                 }
                 if let message = model.cleanupMessage { note(message) }
                 HStack(spacing: 8) {
-                    if model.cleanupPending {
-                        action(NSLocalizedString("sync.setup.tryAgain", value: "Try again", comment: "Sync setup - retry button")) {
+                    if let pending = model.pendingCleanup {
+                        action(DataCoreCleanupText.continueTitle(pending)) {
                             Task { await model.retryPendingCleanup() }
                         }
                     } else {

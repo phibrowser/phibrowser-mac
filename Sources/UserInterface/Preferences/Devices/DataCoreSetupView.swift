@@ -519,6 +519,10 @@ struct DataCoreSetupView: View {
             NSLocalizedString("sync.core.setup.problem.deviceKey",
                 value: "This Mac’s sync key isn’t available. Try again; if it keeps failing, restart Phi.",
                 comment: "Sync setup - error when this Mac's private sync key is missing or changed")
+        case .deviceKeyUnavailable:
+            NSLocalizedString("sync.core.setup.problem.deviceKeyUnavailable",
+                value: "Phi can’t read this Mac’s sync key right now. Unlock your keychain and try again.",
+                comment: "Sync setup - error when this Mac's private sync key could not be read for now, for example because the keychain is locked; nothing was changed")
         case .busy:
             NSLocalizedString("sync.core.setup.problem.busy", value: "Setup is still busy with an earlier step. Try again in a moment.",
                               comment: "Sync setup - error when another step of the setup still runs")

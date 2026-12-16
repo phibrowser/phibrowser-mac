@@ -35,7 +35,8 @@ final class SyncReportTests: XCTestCase {
 
     func testEachProblemHasItsMessageAndTheUnnamedOneItsCount() {
         let categories: [Phi_Host_V1_SyncProblem] = [.offline, .serviceError, .notSignedIn, .deviceRemoved,
-                                                      .deviceKeyMissing, .resetRequired, .unnamedFailure]
+                                                      .deviceKeyMissing, .resetRequired, .unnamedFailure,
+                                                      .deviceKeyUnavailable]
         var messages: Set<String> = []
         for problem in categories {
             let shown = lines(report { $0.problem = problem; $0.failedRounds = 4; $0.lastSuccessMs = 1 })
@@ -48,6 +49,12 @@ final class SyncReportTests: XCTestCase {
         XCTAssertNil(lines(report { $0.problem = .none }).problem)
         XCTAssertTrue(lines(report { $0.problem = .deviceRemoved; $0.setupRequired = true }).setupRequired)
         XCTAssertFalse(lines(report { $0.problem = .offline }).setupRequired)
+        // A Keychain that cannot be read now (ABI 1.67) is not a missing key:
+        // the status line's words, never the missing key's.
+        XCTAssertEqual(lines(report { $0.problem = .deviceKeyUnavailable }).problem,
+                       DataCoreSyncState.deviceKeyUnavailable.title)
+        XCTAssertNotEqual(lines(report { $0.problem = .deviceKeyUnavailable }).problem,
+                          lines(report { $0.problem = .deviceKeyMissing }).problem)
     }
 
     func testAClosedMountTakesItsReportWithIt() {

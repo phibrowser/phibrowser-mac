@@ -30,7 +30,7 @@ enum DataCoreLaunchAnalytics {
     /// not or no longer part of the account's sync; `notStarted` says nothing.
     static func paired(_ state: DataCoreSyncState) -> Bool? {
         switch state {
-        case .unlocking, .resolving, .ready, .waiting, .notSignedIn, .deviceKeyMissing: true
+        case .unlocking, .resolving, .ready, .waiting, .notSignedIn, .deviceKeyMissing, .deviceKeyUnavailable: true
         case .needsJoin, .stopped: false
         case .notStarted: nil
         }

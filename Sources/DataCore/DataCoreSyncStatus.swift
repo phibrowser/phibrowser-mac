@@ -7,8 +7,9 @@ import Foundation
 import PhiDataCore
 
 /// Where the core's sync of the mounted store stands, as the app shows it
-/// (docs/phi-data-core.md, "The sync status"): the eight states of the core's
-/// unlock (`AccountSession.onSyncStatus`, ABI 1.38) and `notStarted` before
+/// (docs/phi-data-core.md, "The sync status"): the nine states of the core's
+/// unlock (`AccountSession.onSyncStatus`, ABI 1.38; `deviceKeyUnavailable`
+/// since ABI 1.67) and `notStarted` before
 /// the first one. The core reports nothing else yet: no time of the last
 /// success, no round in progress, no problem and no counts, so nothing here
 /// claims them ("On" is not "Up to date").
@@ -24,6 +25,10 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
     case notSignedIn
     case deviceKeyMissing
     case stopped
+    /// The Keychain could not be read now, so whether this Mac has its key is
+    /// not known; the unlock ended and nothing of the key changed. Only a new
+    /// unlock (`AccountDataCore.startSync`) reads it again.
+    case deviceKeyUnavailable
 
     init(_ status: Phi_Host_V1_SyncStatus?) {
         switch status {
@@ -35,6 +40,7 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
         case .notSignedIn?: self = .notSignedIn
         case .deviceKeyMissing?: self = .deviceKeyMissing
         case .stopped?: self = .stopped
+        case .deviceKeyUnavailable?: self = .deviceKeyUnavailable
         case nil, .unspecified?, .UNRECOGNIZED(_)?: self = .notStarted
         }
     }
@@ -69,6 +75,9 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
         case .stopped:
             NSLocalizedString("sync.core.status.stopped", value: "Sync stopped",
                               comment: "Sync settings - status when sync stopped because this Mac's setup changed")
+        case .deviceKeyUnavailable:
+            NSLocalizedString("sync.core.status.deviceKeyUnavailable", value: "Phi can’t read this Mac’s sync key right now",
+                              comment: "Sync settings - status when this Mac's private sync key could not be read for now, for example because the keychain is locked")
         }
     }
 
@@ -100,8 +109,17 @@ enum DataCoreSyncState: Equatable, Sendable, CaseIterable {
         case .stopped:
             NSLocalizedString("sync.core.detail.stopped", value: "Nothing is synced until this Mac is set up again.",
                               comment: "Sync settings - detail when sync ended and needs a new setup")
+        case .deviceKeyUnavailable:
+            NSLocalizedString("sync.core.detail.deviceKeyUnavailable", value: "Unlock your keychain and try again.",
+                              comment: "Sync settings - detail when this Mac's private sync key could not be read for now: the way out, next to a Try Again button")
         }
     }
+
+    /// Whether the status row offers Try Again, which asks for a new unlock
+    /// (`AccountDataCore.startSync`): only when the Keychain could not be
+    /// read, the one state that the core ends without a retry of its own and
+    /// that a new unlock can clear without a setup, a removal or a reset.
+    var offersUnlockRetry: Bool { self == .deviceKeyUnavailable }
 }
 
 /// Which of the cleanup actions on this Mac the Sync pane offers (step A7b;
@@ -126,7 +144,9 @@ enum DataCoreCleanupOffer {
             return true
         case .notStarted:
             return devices?.contains { $0.thisDevice && $0.status == .active } ?? false
-        case .unlocking, .resolving, .waiting, .needsJoin, .notSignedIn, .stopped:
+        // Not while the Keychain cannot be read: whether this Mac's key is
+        // gone is not known, and the way out is reading it again.
+        case .unlocking, .resolving, .waiting, .needsJoin, .notSignedIn, .stopped, .deviceKeyUnavailable:
             return false
         }
     }

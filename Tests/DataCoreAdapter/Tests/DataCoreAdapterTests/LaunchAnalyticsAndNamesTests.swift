@@ -61,6 +61,7 @@ final class LaunchAnalyticsTests: XCTestCase {
         let states: [DataCoreSyncState: Bool?] = [
             .notStarted: nil, .unlocking: true, .resolving: true, .ready: true, .waiting: true,
             .notSignedIn: true, .deviceKeyMissing: true, .needsJoin: false, .stopped: false,
+            .deviceKeyUnavailable: true,
         ]
         XCTAssertEqual(Set(states.keys), Set(DataCoreSyncState.allCases))
         for (state, paired) in states {

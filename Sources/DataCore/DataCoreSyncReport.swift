@@ -64,6 +64,10 @@ struct DataCoreSyncReportLines: Equatable, Sendable {
         case .deviceKeyMissing:
             return NSLocalizedString("sync.core.status.deviceKeyMissing", value: "This Mac’s sync key is missing",
                                      comment: "Sync settings - status when this Mac's private sync key is not available")
+        case .deviceKeyUnavailable:
+            // ABI 1.67: the Keychain could not be read now; not a missing key.
+            return NSLocalizedString("sync.core.status.deviceKeyUnavailable", value: "Phi can’t read this Mac’s sync key right now",
+                                     comment: "Sync settings - status when this Mac's private sync key could not be read for now, for example because the keychain is locked")
         case .resetRequired:
             return NSLocalizedString("sync.status.problem.resetRequired", value: "Sync needs to be reset",
                                      comment: "Sync status - the account was reset elsewhere")

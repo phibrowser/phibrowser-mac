@@ -165,6 +165,14 @@ final class AccountDataCore: @unchecked Sendable {
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
+    /// The cleanup steps and the unavailable device-key answers of this
+    /// account's mounts, by which a cleanup's `pending` answer is judged
+    /// (`DataCoreCleanupWork`).
+    private let effectTally = DataCoreEffectTally()
+    /// Every cleanup of this store goes through it (step A7b, core ABI 1.67).
+    var cleanupWork: DataCoreCleanupWork {
+        DataCoreCleanupWork(record: cleanupRecord, tally: effectTally)
+    }
     /// The app's durable record of "use your account's data" at the pairing:
     /// the operation and the Profiles of the work until the pairing after it.
     let replaceRecord: DataCoreReplaceRecord
@@ -353,9 +361,11 @@ final class AccountDataCore: @unchecked Sendable {
         return try? await session.denyJoinRequest(id)
     }
 
-    /// Sends a cleanup work (ABI 1.43) and keeps a `pending` answer's mode in
-    /// the record, so that the next mount sends the same work again; any
-    /// other answer of that mode clears it. Nil without a mount that may sync.
+    /// Sends a cleanup work (ABI 1.43) through `cleanupWork`, which keeps a
+    /// `pending` answer's mode in the record, so that the next mount sends the
+    /// same work again; any other answer of that mode clears it, and a
+    /// removal or reset that the core never began keeps nothing. Nil without
+    /// a mount that may sync.
     func runCleanup(_ mode: Phi_Host_V1_SyncCleanupMode) async -> Phi_Host_V1_SyncCleanup? {
         try? await runCleanupResult(mode).get()
     }
@@ -365,28 +375,18 @@ final class AccountDataCore: @unchecked Sendable {
     func runCleanupResult(_ mode: Phi_Host_V1_SyncCleanupMode) async
         -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
         guard syncAllowed, let session = try? await session() else { return .failure(.unavailable) }
-        let answer: Phi_Host_V1_SyncCleanup
-        do {
-            switch mode {
-            case .removeThisDevice: answer = try await session.removeThisDevice()
-            case .resetAccountSyncData: answer = try await session.resetAccountSyncData()
-            case .reconfigure: answer = try await session.reconfigureSync()
-            case .unspecified, .UNRECOGNIZED(_): return .failure(.unavailable)
-            }
-        } catch {
-            let failure = DataCoreCleanupFailure(error)
-            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer: \(failure) (\(error))")
-            return .failure(failure)
+        let result = await cleanupWork.run(mode, on: session)
+        switch result {
+        case .success(let answer):
+            AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
+        case .failure(.deviceKeyUnavailable):
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode): the Keychain could not be read; nothing kept")
+        case .failure(.unavailable):
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer or was not begun; nothing kept")
+        case .failure(let failure):
+            AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode) gave no answer: \(failure)")
         }
-        let pending: Int? = switch answer.outcome {
-        case .pending: answer.mode.rawValue
-        case .otherPending: answer.mode.rawValue
-        case .busy: (try? cleanupRecord.read())?.pending
-        default: nil
-        }
-        try? cleanupRecord.update { $0.pending = pending }
-        AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
-        return .success(answer)
+        return result
     }
 
     /// Deletes this device's data of the account through the core (ABI
@@ -433,8 +433,7 @@ final class AccountDataCore: @unchecked Sendable {
 
     /// The cleanup that the record keeps as pending, sent again.
     func resumePendingCleanup() {
-        guard syncAllowed, let raw = (try? cleanupRecord.read())?.pending,
-              let mode = Phi_Host_V1_SyncCleanupMode(rawValue: raw) else { return }
+        guard syncAllowed, let mode = cleanupWork.pendingMode else { return }
         Task.detached { [weak self] in _ = await self?.runCleanup(mode) }
     }
 
@@ -652,6 +651,7 @@ final class AccountDataCore: @unchecked Sendable {
                                                   keys: DataCoreKeychainDeviceKeys(accountID: accountID),
                                                   marker: removalMarker,
                                                   note: { AppLogInfo($0) }) : nil,
+                                              tally: effectTally,
                                               note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus

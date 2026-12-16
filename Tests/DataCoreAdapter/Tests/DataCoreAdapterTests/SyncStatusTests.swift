@@ -22,7 +22,7 @@ final class SyncStatusTests: XCTestCase {
             (nil, .notStarted), (.unspecified, .notStarted), (.UNRECOGNIZED(99), .notStarted),
             (.unlocking, .unlocking), (.resolving, .resolving), (.ready, .ready), (.waiting, .waiting),
             (.needsJoin, .needsJoin), (.notSignedIn, .notSignedIn), (.deviceKeyMissing, .deviceKeyMissing),
-            (.stopped, .stopped),
+            (.stopped, .stopped), (.deviceKeyUnavailable, .deviceKeyUnavailable),
         ]
         for (status, state) in expected {
             XCTAssertEqual(DataCoreSyncState(status), state, "\(String(describing: status))")
@@ -110,5 +110,30 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(DataCoreSyncState.deviceKeyMissing.detail,
                        "Nothing is synced. Remove this Mac or reset sync, then set it up again.")
         XCTAssertEqual(DataCoreSyncState.stopped.detail, "Nothing is synced until this Mac is set up again.")
+    }
+
+    /// A Keychain that cannot be read now (core ABI 1.67) is its own state:
+    /// it says so and offers Try Again (a new unlock), never the missing
+    /// key's words or its way out (Remove, Reset, a setup), because whether
+    /// this Mac's key is gone is not known.
+    func testAnUnreadableKeychainOffersTryAgainAndNoCleanupOrSetup() {
+        let state = DataCoreSyncState.deviceKeyUnavailable
+        XCTAssertEqual(state.title, "Phi can’t read this Mac’s sync key right now")
+        XCTAssertEqual(state.detail, "Unlock your keychain and try again.")
+        XCTAssertNotEqual(state.title, DataCoreSyncState.deviceKeyMissing.title)
+        XCTAssertFalse(state.title.localizedCaseInsensitiveContains("missing"), state.title)
+        XCTAssertFalse(state.detail.localizedCaseInsensitiveContains("remove"), state.detail)
+        XCTAssertFalse(state.detail.localizedCaseInsensitiveContains("reset"), state.detail)
+        for other in DataCoreSyncState.allCases {
+            XCTAssertEqual(other.offersUnlockRetry, other == .deviceKeyUnavailable, "\(other)")
+        }
+        var thisMac = Phi_Host_V1_AccountDevice()
+        thisMac.thisDevice = true
+        thisMac.status = .active
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: state, devices: nil))
+        XCTAssertFalse(DataCoreCleanupOffer.removeAndReset(state: state, devices: [thisMac]))
+        XCTAssertFalse(DataCoreCleanupOffer.setUpAgain(state: state))
+        // The store stays paired: a deletion still reaches the other devices.
+        XCTAssertEqual(DataCoreLaunchAnalytics.paired(state), true)
     }
 }

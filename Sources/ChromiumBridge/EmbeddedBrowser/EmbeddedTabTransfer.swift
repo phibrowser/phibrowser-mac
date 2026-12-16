@@ -81,6 +81,8 @@ extension EmbeddedBrowserSession {
               !channel.hasPreview(target: target), !tab.isInContentFullscreen, !tab.devToolsAttached,
               let controller = BrowserWindowControllersManager.shared.controller(for: tab.windowId),
               controller.browserState.focusingTab === tab, controller.slot != nil,
+              !tab.isPinnedOrInDB, tab.groupToken == nil,
+              !controller.browserState.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
               !controller.browserState.isAgentSpace, !controller.browserState.isKioskWindow,
               let url = tab.url, SidebarCommand.http(url) else { return false }
         return true

@@ -58,6 +58,8 @@ final class Tab {
     var profileId: String?
     @Published var url: String?
     var title = "Example"
+    var isPinnedOrInDB = false
+    var groupToken: String?
     var isLentToAthena = false
     func setAsActiveTab() {}
     @Published var isLoading = false
@@ -246,6 +248,7 @@ final class ChromiumLauncher {
     static let shared = ChromiumLauncher()
     static func sharedInstance() -> ChromiumLauncher { shared }
     var bridge: ChromiumLauncher? { self }
+    func markWindowRecordsNothing(onClose: Int64) {}
     func ensureIncognitoSpaceProfileLoaded(_ loaded: (Bool) -> Void) { loaded(true) }
     func ensureProfileLoaded(_ profile: String, completion: (Bool) -> Void) { completion(true) }
     func createBrowser(withWindowType type: ChromiumBrowserType, profileId: String, hidden: Bool) -> [String: Any]? {
@@ -253,7 +256,7 @@ final class ChromiumLauncher {
         let manager = BrowserWindowControllersManager.shared
         let id = manager.windows.count + 1
         manager.windows[id] = SpaceSessionWindowController(id, profileId, type)
-        return ["windowId": NSNumber(value: id), "window": NSWindow(),
+        return ["windowId": NSNumber(value: id), "window": manager.windows[id]!.lifecycleWindow!,
                 "profileId": profileId, "windowType": NSNumber(value: type.rawValue)]
     }
     func createNewTabStrictly(withUrl url: String, windowId: Int64, focusAfterCreate: Bool) -> Bool {

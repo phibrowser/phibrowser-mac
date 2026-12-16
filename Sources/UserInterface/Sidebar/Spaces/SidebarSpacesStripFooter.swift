@@ -12,6 +12,8 @@ import SwiftUI
 /// vertical stack lets notification and media cards reserve their own space
 /// above the switcher rather than overlap it.
 final class SidebarSpacesStripFooter: NSView {
+    // The selection background already leaves 3 pt inside the row.
+    private static let bottomBarGap: CGFloat = 5
     private lazy var rowHeight = heightAnchor.constraint(equalToConstant: 0)
     private var switcher: SidebarSpaceSwitcherView?
     private(set) var isActive = false
@@ -28,7 +30,8 @@ final class SidebarSpacesStripFooter: NSView {
         let switcher = SidebarSpaceSwitcherView(slot: slot, resolveOwnerController: resolveOwnerController)
         addSubview(switcher)
         switcher.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+            make.top.leading.trailing.equalToSuperview()
+            make.height.equalTo(SpacesStripRowView.height)
         }
         self.switcher = switcher
         updateVisibility()
@@ -44,7 +47,7 @@ final class SidebarSpacesStripFooter: NSView {
         let visible = isActive && switcher != nil
             && PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
             && SpaceManager.shared.spaces.count > 1
-        rowHeight.constant = visible ? SpacesStripRowView.height : 0
+        rowHeight.constant = visible ? SpacesStripRowView.height + Self.bottomBarGap : 0
         switcher?.isHidden = !visible
     }
 }

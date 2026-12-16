@@ -153,6 +153,10 @@ ALLOW = [
     ("Sources/DataCore/LegacyExport/DataCoreLegacyExport.swift", {"DIRECT"},
      "the import's exporter (M6-6): it opens the sealed copy of a legacy store, never the original, "
      "with the kept models and their migration plan, and only reads its rows into the export"),
+    ("Sources/DataCore/LegacyExport/DataCoreArchiveCarryOver.swift", {"DIRECT"},
+     "the host's carry-over of an imported store's tab archives: it opens a copy of the legacy "
+     "store (the import's sealed copy or a byte copy of the retained store), never the original, "
+     "and reads only the three device-local archive entities, which it writes into the shell"),
 ]
 
 RULES = ([("REMOVED", n, re.compile(r"\b" + re.escape(n) + r"\(")) for n in REMOVED_UNIQUE]

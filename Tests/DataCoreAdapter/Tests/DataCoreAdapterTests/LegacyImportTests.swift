@@ -615,9 +615,10 @@ final class LegacyImportTests: XCTestCase {
 
     /// Store format 15 (the released legacy client since Mac 52a6f6e2) with
     /// tab archives: the five models migrate and mount with every row, the
-    /// archive rows are counted in the marker and the log and carried
-    /// nowhere (their content is in no host file and no log line), and the
-    /// legacy files are unchanged.
+    /// archive rows are counted in the marker and the log, their content is
+    /// in no log line and, under `core/`, only in the sealed copy that the
+    /// activation keeps for the host's carry-over (`ArchiveCarryOverTests`),
+    /// and the legacy files are unchanged.
     func testAFormat15StoreWithTabArchivesMigratesAndCountsTheArchivesWithoutCarryingThem() async throws {
         let account = try account()
         try neverSynced(account, archives: true)
@@ -637,11 +638,13 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(marker.foundFormat, 15)
         XCTAssertEqual(marker.outOfScopeRows,
                        ["TabArchiveModel": 2, "TabArchivePreferenceModel": 1, "TabArchiveActivityModel": 3])
-        XCTAssertTrue(notes.contains { $0.contains("not carried") && $0.contains("TabArchiveModel 2")
+        XCTAssertTrue(notes.contains { $0.contains("carry-over") && $0.contains("TabArchiveModel 2")
                           && $0.contains("TabArchiveActivityModel 3") && $0.contains("TabArchivePreferenceModel 1") },
                       "\(notes)")
         for text in [Self.archivePayload, "archive-0", "tab-a"] {
-            XCTAssertEqual(coreFiles(of: account, containing: text), [], text)
+            let files = coreFiles(of: account, containing: text)
+            XCTAssertTrue(files.allSatisfy { $0.hasPrefix(DataCoreArchiveCarryOver.sourceDirectoryName + "/") },
+                          "\(text): \(files)")
             XCTAssertFalse(notes.contains { $0.contains(text) }, text)
         }
         XCTAssertEqual(legacyDigests(account), before)

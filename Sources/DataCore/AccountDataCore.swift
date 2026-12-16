@@ -101,6 +101,11 @@ final class AccountDataCore: @unchecked Sendable {
     private var refusal: Unavailable?
     /// The import of the account's legacy data, while it runs (M6-6).
     private var importing: Task<Void, Never>?
+    /// The account's legacy-format shell (`Account.localStorage`), the
+    /// host's device-local store of the tab archive, once it exists.
+    private weak var legacyShell: LocalStore?
+    /// Whether the carry-over of the imported tab archives runs.
+    private var carryingArchives = false
     private var sendsFirstRows = false
     /// The effect executors of the mount (`DataCoreEffects`).
     private var effects: DataCoreEffects?
@@ -779,6 +784,9 @@ final class AccountDataCore: @unchecked Sendable {
         // `REPLACED` for resumes at each mount (the removal of its native
         // Profiles goes on without the setup sheet).
         resumePendingReplace()
+        // The tab archives of an imported legacy store go to the shell at
+        // each mount until they are there, beside the mount.
+        resumeArchiveCarryOver()
         // Step R5: the user's deletions of Profiles that are open resume at
         // each mount, also for the guest's store and the open-source build
         // (the deletion is local work).
@@ -1046,6 +1054,41 @@ final class AccountDataCore: @unchecked Sendable {
                                         token: AuthManager.shared.getAccessTokenSyncly())
             }
         })
+    }
+
+    /// Takes the account's legacy-format shell and resumes the carry-over of
+    /// the imported tab archives into it (`Account.localStorage`).
+    func attachLegacyShell(_ store: LocalStore) {
+        lock.withLock { legacyShell = store }
+        resumeArchiveCarryOver()
+    }
+
+    /// Carries the tab archives of the account's imported legacy store into
+    /// its shell, off the main thread, unless a carry-over runs or the shell
+    /// does not exist yet (docs/phi-data-core.md, "The tab archives after an
+    /// import"). It only acts once the claim names an import and stops for
+    /// good once the shell holds its completion mark; the mount never waits
+    /// for it, and a failure is tried again at the next attach or mount.
+    func resumeArchiveCarryOver() {
+        let store: LocalStore? = lock.withLock {
+            guard !carryingArchives, let shell = legacyShell else { return nil }
+            carryingArchives = true
+            return shell
+        }
+        guard let store else { return }
+        let directory = accountDirectory
+        let accountID = accountID
+        let writer = store.legacyArchiveCarryOverWriter
+        Task.detached(priority: .utility) { [weak self] in
+            let outcome = await DataCoreArchiveCarryOver.run(
+                accountDirectory: directory, writer: writer,
+                note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
+            if case .failed = outcome {
+                AppLogError("[PhiDataCore] account \(accountID): the tab archives were not carried yet")
+            }
+            guard let self else { return }
+            self.lock.withLock { self.carryingArchives = false }
+        }
     }
 
     /// Runs the import of the account's legacy data off the main thread

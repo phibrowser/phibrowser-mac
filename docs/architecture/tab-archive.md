@@ -24,10 +24,12 @@ as value snapshots. The archive table stores the reason in its own string column
 `autoArchived`; explicit archive requests can record `manuallyArchived`.
 
 On `integration/phi-data-core` the Spaces come from the core's read model, and the
-three models stay in the legacy store. That store refuses every write once the core
-holds the account, so there Auto Archive cannot be turned on and archives nothing
-([Phi data core integration](../phi-data-core.md), "The merge of the Mac dev line at
-`d19373f7`").
+three models live in the account's legacy-format shell, the host's device-local store
+for them. The shell refuses every other write once the core holds the account but
+keeps these rows' writes, and after an import of a legacy store the host carries that
+store's archives, settings and last-use times into it, once, without overwriting what
+the user did since ([Phi data core integration](../phi-data-core.md), "The tab archives
+after an import").
 
 Automatic archiving defaults to Off for each Profile. Supported production idle
 thresholds are 12 hours, 1 day, 3 days, 7 days and 30 days. Debug and Nightly builds

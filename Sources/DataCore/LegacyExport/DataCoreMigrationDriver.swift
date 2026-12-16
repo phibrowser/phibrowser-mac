@@ -327,7 +327,7 @@ final class DataCoreMigrationDriver {
                 marker.outOfScopeRows = stored.outOfScopeRows
                 writeMarker(marker)
                 let notCarried = stored.outOfScopeRows.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
-                note("[PhiDataCore] legacy import: rows not carried (no home in the core yet): \(notCarried.joined(separator: ", "))")
+                note("[PhiDataCore] legacy import: rows left to the host's carry-over after the activation: \(notCarried.joined(separator: ", "))")
                 let parts = try DataCoreLegacyExport.fileRecords(sealed)
                 let defaults = try DataCoreLegacyExport.defaultRecords(account: sealedAccountDefaults(),
                                                                        device: sealedDeviceDefaults(sealed))
@@ -389,16 +389,22 @@ final class DataCoreMigrationDriver {
 
     /// `Retained`: the account's claim names the import, and the host's
     /// sealed copy and export files go (the original legacy files stay).
+    /// Before the claim, the sealed copy of the legacy store moves to the
+    /// carry-over of the tab archives, which reads it once the claim names
+    /// the import and removes it when done (`DataCoreArchiveCarryOver`).
     private func finish(_ migration: Data) -> Step {
+        DataCoreArchiveCarryOver.keepSealedCopy(
+            attemptDirectory(migration).appendingPathComponent("sealed", isDirectory: true),
+            accountDirectory: accountDirectory, fileManager: fileManager)
         let claim = core.appendingPathComponent(DataCoreAdmission.claimFileName)
         do {
             try Data("{\"imported_migration\":\"\(hex(migration))\"}\n".utf8).write(to: claim, options: .atomic)
         } catch {
             return .done(.failed("claim: \(type(of: error))"))
         }
-        // Nothing of the host's but the marker stays: this attempt's sealed
-        // copy and export, an earlier attempt's that an abort left, and the
-        // seal of the account's defaults.
+        // Nothing of the host's but the marker stays here: this attempt's
+        // export, an earlier attempt's files that an abort left, and the seal
+        // of the account's defaults.
         for name in (try? fileManager.contentsOfDirectory(atPath: work.path)) ?? [] where name != "marker.json" {
             try? fileManager.removeItem(at: work.appendingPathComponent(name))
         }

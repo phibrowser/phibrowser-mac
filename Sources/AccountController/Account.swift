@@ -85,6 +85,10 @@ class Account {
         // family", "The Pins family").
         store.omniboxBookmarks = self.dataCore.omniboxBookmarks
         store.omniboxPins = self.dataCore.omniboxPins
+        // The shell is the host's device-local store of the tab archive: an
+        // imported legacy store's archives are carried into it
+        // (`DataCoreArchiveCarryOver`).
+        self.dataCore.attachLegacyShell(store)
         return store
     }()
     private(set) lazy var userDefaults: AccountUserDefaults = {

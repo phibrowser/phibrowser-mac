@@ -694,7 +694,7 @@ allowlist, and by the compiler, which fails on every removed legacy type and wri
 | `LibrarySpaceManagementView.swift`, `SpaceSessionController+Actions.swift`, `BookmarkModel+Sidebar.swift`, `BookmarkManagerViewController.swift` (edit dialogs) | `localStore.moveBookmark` for a folder the editor created | `BookmarkManager.moveBookmark(guid:toFolderGuid:)`, the facade's `move`, inside dev's Undo gesture |
 | `SpaceSessionController+Actions.swift` (Ctrl-Tab through a split bookmark) | `localStore.updateLastSeen` | Bookmark facade `markSeen` |
 | `TabArchive/TabArchiveCoordinator.swift`, `History/LocalArchiveProvider.swift` | `getAllSpaces()`, `getAllSpaces(profileId:)` | `SpaceManager.storeSpaces(of:)`, the core's read model. The archive's own rows stay in the legacy-format shell (allowlisted below) |
-| `ProfileManager.swift` (the deletion's archive cleanup) | `performBackgroundWriteAndWaitThrowing` with `deleteTabArchiveData(profileId:in:)` | `LocalStore.deleteTabArchiveData(profileId:)` in `LocalStore+TabArchive.swift`: the store's own device-local rows; refused once the core claimed the account |
+| `ProfileManager.swift` (the deletion's archive cleanup) | `performBackgroundWriteAndWaitThrowing` with `deleteTabArchiveData(profileId:in:)` | `LocalStore.deleteTabArchiveData(profileId:)` in `LocalStore+TabArchive.swift`: the store's own device-local rows, whose writes the legacy-format shell keeps once the core claimed the account (`DataCoreDataGuards.shellKeepsWrites`) |
 | `ProfileManager.swift`, `AgentSpaceManager.swift`, `AgentSpaceRouter+Management.swift`, `DataCoreChromiumProfiles.swift` (agent-only Profiles) | `createProfile(agentOnly:)` on the device, `PhiAgentOnlyProfileIds` | Kept: an agent-only Profile is made on the device and marked device-only for the core (`isAgentProfile`); a user Profile still goes through `addProfile` |
 | `SpaceManager.userSpaceCountForAnalytics`, `PhiChromiumCoordinator.initApplication` | The sync-hidden Spaces of `PhiSpaceSyncState` | No hidden set: the read model lists only the Spaces the account shows, and the legacy sync state is not built |
 | `AccountDeletionLocalDataRemoval.swift` | Deletes the shared device item | Not carried with the shared device item |
@@ -898,8 +898,10 @@ why it is allowed. This is the gate's allowlist; the gate fails on any other.
 | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `OmniboxNativeSnapshotReader`'s legacy row reader | Reached only for a store without the core's bookmark and Pin sources; `Account.localStorage` gives every store both |
 | `States/BrowserState+Omnibox.swift` | `localStore.container != nil` | Whether the store is open, which gates the omnibox's admitted jobs on the store's writer queue; it reads no row |
 | `States/TabArchive/TabArchiveCoordinator.swift` | `store.getMainContext() != nil` | Whether the account's legacy-format shell is open, which holds the device-local tab archives that the core does not carry (since the merge of `d19373f7`); it reads no row of a moved family |
+| `DataCore/LegacyExport/DataCoreLegacyExport.swift` | The kept models' container and context on the sealed copy | The import's exporter (M6-6): it opens the sealed copy of a legacy store, never the original, and only reads its rows into the export |
+| `DataCore/LegacyExport/DataCoreArchiveCarryOver.swift` | The kept models' container and context on a copy of the legacy store | The carry-over of an imported store's tab archives ([the integration page](phi-data-core.md), "The tab archives after an import"): it reads the three device-local archive entities of a copy (the import's sealed copy or a byte copy of the retained store), never the original, and writes them into the shell through the shell's writer |
 
-`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (94 on this
+`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (98 on this
 tree) with its reason.
 
 ### The call-site gate
@@ -913,7 +915,7 @@ the Pin scope row, `getMainContext`, `mainContext`, the writer queue, called wit
 trailing closure since the merge of `d19373f7`, the omnibox's legacy reads),
 or a direct access to the legacy models (`FetchDescriptor` of a legacy model, a legacy row made,
 `ModelContext(`/`ModelContainer(`, a store's `container`). It runs nothing of the app and needs no
-build. On this tree: 701 files, 176 rules, 94 allowlisted hits, 0 violations, exit 0.
+build. On this tree: 708 files, 176 rules, 98 allowlisted hits, 0 violations, exit 0.
 
 Negative control (scratchpad `a7/negative_control.sh`, output `a7/negative_control.out`): with one
 direct legacy writer call appended to `Sources/States/ProfileManager.swift` in a scratch edit

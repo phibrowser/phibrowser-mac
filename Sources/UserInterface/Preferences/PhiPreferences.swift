@@ -148,6 +148,7 @@ extension PhiPreferences {
         case showBookmarkBarOnNewTabPage // In traditional layout, show bookmark bar on new tab page
         case alwaysShowURLPath // In address bar menu, always show full URL path
         case showTabPreviews // Whether open tabs use custom hover preview cards
+        case doubleClickToRenameTabs
         case doubleClickToCloseTabs // Close ordinary tabs with an unmodified double-click
         case directionalTabClosingEnabled // Show and enable closing ordinary tabs before or after an anchor
         case groupTabsOpenedFromLinks // A link opened in a new tab on purpose forms a tab group with its Opener
@@ -204,6 +205,8 @@ extension PhiPreferences {
                 return false
             case .showTabPreviews:
                 return true
+            case .doubleClickToRenameTabs:
+                return true
             case .doubleClickToCloseTabs:
                 return false
             case .directionalTabClosingEnabled:
@@ -252,7 +255,11 @@ extension PhiPreferences {
         }
 
         func loadValue(from defaults: UserDefaults = .standard) -> Bool {
-            defaults.bool(forKey: rawValue, default: defaultValue)
+            // Existing close preferences take priority over the new rename default without a migration.
+            if self == .doubleClickToRenameTabs, Self.doubleClickToCloseTabs.loadValue(from: defaults) {
+                return false
+            }
+            return defaults.bool(forKey: rawValue, default: defaultValue)
         }
 
         /// The value on subscribe and on each change, on the thread that wrote
@@ -265,6 +272,9 @@ extension PhiPreferences {
         }
 
         static let sidebarMediaPresentationModeKey = "sidebarMediaPresentationMode"
+
+        /// Comma-separated `SidebarBottomBarItem` raw values, arranged by dragging.
+        static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
 
         static func loadSidebarMediaPresentationMode(
             from defaults: UserDefaults = .standard
@@ -562,6 +572,9 @@ extension PhiPreferences {
             }
             #if ATHENA_CANARY_TRIAL
             result["athenaEnabled"] = AthenaSettings.athenaActive
+            if ApplicationState.shared.isAuthenticated {
+                result["athenaSidebarSession"] = ApplicationState.shared.trialSidebarSession.uuidString
+            }
             // Kensington's AI mail check needs Athena; without it the mail
             // guard would only say it could not check each message.
             if !AthenaSettings.athenaActive {
@@ -1091,6 +1104,21 @@ extension PhiPreferences {
 
         func save(_ value: Bool) {
             UserDefaults.standard.set(value, forKey: rawValue)
+        }
+    }
+
+    /// Popovers shown only once; each records whether it has been shown.
+    enum OneTimePopover: String, CaseIterable {
+        case sidebarBottomBarArrange
+
+        private var defaultsKey: String { "oneTimePopoverShown.\(rawValue)" }
+
+        var hasShown: Bool {
+            UserDefaults.standard.bool(forKey: defaultsKey)
+        }
+
+        func markShown() {
+            UserDefaults.standard.set(true, forKey: defaultsKey)
         }
     }
 }

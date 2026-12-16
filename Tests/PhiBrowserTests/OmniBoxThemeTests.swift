@@ -171,6 +171,59 @@ final class OmniBoxThemeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(background.phi.selectedColor)[blue, .dark], NSColor(hex: 0x000000))
     }
 
+    func testTabTitleAndSwitchableURLsRenderTheSameUntintedIcon() throws {
+        let url = "https://www.163.com/news/article/LDS1H36G000189FH.html"
+        let key = "phi:phi-icon-mail"
+        let expected = try XCTUnwrap(IconPickerSelection.fromStorageValue(key)?.image(size: SideTabFaviconView.imageSize))
+        let row: [String: Any] = [
+            "contents": url, "description": "Original", "customTitle": "test",
+            "destinationUrl": url, "fillIntoEdit": url, "customIcon": key, "hasTabMatch": true,
+            "type": "open-tab"
+        ]
+        let tableRow = NSTableRowView(frame: NSRect(x: 0, y: 0, width: 740, height: 40))
+        let cell = OmniBoxSuggestionCellView(
+            suggestion: OmniBoxSuggestion(chromiumDic: row), index: 0, showsSwitchToTabHint: true)
+        cell.frame = tableRow.bounds
+        tableRow.addSubview(cell)
+        tableRow.isSelected = true
+        let imageView = try XCTUnwrap(Self.firstSubview(of: NSImageView.self, in: cell))
+        for type in ["open-tab", "url-what-you-typed", "history-url", "history-title"] {
+            var match = row
+            match["type"] = type
+            let suggestion = OmniBoxSuggestion(chromiumDic: match)
+            cell.configure(with: suggestion, index: 0)
+            XCTAssertEqual(suggestion.url, url)
+            XCTAssertTrue(suggestion.swapContentsAndDescription)
+            XCTAssertEqual(suggestion.subtitle, "test")
+            XCTAssertEqual(suggestion.fillIntoEdit, url)
+            XCTAssertFalse(cell.isSwitchToTabViewHiddenForTesting)
+            XCTAssertEqual(imageView.image, expected, type)
+            XCTAssertNil(imageView.contentTintColor, type)
+        }
+
+        var unresolved = row
+        unresolved["type"] = "url-what-you-typed"
+        unresolved["customIcon"] = nil
+        unresolved["customTitle"] = nil
+        let fallback = OmniBoxSuggestion(chromiumDic: unresolved)
+        cell.configure(with: fallback, index: 0)
+        XCTAssertNil(fallback.openTabIcon)
+        XCTAssertEqual(fallback.subtitle, "Original")
+        XCTAssertNotEqual(imageView.image, expected)
+        XCTAssertFalse(cell.isSwitchToTabViewHiddenForTesting)
+
+        var unrelated = row
+        unrelated["hasTabMatch"] = false
+        unrelated["type"] = "url-what-you-typed"
+        let plain = OmniBoxSuggestion(chromiumDic: unrelated)
+        cell.configure(with: plain, index: 0)
+        XCTAssertNil(plain.openTabIcon)
+        XCTAssertEqual(plain.subtitle, "Original")
+        XCTAssertFalse(plain.swapContentsAndDescription)
+        XCTAssertNotEqual(imageView.image, expected)
+        XCTAssertTrue(cell.isSwitchToTabViewHiddenForTesting)
+    }
+
     func testLongSplitTitleStaysInsideItsRow() throws {
         let longTitle = Array(repeating: "腾讯网 | 青春华章·我们的新长征|天津：闲置楼宇变身创新高地_腾讯新闻", count: 4)
             .joined(separator: " | ")

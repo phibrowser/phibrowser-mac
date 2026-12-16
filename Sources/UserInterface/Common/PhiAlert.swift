@@ -1334,10 +1334,28 @@ struct PhiTextInputAlert: View {
                 Text(message)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(placeholder, text: $text)
-                    .textFieldStyle(.roundedBorder)
+                    // Drawn here instead of `.roundedBorder`: the alert's
+                    // content sits in a ScrollView as wide as the field, which
+                    // clips the system focus ring on the left and right and
+                    // leaves only its top and bottom edges showing. This
+                    // border and focus stroke stay inside the field's bounds.
+                    .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($fieldFocused)
                     .onSubmit(confirm)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                fieldFocused ? Color.accentColor : Color.secondary.opacity(0.35),
+                                lineWidth: fieldFocused ? 2 : 1
+                            )
+                    )
                 if case .invalid(let message?) = validation {
                     Text(message)
                         .font(.system(size: 12))

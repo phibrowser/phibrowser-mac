@@ -148,12 +148,13 @@ final class LocalTriggerTests: XCTestCase {
             let info = try CoreClient.info()
             XCTAssertEqual(stable.removeValue(forKey: "core_abi") as? String, "\(info.abiMajor).\(info.abiMinor)")
             XCTAssertEqual(stable as NSDictionary, [
-                "outcome": "would_import", "check_version": 1, "core_revision": "39249645c073",
+                "outcome": "would_import", "check_version": 1, "core_revision": "a64c90f90df6",
                 "store_size_bucket": "lt_1mb", "copy_attempts": 1, "store_format": 15,
                 "rows_profile": 1, "rows_space": 1, "rows_data_settings": 1,
                 "rows_tab_archive": 0, "rows_tab_archive_preference": 0, "rows_tab_archive_activity": 0,
                 "other_sync_entries": 0, "has_sync_state": false, "settings_proven": false,
                 "device_seal_source": "simulated_trusted",
+                "refusal_details": [String](), "refusal_details_truncated": false,
             ] as NSDictionary)
         }
         XCTAssertNil(device.defaults.object(forKey: DataCoreImportCheck.defaultsKey), "no memory is recorded")

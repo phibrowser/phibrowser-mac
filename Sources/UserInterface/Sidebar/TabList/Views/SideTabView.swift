@@ -21,6 +21,18 @@ import SwiftUI
 final class SideTabView: NSView {
     static let trailingHoverDeadZoneWidth: CGFloat = 6
 
+    static func rowInsets(isInGroup: Bool) -> NSEdgeInsets {
+        NSEdgeInsets(top: 2, left: WebContentConstant.edgesSpacing, bottom: 2,
+                     right: isInGroup ? 2 : WebContentConstant.edgesSpacing)
+    }
+
+    static func rowRect(in bounds: NSRect, isInGroup: Bool) -> NSRect {
+        let insets = rowInsets(isInGroup: isInGroup)
+        return NSRect(x: bounds.minX + insets.left, y: bounds.minY + insets.top,
+                      width: max(0, bounds.width - insets.left - insets.right),
+                      height: max(0, bounds.height - insets.top - insets.bottom))
+    }
+
     private static let cornerRadius: CGFloat = 8
     private static let faviconSlotSize: CGFloat = 16
     private static let buttonSize: CGFloat = 24
@@ -174,14 +186,7 @@ final class SideTabView: NSView {
         contentView.frame = bounds
         pressedScale.apply(model.isPressed, to: contentView.layer, in: bounds)
 
-        let leading = WebContentConstant.edgesSpacing
-        let trailing = model.isInGroup ? 2 : WebContentConstant.edgesSpacing
-        let rowRect = NSRect(
-            x: leading,
-            y: 2,
-            width: max(0, bounds.width - leading - trailing),
-            height: max(0, bounds.height - 4)
-        )
+        let rowRect = Self.rowRect(in: bounds, isInGroup: model.isInGroup)
 
         var tabRect = rowRect
         let splitDropSide = model.splitDropSide

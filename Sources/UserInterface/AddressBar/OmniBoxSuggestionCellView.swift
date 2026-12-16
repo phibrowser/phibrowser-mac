@@ -332,7 +332,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         let isLightMode = (currentAppearance == .light)
         
         let isBuiltInIcon: Bool = {
-            guard let suggestion else { return false }
+            guard let suggestion, suggestion.openTabIcon == nil else { return false }
             if suggestion.faviconPageURL != nil || suggestion.keywordSearchFaviconURL != nil { return false }
             return suggestion.iconName != nil || suggestion.iconURL == nil || (suggestion.iconURL?.isEmpty ?? false)
         }()

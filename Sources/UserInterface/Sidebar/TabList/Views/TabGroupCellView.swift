@@ -602,7 +602,7 @@ final class TabGroupCellView: SidebarCellView {
                     withIdentifier: identifier, owner: self) as? SidebarSplitCellView {
                     cell = existing
                 } else {
-                    cell = SidebarSplitCellView()
+                    cell = SidebarSplitCellView(isInGroup: true)
                     cell.identifier = identifier
                 }
                 cell.browserState = self.configuredBrowserState
@@ -1260,13 +1260,11 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
                 state.closeSplit(split.groupId)
                 return
             }
-            // Merged in-group split row renders its panes side-by-side —
-            // route the close to the pane whose segment the click landed
-            // in. Use the cell frame so any leading inset doesn't shift
-            // the segment boundaries off the visible seams.
+            // The group's asymmetric insets shift the visible pane boundaries.
             let cellRect = tableView.frameOfCell(atColumn: 0, row: row)
+            let rowRect = SideTabView.rowRect(in: cellRect, isInGroup: true)
             let index = SidebarTabListViewController.splitSegmentIndex(at: location.x,
-                                                                      in: cellRect,
+                                                                      in: rowRect,
                                                                       paneCount: split.paneCount)
             groupCellDelegate?.tabGroupCell(self, tabDidRequestClose: split.panes[index])
             return
@@ -1732,9 +1730,10 @@ extension TabGroupCellView: GroupTabsDragSource {
         row: Int,
         paneCount: Int
     ) -> Int {
-        SplitPaneDropTarget.slot(
+        let cellRect = innerTable.frameOfCell(atColumn: 0, row: row)
+        return SplitPaneDropTarget.slot(
             atX: innerTable.convert(windowPoint, from: nil).x,
-            in: innerTable.rect(ofRow: row),
+            in: SideTabView.rowRect(in: cellRect, isInGroup: true),
             paneCount: paneCount)
     }
 

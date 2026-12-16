@@ -427,7 +427,7 @@ extension Tab: ContextMenuRepresentable {
         // above already serves as the bookmark→pin/close divider.
 
         let countBeforeMoveToSpace = items.count
-        appendMoveToSpaceMenuItems(into: &items, isSplitCell: isSplitCell)
+        appendMoveToSpaceMenuItems(into: &items, splitMembership: splitMembership)
         if items.count > countBeforeMoveToSpace {
             items.append(.separator())
         }
@@ -1005,18 +1005,21 @@ extension Tab: ContextMenuRepresentable {
     /// `SpaceManager.moveTab` — a true cross-window move when the target shares
     /// this tab's profile, or a URL re-open + origin-close across profiles.
     ///
-    /// Restricted to plain normal tabs: pinned, split and bookmark-backed tabs
+    /// A live split moves whole (`SpaceManager.moveTabs`).
+    ///
+    /// Restricted to normal tabs and splits: pinned and bookmark-backed tabs
     /// carry per-Space persistence bindings (`guidInLocalDB` / the custom-value
     /// throttle mirror) that a move would strand, and Incognito windows have no
     /// Spaces at all. The submenu is also suppressed when the Spaces feature is
     /// off or no other Space exists.
     @MainActor
-    private func appendMoveToSpaceMenuItems(into items: inout [NSMenuItem], isSplitCell: Bool) {
-        guard !isPinned, !isSplitCell,
+    private func appendMoveToSpaceMenuItems(into items: inout [NSMenuItem], splitMembership: BrowserState.SplitMembership?) {
+        guard !isPinned, splitMembership?.isPinned != true,
               PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue() else { return }
         let sourceState = BrowserWindowControllersManager.shared.getBrowserState(for: windowId)
         guard let sourceState, !sourceState.isIncognito,
-              !isBookmarkBackedTab(state: sourceState) else { return }
+              !(splitMembership?.panes ?? [self]).contains(where: { $0.isBookmarkBackedTab(state: sourceState) })
+        else { return }
 
         // This window's own list: an agent Space hosted by another window is
         // not a destination offered here (`SpaceWindowSlot.presents`).
@@ -1047,7 +1050,17 @@ extension Tab: ContextMenuRepresentable {
     @MainActor
     @objc private func moveTabToSpace(_ sender: NSMenuItem) {
         guard let targetSpaceId = sender.representedObject as? String else { return }
-        SpaceManager.shared.moveTab(self, toSpaceId: targetSpaceId)
+        guard let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId),
+              let split = state.splitGroup(forTabId: guid), !split.isPinned else {
+            SpaceManager.shared.moveTab(self, toSpaceId: targetSpaceId)
+            return
+        }
+        let panes = split.tabIds.compactMap { id in state.tabs.first { $0.guid == id } }
+        let undo = state.tabSpaceMoveUndo(panes, to: targetSpaceId)
+        SpaceManager.shared.moveTabs(panes, from: state, toSpaceId: targetSpaceId) { [weak state] moved in
+            guard moved else { return }
+            state?.recordSpaceMove([undo], spaceId: targetSpaceId)
+        }
     }
 
     /// True iff this tab is a bookmark-backed tab (its `guidInLocalDB`
@@ -1360,7 +1373,8 @@ extension BrowserState {
 
     /// A pane of a split opens the split's name field instead.
     func beginTitleEditingOnDoubleClick(_ tab: Tab, modifierFlags: NSEvent.ModifierFlags) -> Bool {
-        guard modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+        guard PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
+              modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
         if let group = splitGroup(forTabId: tab.guid) {
             guard canRenameSplit(group.id) else { return false }
             beginSplitTitleEditing(group.id)

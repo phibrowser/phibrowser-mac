@@ -284,6 +284,33 @@ final class ShellWindow: NSWindow {
         return surface?.handleSideButtonSpaceSwitch(event) == true
     }
 
+    /// Handle Shift-wheel before the tab list or an overflowing strip can
+    /// scroll. Leave page scrolling and phased trackpad gestures to AppKit.
+    func routeShiftWheelToSpaces(_ event: NSEvent, at location: NSPoint) -> Bool {
+        guard event.type == .scrollWheel,
+              event.modifierFlags.intersection([.shift, .command, .control, .option]) == .shift,
+              event.phase.isEmpty, event.momentumPhase.isEmpty,
+              let slot = shellController?.slot,
+              slot.visibleController?.browserState.participatesInSpaces == true,
+              let hit = contentView?.superview?.hitTest(location) else { return false }
+
+        // AppKit can remap Shift-wheel to X. Some drivers still report Y.
+        let delta = event.scrollingDeltaX != 0 ? event.scrollingDeltaX : event.scrollingDeltaY
+        guard delta != 0 else { return false }
+        let step = delta < 0 ? 1 : -1
+        for responder in sequence(first: hit as NSResponder, next: { $0.nextResponder }) {
+            if responder is SidebarMediaHostingView { return false }
+            let sidebar = responder as? any SpaceSwitchBandSurface
+            guard sidebar != nil || responder is TabStripBarView else { continue }
+            // Ignore further wheel steps while this switch settles.
+            if slot.isSwitchAnimationInFlight { return true }
+            return slot.activateAdjacentSpace(by: step) {
+                sidebar?.bounceSpaceSwitchBand(forward: step > 0)
+            }
+        }
+        return false
+    }
+
     /// Direct touches are hit-tested outside sendEvent. NSApp.currentEvent can
     /// still refer to an earlier pointer event during that hit test.
     private(set) var dispatchingEventType: NSEvent.EventType?
@@ -300,6 +327,8 @@ final class ShellWindow: NSWindow {
         }
         if routeSideButtonToSidebar(event) { return }
         switch event.type {
+        case .scrollWheel:
+            if routeShiftWheelToSpaces(event, at: event.locationInWindow) { return }
         case .keyDown:
             // AppKit does not run performKeyEquivalent for Option-only keys;
             // Chromium treats them as key equivalents (extension commands
@@ -586,15 +615,17 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
 
     @MainActor
     func updateTrafficLightPlacement(fullScreen: Bool) {
+        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionWindowController)?.browserState)
         guard !fullScreen else {
             // AppKit rebuilds the titlebar across the transition and restores
-            // the default placement on its own.
+            // the default placement on its own. The direction still follows
+            // the layout: the Comfortable strip aligns to the zoom button.
             trafficLightPositioner?.stop(restoringPlacement: false)
             trafficLightPositioner = nil
             trafficLightLayout = nil
+            window.setTitlebarLayoutDirection(layout.titlebarLayoutDirection)
             return
         }
-        let layout = WebContentLayout(browserState: (window.windowController as? SpaceSessionWindowController)?.browserState)
         guard trafficLightLayout != layout || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)
         let positioner = TrafficLightPositioner(window: window, layout: layout)

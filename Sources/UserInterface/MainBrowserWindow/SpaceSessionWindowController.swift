@@ -1256,15 +1256,17 @@ class SpaceSessionWindowController: BrowserWindowController {
             (window as? ShellWindow)?.shellController?.updateTrafficLightPlacement(fullScreen: fullScreen)
             return
         }
+        let layout = WebContentLayout(browserState: browserState)
         guard !fullScreen else {
             // AppKit rebuilds the titlebar across the transition and restores
-            // the default placement on its own.
+            // the default placement on its own. The direction still follows
+            // the layout: the Comfortable strip aligns to the zoom button.
             trafficLightPositioner?.stop(restoringPlacement: false)
             trafficLightPositioner = nil
             trafficLightLayout = nil
+            window.setTitlebarLayoutDirection(layout.titlebarLayoutDirection)
             return
         }
-        let layout = WebContentLayout(browserState: browserState)
         guard trafficLightLayout != layout
                 || trafficLightPositioner == nil else { return }
 

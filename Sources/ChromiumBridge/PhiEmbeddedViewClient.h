@@ -3,38 +3,27 @@
 
 #pragma once
 
-#import <Cocoa/Cocoa.h>
-#import <mach/mach.h>
 #import <objc/runtime.h>
 #import <string.h>
 
+// Keep Chromium's declarations under private names. Sharing the framework's
+// protocol name lets the runtime coalesce two different method encodings.
+// The real class and protocol must still be discovered in the loaded image.
+#define PhiEmbeddedViewBridgeProtocol PhiGuestViewProvider
+#define PhiEmbeddedViewBridge PhiGuestProviderDeclaration
+#import "phi_embedded_view_bridge.h"
+#undef PhiEmbeddedViewBridge
+#undef PhiEmbeddedViewBridgeProtocol
+
 NS_ASSUME_NONNULL_BEGIN
 
-// Keep a local name for the app's expected ABI. The runtime coalesces
-// protocols with the same name across images, even when signatures differ.
-typedef void (^PhiDocumentReply)(NSData * _Nullable data);
-typedef void (^PhiDocumentSend)(NSString *method, NSData *data, PhiDocumentReply reply);
-
-@protocol PhiGuestViewProvider <NSObject>
-+ (NSUInteger)bridgeABIVersion;
-+ (NSUInteger)bridgeCapabilities;
-+ (BOOL)configurePeerIdentifier:(NSString *)identifier;
-+ (nullable id)connectAthenaPool:(mach_port_t)port;
-- (nullable id)openAthenaView:(NSString *)address playerURL:(nullable NSString *)playerURL
-                         send:(PhiDocumentSend)send service:(NSString *)service
-                       reader:(BOOL)reader width:(int)width height:(int)height;
-- (BOOL)pushAthenaEvent:(NSString *)json;
-+ (nullable id)attachPairedView:(NSView *)page service:(NSString *)service
-                          width:(int)width height:(int)height;
-- (BOOL)pairedViewConnected;
-- (BOOL)resizeGuest:(int)width height:(int)height;
-- (void)returnGuest;
-@end
+typedef PhiEmbeddedViewReply PhiDocumentReply;
+typedef PhiEmbeddedViewSend PhiDocumentSend;
 
 enum {
-    PhiGuestInheritedChannel = 1 << 0,
-    PhiGuestDocumentPool = 1 << 1,
-    PhiGuestPairedSurface = 1 << 2,
+    PhiGuestInheritedChannel = PhiEmbeddedViewInheritedChannel,
+    PhiGuestDocumentPool = PhiEmbeddedViewDocumentPool,
+    PhiGuestPairedSurface = PhiEmbeddedViewPairedSurface,
 };
 
 // Compare against this architecture's protocol encoding, including BOOL.

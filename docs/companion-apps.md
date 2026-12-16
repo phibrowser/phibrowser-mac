@@ -682,3 +682,52 @@ completion rechecks the same live host and tab before Chromium receives a
 selection. Navigation, a change of driver, parking or releasing the tab
 invalidates the panel. Chromium owns the delegate, file filters and
 download, and no filenames or cookies cross the sidebar socket.
+
+### Document guest lifecycle and launch roles (2026-12-16)
+
+After native startup verifies the parent, profile and any inherited port,
+`ApplicationState.launchRole` supplies a single `AthenaLaunchRole` to the
+app delegate, Chromium coordinator and agent listener. Keep admission in
+`main.m`. A background daily browser needs its normal account even when
+hidden. A document guest must remain hidden, and a temporary Space must
+wait for an explicit handback. Neither may change the daily Guest choice.
+
+The coordinator installs quit observation before dispatching
+`AthenaPageGuest` startup. `AthenaPageCommand` checks the pipe framing,
+document URLs and message limits. `AthenaPagePool` owns the inherited
+connection, attached documents and outstanding replies. Closing a page
+cancels its requests before releasing the view, so a late reply cannot
+reach a replacement document.
+
+Run `bash build-scripts/test-athena-page-pool.sh` to compile the production
+command and pool files against the bridge header and exercise them with
+a substitute browser. It also checks production and QA launch policies
+and the Stable and Canary peer identifiers in local test bundles. Verify
+actual signed parent admission and activation with a paired build.
+
+### Embedded browser ownership (2026-12-16)
+
+The direct channel authenticates the peer, checks its role and dispatches
+the existing `agentSpace.athena.browser.*` operations. Its main-thread
+`EmbeddedBrowserSession` owns one table of live attachments and pending
+Space creation. Socket teardown removes the entry before cleanup. The
+Agent drive registry remains authoritative for control and reclaim state.
+
+* `SidebarCommand` validates the existing wire format. `EmbeddedTabTransfer`
+  handles single-use offers, related tabs and return to the original Space.
+* `SidebarTab` pins the source, store, Space, profile and live target. An
+  opening tab can attach or start parked. A parked tab can reattach with
+  a fresh service. Finishing releases the host and invalidates pending
+  UI before invoking callbacks. A finished tab cannot attach again.
+* `EmbeddedTabHost` owns the native lease shared by the preview and sidebar
+  flows. A borrowed page returns to its original owner even on disconnect.
+  The process role determines the lifetime of a returned temporary browser.
+* `EmbeddedPresentation` observes Chromium menu and file-panel requests.
+  Only the current hosted tab can resolve them. Changes to navigation,
+  loading or drive ownership cancel pending UI. A queued file panel is
+  rechecked against the live connection and host before activation.
+
+Run `bash build-scripts/test-athena-sidebar.sh` to compile the production
+session, transfer, presentation and command files directly. The fixture
+supplies the browser, connection, AppKit and native lease boundary.
+Use a signed pair to check actual Cocoa presentation and renderer input.

@@ -20,12 +20,12 @@ import PostHog
 extension ApplicationState {
     @MainActor
     static var isAthenaBackgroundHidden: Bool {
-        startsHidden && (NSApp as? PhiBackgroundApplication)?.promoted != true
+        launchRole.startsHidden && (NSApp as? PhiBackgroundApplication)?.promoted != true
     }
 
     @MainActor
     static func promoteAthenaBrowser() -> Bool {
-        guard !isAthenaDocumentGuest else { return false }
+        guard !launchRole.isDocument else { return false }
         guard isAthenaBackgroundHidden else { return true }
         guard let app = NSApp as? PhiBackgroundApplication, app.promoteBrowser() else { return false }
         AppController.shared?.didPromoteAthenaBrowser()
@@ -142,12 +142,12 @@ extension ApplicationState {
     @MainActor
     fileprivate func didPromoteAthenaBrowser() {
         #if !PHI_OSS_BUILD && !DEBUG
-        if !ApplicationState.isAthenaPage && updater == nil { setupSparkle() }
+        if !ApplicationState.launchRole.isDisposable && updater == nil { setupSparkle() }
         #endif
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if ApplicationState.isAthenaPage {
+        if ApplicationState.launchRole.isDisposable {
             // No login, token recovery, telemetry, updates or Agent listener.
             ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
             hasFinishedLaunching = true
@@ -509,7 +509,7 @@ extension ApplicationState {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
-        if ApplicationState.isAthenaPage {
+        if ApplicationState.launchRole.isDisposable {
             UserDefaultsRegistration.registerDefaults()
             MainActor.assumeIsolated { _ = SpaceManager.shared }
             chromiumBridge?.applicationWillFinishLaunching(notification)
@@ -694,7 +694,7 @@ extension ApplicationState {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if ApplicationState.isAthenaBackgroundHidden {
             // A temporary Space is only exposed through explicit handback.
-            guard ApplicationState.isAthenaBackground, hasFinishedLaunching,
+            guard ApplicationState.launchRole.promotesOnReopen, hasFinishedLaunching,
                   ApplicationState.promoteAthenaBrowser() else { return false }
         }
         // Phi's own Launch Services activation after a sign-in callback

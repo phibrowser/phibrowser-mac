@@ -7,6 +7,8 @@ import Foundation
     static let snapshot = SharedAuthTokenSnapshot(
         scope: SharedAuthScope(accountID: sub, revisionID: UUID()), accessToken: "secret")
     static let page = "/athena-sidebar/v1/page"
+    static let manifest = "/athena-sidebar/v1/manifest"
+    static let file = "/athena-sidebar/v1/files/" + String(repeating: "0a", count: 32)
     static let open = "/athena-sidebar/v1/open"
     static let json = ["Content-Type": "application/json"]
     static let accountHeader = "x-phi-sidebar-account"
@@ -22,16 +24,22 @@ import Foundation
         #if ATHENA_CANARY_TRIAL
         checkIdentity()
         let headers = ["X-Phi-Sidebar-Account": account, "X-Phi-Extension-ID": sidecar]
-        try await check(extra: attempted, accept: { request in
-            precondition(request.method == "GET" && request.path == "/v1/page" && request.body == nil)
-            precondition(request.headers == headers)
-        })
+        for path in [page, manifest, file] {
+            try await check(path, extra: attempted, accept: { request in
+                precondition(request.method == "GET" && "/athena-sidebar" + request.path == path && request.body == nil)
+                precondition(request.headers == headers)
+            })
+            try await check(path, method: "POST")
+            try await check(path, bytes: Data())
+        }
         try await check(open, method: "POST", extra: json, bytes: body, accept: { request in
             precondition(request.method == "POST" && request.path == "/v1/open" && request.body == body)
             precondition(request.headers == headers.merging(json) { _, _ in fatalError() })
         })
         for path in [page + "?", page + "?x=1", page + "/", open + "#", "/athena-sidebar/v1/%70age",
-                     "/athena-sidebar/v1/other", "/athena-sidebar-other/v1/page"] {
+                     "/athena-sidebar/v1/other", "/athena-sidebar-other/v1/page", manifest + "?", manifest + "/",
+                     file + "0", String(file.dropLast()), file + "?", file + "/", file.replacingOccurrences(of: "a", with: "A"),
+                     "/athena-sidebar/v1/files/", "/athena-sidebar/v1/files/sidebar.js", "/athena-sidebar/v1/files/../page"] {
             try await check(path)
         }
         for sender in ["pjgdkljlcbjgedgeppodjijjphfcplno", "pjlnhbfabokjejbhmgghmjiaknfhnima",

@@ -36,30 +36,10 @@ enum BrowserAccessState: Equatable {
 }
 
 final class ApplicationState {
+    static let launchRole = AthenaLaunchRole(arguments: CommandLine.arguments)
     static let shared = ApplicationState(supportsAuthentication:
-        PhiBuildCapabilities.supportsAuthentication && !isAthenaPage)
-
-    // A document has no local presentation or handback. Temporary Spaces
-    // and the signed live-view fixture may still present their own windows.
-    static let isAthenaDocumentGuest = CommandLine.arguments.dropFirst().first == "--athena-page-guest"
-    static let isTemporarySpace = CommandLine.arguments.dropFirst().first == "--athena-temporary-space"
-    static let isAthenaBackground = CommandLine.arguments.dropFirst().first == "--athena-background"
-    static let isAthenaBackgroundFixture: Bool = {
-        #if ATHENA_LIVE_QA
-        return isAthenaBackground && CommandLine.arguments.count == 3 &&
-            CommandLine.arguments[2].hasPrefix("--user-data-dir=")
-        #else
-        return false
-        #endif
-    }()
-    static let startsHidden = isAthenaDocumentGuest || isTemporarySpace || isAthenaBackground
-    static let isAthenaPage: Bool = {
-        if isTemporarySpace || isAthenaBackgroundFixture { return true }
-        #if ATHENA_LIVE_QA
-        if CommandLine.arguments.dropFirst().first == "--athena-live-check" { return true }
-        #endif
-        return isAthenaDocumentGuest
-    }()
+        PhiBuildCapabilities.supportsAuthentication && !launchRole.isDisposable)
+    static let isTemporarySpace = launchRole == .temporarySpace
 
     private static let guestModeEnabledKey = "guestModeEnabled"
 
@@ -166,7 +146,7 @@ final class ApplicationState {
                 : .loginRequired
         } else {
             storedBrowserAccessState = .guest
-            if !Self.isAthenaPage { defaults.set(true, forKey: Self.guestModeEnabledKey) }
+            if !Self.launchRole.isDisposable { defaults.set(true, forKey: Self.guestModeEnabledKey) }
         }
     }
 
@@ -416,7 +396,7 @@ final class ApplicationState {
                 self.guestAccountPromotionInProgress = guestPromotionInProgress
             }
         } else {
-            if !Self.isAthenaPage { persistGuestChoiceIfChanged(true) }
+            if !Self.launchRole.isDisposable { persistGuestChoiceIfChanged(true) }
             self.guestAccountPromotionInProgress = false
         }
         let oldRecoveryState = self.guestMigrationRecoveryInProgress

@@ -1,4 +1,4 @@
-#import "Bridge.h"
+#import "PhiEmbeddedViewClient.h"
 #import <assert.h>
 
 static int detached;
@@ -6,6 +6,8 @@ static BOOL incompatible;
 static NSUInteger abi = 1;
 static NSUInteger capabilities = 7;
 static int consumed;
+static NSString *expectedPeer;
+static BOOL allowPeer = YES;
 mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 
 @interface Page : NSObject
@@ -44,6 +46,10 @@ mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 @implementation PhiEmbeddedViewBridge
 + (NSUInteger)bridgeABIVersion { return abi; }
 + (NSUInteger)bridgeCapabilities { return capabilities; }
++ (BOOL)configurePeerIdentifier:(NSString *)identifier {
+    assert([identifier isEqualToString:expectedPeer]);
+    return allowPeer;
+}
 + (id)connectAthenaPool:(mach_port_t)port { return [Pool new]; }
 @end
 
@@ -53,8 +59,14 @@ mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 + (id)connectAthenaPool:(long)port { abort(); }
 @end
 
-int main(void) {
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        if (argc == 1) {
+            assert(!PhiDocumentHostIdentifier() && !PhiConnectAthenaPool() && !consumed);
+            return 0;
+        }
+        expectedPeer = [NSString stringWithUTF8String:argv[1]];
+        assert([PhiDocumentHostIdentifier() isEqualToString:expectedPeer]);
         assert(!PhiGuestMethodMatches(IncompatibleProvider.class, @selector(connectAthenaPool:)));
         abi = 2;
         assert(!PhiConnectAthenaPool() && !consumed);
@@ -62,6 +74,9 @@ int main(void) {
         capabilities = 1;
         assert(!PhiConnectAthenaPool() && !consumed);
         capabilities = 3;
+        allowPeer = NO;
+        assert(!PhiConnectAthenaPool() && !consumed);
+        allowPeer = YES;
         id pool = PhiConnectAthenaPool();
         assert(pool && consumed == 1);
         PhiDocumentSend send = ^(NSString *method, NSData *data, PhiDocumentReply reply) {

@@ -4210,10 +4210,10 @@ class WebContentViewController: NSViewController {
             return
         }
         agentSpaceOverlay.onSendToAthena = nil
-        if let tab = associatedTab, AgentDirectChannelRegistry.shared.canOfferToAthena(tab) {
+        if let tab = associatedTab, AgentDirectChannelRegistry.shared.embeddedBrowser.canOfferToAthena(tab) {
             agentSpaceOverlay.onSendToAthena = { [weak self, weak tab] in
                 guard let tab, self?.associatedTab === tab else { return }
-                AgentDirectChannelRegistry.shared.offerToAthena(tab)
+                AgentDirectChannelRegistry.shared.embeddedBrowser.offerToAthena(tab)
             }
         }
         showAgentSpaceOverlay()

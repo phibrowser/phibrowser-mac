@@ -105,7 +105,7 @@ final class AgentCDPListener {
 
     @MainActor
     func authorizeTemporaryDriver(host: pid_t, runner: pid_t, driver: pid_t) -> Bool {
-        guard ApplicationState.isTemporarySpace || ApplicationState.isAthenaBackgroundFixture,
+        guard ApplicationState.launchRole.requiresParentOrDriver,
               host == getppid(),
               let pin = AgentPeerIdentity.pinAthenaDriver(host: host, runner: runner, driver: driver)
         else { return false }
@@ -285,7 +285,7 @@ final class AgentCDPListener {
             return
         }
 
-        if !ApplicationState.isAthenaPage {
+        if !ApplicationState.launchRole.isDisposable {
             Self.sweepOrphanedSocketDirs(
                 keeping: (paths.socket as NSString).deletingLastPathComponent)
         }
@@ -430,7 +430,7 @@ final class AgentCDPListener {
         // of the product, not an agent for the walk to name and the user to
         // be asked about. Every other peer falls through to the walk.
         let peerIdentity: AgentIdentity
-        if ApplicationState.isTemporarySpace || ApplicationState.isAthenaBackgroundFixture {
+        if ApplicationState.launchRole.requiresParentOrDriver {
             guard case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
                 Self.denyAndClose(fd)
                 return

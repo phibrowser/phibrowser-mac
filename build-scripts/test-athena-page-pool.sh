@@ -4,31 +4,41 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/phi-page-pool.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 fixture="$root/Tests/AthenaPagePool"
-{
-    cat "$fixture/TestBridge.swift"
-    sed -n '/^\/\/ MARK: - Athena multi-page guest$/,/^\/\/ MARK: - End Athena multi-page guest$/p' \
-        "$root/Sources/ChromiumBridge/PhiChromiumCoordinator.swift"
-    echo 'MainActor.assumeIsolated {'
-    echo '    let pool = AthenaPagePool.shared'
-    echo '    if CommandLine.arguments.contains("--quit-before-start") {'
-    echo '        NotificationCenter.default.post(name: .init("PhiWillTryToTerminateApplicationNotification"), object: nil)'
-    echo '    }'
-    echo '    pool.start(parent: getppid())'
-    echo '}'
-    echo 'RunLoop.main.run()'
-} > "$work/main.swift"
-cp "$root/Sources/ChromiumBridge/PhiEmbeddedViewClient.h" "$work/Bridge.h"
-clang -fobjc-arc -Wall -Werror -framework Cocoa -I"$work" "$fixture/TestBridgeABI.m" -o "$work/bridge"
+bridge="$root/Sources/ChromiumBridge"
+states="$root/Sources/States"
+
+# Verify that only the matching bundle identity can consume the inherited port.
+clang -fobjc-arc -Wall -Werror -framework Cocoa -I"$bridge" "$fixture/TestBridgeABI.m" -o "$work/bridge"
 "$work/bridge"
-swiftc -warnings-as-errors -typecheck -D CHECK_NATIVE_BRIDGE -import-objc-header "$work/Bridge.h" "$work/main.swift"
-swiftc -warnings-as-errors "$work/main.swift" -o "$work/guest"
+for prefix in com.phibrowser com.phibrowser.canary; do
+    bundle="$work/$prefix.app/Contents"
+    mkdir -p "$bundle/MacOS"
+    cp "$work/bridge" "$bundle/MacOS/bridge"
+    cat > "$bundle/Info.plist" <<PLIST
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>bridge</string>
+<key>CFBundleIdentifier</key><string>$prefix.Mac</string>
+</dict></plist>
+PLIST
+    "$bundle/MacOS/bridge" "$prefix.athena"
+done
+
+pool=("$bridge/AthenaPageCommand.swift" "$bridge/AthenaPagePool.swift"
+      "$fixture/TestBridge.swift" "$fixture/PoolMain.swift")
+swiftc -warnings-as-errors -typecheck -D CHECK_NATIVE_BRIDGE \
+    -import-objc-header "$bridge/PhiEmbeddedViewClient.h" "${pool[@]}"
+swiftc -warnings-as-errors "${pool[@]}" -o "$work/guest"
 python3 "$fixture/test_guest.py" "$work/guest"
-swiftc -warnings-as-errors -parse-as-library -D ATHENA_LIVE_QA \
-    "$root/Sources/States/ApplicationState.swift" "$fixture/GuestRole.swift" -o "$work/role"
-"$work/role"
-"$work/role" --athena-page-guest --user-data-dir=/unused --athena-multi-page
-"$work/role" --athena-temporary-space
-"$work/role" --athena-live-check
-"$work/role" --no-first-run --athena-page-guest
-"$work/role" --athena-background
-"$work/role" --athena-background --user-data-dir=/unused
+
+for mode in production qa; do
+    flags=(-warnings-as-errors -parse-as-library)
+    if [[ "$mode" == qa ]]; then flags+=(-D ATHENA_LIVE_QA); fi
+    swiftc "${flags[@]}" \
+        "$states/AthenaLaunchRole.swift" "$states/ApplicationState.swift" "$fixture/GuestRole.swift" -o "$work/role"
+    "$work/role"
+    "$work/role" --athena-page-guest --user-data-dir=/unused --athena-multi-page
+    "$work/role" --athena-temporary-space --user-data-dir=/unused
+    "$work/role" --athena-background
+    "$work/role" --athena-background --user-data-dir=/unused
+    "$work/role" --athena-live-check --user-data-dir=/unused
+done

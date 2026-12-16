@@ -10,6 +10,12 @@ enum AthenaCanaryInstaller {
     static let identifier = "com.phibrowser.canary.athena"
     private static let appName = "Athena Canary.app"
 
+    // Only signed bundle metadata selects a local pair. Canary preferences
+    // are shared with regular builds and cannot opt a release out of updates.
+    static func isLocalTrial(_ bundle: Bundle) -> Bool {
+        bundle.infoDictionary?["AthenaLocalPairedTrial"] as? Bool == true
+    }
+
     static var installURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
             .appendingPathComponent(appName, isDirectory: true)
@@ -51,7 +57,9 @@ enum AthenaCanaryInstaller {
                 throw CocoaError(.fileReadCorruptFile)
             }
             number = build
-            paired = info["AthenaChannel"] as? String == "canary" &&
+            paired = info["CFBundleExecutable"] as? String == "Athena" &&
+                info["AthenaChannel"] as? String == "canary" &&
+                info["AthenaLocalPairedTrial"] == nil &&
                 info["AthenaPhiRuntime"] as? String == "paired" &&
                 info["AthenaPhiQASibling"] == nil && info["AthenaPhiDebugApp"] == nil &&
                 info["AthenaPhiDebugDigest"] == nil && info["SUFeedURL"] == nil &&
@@ -97,7 +105,9 @@ enum AthenaCanaryInstaller {
             }
             return Prepared(url: url, stoppedOlderInstance: false)
         }
-        guard let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
+        // A local trial may use a separately signed QA sibling but must
+        // never replace it with an embedded release.
+        guard !isLocalTrial(bundle), let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
         let build = try bundledBuild(in: archive)
         for url in candidates where verified(url) {
             let installed = try Build(at: url)

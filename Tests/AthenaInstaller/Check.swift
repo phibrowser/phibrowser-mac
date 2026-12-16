@@ -27,6 +27,9 @@ enum Check {
     }
 
     static func exercise() async throws {
+        try checkMetadata()
+        try await checkLocalTrial()
+        if CommandLine.arguments.count == 1 { return }
         let browser = URL(fileURLWithPath: CommandLine.arguments[1])
         guard let bundle = Bundle(url: browser),
               bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") != nil else {
@@ -54,6 +57,53 @@ enum Check {
         guard reused == installed, before.fileResourceIdentifier?.isEqual(after.fileResourceIdentifier) == true
             else { throw CocoaError(.fileReadCorruptFile) }
         print("Verified paired installation and reuse in an isolated directory")
+    }
+
+    static func checkLocalTrial() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        for local in [false, true] {
+            let app = folder.appendingPathComponent("Browser-\(local).app")
+            let contents = app.appendingPathComponent("Contents")
+            try files.createDirectory(at: contents, withIntermediateDirectories: true)
+            var info: [String: Any] = ["CFBundleIdentifier": "test.phi.browser", "SUFeedURL": "test"]
+            if local { info["AthenaLocalPairedTrial"] = true }
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            guard let bundle = Bundle(url: app), AthenaCanaryInstaller.isLocalTrial(bundle) == local else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if local {
+                let result = try await AthenaCanaryInstaller.prepare(bundle: bundle, candidates: [],
+                    destination: folder.appendingPathComponent("unused"), runningInstance: { app },
+                    stopOlderInstances: { _ in throw CancellationError() })
+                guard result.url == app, !result.stoppedOlderInstance else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        }
+        print("Verified local trial isolation with a configured update feed")
+    }
+
+    static func checkMetadata() throws {
+        let valid: [String: Any] = [
+            "CFBundleIdentifier": AthenaCanaryInstaller.identifier, "CFBundleVersion": "123",
+            "CFBundleExecutable": "Athena", "AthenaChannel": "canary", "AthenaPhiRuntime": "paired",
+        ]
+        func build(_ changes: [String: Any]) throws -> AthenaCanaryInstaller.Build {
+            let info = valid.merging(changes) { _, new in new }
+            return try AthenaCanaryInstaller.Build(data: PropertyListSerialization.data(
+                fromPropertyList: info, format: .binary, options: 0))
+        }
+        guard try build([:]).reusable(for: 123) else { throw CocoaError(.fileReadCorruptFile) }
+        for changes: [String: Any] in [["CFBundleExecutable": "Other"], ["AthenaChannel": "release"],
+                                       ["AthenaLocalPairedTrial": true], ["AthenaPhiRuntime": "standalone"],
+                                       ["AthenaPhiQASibling": true], ["SUFeedURL": "test"]] {
+            guard try !build(changes).paired else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        print("Verified paired companion metadata and isolated local trial rejection")
     }
 
     static func checkMigration(bundle: Bundle, root: URL) async throws {

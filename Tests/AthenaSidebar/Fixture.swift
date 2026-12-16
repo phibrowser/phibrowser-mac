@@ -144,6 +144,13 @@ final class SpaceWindowSlot {
     var isAthenaSidebarHidden = false
     weak var visibleController: SpaceSessionWindowController?
     var windowsBySpaceId = [String: SpaceSessionWindowController]()
+    @MainActor func returnSidebarSession(_ controller: SpaceSessionWindowController) -> Bool {
+        guard EmbeddedTabReturn.permits(self, controller) else { return false }
+        isAthenaSidebarHidden = false
+        presentRequestedSession(controller)
+        return true
+    }
+
     func presentRequestedSession(_ controller: SpaceSessionWindowController) {
         precondition(!isAthenaSidebarHidden)
         returned = controller.spaceId
@@ -268,55 +275,27 @@ final class AgentDirectConnection {
     func sendResult(clientId: Int, responseJson: String) { results[clientId] = responseJson }
 }
 final class AgentDirectChannelRegistry {
-    @MainActor private var sidebarExchange = SidebarExchange()
-    @MainActor func related(_ peer: AgentDirectConnection, _ id: Int, _ fields: [String: Any]) {
-        openRelated(peer, clientID: id, fields: fields)
-    }
-    @MainActor private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
-    @MainActor func disconnect(_ client: AgentDirectConnection) {
-        sidebarTabs.removeValue(forKey: client.id)?.finish(activate: false)
-        abandonSidebarCreation(client.id)
-    }
-    @MainActor private var sidebarTabs = [String: SidebarTab]()
+    func hasPreview(target: String) -> Bool { false }
+    func hasPreview(service: UUID) -> Bool { false }
     @MainActor var emittedMenus: [(owner: String, type: String, json: String)] = []
     @MainActor func send(type: String, payloadJson: String, connectionId: String) -> Bool {
         emittedMenus.append((connectionId, type, payloadJson))
         return true
     }
-    var previews = [String: HostedTab]()
-    struct PreviewRequest {
-        let selectionId: String?, attachmentId: UUID, targetId: String, profileId: String
-        let runnerPid: Int?, driverPid: Int?, serviceName: String?, width: Int32?, height: Int32?
-    }
-    class HostedTab {
-        let request: PreviewRequest
-        let session = NSObject()
-        let view: NativeView!
-        init?(request: PreviewRequest, requester: String, driver: String, tab: Tab) {
-            guard let view = tab.webContentView, view.window != nil, !view.remote,
-                  request.serviceName == "com.phibrowser.athena.view." + request.attachmentId.uuidString.lowercased()
-            else { return nil }
-            self.request = request
-            self.view = view
-            view.remote = true
-        }
-        func matches(_ tab: Tab?) -> Bool { tab?.webContentView === view && view.remote }
-        func restore(sameTab: Bool, activate: Bool) -> Bool {
-            precondition(!activate && view.remote)
-            view.remote = false
-            return sameTab
-        }
-    }
-    enum TabClaim {
-        static func encode(_ value: [String: Any]) -> String {
-            String(decoding: try! JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-        }
-    }
     func sidebarPeer(_ id: String) -> pid_t? { 123 }
     func isLive(connectionId: String) -> Bool { true }
-    @MainActor func send(_ peer: AgentDirectConnection, _ id: Int, _ op: String, _ fields: [String: Any]) {
+}
+
+extension EmbeddedBrowserSession {
+    func related(_ peer: AgentDirectConnection, _ id: Int, _ fields: [String: Any]) {
+        openRelated(peer, clientID: id, fields: fields)
+    }
+
+    func disconnect(_ client: AgentDirectConnection) { disconnect(client.id) }
+
+    func send(_ peer: AgentDirectConnection, _ id: Int, _ op: String, _ fields: [String: Any]) {
         let command = SidebarCommand(type: SidebarCommand.prefix + op, fields: fields)!
-        sidebar(peer, clientID: id, command: command)
+        receive(peer, clientID: id, command: command)
     }
 }
 
@@ -328,5 +307,25 @@ enum ApplicationState {
     static func promoteAthenaBrowser() -> Bool {
         promotions += 1
         return mayPromote
+    }
+}
+
+class EmbeddedTabHost {
+    let request: EmbeddedViewRequest
+    let session = NSObject()
+    let view: NativeView!
+    init?(request: EmbeddedViewRequest, requester: String, driver: String, tab: Tab) {
+        guard let view = tab.webContentView, view.window != nil, !view.remote,
+              request.serviceName == "com.phibrowser.athena.view." + request.attachmentId.uuidString.lowercased()
+        else { return nil }
+        self.request = request
+        self.view = view
+        view.remote = true
+    }
+    func matches(_ tab: Tab?) -> Bool { tab?.webContentView === view && view.remote }
+    func restore(sameTab: Bool, activate: Bool) -> Bool {
+        precondition(!activate && view.remote)
+        view.remote = false
+        return sameTab
     }
 }

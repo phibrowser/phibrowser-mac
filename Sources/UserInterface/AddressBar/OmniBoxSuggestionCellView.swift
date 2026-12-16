@@ -96,6 +96,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         return view
     }()
     
+    private var subtitleMinimumWidth: Constraint?
     private var subTitleTrailingConstraintToSwitchTabView: Constraint?
     private var subTitleTrailingConstraintToSuperView: Constraint?
     private var subTitleTrailingConstraintToCloseButton: Constraint?
@@ -165,12 +166,10 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         titleLabel.snp.makeConstraints { make in
             make.leading.equalTo(iconImageView.snp.trailing).offset(5)
             make.centerY.equalToSuperview()
-            make.width.lessThanOrEqualToSuperview().multipliedBy(0.4)
         }
         
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        // Below the row's width so an uncapped split title truncates instead of widening the row;
-        // above the subtitle so the subtitle truncates first.
+        // Truncate the title after the subtitle reaches its preferred minimum width.
         titleLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         
         subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -200,6 +199,8 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         subtitleLabel.snp.makeConstraints { make in
             make.leading.equalTo(titleLabel.snp.trailing).offset(2)
             make.centerY.equalToSuperview()
+            subtitleMinimumWidth = make.width.greaterThanOrEqualTo(0)
+                .priority(ConstraintPriority.low.value + 2).constraint
         }
         subtitleLabel.snp.prepareConstraints { make in
             self.subTitleTrailingConstraintToSuperView = make.trailing.equalToSuperview().offset(-5).constraint
@@ -259,23 +260,14 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             : suggestion.swapContentsAndDescription ? suggestion.title : suggestion.subtitle
         titleLabel.stringValue = title ?? ""
 
-        let titleSize = titleLabel.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: titleLabel.frame.height))
-        let maxTitleWidth: CGFloat = 200
-
-        titleLabel.snp.remakeConstraints { make in
-            make.leading.equalTo(iconImageView.snp.trailing).offset(5)
-            make.centerY.equalToSuperview()
-            if !suggestion.isNativeSplit, titleSize.width > maxTitleWidth {
-                make.width.equalTo(maxTitleWidth)
-            }
-        }
-
         if let subtitle, !subtitle.isEmpty {
             subtitleLabel.stringValue = "- \(subtitle)"
             subtitleLabel.isHidden = false
+            subtitleMinimumWidth?.update(offset: min(subtitleLabel.intrinsicContentSize.width, 120))
         } else {
             subtitleLabel.stringValue = ""
             subtitleLabel.isHidden = true
+            subtitleMinimumWidth?.update(offset: 0)
         }
         
         deleteButton.isHidden = !suggestion.canDelete

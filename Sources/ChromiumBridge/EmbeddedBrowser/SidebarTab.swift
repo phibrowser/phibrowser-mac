@@ -343,7 +343,7 @@ final class SidebarTab {
     }
 
     @discardableResult
-    func finish(activate: Bool) -> Bool {
+    func finish(activate: Bool, hasSibling: Bool = false) -> Bool {
         // Release ownership before AppKit or Chromium can synchronously
         // re-enter. A late callback cannot attach this tab again.
         let wasParked = parked
@@ -372,6 +372,19 @@ final class SidebarTab {
             tab?.isLentToAthena = false
             controller?.browserState.updateNormalTabs()
             guard same, let tab, let window else { return false }
+            if slot?.isAthenaSidebarHidden == true {
+                // A web-created child in our own shell is not a loan
+                // from a user window, even though it uses the same carrier.
+                if activate, let session = window as? SpaceSessionWindowController {
+                    return restored && slot?.returnSidebarSession(session) == true
+                }
+                if hasSibling {
+                    tab.webContentWrapper?.close()
+                } else {
+                    window.closeChromiumWindow()
+                }
+                return restored
+            }
             if activate || concealedWindow {
                 if !stillFocused {
                     tab.webContentWrapper?.setAsActiveTab()
@@ -394,11 +407,19 @@ final class SidebarTab {
                let view = tab.webContentView { session.window?.makeFirstResponder(view) }
             return true
         }
-        // A failed explicit promotion must also release the hidden tab.
+        // Closing just the last tab seeds a replacement New Tab and
+        // strands the hidden Browser. Retire only our own hidden host.
+        guard let slot, slot.isAthenaSidebarHidden else { return false }
         if let window {
-            if same { tab?.webContentWrapper?.close() }
-            else if controller == nil && window.browserState.tabs.count <= 1 &&
-                      window.lifecycleWindow === createdWindow { window.closeChromiumWindow() }
+            guard window.slot === slot, window.lifecycleWindow === createdWindow,
+                  createdWindow != nil else { return false }
+            if hasSibling {
+                guard same, let tab else { return false }
+                tab.webContentWrapper?.close()
+                return restored && !activate
+            }
+            ChromiumLauncher.sharedInstance().bridge?.markWindowRecordsNothing(onClose: Int64(windowID))
+            window.closeChromiumWindow()
         } else if controller == nil {
             createdWindow?.close()
         }

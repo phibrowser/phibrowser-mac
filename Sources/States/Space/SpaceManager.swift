@@ -628,7 +628,7 @@ final class SpaceManager: ObservableObject {
     /// lives in exactly one slot (the one its task spawned into), so for an
     /// agent Space this names the window that presents it.
     func slotHostingWindow(for spaceId: String) -> SpaceWindowSlot? {
-        slots.first { $0.hostsWindow(for: spaceId) }
+        userSlots.first { $0.hostsWindow(for: spaceId) }
     }
 
     /// Where a switch to an agent Space lands, asked from one slot.
@@ -666,6 +666,9 @@ final class SpaceManager: ObservableObject {
     /// and for any caller that historically asked the singleton "what's
     /// active" without a window context.
     weak var keySlot: SpaceWindowSlot?
+    // Keep private hosts in the lifecycle registry. Only a user window
+    // can receive an unrelated navigation, Space activation or new tab.
+    private var userSlots: [SpaceWindowSlot] { slots.filter { !$0.isAthenaSidebarHidden } }
 
     /// Spawn intent recorded synchronously by `SpaceWindowSlot.activate`
     /// immediately *before* it calls `bridge.createBrowser`. Chromium's
@@ -1453,7 +1456,7 @@ final class SpaceManager: ObservableObject {
     /// All three inputs rule out a distinct way of being wrong:
     ///
     ///   * `mintedForThisAttempt` — those same call sites usually resolve an
-    ///     EXISTING slot (`keySlot ?? slots.first ?? mint`), and dropping that
+    ///     EXISTING user slot, and dropping that
     ///     one on a failure would take a slot full of the user's windows out of
     ///     the registry.
     ///   * `hostsWindow` — a reported failure does not imply no window: the
@@ -1721,7 +1724,7 @@ final class SpaceManager: ObservableObject {
     /// below: the refusal line reports this input too, and a second spelling
     /// of it would drift from the predicate.
     private var slotOccupancy: [(hostsWindow: Bool, awaitsSpawnedWindow: Bool)] {
-        slots.map { (hostsWindow: !$0.windowsBySpaceId.isEmpty,
+        userSlots.map { (hostsWindow: !$0.windowsBySpaceId.isEmpty,
                      awaitsSpawnedWindow: $0.hasSpawnInFlight) }
     }
 
@@ -1735,7 +1738,8 @@ final class SpaceManager: ObservableObject {
     private var liveNonShadowWindows: [BrowserWindowController] {
         BrowserWindowControllersManager.shared.getAllWindows()
             .filter {
-                $0.browserType != .shadow
+                $0.slot?.isAthenaSidebarHidden != true
+                    && $0.browserType != .shadow
                     && $0.browserType != .kiosk
                     && $0.browserType != .kioskIncognito
             }
@@ -4600,7 +4604,7 @@ final class SpaceManager: ObservableObject {
         }
         var orderedSlots: [SpaceWindowSlot] = []
         if let keySlot { orderedSlots.append(keySlot) }
-        orderedSlots.append(contentsOf: slots.filter { $0 !== keySlot })
+        orderedSlots.append(contentsOf: userSlots.filter { $0 !== keySlot })
         let slotMatch = orderedSlots
             .compactMap { $0.activeSpaceId }
             .first(where: { boundProfileId(of: $0) == profileId })
@@ -6090,7 +6094,7 @@ final class SpaceManager: ObservableObject {
         // sheet held key, or mid slot-teardown); falling back to the first
         // live slot beats silently dropping the switch — the agent-handoff
         // prompt's "Switch to Agent Space" button lands here.
-        guard let slot = keySlot ?? slots.first else {
+        guard let slot = keySlot ?? userSlots.first else {
             AppLogWarn("[SpaceManager] activateInFocusedWindow(\(spaceId)): no live slot")
             onActivationFailed?()
             return
@@ -6162,7 +6166,7 @@ final class SpaceManager: ObservableObject {
             completion(nil, false, "unknown_space")
             return
         }
-        let hosting = slots.filter { $0.windowsBySpaceId[spaceId] != nil }
+        let hosting = userSlots.filter { $0.windowsBySpaceId[spaceId] != nil }
         if let slot = hosting.first(where: { $0 === keySlot }) ?? hosting.first,
            let live = slot.windowsBySpaceId[spaceId] {
             if activate {
@@ -6171,7 +6175,7 @@ final class SpaceManager: ObservableObject {
             completion(live.windowId, false, nil)
             return
         }
-        let existing = keySlot ?? slots.first
+        let existing = keySlot ?? userSlots.first
         let slot = existing ?? createSlot(initialSpaceId: spaceId)
         let minted = existing == nil
         // Only `activate` materializes a ghost; a hidden spawn always opens
@@ -6293,6 +6297,9 @@ final class SpaceManager: ObservableObject {
     }
 
     private func moveTabPastRestoreGate(_ tab: Tab, toSpaceId targetSpaceId: String) {
+        guard !tab.isLentToAthena,
+              BrowserWindowControllersManager.shared.controller(for: tab.windowId)?.slot?.isAthenaSidebarHidden != true
+        else { return }
         guard let sourceState = BrowserWindowControllersManager.shared
                 .getBrowserState(for: tab.windowId) else {
             AppLogWarn("[SpaceManager] moveTab: no BrowserState for windowId \(tab.windowId)")
@@ -6358,10 +6365,10 @@ final class SpaceManager: ObservableObject {
                 ? slotHostingWindow(for: targetSpaceId) : nil
             if let existing = agentHost
                 ?? keySlot
-                ?? slots.first(where: {
+                ?? userSlots.first(where: {
                     $0.windowController(for: targetSpaceId) != nil
                 })
-                ?? slots.first {
+                ?? userSlots.first {
                 slot = existing
                 mintedSlot = false
             } else {
@@ -7399,7 +7406,7 @@ final class SpaceManager: ObservableObject {
             // tail: a ghost Space has no live window by definition, so a user
             // who re-profiles one from a windowless app reaches it every time.
             // What it mints is therefore paired per `reclaimMintedSlot`.
-            let hostSlot = keySlot ?? slots.first
+            let hostSlot = keySlot ?? userSlots.first
             let slot = hostSlot ?? createSlot(initialSpaceId: spaceId)
             AppLogInfo("[SpaceManager] changeProfile: materializing ghost window \(ghostWindowId) of \(spaceId) first")
             // Resolve the actual store even when the initial command was unscoped.
@@ -7431,7 +7438,7 @@ final class SpaceManager: ObservableObject {
         var respawnSlot: SpaceWindowSlot?
         var orderedSlots: [SpaceWindowSlot] = []
         if let keySlot { orderedSlots.append(keySlot) }
-        orderedSlots.append(contentsOf: slots.filter { $0 !== keySlot })
+        orderedSlots.append(contentsOf: userSlots.filter { $0 !== keySlot })
         for slot in orderedSlots {
             if respawnSlot == nil, slot.activeSpaceId == spaceId {
                 respawnSlot = slot
@@ -8233,7 +8240,7 @@ final class SpaceManager: ObservableObject {
         }
 
         let sourceSlot = slots.first { $0.contains(windowId: Int(sourceWindowId)) }
-        let slot = sourceSlot ?? keySlot ?? slots.first
+        let slot = sourceSlot ?? keySlot ?? userSlots.first
         // Re-key the source window before a cold spawn. When the target Space
         // has no window yet, `activate` spawns one and, in native fullscreen,
         // tabs it into the source window's single macOS Space (`syncSlotTabGroup`
@@ -8344,7 +8351,7 @@ final class SpaceManager: ObservableObject {
         // Taking the first slot that holds a window for the Space would switch
         // a window the user left on another Space while one shows the target.
         let slotsKeyFirst = (keySlot.map { [$0] } ?? [])
-            + slots.filter { $0 !== keySlot }
+            + userSlots.filter { $0 !== keySlot }
         let showingSlot = slotsKeyFirst.first(where: {
             $0.visibleController?.spaceId == concreteTargetSpaceId
         })
@@ -8353,7 +8360,7 @@ final class SpaceManager: ObservableObject {
         })
         let slot = existingSlot
             ?? keySlot
-            ?? slots.first
+            ?? userSlots.first
             ?? createSlot(initialSpaceId: concreteTargetSpaceId)
         var didOpen = false
         let openIfReady = { [weak slot] () -> Bool in
@@ -8441,7 +8448,7 @@ final class SpaceManager: ObservableObject {
         var result: [String: Int] = [:]
         var ordered: [SpaceWindowSlot] = []
         if let key = keySlot { ordered.append(key) }
-        ordered.append(contentsOf: slots.filter { $0 !== keySlot })
+        ordered.append(contentsOf: userSlots.filter { $0 !== keySlot })
         for slot in ordered {
             guard let controller = slot.visibleController,
                   result[controller.spaceId] == nil else { continue }
@@ -11046,8 +11053,12 @@ final class SpaceWindowSlot: ObservableObject {
         awaitsInitialChromiumShow = true
         manager.currentSpawn = SpaceManager.SpawnContext(slot: self, spaceId: space.spaceId, inheritedFrame: nil)
         defer { manager.currentSpawn = nil }
-        guard let result = bridge.createBrowser(withWindowType: incognito ? .incognitoSpace : .normal,
-                                                profileId: incognito ? nil : space.profileId, hidden: true),
+        // Regular hidden windows used by ordinary Spaces are restorable.
+        // Only this dedicated creation path may opt out of session tracking.
+        let result = incognito
+            ? bridge.createBrowser(withWindowType: .incognitoSpace, profileId: nil, hidden: true)
+            : bridge.createAthenaSidebar?(profileId: space.profileId)
+        guard let result,
               let id = result["windowId"] as? NSNumber else { return nil }
         if !contains(windowId: id.intValue) {
             pendingSpawnSpaceIdByWindowId[id.intValue] = space.spaceId
@@ -11569,8 +11580,14 @@ final class SpaceWindowSlot: ObservableObject {
     @MainActor
     func returnSidebarSession(_ controller: SpaceSessionWindowController) -> Bool {
         guard EmbeddedTabReturn.permits(self, controller) else { return false }
+        if !SpaceManager.isIncognitoSpaceId(controller.spaceId) {
+            guard ChromiumLauncher.sharedInstance().bridge?.promoteAthenaSidebar?(
+                windowId: Int64(controller.windowId)) == true else { return false }
+        }
         isAthenaSidebarHidden = false
+        manager?.hasEverHostedSlotWindow = true
         presentRequestedSession(controller)
+        manager?.persistSlotsSnapshot()
         return true
     }
 
@@ -13438,7 +13455,7 @@ final class SpaceWindowSlot: ObservableObject {
         // enough; Chromium drops the entry with the window's Browser.
         ChromiumLauncher.sharedInstance().bridge?.setWindowSpace(
             spaceId, forWindowId: Int64(controller.windowId))
-        manager?.hasEverHostedSlotWindow = true
+        if !isAthenaSidebarHidden { manager?.hasEverHostedSlotWindow = true }
         // The spawn for this Space has landed — clear the in-flight gate.
         pendingSpawnSpaceIds.remove(spaceId)
         // Drain any spawn-intent entry for this windowId. On the async
@@ -14136,6 +14153,9 @@ final class SpaceWindowSlot: ObservableObject {
     /// this slot currently owns. Used by `SpaceManager.persistSlotsSnapshot`
     /// to write the cross-launch restore record.
     fileprivate func snapshotWindowMap() -> [Int: String] {
+        // Preserve slot indices in the planner. An empty map cannot be
+        // adopted, selected as the landing entry or saved as a ghost.
+        guard !isAthenaSidebarHidden else { return [:] }
         var map: [Int: String] = [:]
         for (spaceId, controller) in windowsBySpaceId {
             map[controller.windowId] = spaceId
@@ -15670,3 +15690,108 @@ extension SpaceManager {
         return spaceId
     }
 }
+
+#if ATHENA_LIVE_QA
+extension SpaceManager {
+    /// Exercise the real last-window decision with a signed, isolated
+    /// background browser. Never operate on a daily browser or remote URL.
+    @MainActor
+    func checkSidebarRestore(_ root: URL) async {
+        guard ApplicationState.launchRole == .backgroundFixture,
+              root.lastPathComponent.hasPrefix("AthenaPage-") else { return }
+        let result = root.appendingPathComponent("restore-result")
+        func record(_ value: String) {
+            try? value.write(to: result, atomically: true, encoding: .utf8)
+        }
+        func wait(_ test: () -> Bool) async -> Bool {
+            for _ in 0..<150 {
+                if test() { return true }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return false
+        }
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("restore-relaunch").path) {
+            guard await wait({
+                let user = self.userSlots.first?.visibleController?.browserState
+                return self.slots.count == 1 && user?.tabs.count == 2 &&
+                    Set(user?.tabs.compactMap { $0.url.flatMap { URL(string: $0)?.path } } ?? []) ==
+                        ["/workspace-one", "/second-user"]
+            }) else { return record("cold-windows-\(slots.count)-\(userSlots.first?.visibleController?.browserState.tabs.count ?? -1)") }
+            guard let user = userSlots.first?.visibleController?.browserState else { return record("cold-user") }
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent("restore-split").path) {
+                guard user.splits.count == 1, user.splits.first?.tabIds == user.tabs.map(\.guid) else { return record("cold-split") }
+            } else {
+                guard let group = user.tabs.first?.groupToken,
+                      user.tabs.allSatisfy({ $0.groupToken == group }) else { return record("cold-group") }
+            }
+            return record("cold-passed")
+        }
+        guard await wait({ FileManager.default.fileExists(atPath: root.appendingPathComponent("restore-ready").path) }),
+              let bridge = ChromiumLauncher.sharedInstance().bridge else { return record("not-ready") }
+        // A fresh profile needs its initial window to initialize the
+        // profile catalog. Retire that one blank startup shell explicitly.
+        if userSlots.count == 2,
+           let seed = userSlots.first(where: { slot in
+               guard let tabs = slot.visibleController?.browserState.tabs else { return false }
+               return tabs.allSatisfy { $0.url?.hasPrefix("chrome://newtab") == true ||
+                   $0.url == "about:blank" || $0.url?.isEmpty != false }
+           }) {
+            _ = seed.shellRequestedClose()
+        }
+        guard await wait({ self.slots.count == 2 && self.userSlots.count == 1 }),
+              let user = userSlots.first, let visible = user.visibleController,
+              let hidden = slots.first(where: { $0.isAthenaSidebarHidden })?.visibleController,
+              let url = visible.browserState.focusingTab?.url.flatMap({ URL(string: $0) }),
+              url.host == "127.0.0.1", url.path == "/workspace-one",
+              hidden.browserState.focusingTab?.url?.hasSuffix("/workspace-additional") == true,
+              visible.windowId != hidden.windowId
+        else { return record("hosts-\(slots.count)-\(userSlots.count)") }
+        let second = url.deletingLastPathComponent().appendingPathComponent("second-user")
+        guard bridge.createNewTabStrictly(withUrl: second.absoluteString, windowId: Int64(visible.windowId),
+                                          focusAfterCreate: true),
+              await wait({ visible.browserState.tabs.contains { $0.url == second.absoluteString && !$0.isLoading } })
+        else { return record("second") }
+        let hiddenID = hidden.windowId
+        let expected = Set([url.absoluteString, second.absoluteString])
+        let ids = visible.browserState.tabs.map { NSNumber(value: $0.guid) }
+        guard ids.count == 2 else { return record("count") }
+        let split = FileManager.default.fileExists(atPath: root.appendingPathComponent("restore-split").path)
+        if split {
+            let state = visible.browserState
+            guard state.createSplit(tabIds: ids.map(\.intValue), layout: .vertical) != nil,
+                  await wait({ state.splits.count == 1 }) else { return record("split") }
+        } else {
+            let token = bridge.createGroupFromTabs(withWindowId: Int64(visible.windowId), tabIds: ids,
+                                                   title: "Restore QA", color: "blue")
+            guard !token.isEmpty, await wait({ visible.browserState.tabs.allSatisfy { $0.groupToken == token } })
+            else { return record("group") }
+        }
+        try? await Task.sleep(for: .seconds(3))
+        guard hidden.slot?.snapshotWindowMap().isEmpty == true, !isWindowlessWithHostedSlots
+        else { return record("snapshot") }
+        _ = user.shellRequestedClose()
+        guard await wait({ self.userSlots.isEmpty && self.isWindowlessWithHostedSlots })
+        else { return record("blocked-\(slots.count)-\(liveNonShadowWindowCount)") }
+        guard reopenOnPersistedSpaceIfWindowless() else { return record("declined") }
+        guard await wait({
+            !self.isSessionRestoreInFlight && self.userSlots.count == 1 &&
+                Set(self.userSlots.first?.visibleController?.browserState.tabs.compactMap(\.url) ?? []) == expected
+        }) else {
+            return record("replay-\(userSlots.count)-\(userSlots.first?.visibleController?.browserState.tabs.count ?? -1)")
+        }
+        guard let restored = userSlots.first?.visibleController?.browserState,
+              restored.tabs.count == 2, hidden.windowId == hiddenID,
+              hidden.slot?.isAthenaSidebarHidden == true else { return record("ownership") }
+        if split {
+            guard await wait({
+                restored.splits.count == 1 && restored.splits.first?.layout == .vertical &&
+                    restored.splits.first?.tabIds == restored.tabs.map(\.guid)
+            }) else { return record("split-restore") }
+        } else {
+            guard let group = restored.tabs.first?.groupToken,
+                  restored.tabs.allSatisfy({ $0.groupToken == group }) else { return record("group-restore") }
+        }
+        record("passed")
+    }
+}
+#endif

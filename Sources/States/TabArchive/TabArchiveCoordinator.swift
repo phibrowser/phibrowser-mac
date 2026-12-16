@@ -144,7 +144,8 @@ final class TabArchiveCoordinator {
     /// Pass `normalTabIds` when checking many tabs of one window; building it walks all bookmarks.
     func eligible(_ tab: Tab, in state: BrowserState, normalTabIds: Set<Int>? = nil) -> Bool {
         if state.isKioskWindow { return kioskTab(in: state) === tab }
-        guard !state.isIncognito, !state.isAgentSpace,
+        guard !state.isIncognito, !state.isAgentSpace, !tab.isLentToAthena,
+              state.windowController?.slot?.isAthenaSidebarHidden != true,
               let url = tab.url, TabArchiveRecord.isArchivableURL(url) || TabArchiveRecord.closesWithoutArchive(url),
               !tab.isPinned, !BrowserState.isAIChatId(tab.guidInLocalDB ?? ""),
               state.tabs.contains(where: { $0 === tab }) else { return false }

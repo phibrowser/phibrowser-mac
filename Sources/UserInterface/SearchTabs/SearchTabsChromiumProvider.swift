@@ -53,7 +53,13 @@ struct SearchTabsChromiumProvider {
     }
 
     func snapshot(windowId: Int) -> SearchTabsChromiumSnapshot {
-        Self.parse(data: fetchData(windowId))
+        let data = Self.parse(data: fetchData(windowId))
+        let windows = BrowserWindowControllersManager.shared
+        let open = data.openTabs.filter { item in
+            guard let state = windows.getBrowserState(for: Int(item.windowId)) else { return true }
+            return state.permitsUserTabOperation([Int(item.tabId)])
+        }
+        return SearchTabsChromiumSnapshot(openTabs: open, closedTabs: data.closedTabs)
     }
 
     static func parse(data: [AnyHashable: Any]) -> SearchTabsChromiumSnapshot {

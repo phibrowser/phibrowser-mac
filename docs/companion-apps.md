@@ -731,3 +731,29 @@ Run `bash build-scripts/test-athena-sidebar.sh` to compile the production
 session, transfer, presentation and command files directly. The fixture
 supplies the browser, connection, AppKit and native lease boundary.
 Use a signed pair to check actual Cocoa presentation and renderer input.
+
+## Browser session ownership (2026-12-16)
+
+A normal Space supplies its existing profile to a dedicated sidebar
+window. Creation requires the optional `createAthenaSidebar(profileId:)`
+bridge from 583eebe98266. An older framework must refuse the request
+instead of silently creating a restorable window. The private window
+stays in the lifecycle registry so disconnect and teardown can find it.
+It contributes no window map, reopening occupancy or default routing
+destination. Chromium omits it from session and recently closed records.
+A successful explicit return promotes the same Browser once, starts
+session tracking and rebuilds the navigation record. Incognito hosts use
+their off-the-record profile throughout.
+
+Retire the hidden Browser on last release. Closing only the last tab can
+seed a new blank tab in the same shell. If two live attachments share
+a shell, close only the owned tab and refuse whole-window promotion
+until its sibling is gone. A loan from an ordinary Phi window leaves the
+original restorable. Keep grouped, pinned, database-bound and split tabs
+in Phi so a single-page transfer cannot split a layout or orphan a binding.
+
+For the signed regression, see Athena's `mac/docs/phi-driver-qa.md`.
+The relaunch fixture accepts only its signed test parent and a disposable
+directory. No persisted user record can establish ownership of a window
+created by a build predating these rules. Do not purge windows based on
+their URL, blank contents or visibility.

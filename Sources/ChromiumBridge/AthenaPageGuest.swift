@@ -40,6 +40,12 @@ enum AthenaPageGuest {
             startTemporarySpace(parent: parent)
         case .backgroundFixture:
             AgentCDPListener.shared.start()
+            #if ATHENA_LIVE_QA
+            let root = URL(fileURLWithPath: profile).deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent("restore-check").path) {
+                Task { await SpaceManager.shared.checkSidebarRestore(root) }
+            }
+            #endif
         #if ATHENA_LIVE_QA
         case .liveCheck:
             DispatchQueue.global(qos: .userInitiated).async {

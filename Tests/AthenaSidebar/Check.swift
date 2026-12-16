@@ -430,6 +430,12 @@ import Foundation
         drives.driver = sibling.guid
         let source = windows[2]!
         source.window?.isVisible = true
+        sibling.groupToken = "protected"
+        precondition(!registry.canOfferToAthena(sibling))
+        sibling.groupToken = nil
+        sibling.isPinnedOrInDB = true
+        precondition(!registry.canOfferToAthena(sibling))
+        sibling.isPinnedOrInDB = false
         source.splits = [.init(tabIds: [sibling.guid, 42])]
         precondition(!registry.canOfferToAthena(sibling))
         source.splits = []
@@ -528,6 +534,11 @@ import Foundation
             precondition(drives.driver == sibling.guid && sibling.operations.isEmpty)
             precondition(!sibling.isLentToAthena && sibling.webContentView?.remote == false)
         }
+        registry.disconnect(parent)
+        precondition(parentTab.operations.last == "close" && popup.operations.isEmpty)
+        precondition(!shell.tabs.isEmpty)
+        registry.disconnect(owner)
+        precondition(shell.tabs.isEmpty)
         print("Sidebar command and ownership checks passed")
     }
 }

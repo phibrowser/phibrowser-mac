@@ -35,8 +35,18 @@ final class EmbeddedBrowserSession {
         #if ATHENA_LIVE_QA
         sidebarTabs[id]?.report("socket-closed")
         #endif
-        sidebarTabs.removeValue(forKey: id)?.finish(activate: false)
+        if let page = sidebarTabs.removeValue(forKey: id) { retire(page) }
         abandonSidebarCreation(id)
+    }
+
+    private func sharesPrivateHost(_ page: SidebarTab) -> Bool {
+        guard let slot = page.slot, slot.isAthenaSidebarHidden else { return false }
+        return sidebarTabs.values.contains { $0 !== page && $0.slot === slot }
+    }
+
+    @discardableResult
+    private func retire(_ page: SidebarTab, returning: Bool = false) -> Bool {
+        page.finish(activate: returning, hasSibling: sharesPrivateHost(page))
     }
 
     private func abandonSidebarCreation(_ owner: String) {
@@ -136,7 +146,7 @@ final class EmbeddedBrowserSession {
                           self.channel.isLive(connectionId: page.owner) else { return }
                     if !loaded || ContinuousClock.now >= page.deadline || !page.spawn() {
                         self.sidebarTabs[page.owner] = nil
-                        page.finish(activate: false)
+                        self.retire(page)
                         self.abandonSidebarCreation(page.owner)
                         reject()
                     } else {
@@ -184,8 +194,10 @@ final class EmbeddedBrowserSession {
         case .close, .restore:
             let returning = command.operation == .restore
             let result = page.result(tab, state: returning ? "returned" : "closed")
+            // Never promote a sibling into the user session by accident.
+            if returning && sharesPrivateHost(page) { return reject() }
             sidebarTabs[client.id] = nil
-            guard page.finish(activate: returning) else { return reject() }
+            guard retire(page, returning: returning) else { return reject() }
             // The same driver still owns the tab. No drive-state change
             // announces that its view can now be sent back to Athena.
             NotificationCenter.default.post(name: .athenaSidebarAvailabilityChanged, object: nil)
@@ -239,7 +251,7 @@ final class EmbeddedBrowserSession {
                 page.report("disconnected-or-expired")
                 #endif
                 self.sidebarTabs[client.id] = nil
-                page.finish(activate: false)
+                self.retire(page)
                 self.abandonSidebarCreation(client.id)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
                 return
@@ -253,7 +265,7 @@ final class EmbeddedBrowserSession {
                 page.report("observer-revoked")
                 #endif
                 self.sidebarTabs[client.id] = nil
-                page.finish(activate: false)
+                self.retire(page)
                 self.abandonSidebarCreation(client.id)
                 if let opening { client.sendError(clientId: opening, error: "browser_unavailable") }
                 return

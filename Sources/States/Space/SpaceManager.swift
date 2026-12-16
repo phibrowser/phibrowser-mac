@@ -11672,8 +11672,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Only the original session's authenticated return may reveal this shell.
     @MainActor
     func returnSidebarSession(_ controller: SpaceSessionWindowController) -> Bool {
-        guard isAthenaSidebarHidden, windowsBySpaceId[controller.spaceId] === controller,
-              visibleController === controller, ApplicationState.promoteAthenaBrowser() else { return false }
+        guard EmbeddedTabReturn.permits(self, controller) else { return false }
         isAthenaSidebarHidden = false
         presentRequestedSession(controller)
         return true

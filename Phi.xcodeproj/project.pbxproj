@@ -519,6 +519,15 @@
 		AE5ACE0000000000000000B2 /* AgentSpaceRouter+Shadow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5ACE0000000000000000A2 /* AgentSpaceRouter+Shadow.swift */; };
 		AE8E3290D9DF13FF422A4948 /* PinKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E9284FAF9F3D97D76D7072 /* PinKind.swift */; };
 		B001795A2E49CF84007B4635 /* PhiChromiumCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00179592E49CF84007B4635 /* PhiChromiumCoordinator.swift */; };
+		A7057795121295E8020F97AA /* SidebarTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49D166115A17B7EC286B7F8 /* SidebarTab.swift */; };
+		EBBAAB1962575392A751C042 /* SidebarCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93C2FF308AE92B0B4937DC5 /* SidebarCommand.swift */; };
+		0303C8F3AF4F18AF7C38052A /* EmbeddedTabTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA33CE02AA177799233852B7 /* EmbeddedTabTransfer.swift */; };
+		21A0646A7EDAAFE73765E399 /* EmbeddedTabHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59045090A756686DF8A8BF69 /* EmbeddedTabHost.swift */; };
+		26B15947B4E18F3BC6348C4D /* EmbeddedPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03BF6AB4573337EC783551B7 /* EmbeddedPresentation.swift */; };
+		F0DEBEEAC2D1650BB1F4351A /* EmbeddedBrowserSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D9916A005D5C2F8C41986B4 /* EmbeddedBrowserSession.swift */; };
+		FDBD8BF8BC0D1F480E7097FF /* AthenaPagePool.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19609638132CA0698E6C0D3 /* AthenaPagePool.swift */; };
+		5A75AB1D92A2449724BF34B6 /* AthenaPageGuest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72FC076048C6436E25755E5C /* AthenaPageGuest.swift */; };
+		6E0BC3567A92A341243EA548 /* AthenaPageCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF2B512BF3B2EF70E93B3B2 /* AthenaPageCommand.swift */; };
 		B02586F52E42FD97001B08FC /* ChromiumLauncher.m in Sources */ = {isa = PBXBuildFile; fileRef = B02586EE2E42FD97001B08FC /* ChromiumLauncher.m */; };
 		EC3D81CCEE754390BD783B19 /* AthenaCanaryInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF76182C0AC04004819E9090 /* AthenaCanaryInstaller.swift */; };
 		B02586F62E42FD97001B08FC /* AppController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02586F02E42FD97001B08FC /* AppController.swift */; };
@@ -710,6 +719,7 @@
 		CCBF8F822E67F7C400B9A99E /* ExtensionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8F812E67F7C400B9A99E /* ExtensionManager.swift */; };
 		CCBF8FA22E698A7400B9A99E /* BrowserWindowControllersManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8FA12E698A7400B9A99E /* BrowserWindowControllersManager.swift */; };
 		CCBF8FA52E69915200B9A99E /* ApplicationState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8FA42E69915200B9A99E /* ApplicationState.swift */; };
+		6AF9E48D89A471F8A03D19A7 /* AthenaLaunchRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = 961B449E553D1F2C7C587455 /* AthenaLaunchRole.swift */; };
 		CCBF8FA72E69948D00B9A99E /* BrowserState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCBF8FA62E69948D00B9A99E /* BrowserState.swift */; };
 		CCCA86782EB316CC0071E30A /* ReorderingCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCA86772EB316CC0071E30A /* ReorderingCollectionView.swift */; };
 		CCCD5E362EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCD5E352EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift */; };
@@ -1481,6 +1491,15 @@
 		AE5ACE0000000000000000A1 /* AgentSpaceManager+Shadow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSpaceManager+Shadow.swift"; sourceTree = "<group>"; };
 		AE5ACE0000000000000000A2 /* AgentSpaceRouter+Shadow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSpaceRouter+Shadow.swift"; sourceTree = "<group>"; };
 		B00179592E49CF84007B4635 /* PhiChromiumCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiChromiumCoordinator.swift; sourceTree = "<group>"; };
+		D49D166115A17B7EC286B7F8 /* SidebarTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/SidebarTab.swift; sourceTree = "<group>"; };
+		A93C2FF308AE92B0B4937DC5 /* SidebarCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/SidebarCommand.swift; sourceTree = "<group>"; };
+		CA33CE02AA177799233852B7 /* EmbeddedTabTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/EmbeddedTabTransfer.swift; sourceTree = "<group>"; };
+		59045090A756686DF8A8BF69 /* EmbeddedTabHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/EmbeddedTabHost.swift; sourceTree = "<group>"; };
+		03BF6AB4573337EC783551B7 /* EmbeddedPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/EmbeddedPresentation.swift; sourceTree = "<group>"; };
+		4D9916A005D5C2F8C41986B4 /* EmbeddedBrowserSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedBrowser/EmbeddedBrowserSession.swift; sourceTree = "<group>"; };
+		B19609638132CA0698E6C0D3 /* AthenaPagePool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AthenaPagePool.swift; sourceTree = "<group>"; };
+		72FC076048C6436E25755E5C /* AthenaPageGuest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AthenaPageGuest.swift; sourceTree = "<group>"; };
+		9DF2B512BF3B2EF70E93B3B2 /* AthenaPageCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AthenaPageCommand.swift; sourceTree = "<group>"; };
 		B02586EC2E42FD97001B08FC /* PhiBrowser-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "PhiBrowser-Bridging-Header.h"; sourceTree = "<group>"; };
 		B02586ED2E42FD97001B08FC /* ChromiumLauncher.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChromiumLauncher.h; sourceTree = "<group>"; };
 		B02586EE2E42FD97001B08FC /* ChromiumLauncher.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ChromiumLauncher.m; sourceTree = "<group>"; };
@@ -1672,6 +1691,7 @@
 		CCBF8F812E67F7C400B9A99E /* ExtensionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionManager.swift; sourceTree = "<group>"; };
 		CCBF8FA12E698A7400B9A99E /* BrowserWindowControllersManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowControllersManager.swift; sourceTree = "<group>"; };
 		CCBF8FA42E69915200B9A99E /* ApplicationState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationState.swift; sourceTree = "<group>"; };
+		961B449E553D1F2C7C587455 /* AthenaLaunchRole.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AthenaLaunchRole.swift; sourceTree = "<group>"; };
 		CCBF8FA62E69948D00B9A99E /* BrowserState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserState.swift; sourceTree = "<group>"; };
 		CCCA86772EB316CC0071E30A /* ReorderingCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReorderingCollectionView.swift; sourceTree = "<group>"; };
 		CCCD5E352EB1C36300E78FC1 /* DefaultExtensionManifestWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DefaultExtensionManifestWriter.swift; sourceTree = "<group>"; };
@@ -2832,6 +2852,15 @@
 				ACDC00000000000000000C01 /* AgentCDP */,
 				8EC5A10A2E5C10AA00B41A01 /* ChromiumAnalyticsRelay.swift */,
 				B00179592E49CF84007B4635 /* PhiChromiumCoordinator.swift */,
+				D49D166115A17B7EC286B7F8 /* SidebarTab.swift */,
+				A93C2FF308AE92B0B4937DC5 /* SidebarCommand.swift */,
+				CA33CE02AA177799233852B7 /* EmbeddedTabTransfer.swift */,
+				59045090A756686DF8A8BF69 /* EmbeddedTabHost.swift */,
+				03BF6AB4573337EC783551B7 /* EmbeddedPresentation.swift */,
+				4D9916A005D5C2F8C41986B4 /* EmbeddedBrowserSession.swift */,
+				B19609638132CA0698E6C0D3 /* AthenaPagePool.swift */,
+				72FC076048C6436E25755E5C /* AthenaPageGuest.swift */,
+				9DF2B512BF3B2EF70E93B3B2 /* AthenaPageCommand.swift */,
 				181700000000000000000001 /* OmniboxNativeSearchAuthority.swift */,
 				181700000000000000000009 /* OmniboxNativeSearchAdapter.swift */,
 				18170000000000000000000B /* PhiChromiumCoordinator+OmniboxV2.swift */,
@@ -3473,6 +3502,7 @@
 				AE5ACE000000000000000021 /* AgentSpace */,
 				8E8008D62FA1A59800EB24C5 /* TabGroup */,
 				CCBF8FA42E69915200B9A99E /* ApplicationState.swift */,
+				961B449E553D1F2C7C587455 /* AthenaLaunchRole.swift */,
 				D10000000000000000000011 /* BrowserImagePreviewState.swift */,
 				EE7E00000000000000000011 /* BrowserPeekState.swift */,
 				EE7E00000000000000000014 /* BrowserReaderOverlayState.swift */,
@@ -4137,6 +4167,15 @@
 				CC24EF082E89251D00CE9DD7 /* AuthManager.swift in Sources */,
 				8EC70E162F0BBF3D009FE2CD /* BookmarkItemView.swift in Sources */,
 				B001795A2E49CF84007B4635 /* PhiChromiumCoordinator.swift in Sources */,
+				A7057795121295E8020F97AA /* SidebarTab.swift in Sources */,
+				EBBAAB1962575392A751C042 /* SidebarCommand.swift in Sources */,
+				0303C8F3AF4F18AF7C38052A /* EmbeddedTabTransfer.swift in Sources */,
+				21A0646A7EDAAFE73765E399 /* EmbeddedTabHost.swift in Sources */,
+				26B15947B4E18F3BC6348C4D /* EmbeddedPresentation.swift in Sources */,
+				F0DEBEEAC2D1650BB1F4351A /* EmbeddedBrowserSession.swift in Sources */,
+				FDBD8BF8BC0D1F480E7097FF /* AthenaPagePool.swift in Sources */,
+				5A75AB1D92A2449724BF34B6 /* AthenaPageGuest.swift in Sources */,
+				6E0BC3567A92A341243EA548 /* AthenaPageCommand.swift in Sources */,
 				181700000000000000000002 /* OmniboxNativeSearchAuthority.swift in Sources */,
 				18170000000000000000000A /* OmniboxNativeSearchAdapter.swift in Sources */,
 				18170000000000000000000C /* PhiChromiumCoordinator+OmniboxV2.swift in Sources */,
@@ -4597,6 +4636,7 @@
 				3758B1E52F962BA50036F2AF /* AuthManager+Provider.swift in Sources */,
 				CC288A8A2E5333CC004A6C1C /* main.m in Sources */,
 				CCBF8FA52E69915200B9A99E /* ApplicationState.swift in Sources */,
+				6AF9E48D89A471F8A03D19A7 /* AthenaLaunchRole.swift in Sources */,
 				CC59CE0000010000000000A1 /* Space.swift in Sources */,
 				CC59CE000001000000000001 /* SpaceManager.swift in Sources */,
 				CC59CE000002000000000001 /* SpacesStripView.swift in Sources */,

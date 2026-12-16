@@ -149,10 +149,10 @@ private struct AppearanceSectionView: View {
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
     private var interfaceTextSize: InterfaceTextSize = .standard
 
-    private var selectedInterfaceTextSize: Binding<InterfaceTextSize> {
+    private var interfaceTitleSize: Binding<Double> {
         Binding(
-            get: { interfaceTextSize },
-            set: { PhiPreferences.GeneralSettings.saveInterfaceTextSize($0) }
+            get: { Double(interfaceTextSize.titleSize) },
+            set: { PhiPreferences.GeneralSettings.saveInterfaceTextSize(InterfaceTextSize(titleSize: Int($0.rounded()))) }
         )
     }
 
@@ -210,18 +210,30 @@ private struct AppearanceSectionView: View {
                     ),
                     subtitle: NSLocalizedString(
                         "settings.general.appearance.textSize.description",
-                        value: "Applies to tabs, bookmarks, the address bar and the Omnibox.",
-                        comment: "General settings - Description below the text size row; web page zoom is separate"
+                        value: "Changes text in tabs, bookmarks, the address bar and the Omnibox. Web pages aren't affected.",
+                        comment: "General settings - Description below the text size slider: which parts of the browser it changes, and that web pages keep their own size"
                     )
                 ) {
-                    Picker("", selection: selectedInterfaceTextSize) {
-                        ForEach(InterfaceTextSize.allCases, id: \.self) { size in
-                            Text(interfaceTextSizeTitle(for: size)).tag(size)
-                        }
+                    Slider(
+                        value: interfaceTitleSize,
+                        in: Double(InterfaceTextSize.titleSizeRange.lowerBound)...Double(InterfaceTextSize.titleSizeRange.upperBound),
+                        step: 1
+                    ) {
+                        Text(NSLocalizedString(
+                            "settings.general.appearance.textSize",
+                            value: "Text size",
+                            comment: "General settings - Row title for choosing the text size of tabs, bookmarks, the address bar and the Omnibox"
+                        ))
+                    } minimumValueLabel: {
+                        Image(systemName: "textformat.size.smaller")
+                            .foregroundStyle(.secondary)
+                    } maximumValueLabel: {
+                        Image(systemName: "textformat.size.larger")
+                            .foregroundStyle(.secondary)
                     }
                     .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
+                    .themedTint(.themeColor)
+                    .frame(width: 200)
                 }
 
                 Divider()
@@ -259,17 +271,6 @@ private struct AppearanceSectionView: View {
             return .tabLayoutBalanced
         case .comfortable:
             return .tabLayoutComfortable
-        }
-    }
-
-    private func interfaceTextSizeTitle(for size: InterfaceTextSize) -> String {
-        switch size {
-        case .standard:
-            return NSLocalizedString("settings.general.appearance.textSize.standard", value: "Default", comment: "General settings - Text size option keeping the default size")
-        case .large:
-            return NSLocalizedString("settings.general.appearance.textSize.large", value: "Large", comment: "General settings - Text size option one step larger than default")
-        case .larger:
-            return NSLocalizedString("settings.general.appearance.textSize.larger", value: "Larger", comment: "General settings - Text size option two steps larger than default")
         }
     }
 

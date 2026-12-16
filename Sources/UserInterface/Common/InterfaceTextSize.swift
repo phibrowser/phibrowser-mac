@@ -9,19 +9,23 @@ import AppKit
 /// strip, the bookmark bar, the address bar and the omnibox. Page zoom is
 /// separate and unaffected.
 ///
-/// Rules:
+/// The user picks the title font size (`titleSize`, 13-20 pt); everything
+/// else follows from it:
 /// - Fonts: every base size is multiplied by `fontScale` and rounded to whole
-///   points (13 -> 15 / 17, 12 -> 14 / 16, 11 -> 13 / 14, 10 -> 12 / 13).
+///   points (13 -> 15 / 17 / 20, 12 -> 14 / 16 / 18).
 /// - Rows: a text row keeps its vertical padding and grows by `rowGrowth` per
-///   stacked line, the growth of the 13pt title line (16 -> 18 / 21) rounded
-///   up to an even value so content stays pixel-centered on 1x displays.
-/// - Icons, favicons, buttons and widths keep their base sizes.
-/// - The Omnibox input has its own sizes (`omniboxInputFontSize`), shared by
+///   stacked line, the growth of the title line rounded up to an even value so
+///   content stays pixel-centered on 1x displays.
+/// - Favicons scale like the text, rounded to even sizes (16 -> 18 / 20 / 24).
+///   Other icons, buttons and widths keep their base sizes.
+/// - The Omnibox input has its own size (`omniboxInputFontSize`), shared by
 ///   typed text and placeholder.
-enum InterfaceTextSize: String, CaseIterable {
-    case standard
-    case large
-    case larger
+struct InterfaceTextSize: RawRepresentable, Hashable, CaseIterable {
+    static let titleSizeRange: ClosedRange<Int> = 13...20
+
+    static let standard = InterfaceTextSize(titleSize: titleSizeRange.lowerBound)
+
+    static let allCases = titleSizeRange.map(InterfaceTextSize.init(titleSize:))
 
     /// Posted after the user picks another size. SwiftUI views can instead
     /// read `PhiPreferences.GeneralSettings.interfaceTextSizeKey` through `@AppStorage`.
@@ -31,28 +35,30 @@ enum InterfaceTextSize: String, CaseIterable {
         PhiPreferences.GeneralSettings.loadInterfaceTextSize()
     }
 
+    let titleSize: Int
+
+    init(titleSize: Int) {
+        self.titleSize = min(max(titleSize, Self.titleSizeRange.lowerBound), Self.titleSizeRange.upperBound)
+    }
+
+    init?(rawValue: Int) {
+        guard Self.titleSizeRange.contains(rawValue) else { return nil }
+        self.init(titleSize: rawValue)
+    }
+
+    var rawValue: Int { titleSize }
+
     var fontScale: CGFloat {
-        switch self {
-        case .standard: 1
-        case .large: 1.15
-        case .larger: 1.3
-        }
+        CGFloat(titleSize) / Base.Font.title
     }
 
     var rowGrowth: CGFloat {
-        switch self {
-        case .standard: 0
-        case .large: 2
-        case .larger: 6
-        }
+        let growth = lineHeight(Base.Font.title) - Self.standard.lineHeight(Base.Font.title)
+        return (growth / 2).rounded(.up) * 2
     }
 
     var omniboxInputFontSize: CGFloat {
-        switch self {
-        case .standard: 14
-        case .large: 17
-        case .larger: 19
-        }
+        (Base.Font.omniboxInput + (CGFloat(titleSize) - Base.Font.title) * 1.25).rounded()
     }
 
     func fontSize(_ base: CGFloat) -> CGFloat {
@@ -71,6 +77,10 @@ enum InterfaceTextSize: String, CaseIterable {
     func rowHeight(_ base: CGFloat, lines: Int = 1) -> CGFloat {
         base + rowGrowth * CGFloat(lines)
     }
+
+    func faviconSize(_ base: CGFloat) -> CGFloat {
+        (base * fontScale / 2).rounded() * 2
+    }
 }
 
 extension InterfaceTextSize {
@@ -82,6 +92,11 @@ extension InterfaceTextSize {
             static let caption: CGFloat = 11
             static let badge: CGFloat = 10
             static let sidebarBookmarkHint: CGFloat = 9
+            static let omniboxInput: CGFloat = 14
+        }
+
+        enum Icon {
+            static let favicon: CGFloat = 16
         }
 
         enum Height {

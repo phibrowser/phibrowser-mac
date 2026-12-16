@@ -150,17 +150,18 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             make.leading.trailing.top.bottom.equalToSuperview()
         }
         
+        let textSize = InterfaceTextSize.current
         iconImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(12)
             make.centerY.equalToSuperview()
-            make.width.height.equalTo(14)
+            make.width.height.equalTo(textSize.faviconSize(14))
         }
 
-        // Larger than the 14pt icon so four panes stay legible; centered on
-        // it so titles stay aligned with the other rows.
+        // Larger than the icon so four panes stay legible; centered on it so
+        // titles stay aligned with the other rows.
         splitFaviconView.snp.makeConstraints { make in
             make.center.equalTo(iconImageView)
-            make.width.height.equalTo(18)
+            make.width.height.equalTo(textSize.faviconSize(18))
         }
 
         titleLabel.snp.makeConstraints { make in

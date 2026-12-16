@@ -56,8 +56,16 @@ enum TabStripMetrics {
 
     // Layout constants for tab content.
     enum Content {
-        static let faviconSize = CGSize(width: 16, height: 16)
-        static let faviconCornerRadius: CGFloat = 4
+        /// Pinned tabs, compact split cells and menus keep the base size.
+        static let baseFaviconSize = CGSize(width: InterfaceTextSize.Base.Icon.favicon,
+                                            height: InterfaceTextSize.Base.Icon.favicon)
+        static var faviconSize: CGSize {
+            let side = InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+            return CGSize(width: side, height: side)
+        }
+        /// The image inside a favicon slot, matching the sidebar's.
+        static let baseFaviconImageSize: CGFloat = 14
+        static var faviconImageSize: CGFloat { InterfaceTextSize.current.faviconSize(baseFaviconImageSize) }
         static let faviconLeading: CGFloat = 6
 
         static var titleFont: NSFont { InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title) }
@@ -80,9 +88,12 @@ enum TabStripMetrics {
             DefaultColors.separator.color(for: appearance)
         }
 
-        // FaviconLeading 6 + FaviconSize 16 + titleToCloseButton 6
-        // + CloseButtonSize 24 + CloseButtonTrailing 4 = 56, with 8pt slack.
-        static let compactModeThreshold: CGFloat = 64
+        /// Favicon, title gap and close button, with 8pt slack: 64 at the
+        /// base text size.
+        static var compactModeThreshold: CGFloat {
+            faviconLeading + faviconSize.width + titleToCloseButton
+                + closeButtonSize.width + closeButtonTrailing + 8
+        }
         /// Merged split cells lay that same content out once per pane, so
         /// the compact cutoff scales with the pane count: below this, the
         /// per-pane hover close buttons (at each pane's trailing edge) would

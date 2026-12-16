@@ -398,22 +398,16 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     }
 
     private func updateEditFieldLayout() {
-        // Match the row chrome:
-        // `edgesSpacing` is the outer row inset. Folder icons use a 20-point
-        // slot with 4 points of leading padding, while regular bookmark
-        // favicons keep their original 16-point slot with 6 points of leading
-        // padding, so both icon centers stay aligned. Folders use a 6-point
-        // title gap; regular bookmarks retain their original 8-point gap.
-        let leadingPadding: CGFloat = viewState.isFolder ? 4 : 6
-        let primaryFaviconSlotSize: CGFloat = viewState.isFolder ? 20 : 16
-        let titleGap: CGFloat = viewState.isFolder ? 6 : 8
+        // Match the row chrome; `edgesSpacing` is the outer row inset.
+        let icon = SidebarBookmarkRowContentView.iconMetrics(isFolder: viewState.isFolder)
         let secondaryFaviconOffset: CGFloat = viewState.showsSecondaryFavicon
-            ? 24 * CGFloat(1 + viewState.extraPaneFavicons.count)
+            ? (SidebarBookmarkRowContentView.faviconSlotSize + icon.titleGap)
+                * CGFloat(1 + viewState.extraPaneFavicons.count)
             : 0
         let leadingOffset = WebContentConstant.edgesSpacing
-            + leadingPadding
-            + primaryFaviconSlotSize
-            + titleGap
+            + icon.leading
+            + icon.size
+            + icon.titleGap
             + secondaryFaviconOffset
         editField.snp.remakeConstraints { make in
             make.leading.equalToSuperview().offset(leadingOffset)
@@ -1044,8 +1038,16 @@ private enum BookmarkFaviconHoverAction {
 final class SidebarBookmarkRowContentView: NSView {
     private static let cornerRadius: CGFloat = 8
     private static let buttonSize: CGFloat = 24
-    private static let faviconSlotSize: CGFloat = 16
-    private static let folderIconSize: CGFloat = 20
+    static var faviconSlotSize: CGFloat { InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
+    private static var folderIconSize: CGFloat { InterfaceTextSize.current.faviconSize(20) }
+
+    /// Folder icons are larger than favicons, centered where a favicon is
+    /// and ending their title gap where a favicon's does.
+    static func iconMetrics(isFolder: Bool) -> (leading: CGFloat, size: CGFloat, titleGap: CGFloat) {
+        let size = isFolder ? folderIconSize : faviconSlotSize
+        let metrics = SidebarCellView.faviconColumnMetrics(iconSize: size)
+        return (metrics.leading, size, metrics.titleGap)
+    }
     private static let trailingInset: CGFloat = 8
     private static var titleAreaHeight: CGFloat { InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarBookmarkTitleArea) }
     /// How far the title rises, and the hint sits below center, while the
@@ -1300,15 +1302,15 @@ final class SidebarBookmarkRowContentView: NSView {
         )
 
         let hoverFill = theme.map { ThemedColor.hover.resolve(theme: $0, appearance: phiAppearance) } ?? .clear
-        let spacing: CGFloat = isFolder ? 6 : 8
+        let icon = Self.iconMetrics(isFolder: isFolder)
+        let spacing = icon.titleGap
         let midY = rowRect.midY
 
-        let slotSize = isFolder ? Self.folderIconSize : Self.faviconSlotSize
         let slotRect = NSRect(
-            x: rowRect.minX + (isFolder ? 4 : 6),
-            y: midY - slotSize / 2,
-            width: slotSize,
-            height: slotSize
+            x: rowRect.minX + icon.leading,
+            y: midY - icon.size / 2,
+            width: icon.size,
+            height: icon.size
         )
         folderIconView.isHidden = !isFolder
         primaryFaviconButton.isHidden = isFolder
@@ -1458,7 +1460,7 @@ final class SidebarBookmarkRowContentView: NSView {
                                liveModel: TabViewModel?,
                                showsSharedDot: Bool,
                                hoverFill: NSColor) {
-        let outset = (Self.buttonSize - slotRect.width) / 2
+        let outset = (Self.buttonSize - InterfaceTextSize.Base.Icon.favicon) / 2
         button.frame = slotRect.insetBy(dx: -outset, dy: -outset)
         button.render(image: image, pageURL: pageURL, revision: revision, liveModel: liveModel,
                       showsSharedDot: showsSharedDot,
@@ -1672,7 +1674,7 @@ final class SidebarBookmarkRowContentView: NSView {
 /// from the saved URL it becomes a button that goes back, or with Command
 /// separates the current page from the bookmark.
 private final class BookmarkFaviconButton: SideTabIconButton {
-    private static let faviconSlotSize: CGFloat = 16
+    private static var faviconSlotSize: CGFloat { SidebarBookmarkRowContentView.faviconSlotSize }
 
     private let faviconView = SideTabFaviconView()
     private(set) var canNavigate = false

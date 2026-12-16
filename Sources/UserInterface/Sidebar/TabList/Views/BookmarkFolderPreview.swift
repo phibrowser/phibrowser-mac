@@ -120,11 +120,14 @@ enum BookmarkFolderPreviewLayout {
     static let listVerticalInset: CGFloat = 4
     static let rowHorizontalInset: CGFloat = 4
     static let rowCornerRadius: CGFloat = 6
-    /// Leading edge of the search glyph and the favicons.
+    /// Leading edge of the favicon column; the search glyph centers in it.
     static let iconLeading: CGFloat = 12
-    static let iconSize: CGFloat = 16
+    static let searchIconSize: CGFloat = 16
+    static var faviconSize: CGFloat {
+        InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+    }
     /// Leading edge shared by the search text and the row titles.
-    static let textLeading: CGFloat = 36
+    static var textLeading: CGFloat { iconLeading + faviconSize + 8 }
     static let textTrailing: CGFloat = 12
     static let lastOpenedSpacing: CGFloat = 2
     static var emptyStateHeight: CGFloat { InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkFolderPreviewEmptyState) }
@@ -664,8 +667,9 @@ final class BookmarkFolderPreviewContentView: NSView, NSTextFieldDelegate, NSTab
         background.frame = bounds
 
         let header = Layout.headerHeight
-        searchIcon.frame = NSRect(x: Layout.iconLeading, y: ((header - Layout.iconSize) / 2).rounded(),
-                                  width: Layout.iconSize, height: Layout.iconSize)
+        searchIcon.frame = NSRect(x: Layout.iconLeading + (Layout.faviconSize - Layout.searchIconSize) / 2,
+                                  y: ((header - Layout.searchIconSize) / 2).rounded(),
+                                  width: Layout.searchIconSize, height: Layout.searchIconSize)
         let fieldHeight = ceil(searchField.intrinsicContentSize.height)
         searchField.frame = NSRect(x: Layout.textLeading, y: ((header - fieldHeight) / 2).rounded(),
                                    width: max(0, bounds.width - Layout.textLeading - Layout.textTrailing),
@@ -966,8 +970,8 @@ final class BookmarkFolderPreviewCell: NSTableCellView {
     override func layout() {
         super.layout()
         let metrics = BookmarkFolderPreviewLayout.self
-        iconView.frame = NSRect(x: metrics.iconLeading, y: ((bounds.height - metrics.iconSize) / 2).rounded(),
-                                width: metrics.iconSize, height: metrics.iconSize)
+        iconView.frame = NSRect(x: metrics.iconLeading, y: ((bounds.height - metrics.faviconSize) / 2).rounded(),
+                                width: metrics.faviconSize, height: metrics.faviconSize)
         let textWidth = max(0, bounds.width - metrics.textLeading - metrics.textTrailing)
         let titleHeight = ceil(titleLabel.cell?.cellSize.height ?? titleLabel.intrinsicContentSize.height)
         let subtitleHeight = lastOpenedLabel.isHidden

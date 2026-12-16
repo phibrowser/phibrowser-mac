@@ -2238,7 +2238,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             item.target = self
             item.representedObject = tab
             if let data = tab.liveFaviconData ?? tab.cachedFaviconData, let image = NSImage(data: data) {
-                image.size = TabStripMetrics.Content.faviconSize
+                image.size = TabStripMetrics.Content.baseFaviconSize
                 item.image = image
             }
             menu.addItem(item)

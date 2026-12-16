@@ -388,10 +388,10 @@ extension PhiPreferences {
             defaults.set(collapsed, forKey: sidebarCollapsedKey)
         }
 
-        static let interfaceTextSizeKey = "interfaceTextSize"
+        static let interfaceTextSizeKey = "interfaceTitleFontSize"
 
         static func loadInterfaceTextSize(from defaults: UserDefaults = .standard) -> InterfaceTextSize {
-            defaults.string(forKey: interfaceTextSizeKey).flatMap(InterfaceTextSize.init(rawValue:)) ?? .standard
+            (defaults.object(forKey: interfaceTextSizeKey) as? Int).flatMap(InterfaceTextSize.init(rawValue:)) ?? .standard
         }
 
         static func saveInterfaceTextSize(_ size: InterfaceTextSize, to defaults: UserDefaults = .standard) {

@@ -5769,10 +5769,11 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
         let font = textSize.font(InterfaceTextSize.Base.Font.title)
         let favicon = (tab.liveFaviconData ?? tab.cachedFaviconData).flatMap { NSImage(data: $0) }
         let title = tab.title
+        let iconSize = textSize.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        let titleX = 10 + iconSize + 8
         return NSImage(size: size, flipped: false) { rect in
             NSColor.windowBackgroundColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            let iconSize: CGFloat = 16
             favicon?.draw(in: NSRect(x: 10, y: (rect.height - iconSize) / 2, width: iconSize, height: iconSize))
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
@@ -5782,8 +5783,8 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
                 .paragraphStyle: style,
             ]
             let textHeight = ceil(font.boundingRectForFont.height)
-            (title as NSString).draw(in: NSRect(x: 34, y: (rect.height - textHeight) / 2,
-                                                width: rect.width - 44, height: textHeight),
+            (title as NSString).draw(in: NSRect(x: titleX, y: (rect.height - textHeight) / 2,
+                                                width: rect.width - titleX - 10, height: textHeight),
                                      withAttributes: attributes)
             return true
         }

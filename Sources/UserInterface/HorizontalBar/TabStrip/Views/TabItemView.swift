@@ -104,6 +104,7 @@ final class TabItemView: NSView {
     private var themeObservation: AnyObject?
     private var themeObserver = ThemeObserver.shared
     private let pageAppearanceState = TabItemPageAppearanceState()
+    private let faviconSlot = TabFaviconSlot()
 
     private let backgroundLayer = TabBackgroundLayer()
     private let titleEditor = InlineTitleEditor()
@@ -408,7 +409,7 @@ final class TabItemView: NSView {
     private func makeMergedPaneViews() -> MergedPaneViews {
         let pane = MergedPaneViews()
         pane.faviconHostingView.rootView = makeThemedRootView(
-            UnifiedTabFaviconView(viewModel: pane.viewModel)
+            UnifiedTabFaviconView(viewModel: pane.viewModel, slot: faviconSlot)
         )
         pane.titleHostingView.rootView = makeThemedRootView(
             UnifiedTabTitleView(viewModel: pane.viewModel)
@@ -492,6 +493,13 @@ final class TabItemView: NSView {
 
     private func layoutFaviconAndMedia(mode: LayoutMode) -> CGFloat {
         let metrics = TabStripMetrics.Content.self
+        // A compact split cell fits every pane's favicon into one tab's width.
+        let usesBaseFavicon = mode == .pinned || (mode == .compact && isMergedSplitCell)
+        let faviconSize = usesBaseFavicon ? metrics.baseFaviconSize : metrics.faviconSize
+        let faviconImageSize = usesBaseFavicon ? metrics.baseFaviconImageSize : metrics.faviconImageSize
+        if faviconSlot.imageSize != faviconImageSize {
+            faviconSlot.imageSize = faviconImageSize
+        }
         let showMute = viewModel.isCurrentlyAudible || viewModel.isMuted
         let centerY = bounds.height / 2
         let panes = Array(mergedPanes)
@@ -542,7 +550,7 @@ final class TabItemView: NSView {
                 // row always stays up: audio shows no glyph here, and
                 // capture shows as each pane's favicon corner badge, or as
                 // one corner dot for a pinned split.
-                let iconSize = metrics.faviconSize
+                let iconSize = faviconSize
                 let gap = mergedFaviconGap
                 let rowWidth = iconSize.width * CGFloat(paneCount)
                     + gap * CGFloat(paneCount - 1)
@@ -591,7 +599,7 @@ final class TabItemView: NSView {
                 recordingIconHostingView.isHidden = true
             } else {
                 faviconHostingView.isHidden = false
-                faviconHostingView.frame = centeredFrame(for: metrics.faviconSize)
+                faviconHostingView.frame = centeredFrame(for: faviconSize)
                 if shouldShowOpenIndicator {
                     openIndicatorHostingView.isHidden = false
                     openIndicatorHostingView.frame = openIndicatorFrame(
@@ -1054,7 +1062,7 @@ final class TabItemView: NSView {
     
     private func makeFaviconRootView() -> AnyView {
         makeThemedRootView(
-            UnifiedTabFaviconView(viewModel: viewModel)
+            UnifiedTabFaviconView(viewModel: viewModel, slot: faviconSlot)
         )
     }
 
@@ -1356,7 +1364,7 @@ final class TabItemView: NSView {
             let tab = panes[index]
             pane.tab = tab
             pane.faviconHostingView.rootView = makeThemedRootView(
-                UnifiedTabFaviconView(viewModel: pane.viewModel)
+                UnifiedTabFaviconView(viewModel: pane.viewModel, slot: faviconSlot)
             )
             pane.viewModel.configure(with: tab, in: browserState)
             pane.viewModel.onToggleMute = { [weak tab] in

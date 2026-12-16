@@ -84404,7 +84404,7 @@
       }
     },
     "settings.general.appearance.textSize.description" : {
-      "comment" : "General settings - Description below the text size row; web page zoom is separate",
+      "comment" : "General settings - Description below the text size slider: which parts of the browser it changes, and that web pages keep their own size",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -84416,7 +84416,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applies to tabs, bookmarks, the address bar and the Omnibox."
+            "value" : "Changes text in tabs, bookmarks, the address bar and the Omnibox. Web pages aren't affected."
           }
         },
         "es" : {

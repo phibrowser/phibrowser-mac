@@ -179,6 +179,17 @@ class OmniBoxViewController: NSViewController {
         backgroundContainer.addSubview(separatorView)
         setupConstraints()
         applyTextSizeFonts()
+        applyIconScaling()
+    }
+
+    /// The default size keeps glyphs and favicons at their natural size;
+    /// larger text sizes scale the icon up with the text.
+    private func applyIconScaling() {
+        iconImageView.imageScaling = InterfaceTextSize.current == .standard
+            ? .scaleProportionallyDown : .scaleProportionallyUpOrDown
+        iconImageView.snp.updateConstraints { make in
+            make.width.height.equalTo(Self.iconSize)
+        }
     }
 
     private func applyTextSizeFonts() {
@@ -186,6 +197,10 @@ class OmniBoxViewController: NSViewController {
         searchEngineLabel.font = size.font(InterfaceTextSize.Base.Font.title, weight: .semibold)
         keywordHintLabel.font = size.font(InterfaceTextSize.Base.Font.caption)
         searchEngineBadge.layer?.cornerRadius = Self.searchEngineBadgeHeight / 2
+    }
+
+    private static var iconSize: CGFloat {
+        InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
     }
 
     private static var searchEngineBadgeHeight: CGFloat {
@@ -201,6 +216,7 @@ class OmniBoxViewController: NSViewController {
         searchEngineBadge.snp.updateConstraints { make in
             make.height.equalTo(Self.searchEngineBadgeHeight)
         }
+        applyIconScaling()
         let suggestions = viewModel.state.suggestions
         updateSuggestions(suggestions)
         updateSuggestionViewHeight(for: suggestions.count)
@@ -227,7 +243,7 @@ class OmniBoxViewController: NSViewController {
         iconImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(16)
             make.centerY.equalToSuperview()
-            make.width.height.equalTo(16)
+            make.width.height.equalTo(Self.iconSize)
         }
         
         textField.snp.makeConstraints { make in

@@ -748,6 +748,16 @@ actor ServiceBrokerExtensionProtocol {
         }
     }
 
+    /// A file of the sidebar's page, by the SHA-256 its manifest names it by.
+    private static func isSidebarFile(_ path: String) -> Bool {
+        let folder = "/athena-sidebar/v1/files/"
+        guard path.hasPrefix(folder) else { return false }
+        let name = path.utf8.dropFirst(folder.utf8.count)
+        return name.count == 64 && name.allSatisfy {
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0)
+        }
+    }
+
     private func sidebarRequest(
         _ request: HTTPPayload, senderID: String, accountID: String, limits: ServiceBrokerLimits
     ) throws -> BrokerHTTPRequest {
@@ -768,9 +778,11 @@ actor ServiceBrokerExtensionProtocol {
         // Rebuild rather than forwarding extension credentials or routing headers.
         var headers = [Self.brokerExtensionHeader: senderID, "X-Phi-Sidebar-Account": account]
         switch request.path {
-        case "/athena-sidebar/v1/page":
+        case "/athena-sidebar/v1/page", "/athena-sidebar/v1/manifest",
+             _ where Self.isSidebarFile(request.path):
             guard request.method == "GET", request.bodyBase64 == nil else { throw invalid }
-            return BrokerHTTPRequest(service: .athenaSidebar, path: "/v1/page", headers: headers)
+            return BrokerHTTPRequest(service: .athenaSidebar, path: String(request.path.dropFirst("/athena-sidebar".count)),
+                                     headers: headers)
         case "/athena-sidebar/v1/open":
             guard request.method == "POST", fields["content-type"]?.lowercased() == "application/json",
                   let encoded = request.bodyBase64 else { throw invalid }

@@ -234,4 +234,74 @@ final class SpaceUndoTabIconTests: XCTestCase {
             return (try? context.fetch(FetchDescriptor<TabDataModel>()).first { $0.guid == guid })?.icon == icon
         })
     }
+
+    func testUnpinnedClosedPinnedSplitGivesEachPaneItsIcon() throws {
+        let icons: [String?] = [icon, "emoji:second", "emoji:third"]
+        state.pinnedTabs = icons.enumerated().map { index, icon in
+            let record = Tab(guid: 40 + index, url: "https://pane\(index).example", isActive: false, index: index,
+                             title: "Pane \(index)", customGuid: "pane\(index)")
+            record.customIcon = icon
+            return record
+        }
+
+        state.unpinClosedPinnedSplit(dbGuids: ["pane0", "pane1", "pane2"])
+
+        let primaryGuid = try XCTUnwrap(state.pendingPrimarySplitTargetByGuid.keys.first)
+        let primary = Tab(guid: 50, url: "https://pane0.example", isActive: true, index: state.tabs.count,
+                          customGuid: primaryGuid)
+        state.tabs.append(primary)
+        state.consumePendingPrimarySplit(for: primary)
+        XCTAssertEqual(primary.customIcon, icon)
+
+        let (partnerGuid, partnerPending) = try XCTUnwrap(state.pendingSplitPartnerByCustomGuid.first)
+        XCTAssertEqual(partnerPending.paneIcons, ["emoji:second", "emoji:third"])
+        let partner = Tab(guid: 51, url: "https://pane1.example", isActive: true, index: state.tabs.count,
+                          customGuid: partnerGuid)
+        state.tabs.append(partner)
+        state.consumePendingSplitPartner(for: partner)
+        XCTAssertEqual(partner.customIcon, "emoji:second")
+    }
+
+    func testPinningAnOpenBookmarkSavesItsTabIcon() throws {
+        store.createBookmark(url: "https://bookmark.example", title: "Bookmark", profileId: state.profileId,
+                             parentId: nil, guid: "bookmark", spaceId: state.spaceId)
+        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: "bookmark") != nil })
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "bookmark"))
+        let live = Tab(guid: 20, url: "https://bookmark.example", isActive: false, index: state.tabs.count,
+                       customGuid: "bookmark")
+        live.customIcon = icon
+        state.tabs.append(live)
+        state.syncAllBookmarksOpenedState()
+
+        let guid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
+
+        XCTAssertTrue(waitUntil {
+            guard let context = state.localStore.getMainContext() else { return false }
+            return (try? context.fetch(FetchDescriptor<TabDataModel>()).first { $0.guid == guid })?.icon == icon
+        })
+    }
+
+    func testPinningAnOpenSplitBookmarkSavesEachPaneIcon() throws {
+        store.createBookmark(url: "https://left.example", title: "Split", profileId: state.profileId,
+                             parentId: nil, guid: "split-bookmark", spaceId: state.spaceId,
+                             secondaryUrl: "https://right.example")
+        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: "split-bookmark") != nil })
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "split-bookmark"))
+        let left = Tab(guid: 30, url: "https://left.example", isActive: false, index: state.tabs.count)
+        left.customIcon = icon
+        let right = Tab(guid: 31, url: "https://right.example", isActive: false, index: state.tabs.count + 1)
+        state.tabs.append(contentsOf: [left, right])
+        state.splits = [SplitGroup(id: "split-30-31", tabIds: [30, 31], layout: .vertical, fractions: [0.5, 0.5])]
+        state.splitBookmarkBindings[bookmark.guid] = "split-30-31"
+
+        let lastGuid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
+
+        XCTAssertTrue(waitUntil {
+            guard let context = state.localStore.getMainContext(),
+                  let rows = try? context.fetch(FetchDescriptor<TabDataModel>()) else { return false }
+            let leftRow = rows.first { $0.guid != lastGuid && $0.url.absoluteString == "https://left.example" }
+            let rightRow = rows.first { $0.guid == lastGuid }
+            return leftRow?.icon == icon && rightRow?.icon == "default"
+        })
+    }
 }

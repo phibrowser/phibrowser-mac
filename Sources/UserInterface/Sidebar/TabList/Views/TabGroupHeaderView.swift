@@ -113,6 +113,8 @@ final class TabGroupHeaderViewModel {
 struct TabGroupHeaderView: View {
     var viewModel: TabGroupHeaderViewModel
     @State private var isCloseButtonHovered = false
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
 
     var body: some View {
         HStack(spacing: 0) {
@@ -127,7 +129,7 @@ struct TabGroupHeaderView: View {
                 TabGroupHeaderColorIndicator(color: viewModel.color)
 
                 Text(viewModel.displayTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title), weight: .semibold))
                     .foregroundStyle(Color(nsColor: .labelColor))
                     .lineLimit(1)
                     .truncationMode(.tail)

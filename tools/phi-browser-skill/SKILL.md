@@ -476,26 +476,29 @@ transports: `references/lifecycle.md`.
 Only one side controls an agent space at a time. While the user holds
 control, every mutating helper fails with "user is controlling".
 
-- **That error is a hard stop for the round** — not an obstacle to route
-  around. Do not retry, do not work around it, do not call `takeOver()` on
-  your own. End the round, start a hand-back watcher (below), and tell the
-  user what you're waiting for.
-- **Handing off**: when the task needs the user (login, captcha, manual
-  confirmation), call `await handOff("what to do, e.g. Sign in then hand
-  back")` — the message is shown to the user in a native prompt with a button
-  to jump into the agent Space. Two ways to wait for the hand-back:
-  - **Blocking (preferred under Codex)**: `await handOffAndWait("what to
-    do")` hands off and blocks the SAME round until the user hands back, then
-    returns `{owner: 'agent'}` and you continue in that same turn — no round
-    ending, no watcher, so an agent that can't be woken from idle (Codex)
-    still resumes automatically. Keep the hand-off SHORT: the driving agent
-    may cap a single tool-call (Codex ~120s), so `timeout` defaults below
-    that; on `{timedOut: true}` fall back to the non-blocking path below.
-  - **Non-blocking**: tell the user in chat, start a hand-back watcher
-    (below), then stop. Use this for hand-offs you expect to run long
-    (past the tool-call cap), where a single blocking round would be killed.
+- Stop browser actions immediately on that error. Never replay the failed
+  action automatically. Tell the user what you're waiting for.
+- For a login, captcha or manual confirmation, tell the user in a progress
+  update and run a dedicated round in the same Space:
+  `cliLog(await handOffAndWait("Sign in, then click Hand back"))`.
+  Phi shows the instructions in a native prompt.
+- **Codex: keep this turn active until Hand back or Finish.** With
+  `exec_command`, a returned `session_id` means the runner is still waiting.
+  Poll that session with `write_stdin` (empty `chars`, `yield_time_ms: 30000`)
+  until it exits. If the enclosing tool yields, resume it with its wait tool.
+  Do not send a final answer, detach the command, or start a second watcher.
+  An idle Codex turn cannot receive the browser click.
+- Codex waits up to one hour by default. A plain `handOff()` or an action
+  blocked by user control also makes the Codex runner wait at round end
+  and print `{handback: ...}`. Read this result even after an action error.
+  An explicit wait overrides that fallback. If the shell was cut short or
+  a short timeout elapsed, run the watcher below in the foreground on the
+  same task without handing off again. After a full hour with no hand-back,
+  leave control with the user and ask them to continue in chat.
+- Other agents default to 100 seconds. For longer handoffs or on
+  `{timedOut: true}`, use the tracked background watcher below.
 - **Resuming** — two signals, either one suffices:
-  - The hand-back watcher fires (the user clicked "Hand back"): control is
+  - A wait returns `{owner: "agent"}` (the user clicked "Hand back"): control is
     already yours — do NOT call `takeOver()`; verify page state and continue.
   - The user explicitly says continue in chat: start the next heredoc with
     `await takeOver()`. Never seize control without one of these signals.
@@ -504,12 +507,9 @@ control, every mutating helper fails with "user is controlling".
 
 ### Hand-back watcher
 
-Whenever your turn ends with the USER holding control — after a `handOff()`,
-or after a round died with "user is controlling" — start a background watcher
-before ending the turn, so the task resumes the moment they hand back instead
-of waiting for a chat message. Run it with a background mode that keeps the
-watcher a live CHILD of your agent session (e.g. Claude Code's
-`run_in_background: true`):
+Codex runs this in the foreground as described above. On hosts that can
+wake an idle agent, start one tracked background watcher before ending the
+turn while the user has control (e.g. Claude Code's `run_in_background: true`).
 
 ```bash
 node <skill-dir>/scripts/runner.mjs <<'EOF'
@@ -522,10 +522,8 @@ Do NOT background the watcher with a bare shell `… &`: once its spawning
 shell exits, the watcher is reparented away from your session, and Phi's
 per-agent task isolation then treats it as a NEW driver that cannot see your
 task (the round fails with "lost its agent session" — treat that as a broken
-watcher, never as the task ending). If your harness has no such tracked
-background mode (Codex), skip the watcher: prefer the blocking
-`handOffAndWait()`, and for hand-offs too long for one round, tell the user
-what you're waiting for and end the turn — you resume on their chat message.
+watcher, never as the task ending). If your host supports neither a live foreground
+wait nor a tracked watcher, ask the user to resume in chat.
 
 Rounds that start while the user is driving are passive — no tab activation,
 no viewport override, no busy badge — so the watcher never disturbs what the
@@ -564,7 +562,7 @@ uses the same shared two-check budget automatically. Full detail is in
 - `kind` `interstitial`/`turnstile` → if the bounded passive checks clear it,
   re-observe and continue. If it remains, hand off immediately:
   `handOff('… wants a human check — complete the verification, then click
-  "Hand back"')`, end the round, and start the hand-back watcher. NEVER click
+  "Hand back"')`, follow the wait rules above. NEVER click
   the widget, inject `js()` into it, reload, re-navigate, or start another
   retry loop.
 - `kind: 'blocked'` → nothing for the user to click either: report it and

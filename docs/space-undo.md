@@ -24,7 +24,7 @@ for example "Undo Close Tab (Work)".
 | Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
 | Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
 | Pin or unpin a live split (drag, menu); drag a split into bookmarks, or its open split bookmark back into the tab list | Puts the split back as one unit, with the bookmark it was bound to | Moves it again |
-| Move tabs to another Space (tab menu, multi-select menu) | Moves them back to their Space; the window follows | Moves them again |
+| Move tabs, a split or a tab group to another Space (tab menu, split menu, multi-select menu, group menu) | Moves them back to their Space; the window follows. Across profiles the pages reopen by URL each way | Moves them again |
 | Move bookmarks to another Space (sidebar, multi-select, Bookmark Manager) | Puts each one back in its folder and place; the window follows when the move switched it | Moves them again |
 | Delete a Space | Creates a new Space with its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Its open tabs are not restored. The entry belongs to the Space the front window shows after the deletion | Deletes the new Space |
 
@@ -37,8 +37,8 @@ Not recorded:
 - Group menu changes that carry a split, and a whole tab group dragged to
   another window.
 - Collapsing or expanding a tab group.
-- Moves to a Space of another profile, moves of split tabs, and tabs opened in
-  another Space by URL rules.
+- Bookmark moves to a Space of another profile, and tabs opened in another
+  Space by URL rules.
 - Standalone Incognito and Kiosk windows, and agent Spaces. In an Incognito
   Space only tab closes are recorded.
 - Library edits. Library is not a browser window.

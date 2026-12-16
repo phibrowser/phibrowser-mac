@@ -256,6 +256,54 @@ final class TabArchiveTests: XCTestCase {
     }
     #endif
 
+    func testIdleTabCountsSleepEvenWhenLastUseWasBetweenScans() async throws {
+        let store = try store()
+        let state = state(in: store)
+        let lastUse = Date(timeIntervalSinceReferenceDate: 700_000_000)
+        let firstScan = lastUse.addingTimeInterval(-60)
+        try await store.setTabArchivePreference(profileId: state.profileId, interval: .twelveHours, now: firstScan)
+        var elapsedMs: Int64 = 0
+        let coordinator = TabArchiveCoordinator(storeProvider: { store }, closeTab: { tab in
+            state.tabs.removeAll { $0 === tab }
+        }, statesProvider: { [state] }, elapsedProvider: { _ in [900101: elapsedMs] })
+
+        await coordinator.check(now: firstScan, uptime: 940)
+        // Last native activity at uptime 1000, then two awake hours and ten asleep.
+        coordinator.noteSleep(now: lastUse.addingTimeInterval(7200), uptime: 8200)
+        elapsedMs = 7_200_000
+        await coordinator.check(now: lastUse.addingTimeInterval(43200), uptime: 8200)
+        try await settle(coordinator)
+        XCTAssertTrue(state.tabs.isEmpty)
+        let archives = try await store.tabArchives()
+        XCTAssertEqual(archives.first?.record.lastActiveAt, lastUse)
+    }
+
+    func testEachTabCountsOnlySleepAfterItsLastActivity() async throws {
+        let store = try store()
+        let state = state(in: store, split: true)
+        let start = Date(timeIntervalSinceReferenceDate: 700_000_000)
+        try await store.setTabArchivePreference(profileId: state.profileId, interval: .twelveHours, now: start)
+        var elapsed: [Int: Int64] = [900101: 0, 900102: 0]
+        let coordinator = TabArchiveCoordinator(storeProvider: { store }, closeTab: { _ in XCTFail("Recent split closed") },
+            statesProvider: { [state] }, elapsedProvider: { _ in elapsed })
+        await coordinator.check(now: start, uptime: 1000)
+        // Two five-hour sleeps. The second pane was used between them, then again after waking.
+        coordinator.noteSleep(now: start.addingTimeInterval(3600), uptime: 4600)
+        coordinator.noteSleep(now: start.addingTimeInterval(25200), uptime: 8200)
+        elapsed = [900101: 7_200_000, 900102: 1_800_000]
+        await coordinator.check(now: start.addingTimeInterval(43200), uptime: 8200)
+        let keys = state.tabs.map { TabArchiveActivity.key(profileId: state.profileId, spaceId: state.spaceId, url: $0.url!) }
+        let saved = try await store.tabArchiveActivity(keys: Set(keys))
+        XCTAssertEqual(saved[keys[0]], start)
+        XCTAssertEqual(saved[keys[1]], start.addingTimeInterval(23400))
+        elapsed = [900101: 7_260_000, 900102: 10_000]
+        await coordinator.check(now: start.addingTimeInterval(43260), uptime: 8260)
+        let updated = try await store.tabArchiveActivity(keys: Set(keys))
+        XCTAssertEqual(updated[keys[0]], start)
+        XCTAssertEqual(updated[keys[1]], start.addingTimeInterval(43250))
+        XCTAssertTrue(coordinator.closingArchiveIds.isEmpty)
+    }
+
     func testIdleKioskArchivesAsKioskEntryInItsPreferredSpace() async throws {
         let store = try store()
         try await store.createSpaceForTesting(spaceId: "first", profileId: "Default")

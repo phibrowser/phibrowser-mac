@@ -110,7 +110,8 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
         let groups: [[AnyHashable: Any]] = snapshot.groups.compactMap { group in
             let keys = snapshot.pages.filter { $0.group == group.token && pages[$0.id] != nil }.map { String($0.id) }
             guard !keys.isEmpty else { return nil }
-            if state.groups[group.token] != nil { return ["keys": keys, "tokenHex": group.token] }
+            let token = history.resolve(group.token)
+            if state.groups[token] != nil { return ["keys": keys, "tokenHex": token] }
             return ["keys": keys, "title": group.title, "color": group.color, "collapsed": group.collapsed]
         }
         // `keys` are the panes in slot order, `fractions` their shares — the

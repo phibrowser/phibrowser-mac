@@ -157,7 +157,7 @@ final class WebContentAddressBarMenuPresenter {
                 keyEquivalent: ""
             )
             let moreSettingsTarget = MenuActionTarget {
-                let url = URLProcessor.processUserInput("chrome://settings/content/siteDetails?site=\(rawURLString)")
+                let url = URLProcessor.siteSettingsURL(for: rawURLString)
                 browserState?.createTab(url)
             }
             actionTargets.append(moreSettingsTarget)

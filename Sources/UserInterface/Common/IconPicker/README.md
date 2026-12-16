@@ -37,6 +37,10 @@ SVG for the light appearance and a white SVG for the dark one, both inset with
 its Heroicons name. Original icons keep their v1 slugs (`phi-icon-mail` draws
 Heroicons `envelope`), so stored selections never change.
 
+Phi's original `play` and `cog` IDs still draw `play-circle` and `cog-6-tooth`.
+The separate Heroicons `play` and `cog` glyphs use `play-plain` and `cog-plain`
+in Phi to keep existing selections intact.
+
 To add an icon, add it to `ICONS` in the script and to `PhiIconCatalog.all`,
 then run:
 

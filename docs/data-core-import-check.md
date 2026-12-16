@@ -83,24 +83,45 @@ It never activates, mounts or writes a claim.
 ### Rows left out of the export
 
 The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
-bookmark roots that the legacy client can no longer reach. Exported, each would
-refuse the whole store (`needs_repair`):
+bookmark roots that no legacy bookmark list can show. Exported, each would
+refuse the whole store (`needs_repair`). A row is left out when all of these
+hold:
+
+1. It is a root folder as `LocalStore.bookmarkRoot` makes it: no parent, index
+   0, the folder placeholder address, the Phi source, no override title. The
+   title is not compared, because it is localized when the root is made.
+2. It holds nothing and was never synced or edited: no children, no sync
+   identity, no edit stamp, and a GUID that no other row has.
+3. No Profile or Space names it as its bookmark root.
+4. No bookmark list shows it. A Space's list selects the rows whose `profile`
+   relationship is the Space's Profile and whose `spaceId` is the Space's ID,
+   so the row is left out only when no Space has its `spaceId` together with
+   the Profile of its relationship (or its relationship is empty).
 
 | Leftover | How it arises | What the core answered |
 | --- | --- | --- |
-| The root of a Space under a former Profile, beside the Space's real root | The Space moved to another Profile. The bookmark list selects by the Space and its owning Profile, so the old root is never shown | `unplaced`, one per root |
+| The root of a Space under another Profile, beside the Space's real root | The Space moved to another Profile, or a window of another Profile (an agent's shadow window, a kiosk window) bound a bookmark list to the Space | `unplaced`, one per root |
 | The hidden root of a Profile that no longer has a row | The user deleted the Profile. `deleteProfileRowCascadeThrowing` removes the Profile's row and its rows without a Space; the root is stamped with the default Space and stays, its relationship emptied | `dangling_reference`, `wrong_kind` and `unplaced`, one of each per root |
+| A root of a Space that no longer exists | `bookmarkRoot(…createIfNeeded: true)` does not check that the Space exists (the import writers do); a bookmark list bound late to a Space whose deletion already ran (`createDefaultRootDir`) makes it | `unplaced` and `dangling_reference`, one of each per root |
+| The root of a Profile whose row was deleted and created again | The deletion keeps the root, its relationship emptied; `profile(with:…createIfNeeded: true)` creates the Profile's row again without linking it | `unplaced` and `wrong_kind`, one of each per root |
 
-A row is left out only when it is a root folder as the legacy client makes it
-(no parent, the folder placeholder address, index 0), has no children, is not
-linked as a root by any Profile or Space, and was never synced or edited (no
-sync identity, no edit stamp, no override title). A leftover that holds
-anything is exported and refused as before, so nothing a user could want is
-dropped silently. The store itself is never changed, and `rows_tab` counts the
-exported rows.
+What stays in the export and is judged by the core as before: every root that
+holds a bookmark or folder, was synced or edited, or is named by a Profile or
+Space; an empty unlinked root that a Space's list does show (a duplicate root,
+or the root of a Space that has not linked it yet, which the list shows as its
+root); every Pin, Pin backup and URL rule (the core itself drops a deleted URL
+rule of a Space that no longer exists when nothing is owed to the account, and
+refuses it only while its deletion is still owed). Such a root cannot be filled by sync
+or an import either: both write only into a Space that exists for the root's
+Profile (`importTargetSpaceIsWritable`, and the sync landing's own check), and
+they link the root they write into. So nothing a user can see or made is left
+out. The store itself is never changed, and `rows_tab` counts the exported
+rows.
 
-The first Canary reports (builds 1075 to 1080) showed both patterns; the
-second was found by reading the deletion's code, not a user's store.
+The first Canary reports (builds 1075 to 1080) showed the first two patterns;
+the second was found by reading the deletion's code, not a user's store. The
+last two were found by reading the legacy code after later reports and are
+reproduced in `Tests/DataCoreImportCheck` with synthetic stores.
 
 ### Files
 
@@ -177,6 +198,19 @@ tags. It carries no title, address, name, identifier, path or account. The
 properties are listed in [Analytics](analytics.md#data-core-import-check). Users
 who turned usage statistics off are reported anonymously, as for every native
 event. Local log lines carry the same tags only.
+
+A run that reached the core's build step (`would_import`, `needs_repair`,
+`would_not_mount`) also carries the core's refusal detail (core ABI 1.69):
+`refusal_details`, one string `"<reason>:<record kind>:<count>"` per rule and
+kind of record that the rule refused, sorted by reason and then record kind,
+at most 64 entries, and `refusal_details_truncated`, true only when entries
+were cut. A passed build reports an empty list, so a build with the detail can
+be told from one without. The detail holds numbers only: the codes of
+`MigrationRefusalReason` and `MigrationRecordKind` in `include/phi_host.proto`
+of the pinned core (the reason table names each rule and its class) and a
+count, never a record's content or identity. A code that a newer core adds is
+reported by its number. For example `"9:8:1"` is one folder whose Space is
+missing, and `"80:8:1"` one folder that no linked root reaches.
 
 The export also carries the device defaults `PhiAgentOnlyProfileIds` and
 `PhiAgentFallbackProfileId` when the device holds them (as the exporter of the
@@ -277,17 +311,18 @@ The release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core` and its release: core 0.2.0,
-`39249645` (ABI 1.63, data schema 13), tag `v0.2.0`, asset
-`https://github.com/phibrowser/phi-data-core/releases/download/v0.2.0/PhiCore.xcframework.zip`
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.6.0,
+`a64c90f9` (ABI 1.69, data schema 13), tag `v0.6.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.6.0/PhiCore.xcframework.zip`
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a
 synthetic repository and asset, the replacement of an installed library for
-another asset of the same revision included. The release is published; the first real
-download (2026-12-08) took 28 seconds, verified the asset's SHA-256, cloned the
-tag at the pinned commit, passed the pin check, and a second run changed
-nothing.
+another asset of the same revision included. An official build needs the
+pinned release to be published: the script fetches the asset by its tag and
+refuses any other bytes. The first real download (of `v0.2.0`, 2026-12-08)
+took 28 seconds, verified the asset's SHA-256, cloned the tag at the pinned
+commit, passed the pin check, and a second run changed nothing.
 
 ## Verification
 

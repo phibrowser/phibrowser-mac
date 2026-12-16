@@ -561,7 +561,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         // The pinned band's top inset, or the spacer
         // while the band is empty, makes up the rest of the 8pt below (see
         // setupStackView).
-        let base = headerView.controlRowTopOffset + (addressInSidebar ? 71 : 27)
+        let base = headerView.controlRowTopOffset + 27 + (addressInSidebar ? SidebarHeaderView.addressRowHeight : 0)
         let spacesBandHeight = SidebarHeaderView.spaceSwitchBandHeight(addressInSidebar: addressInSidebar)
         // A row moved up into the control row adds no height of its own.
         let reservesSpacesBand = spacesEnabled

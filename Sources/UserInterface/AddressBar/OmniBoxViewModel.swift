@@ -926,26 +926,10 @@ class OmniBoxViewModel: ObservableObject {
         AppLogDebug("omni: requestSuggestions for text:\(trimmedQuery), inlineCompletion: \(!preventInlineCompletion)")
     }
     
-    private func withOpenTabIcon(_ suggestion: OmniBoxSuggestion) -> OmniBoxSuggestion {
-        guard suggestion.isOpenTab else { return suggestion }
-        let names = [suggestion.title, suggestion.subtitle]
-        let tab = BrowserWindowControllersManager.shared.getAllWindows()
-            .lazy
-            .map(\.browserState)
-            .filter { [profileId = browserState.profileId] in $0.profileId == profileId }
-            .compactMap { state in
-                state.tabs.first { $0.url == suggestion.url && $0.storedTitle != nil && names.contains($0.storedTitle) }
-            }
-            .first
-        var suggestion = suggestion
-        suggestion.openTabIcon = tab?.customIcon
-        return suggestion
-    }
-
     private func handleSearchResults(results: [[String: Any]]) {
-        let finalSuggestions = results.map { OmniBoxSuggestion(chromiumDic: $0) }
+        let allowsTabSwitch = !browserState.isKioskWindow && submissionURLHandler == nil && !shouldCreateInGroupOverview
+        let finalSuggestions = results.map { OmniBoxSuggestion(chromiumDic: $0, allowsTabSwitch: allowsTabSwitch) }
             .filter { !$0.isEmpty && $0.isSupportedType }
-            .map(withOpenTabIcon)
 
         // Preserve the user's manual selection (arrow-key navigation) across streamed
         // updates for the same query, otherwise late provider responses would yank the

@@ -90,4 +90,22 @@ final class PinnedTabLayoutTests: XCTestCase {
             XCTAssertFalse(hit.mouseDownCanMoveWindow)
         }
     }
+
+    func testPinnedSplitShowsThePaneIconSavedOnItsRecord() {
+        let item = PinnedSplitItem()
+        item.view.frame = NSRect(x: 0, y: 0, width: 54, height: 45)
+        let left = Tab(guid: 1, url: "https://left.example", isActive: false, index: 0, customGuid: "left")
+        left.customIcon = IconPickerSelection.phiIcon(id: "phi-icon-star").storageValue
+        let right = Tab(guid: 2, url: "https://right.example", isActive: false, index: 1, customGuid: "right")
+
+        item.configure(panes: [left, right], themeProvider: ThemeManager.shared)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        func iconViews(in view: NSView) -> [TabFaviconImageView] {
+            view.subviews.flatMap { subview in
+                (subview as? TabFaviconImageView).map { [$0] } ?? iconViews(in: subview)
+            }
+        }
+        XCTAssertEqual(iconViews(in: item.view).filter { $0.image?.name() == "phi-icon-star" }.count, 1)
+    }
 }

@@ -16,6 +16,9 @@ class OmniBoxSuggestionView: NSView {
     var switchToTabAddsSplit = false
     static let topPadding: CGFloat = 2
     static let bottomPadding: CGFloat = 4
+    static var rowHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxSuggestionRow)
+    }
     private var suggestions: [OmniBoxSuggestion] = []
     private var selectedIndex: Int = -1
     private var isProgrammaticSelection = false
@@ -150,7 +153,7 @@ extension OmniBoxSuggestionView: NSTableViewDelegate {
     }
     
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        return 44
+        Self.rowHeight
     }
     
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {

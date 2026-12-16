@@ -91,9 +91,23 @@ final class DataCoreImportCheckDriver {
         var copyAttempts = 0
         var mismatches: [String: UInt64] = [:]
         var exportProblem: Phi_Host_V1_LegacyExportProblem?
+        /// Which rules refused which kinds of record, from the answer to the
+        /// build step (core ABI 1.69): empty when the build passed, nil when
+        /// the run never got that answer.
+        var refusalDetails: [RefusalDetail]?
         /// The requests that the run sent to the core, in order (for tests
         /// and the local log; never reported).
         var requests: [String] = []
+    }
+
+    /// One entry of the core's refusal detail as raw numbers, so that a
+    /// value that a newer core adds is kept: the reason's code
+    /// (`MigrationRefusalReason`), the record kind's code
+    /// (`MigrationRecordKind`) and how many records it refused.
+    struct RefusalDetail: Equatable {
+        let reason: Int
+        let record: Int
+        let count: UInt64
     }
 
     struct Configuration {
@@ -480,11 +494,15 @@ final class DataCoreImportCheckDriver {
             })) else { return lastEnd }
             let attempt = after.attempt
             if attempt.stage == .blocked, attempt.blocked == .refused {
+                report.refusalDetails = attempt.refusalDetails.map {
+                    RefusalDetail(reason: $0.reason.rawValue, record: $0.record.rawValue, count: $0.count)
+                }
                 var counts: [Int: UInt64] = [:]
                 for refusal in attempt.refusals { counts[refusal.class.rawValue, default: 0] += refusal.count }
                 return .needsRepair(counts)
             }
             if attempt.stage == .building, after.hasBuild, after.build.complete {
+                report.refusalDetails = []
                 built = true
                 break
             }

@@ -776,6 +776,14 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// selector get the behaviour from before the switch existed (NO).
 - (BOOL)isPictureInPictureOnFullscreenDesktopsEnabled;
 
+/// Browser-window fullscreen only. The localized message contains the plain
+/// keycap text. Return YES when shown or opted out, NO for Chromium fallback.
+/// The existing dismissToast:windowId: callback ends this hint on early exit.
+- (BOOL)showBrowserFullscreenExitHint:(int64_t)windowId
+                              toastId:(NSString *)toastId
+                              message:(NSString *)message
+                               keycap:(NSString *)keycap;
+
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
 /// tab (0 for window-scoped notices); `shareURL` is empty unless sharing a link.
@@ -1603,6 +1611,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    toWindowId:(int64_t)targetWindowId
                    afterTabId:(int64_t)anchorTabId;
 
+/// Cross-window: same as the beforeTabId variant, but lands at strip index
+/// `toIndex` in the target. Works on a target window with no tabs.
+- (void)moveGroupWithWindowId:(int64_t)sourceWindowId
+                     tokenHex:(NSString *)tokenHex
+                   toWindowId:(int64_t)targetWindowId
+                      toIndex:(NSInteger)toIndex;
+
 /// Tear-off: move the group identified by `tokenHex` into a new
 /// Browser window. Group identity, active member, and member order
 /// are preserved. Mirrors upstream `MoveGroupToNewWindow` helper in
@@ -1710,6 +1725,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 // delegate; here NSApp's delegate is the Swift AppController, which forwards.
 - (void)commandDispatchFromMenu:(id)sender;
 - (BOOL)validateUserInterfaceItemFromMenu:(id<NSValidatedUserInterfaceItem>)item;
+
+/// Call whenever NSApp's accessibilityRole is read. Turns on basic web page
+/// accessibility until quit, which Hover Text, Hover Typing and other
+/// non-VoiceOver assistive technology need. Does nothing before Chromium has
+/// created the main menu or while VoiceOver is on. Main thread only.
+- (void)applicationAccessibilityRoleRequested;
 - (NSMenu*)applicationDockMenu:(NSApplication*)sender;
 - (BOOL)application:(NSApplication*)application
     willContinueUserActivityWithType:(NSString*)userActivityType;
@@ -1995,6 +2016,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// until the window is gone.
 /// Callers must guard with respondsToSelector: (version skew).
 - (void)markWindowRecordsNothingOnClose:(int64_t)windowId;
+
+/// Closes the windows of one Window together, or none of them. Every page is
+/// asked through beforeunload, in the order of `windowIds`, before the first
+/// window closes. `completion` runs once on the main thread, possibly before
+/// this returns: YES after every window was told to close, NO when this closed
+/// none, because the user stayed on a page or because a quit has taken over
+/// and closes the windows itself.
+- (void)closeWindowGroup:(NSArray<NSNumber *> *)windowIds
+              completion:(void (^)(BOOL closing))completion;
 
 /// Read-only probe for the window-group close cascade: reports where a
 /// window is in Browser's two-phase close (browser.h). The Mac client polls

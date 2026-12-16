@@ -18,7 +18,7 @@ if (Number(process.versions.node.split('.')[0]) < 22) {
   process.exit(2)
 }
 
-const { __dispose, ...surface } = await import('./lib/helpers.mjs')
+const { __dispose, __waitForPendingHandback, ...surface } = await import('./lib/helpers.mjs')
 
 // The heredoc body compiles as a plain async-function body inside this ES
 // module: `import … from` statements can't appear there, and ESM has no
@@ -101,6 +101,15 @@ try {
   const frames = fixLines(String(err?.stack || '')
     .split('\n').slice(1, 6).join('\n'))
   if (frames) console.error(scrub(frames))
+  exitCode = 1
+}
+// A plain handOff or a blocked action can also leave the user driving.
+// Wait after the script has stopped, without replaying any failed action.
+try {
+  const result = await __waitForPendingHandback()
+  if (result) surface.cliLog({ handback: result })
+} catch (err) {
+  console.error(scrub(`phi-browser handback error: ${err?.message || err}`))
   exitCode = 1
 } finally {
   await __dispose().catch(() => {})

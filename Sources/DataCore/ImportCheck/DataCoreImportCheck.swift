@@ -31,12 +31,14 @@ final class DataCoreImportCheck {
     static let featureFlagKey = "data-core-import-check"
     /// The core revision of `PackageCollection/PhiDataCore.pin.json`; the
     /// build phase "Check Phi Data Core Pin" fails when the two differ.
-    static let pinnedCoreRevision = "39249645c073b1a43719853e9d969bed1e872fca"
+    static let pinnedCoreRevision = "a64c90f90df64c6053f85198d798d7c2d887cb91"
     /// The free space a check leaves untouched beyond four times the store.
     static let reservedFreeBytes: Int64 = 1 << 30
     /// Stores larger than this are not checked: the export holds the store's
     /// rows in memory, as the real import does.
     static let maxSourceBytes: Int64 = 512 << 20
+    /// The most entries that `refusal_details` carries.
+    static let maxRefusalDetails = 64
     /// The remembered checks (salted digests), oldest first.
     static let rememberedLimit = 32
 
@@ -251,6 +253,16 @@ final class DataCoreImportCheck {
             out["outcome"] = "skipped"
             out["skip_reason"] = reason
         }
+        switch found.outcome {
+        case .needsRepair, .wouldImport, .wouldNotMount:
+            if let details = found.refusalDetails {
+                let (entries, truncated) = refusalDetailEntries(details)
+                out["refusal_details"] = entries
+                out["refusal_details_truncated"] = truncated
+            }
+        default:
+            break
+        }
         if let problem = found.exportProblem { out["export_problem"] = DataCoreImportCheckDriver.tag(problem) }
         if !found.mismatches.isEmpty {
             out["mismatch_total"] = Int(found.mismatches.values.reduce(0, +))
@@ -264,6 +276,23 @@ final class DataCoreImportCheck {
         if let proven = found.settingsProven { out["settings_proven"] = proven }
         if let source = found.deviceSealSource { out["device_seal_source"] = source.rawValue }
         return out
+    }
+
+    /// The refusal detail as the event carries it: one string
+    /// `"<reason>:<record kind>:<count>"` of decimal numbers per (reason,
+    /// record kind), counts of equal pairs added, sorted by reason and then
+    /// record kind, at most `maxRefusalDetails` entries; `truncated` says
+    /// that entries were cut. Codes are the core's raw numbers
+    /// (`include/phi_host.proto` of the pinned core), so a value that a newer
+    /// core adds is reported by its number. Only numbers: never a title,
+    /// address, name or identifier.
+    static func refusalDetailEntries(_ details: [DataCoreImportCheckDriver.RefusalDetail])
+        -> (entries: [String], truncated: Bool) {
+        var counts: [[Int]: UInt64] = [:]
+        for detail in details { counts[[detail.reason, detail.record], default: 0] += detail.count }
+        let ordered = counts.keys.sorted { $0[0] != $1[0] ? $0[0] < $1[0] : $0[1] < $1[1] }
+        let entries = ordered.prefix(maxRefusalDetails).map { "\($0[0]):\($0[1]):\(counts[$0]!)" }
+        return (Array(entries), ordered.count > maxRefusalDetails)
     }
 
     static func refusalName(_ value: Phi_Host_V1_MigrationRefusalClass) -> String {

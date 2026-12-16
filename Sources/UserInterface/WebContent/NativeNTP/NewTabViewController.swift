@@ -13,7 +13,7 @@ final class NewTabViewController: NSViewController {
 
     private let iconSize = NSSize(width: 64, height: 64)
     private let contentSpacing: CGFloat = 40
-    private let collapsedOmniBoxHeight: CGFloat = 57
+    private var collapsedOmniBoxHeight: CGFloat { OmniBoxViewController.inputHeight }
     private var areControlsHidden = false
     private var keyDownMonitor: Any?
 

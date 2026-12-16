@@ -398,6 +398,12 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
             .store(in: &cancellables)
 
+        tab.$customIcon
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
+            .store(in: &cancellables)
+
         tab.$url
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -429,6 +435,13 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private func setupFavicon(for tab: Tab, into slot: PaneSlot) {
         slot.clearFaviconHandle()
         let imageView = slot.iconView!
+
+        if let icon = tab.customIcon,
+           let image = IconPickerSelection.fromStorageValue(icon)?
+            .image(size: PaneMetrics.forPaneCount(panes.count).faviconSize) {
+            imageView.image = image
+            return
+        }
 
         if let liveFaviconData = tab.liveFaviconData,
            let image = NSImage(data: liveFaviconData) {

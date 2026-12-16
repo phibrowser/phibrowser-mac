@@ -286,6 +286,8 @@ class BrowserState {
     /// four panes that is reopening. Drained one pane at a time as Chromium
     /// reports the split created or grown.
     var pendingSplitAdditionalPaneURLsById: [String: [String]] = [:]
+    /// splitId → icons of those panes, in the same order; nil shows the favicon.
+    var pendingSplitAdditionalPaneIconsById: [String: [String?]] = [:]
 
     /// splitId → the bookmarks bound to a split, its panes and the tab
     /// taking one pane's place, noted just before the pane is replaced. See
@@ -353,7 +355,7 @@ class BrowserState {
     /// to dedupe parallel `createAIChatTab(for:chromeTabId:)` requests from
     /// multiple chat view controllers (e.g. sidebar + traditional layout)
     /// before `aiChatTabs` is populated.
-    private var aiChatTabsBeingCreated: Set<String> = []
+    var aiChatTabsBeingCreated: Set<String> = []
 
     /// Where AI Chat panel tabs are requested and panel records go to Chromium.
     let aiChatPanelBridge: AIChatPanelBridging
@@ -484,6 +486,9 @@ class BrowserState {
     }
     @Published var aiChatCollapsed = true
     private var pendingAIChatSidebarOpenTrigger: AIChatSidebarOpenTrigger = .restore
+    #if ATHENA_CANARY_TRIAL
+    private var pendingSidebarShortcut: (tabId: Int, chatId: Int, session: UUID)?
+    #endif
     @Published var isInFullScreenMode = false
     /// The content container owns this window's docked Transcript presentation.
     /// Docked consoles retain normal page padding without changing the preference.
@@ -681,9 +686,17 @@ class BrowserState {
     /// become ordinary tabs instead of trying to reattach to persisted data.
     static let bookmarkGroupSeedGuidPrefix = "bookmark-group-seed:"
     
+    private static var currentAIChatPrefix: String {
+        #if ATHENA_CANARY_TRIAL
+        aiChatIdPrefix + ApplicationState.shared.trialSidebarSession.uuidString + ":"
+        #else
+        aiChatIdPrefix
+        #endif
+    }
+
     /// Returns the AI Chat customGuid for a tab identifier.
     static func aiChatId(for identifier: String) -> String {
-        return "\(aiChatIdPrefix)\(identifier)"
+        return currentAIChatPrefix + identifier
     }
     
     /// Returns whether a customGuid belongs to an AI Chat tab.
@@ -694,8 +707,9 @@ class BrowserState {
     
     /// Extracts the associated tab identifier from an AI Chat customGuid.
     static func associatedIdentifier(from aiChatGuid: String) -> String? {
-        guard aiChatGuid.hasPrefix(aiChatIdPrefix) else { return nil }
-        return String(aiChatGuid.dropFirst(aiChatIdPrefix.count))
+        let prefix = currentAIChatPrefix
+        guard aiChatGuid.hasPrefix(prefix) else { return nil }
+        return String(aiChatGuid.dropFirst(prefix.count))
     }
 
     static func isBookmarkGroupSeedGuid(_ customGuid: String?) -> Bool {
@@ -1082,7 +1096,9 @@ class BrowserState {
             }
             .store(in: &cancellables)
 
-        localStore.pinnedTabsPublisher(for: profileId, spaceId: spaceId)
+        localStore.pinnedTabsPublisher(for: profileId, spaceId: spaceId, onFaviconChange: { [weak self] rows in
+            self?.applyStoredPinnedFavicons(rows)
+        })
             .sink { [weak self] (localTabs: [TabDataModel]) in
                 guard let self else { return }
                 self.handlePinnedTabsChanged(localTabs.map { self.makePinnedTab(from: $0) })
@@ -1110,6 +1126,12 @@ class BrowserState {
             }
         }
         updateNormalTabs()
+    }
+
+    private func applyStoredPinnedFavicons(_ rows: [TabDataModel]) {
+        for row in rows {
+            pinnedTabs.first { $0.guidInLocalDB == row.guid }?.hydrateCachedFaviconData(row.favicon)
+        }
     }
 
     private func handlePinnedTabsChanged(_ localTabs: [Tab]) {
@@ -1616,10 +1638,33 @@ class BrowserState {
     /// extension side panel gets closed (the panel ↔ chat mutex).
     func prepareAIChatSidebarOpen(trigger: AIChatSidebarOpenTrigger) {
         pendingAIChatSidebarOpenTrigger = trigger
+        #if ATHENA_CANARY_TRIAL
+        // Only a reused panel needs an explicit handoff. New panels already
+        // take focus when their web content becomes ready.
+        pendingSidebarShortcut = nil
+        if trigger == .shortcut, let tab = focusingTab, tab.aiChatCollapsed,
+           let chat = aiChatTabs[chatIdentifier(for: tab)] {
+            pendingSidebarShortcut = (tab.guid, chat.guid, ApplicationState.shared.trialSidebarSession)
+        }
+        #endif
         closeExtensionSidePanelForAIChatExpandIfNeeded()
     }
 
+    #if ATHENA_CANARY_TRIAL
+    // Split partners mirror the open, not the request to take the keyboard.
+    func sidebarShortcut(for tab: Tab?, athenaActive: Bool) -> (tabId: Int, chatId: Int, session: UUID)? {
+        guard athenaActive, let request = pendingSidebarShortcut,
+              let tab, tab === focusingTab, tab.guid == request.tabId,
+              request.session == ApplicationState.shared.trialSidebarSession,
+              aiChatTabs[chatIdentifier(for: tab)]?.guid == request.chatId else { return nil }
+        return request
+    }
+    #endif
+
     func consumeAIChatSidebarOpenTrigger() -> AIChatSidebarOpenTrigger {
+        #if ATHENA_CANARY_TRIAL
+        pendingSidebarShortcut = nil
+        #endif
         defer { pendingAIChatSidebarOpenTrigger = .restore }
         return pendingAIChatSidebarOpenTrigger
     }
@@ -3643,6 +3688,9 @@ class BrowserState {
         AppLogDebug("🤖 [AIChat] createAIChatTab windowId=\(windowId) url=\(url) customGuid=\(customGuid)")
         let windowId = self.windowId
         performWithBrowser { [aiChatPanelBridge] in
+            #if ATHENA_CANARY_TRIAL
+            guard customGuid == Self.aiChatId(for: identifier) else { return }
+            #endif
             aiChatPanelBridge.createAIChatPanelTab(url: url, customGuid: customGuid, windowId: windowId)
         }
     }
@@ -3687,8 +3735,11 @@ class BrowserState {
         // pipeline below — short-circuit before the defer so the split-pending
         // consumers don't fire for a tab that was never added to `tabs`.
         if let customGuid = tab.guidInLocalDB,
-           Self.isAIChatId(customGuid),
-           let identifier = Self.associatedIdentifier(from: customGuid) {
+           Self.isAIChatId(customGuid) {
+            guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                tab.webContentWrapper?.close()
+                return
+            }
             aiChatTabsBeingCreated.remove(identifier)
             // Defensive: if Chromium produced more than one AI Chat tab for the
             // same identifier (e.g. two callers raced before our dedup landed,
@@ -5761,8 +5812,11 @@ class BrowserState {
         for item in snapshot.tabs {
             let tab = item.tab
             if let customGuid = tab.guidInLocalDB,
-               Self.isAIChatId(customGuid),
-               let identifier = Self.associatedIdentifier(from: customGuid) {
+               Self.isAIChatId(customGuid) {
+                guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                    DispatchQueue.main.async { tab.webContentWrapper?.close() }
+                    continue
+                }
                 aiChatTabsBeingCreated.remove(identifier)
                 if let existing = aiChatTabs[identifier] {
                     AppLogWarn("🤖 [AIChat] duplicate AI tab for identifier=\(identifier) existing=\(existing.guid) duplicate=\(tab.guid); closing duplicate")
@@ -7452,13 +7506,6 @@ class BrowserState {
     /// (skipped per plan v1; tear-off to a brand-new window has its
     /// own Task 5 path).
     func moveGroupSliceToWindow(memberIds: [Int], targetState: BrowserState, atIndex: Int) {
-        guard !memberIds.isEmpty,
-              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
-            AppLogWarn("[TabGroupDrag] moveGroupSliceToWindow empty/unknown members=\(memberIds)")
-            return
-        }
-        let n = memberIds.count
-        let sourceRange = firstIdx..<(firstIdx + n)
         let clampedAtIndex = min(max(0, atIndex), targetState.normalTabs.count)
         if clampedAtIndex != atIndex {
             AppLogWarn(
@@ -7466,59 +7513,10 @@ class BrowserState {
                 "\(clampedAtIndex) targetCount=\(targetState.normalTabs.count)"
             )
         }
-
-        // Contiguity check — slice invariant. Bails in release if
-        // members are not contiguous in source (defensive; controller
-        // already snapshots `sourceRange` at drag start).
-        for offset in 0..<n {
-            let expectedIdx = firstIdx + offset
-            guard expectedIdx < normalTabOrder.count,
-                  normalTabOrder[expectedIdx] == memberIds[offset] else {
-                assertionFailure(
-                    "[TabGroupDrag] moveGroupSliceToWindow non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
-                )
-                AppLogWarn("[TabGroupDrag] moveGroupSliceToWindow non-contiguous bail members=\(memberIds)")
-                return
-            }
-        }
-
-        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
-              let token = firstMember.groupToken else {
-            AppLogWarn(
-                "[TabGroupDrag] moveGroupSliceToWindow: first member has no groupToken " +
-                "id=\(memberIds[0])"
-            )
+        guard let token = prepareGroupSliceForWindowMove(memberIds: memberIds,
+                                                         logContext: "moveGroupSliceToWindow") else {
             return
         }
-
-        // Source-side opener-graph cleanup. Same shape as
-        // `moveNormalTabSlice`: capture cross-slice external children
-        // BEFORE mutation, run `fixOpenersAfterMovingSlice` to re-parent
-        // them to a non-slice ancestor, then mark them in
-        // `locallyFixedOpenerTabIds` so a subsequent Chromium snapshot
-        // doesn't revert the local fix. The members themselves will
-        // be removed from `tabs` / `normalTabOrder` by the kRemoved
-        // observer once Chromium fires the cross-window detach event.
-        let memberSet = Set(memberIds)
-        var externalChildren: Set<Int> = []
-        for m in memberIds {
-            for c in nativeRelationGraph.directChildren(of: m)
-            where !memberSet.contains(c) {
-                externalChildren.insert(c)
-            }
-        }
-        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
-        for childId in externalChildren {
-            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
-        }
-
-        // Park source-side favicon bytes in the shared cross-window
-        // stash so target's `handleNewTabFromChromium` can seed the
-        // freshly-constructed Tab's `cachedFaviconData` before its
-        // first chip-mosaic layout. See `crossWindowFaviconStash`
-        // for the rationale; this call site handles the cross-window-
-        // into-existing-window variant.
-        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
 
         // Schedule target-side insertion. The batched kInserted event
         // observed by `targetState`'s observer matches against this
@@ -7599,50 +7597,9 @@ class BrowserState {
     /// always main-actor anyway.
     @MainActor
     func moveGroupSliceToNewWindow(memberIds: [Int], dropScreenLocation: CGPoint) {
-        guard !memberIds.isEmpty,
-              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
-            AppLogWarn("[TabGroupDrag] moveGroupSliceToNewWindow empty/unknown members=\(memberIds)")
+        guard let token = prepareGroupSliceForWindowMove(memberIds: memberIds,
+                                                         logContext: "moveGroupSliceToNewWindow") else {
             return
-        }
-        let n = memberIds.count
-
-        // Contiguity check (defensive — controller has already
-        // snapshotted sourceRange at drag start, but bail if state has
-        // drifted).
-        for offset in 0..<n {
-            let expectedIdx = firstIdx + offset
-            guard expectedIdx < normalTabOrder.count,
-                  normalTabOrder[expectedIdx] == memberIds[offset] else {
-                assertionFailure(
-                    "[TabGroupDrag] moveGroupSliceToNewWindow non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
-                )
-                AppLogWarn("[TabGroupDrag] moveGroupSliceToNewWindow non-contiguous bail members=\(memberIds)")
-                return
-            }
-        }
-
-        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
-              let token = firstMember.groupToken else {
-            AppLogWarn(
-                "[TabGroupDrag] moveGroupSliceToNewWindow: first member has no " +
-                "groupToken id=\(memberIds[0])"
-            )
-            return
-        }
-
-        // Source-side opener-graph cleanup (same shape as
-        // `moveGroupSliceToWindow`).
-        let memberSet = Set(memberIds)
-        var externalChildren: Set<Int> = []
-        for m in memberIds {
-            for c in nativeRelationGraph.directChildren(of: m)
-            where !memberSet.contains(c) {
-                externalChildren.insert(c)
-            }
-        }
-        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
-        for childId in externalChildren {
-            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
         }
 
         // Record placement so the upcoming `.mainBrowserWindowCreated`
@@ -7658,15 +7615,6 @@ class BrowserState {
             sourceWindow: sourceWindow
         )
 
-        // Park source-side favicon bytes in the shared cross-window
-        // stash so the new window's `handleNewTabFromChromium` can
-        // seed each freshly-constructed Tab's `cachedFaviconData`
-        // before its first chip-mosaic layout. The new BrowserState
-        // doesn't exist yet at this call site, so the per-pending-
-        // insertion dict used by `moveGroupSliceToWindow` isn't an
-        // option here; the global guid-keyed stash works for both.
-        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
-
         // Fire Chromium-side atomic "create new Browser + detach group +
         // insert at index 0 + show window". The new Browser inherits
         // this profile; window placement is applied by the session
@@ -7680,6 +7628,132 @@ class BrowserState {
             withWindowId: windowId.int64Value,
             tokenHex: token
         )
+    }
+
+    /// Moves the group `token` whole into `targetState`'s window, another
+    /// Space of this profile, at its new-tab position. Chromium keeps the
+    /// group's token, member order and active member.
+    @discardableResult
+    func moveGroup(_ token: String, toSpaceWindow targetState: BrowserState) -> Bool {
+        let memberIds = normalTabs.filter { $0.groupToken == token }.map(\.guid)
+        guard let bridge = ChromiumLauncher.sharedInstance().bridge,
+              prepareGroupSliceForWindowMove(memberIds: memberIds, logContext: "moveGroupToSpace") != nil else {
+            return false
+        }
+        let slot = targetState.newTabPositionSlot
+        targetState.scheduleGroupInsertion(memberGuids: memberIds, atIndex: slot.normalIndex)
+        AppLogDebug(
+            "[TabGroupSpaceMove] bridge.moveGroup src=\(windowId) dst=\(targetState.windowId) " +
+            "token=\(token) toIndex=\(slot.stripIndex)"
+        )
+        bridge.moveGroup(withWindowId: windowId.int64Value,
+                         tokenHex: token,
+                         toWindowId: targetState.windowId.int64Value,
+                         to: slot.stripIndex)
+        return true
+    }
+
+    /// Opens copies of another profile's `tabs` in this window at the new-tab
+    /// position, with their `splits` and, when given, as a new `group` with
+    /// the same title and color. The pages load in the background;
+    /// `activeTabId`'s copy is selected. Space Undo follows the originals'
+    /// ids and group token to the copies. Returns false when nothing opened.
+    @MainActor
+    func openCopies(of tabs: [Tab], group: WebContentGroupInfo? = nil, splits: [SplitGroup] = [],
+                    activeTabId: Int?) -> Bool {
+        var order: [[AnyHashable: Any]] = tabs.map { tab in
+            var entry: [AnyHashable: Any] = ["key": String(tab.guid), "url": tab.url ?? "", "title": tab.title]
+            if let customTitle = tab.storedTitle, !customTitle.isEmpty {
+                entry["customTitle"] = customTitle
+            }
+            if let customIcon = tab.customIcon {
+                entry["customIcon"] = customIcon
+            }
+            return entry
+        }
+        if opensNewTabsAtTop, let firstTab = normalTabs.first {
+            order.append(["tabId": firstTab.guid])
+        }
+        let groups: [[AnyHashable: Any]] = group.map { group in
+            [["keys": tabs.map { String($0.guid) },
+              "title": group.title,
+              "color": group.color.rawValue,
+              "collapsed": group.isCollapsed]]
+        } ?? []
+        let splitEntries: [[AnyHashable: Any]] = splits.map { split in
+            ["keys": split.tabIds.map { String($0) },
+             "layout": split.layout.rawValue, "fractions": split.fractions,
+             "title": split.title ?? "", "icon": split.icon ?? ""]
+        }
+        let restored = restoreTabs(order: order, groups: groups, splits: splitEntries, loadInBackground: true)
+        guard !restored.isEmpty else {
+            AppLogWarn("[SpaceMove] openCopies: Chromium restored nothing windowId=\(windowId)")
+            return false
+        }
+        for (key, tabId) in restored {
+            SpaceUndoCenter.shared.ids.alias(key, to: String(tabId))
+        }
+        // The inserted-tabs snapshot is already queued; the copies exist once it lands.
+        EventBus.shared.enqueue { [weak self] in
+            guard let self else { return }
+            if let group, let copyToken = restored.values.lazy
+                .compactMap({ id in self.tabs.first { $0.guid == id }?.groupToken }).first {
+                SpaceUndoCenter.shared.ids.alias(group.token, to: copyToken)
+            }
+            if let activeTabId, let tabId = restored[String(activeTabId)] {
+                self.tabs.first { $0.guid == tabId }?.makeSelfActive()
+            }
+        }
+        return true
+    }
+
+    /// Source-side bookkeeping before a group slice leaves this window:
+    /// checks the members are contiguous, re-parents openers that point into
+    /// the slice and stashes the members' favicons for the target. Chromium's
+    /// removal events then take the members out of `tabs` / `normalTabOrder`.
+    /// Returns the group token, or nil when the slice cannot move.
+    private func prepareGroupSliceForWindowMove(memberIds: [Int], logContext: String) -> String? {
+        guard !memberIds.isEmpty,
+              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
+            AppLogWarn("[TabGroupDrag] \(logContext) empty/unknown members=\(memberIds)")
+            return nil
+        }
+        for offset in memberIds.indices {
+            let expectedIdx = firstIdx + offset
+            guard expectedIdx < normalTabOrder.count,
+                  normalTabOrder[expectedIdx] == memberIds[offset] else {
+                assertionFailure(
+                    "[TabGroupDrag] \(logContext) non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
+                )
+                AppLogWarn("[TabGroupDrag] \(logContext) non-contiguous bail members=\(memberIds)")
+                return nil
+            }
+        }
+        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
+              let token = firstMember.groupToken else {
+            AppLogWarn("[TabGroupDrag] \(logContext): first member has no groupToken id=\(memberIds[0])")
+            return nil
+        }
+
+        // Capture cross-slice children before the fix-up, and mark them so
+        // a later Chromium snapshot does not revert it.
+        let memberSet = Set(memberIds)
+        var externalChildren: Set<Int> = []
+        for memberId in memberIds {
+            for childId in nativeRelationGraph.directChildren(of: memberId)
+            where !memberSet.contains(childId) {
+                externalChildren.insert(childId)
+            }
+        }
+        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
+        for childId in externalChildren {
+            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
+        }
+
+        // The target's `handleNewTabFromChromium` seeds each arriving Tab's
+        // `cachedFaviconData` from this stash before its first layout.
+        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
+        return token
     }
 
     /// Tear off an ordered batch of normal tabs into a brand-new Browser
@@ -9536,14 +9610,18 @@ class BrowserState {
             let newPinnedGuid = UUID().uuidString
             MainActor.assumeIsolated { recordPinnedAddition(guid: newPinnedGuid, after: afterGuid) }
 
+            let openTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
+
             // Use a temporary tab model to drive the local-store move helper.
             let tempTab = Tab(guid: -1, url: url, isActive: false, index: 0, title: bookmark.title, customGuid: nil)
+            // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
+            tempTab.customIcon = openTab?.customIcon
 
             // Create the new pinned-tab entry in local storage.
             localStore.moveOrCreatePinnedTab(tempTab, after: afterGuid, profileId: profileId, spaceId: spaceId, newGuid: newPinnedGuid)
 
             // If the bookmark is already open, retarget the live Chromium tab as well.
-            if realBookmark.isOpened, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) {
+            if let chromiumTab = openTab {
                 MainActor.assumeIsolated {
                     recordTabBinding(chromiumTab, from: .bookmark(guid: bookmark.guid), to: .pinned(guid: newPinnedGuid))
                 }
@@ -9812,7 +9890,8 @@ class BrowserState {
             openURLsAsSplit(urls,
                             groupToken: tokenHex,
                             insertionIndex: normalTabsIndex,
-                            layout: layout)
+                            layout: layout,
+                            paneIcons: records.map(\.customIcon))
             return true
         }
 
@@ -9924,11 +10003,17 @@ class BrowserState {
             ?? bookmark.layout
             ?? .vertical
 
+        // Bookmarks keep no icon of their own; each pin takes the one its open pane shows.
+        let livePaneIds = splitBookmarkBindings[bookmarkGuid]
+            .flatMap { splitId in splits.first(where: { $0.id == splitId })?.tabIds } ?? []
         var dbGuids: [String] = []
         var anchor = afterGuid
-        for pane in paneFields {
+        for (index, pane) in paneFields.enumerated() {
             let newGuid = UUID().uuidString
             let tempTab = Tab(guid: -1, url: pane.url, isActive: false, index: 0, title: pane.title, customGuid: nil)
+            if index < livePaneIds.count {
+                tempTab.customIcon = tabs.first(where: { $0.guid == livePaneIds[index] })?.customIcon
+            }
             localStore.moveOrCreatePinnedTab(tempTab, after: anchor, profileId: profileId, spaceId: spaceId, newGuid: newGuid)
             dbGuids.append(newGuid)
             anchor = newGuid

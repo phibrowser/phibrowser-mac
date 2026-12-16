@@ -19,7 +19,7 @@ import {
   requestDeferredComplete, pidAlive, agentRootPid, ancestorPids,
 } from './mirror-core.mjs'
 import { discoverClaudeTranscript } from './mirror-claude.mjs'
-import { discoverCodexTranscript } from './mirror-codex.mjs'
+import { discoverCodexTranscript, underCodex } from './mirror-codex.mjs'
 import { discoverHermesTranscript } from './mirror-hermes.mjs'
 import { discoverOpenclawTranscript } from './mirror-openclaw.mjs'
 import { discoverCursorTranscript } from './mirror-cursor.mjs'
@@ -57,6 +57,7 @@ const state = {
                         // already holding the renderer, so the renderer-gated
                         // session setup was skipped — handleDialog() closes
                         // the dialog browser-level and completes the attach
+  pendingHandback: null, // task awaiting a runner wait, cleared by an explicit wait
   ownerCheckedAt: 0,    // epoch ms of the last authoritative ownership read
   network: null,        // {requests: Map<id,entry>, order: [id]} — capture for
                         // the CURRENT tab, armed at attach (see readNetwork)
@@ -380,9 +381,10 @@ async function guardAgentControl() {
     state.ownerCheckedAt = Date.now()
   }
   if (task.ownership !== 'agent') {
+    state.pendingHandback = task
     throw new Error(
-      'user is controlling this agent space — hard stop. Ask the user, and ' +
-      'resume with takeOver() only after they explicitly confirm.')
+      'user is controlling this agent space — stop actions and wait for ' +
+      'Hand back. Only call takeOver() after explicit chat confirmation.')
   }
   // Ownership can return to the agent through THIS re-read (a hand-back that
   // landed mid-round) — finish the bind's deferred attach before acting, or
@@ -6341,6 +6343,7 @@ export async function handOff(message) {
     ...(message ? { message: String(message) } : {}),
   })
   task.ownership = 'user'
+  state.pendingHandback = task
   state.ownerCheckedAt = Date.now()
   // Drop the agent's device-metrics override so the user, taking over, sees
   // the page laid out for the real page area (the override normally tracks
@@ -6365,6 +6368,7 @@ export async function takeOver() {
   await phiSend('agentSpace.takeover', { taskId: task.taskId })
   forgetPointer()
   task.ownership = 'agent'
+  state.pendingHandback = null
   state.ownerCheckedAt = Date.now()
   // Agent is driving again — mark the Space busy.
   await reportRunState(true)
@@ -6404,6 +6408,7 @@ export async function takeOver() {
  */
 export async function waitForAgentControl({ timeout = 600 } = {}) {
   refuseInShadow('waitForAgentControl')
+  state.pendingHandback = null
   const task = requireTask()
   const deadline = Date.now() + timeout * 1000
   while (Date.now() < deadline) {
@@ -6463,20 +6468,34 @@ export async function waitForAgentControl({ timeout = 600 } = {}) {
  * state and continue), or `{gone, reason}` when they ended the task. Returns
  * `{timedOut: true}` instead of throwing when the wait elapses.
  *
- * IMPORTANT — keep hand-offs SHORT. The driving agent may cap a single
- * tool-call's duration (Codex kills a shell call around ~120s), which would
- * SIGKILL this blocking round before the user finishes a slow login/captcha.
- * `timeout` therefore defaults BELOW that cap. On `{timedOut: true}` (or when
- * you expect a long hand-off), fall back to the non-blocking path: tell the
- * user in chat, start a background hand-back watcher, and end the round.
+ * Codex can poll a live shell session across tool yields. Other hosts retain
+ * the short default for shells with a hard per-call limit.
  */
-export async function handOffAndWait(message, { timeout = 100 } = {}) {
+export async function handOffAndWait(message, { timeout = handbackTimeout() } = {}) {
   refuseInShadow('handOffAndWait')
   await handOff(message)
+  return waitForHandback(timeout)
+}
+
+const CODEX_HANDBACK_SECONDS = 3600
+
+function handbackTimeout() {
+  return underCodex(appProvidedAgentPid() ?? agentRootPid()) ? CODEX_HANDBACK_SECONDS : 100
+}
+
+// Only the heredoc runner waits implicitly. Keep handOff() nonblocking for
+// embedded clients, explicit waits, and handOff() followed by complete().
+export async function __waitForPendingHandback() {
+  if (!state.task || state.pendingHandback !== state.task ||
+      !underCodex(appProvidedAgentPid() ?? agentRootPid())) return
+  return waitForHandback(CODEX_HANDBACK_SECONDS)
+}
+
+async function waitForHandback(timeout) {
   try {
     return await waitForAgentControl({ timeout })
   } catch (err) {
-    if (String(err && err.message).includes('timed out')) return { timedOut: true }
+    if (err?.message === 'waitForAgentControl: timed out') return { timedOut: true }
     throw err
   }
 }

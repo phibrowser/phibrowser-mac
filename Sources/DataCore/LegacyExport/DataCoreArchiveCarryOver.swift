@@ -25,7 +25,8 @@ import SwiftData
 ///    import that an earlier build activated), it takes a byte copy of the
 ///    retained legacy store into the same directory first, as the import's
 ///    seal does; the legacy store is never opened, moved or migrated in
-///    place. A store older than format 15 has none of these entities.
+///    place. A store older than format 15 is migrated on the copy and has
+///    no rows of these entities.
 /// 4. One writer transaction of the shell inserts the rows and the
 ///    completion mark together, so a crash leaves either nothing or
 ///    everything with the mark. A row that the shell already holds is the
@@ -45,8 +46,6 @@ enum DataCoreArchiveCarryOver {
     /// deletion matches, and a last-use time in the distant future, which the
     /// pruning of old activity never reaches.
     static let completionMarkKey = "phi.legacy-tab-archive-carry-over.v1"
-    /// The first store format whose models hold the tab archives.
-    static let firstFormat = 15
 
     struct Archive: Equatable, Sendable {
         let id: String
@@ -199,14 +198,15 @@ enum DataCoreArchiveCarryOver {
     /// The store file to read: the kept sealed copy, or else a byte copy of
     /// the retained legacy store (its file, sidecars and compatibility
     /// record, copied into a partial directory that is renamed when
-    /// complete). Nil when the account has no legacy store or the store is
-    /// older than format 15.
+    /// complete). Nil when the account has no legacy store. The format that
+    /// the compatibility record names decides nothing: the legacy client
+    /// writes it after it migrated the store, so a crash leaves it behind the
+    /// store's own format, with archives in the store.
     static func prepareSource(accountDirectory: URL, fileManager: FileManager = .default) throws -> URL? {
         let directory = sourceDirectory(in: accountDirectory)
         if !fileManager.fileExists(atPath: directory.path) {
             let legacy = try DataCoreLegacySource.discover(in: accountDirectory, fileManager: fileManager)
             guard legacy.storeFile != nil else { return nil }
-            if let format = legacy.recordedFormat, format < firstFormat { return nil }
             let storeOnly = DataCoreLegacySource(storeFile: legacy.storeFile, sidecars: legacy.sidecars,
                                                  compatibilityRecord: legacy.compatibilityRecord,
                                                  syncFiles: [], otherSyncEntries: 0)
@@ -215,11 +215,6 @@ enum DataCoreArchiveCarryOver {
             _ = try storeOnly.seal(into: partial, fileManager: fileManager)
             try fileManager.moveItem(at: partial, to: directory)
         }
-        let record = directory.appendingPathComponent(DataCoreLegacySource.compatibilityRecordName)
-        let copy = DataCoreLegacySource(storeFile: nil, sidecars: [],
-                                        compatibilityRecord: fileManager.fileExists(atPath: record.path) ? record : nil,
-                                        syncFiles: [], otherSyncEntries: 0)
-        if let format = copy.recordedFormat, format < firstFormat { return nil }
         let store = directory.appendingPathComponent(DataCoreLegacySource.storeFileName)
         return fileManager.fileExists(atPath: store.path) ? store : nil
     }

@@ -346,6 +346,25 @@ final class ArchiveCarryOverTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
     }
 
+    /// A compatibility record that lags behind the store (the legacy client
+    /// writes it after the store's migration) hides no archive.
+    func testARecordThatLagsBehindTheStoreHidesNoArchive() async throws {
+        for keepsCopy in [true, false] {
+            let account = try account()
+            try writeLegacyStore(account)
+            try Data("{\"manifestVersion\":1,\"activeStoreFormatVersion\":14,\"backups\":[]}".utf8)
+                .write(to: account.directory.appendingPathComponent("localDB/LocalStoreCompatibility.json"))
+            importLegacyStore(account)
+            if !keepsCopy {
+                try FileManager.default.removeItem(at: DataCoreArchiveCarryOver.sourceDirectory(in: account.directory))
+            }
+            let shell = try shell(account)
+            let outcome = await DataCoreArchiveCarryOver.run(accountDirectory: account.directory, writer: writer(shell))
+            XCTAssertEqual(outcome, Self.allCarried)
+            XCTAssertEqual(try shellRows(shell), sorted(Self.legacyRows))
+        }
+    }
+
     /// A store older than format 15 has no archive entities: the run writes
     /// only the mark, whether it reads the sealed copy or the retained store.
     func testAStoreOlderThanFormat15HasNothingToCarry() async throws {

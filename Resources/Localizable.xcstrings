@@ -118840,61 +118840,13 @@
       }
     },
     "sidebar.bottomBar.arrangeTip" : {
-      "comment" : "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged out of the window to remove them",
+      "comment" : "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged off the bar to remove them",
       "extractionState" : "extracted_with_value",
       "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ziehe Schaltflächen, um sie neu anzuordnen, oder ziehe sie aus dem Fenster, um sie zu entfernen."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Drag buttons to rearrange them, or drag them out of the window to remove them."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arrastra los botones para reorganizarlos o arrástralos fuera de la ventana para quitarlos."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Faites glisser les boutons pour les réorganiser, ou faites-les glisser hors de la fenêtre pour les retirer."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ボタンをドラッグして並べ替えたり、ウインドウの外にドラッグして削除したりできます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "버튼을 드래그하여 순서를 바꾸거나 윈도우 밖으로 드래그하여 제거하세요."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sleep knoppen om de volgorde te wijzigen, of sleep ze uit het venster om ze te verwijderen."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖移按钮以重新排列，或将其拖出窗口以移除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖曳按鈕來重新排列，或將按鈕拖出視窗來移除。"
+            "value" : "Drag buttons to rearrange them, or drag them off the bar to remove them."
           }
         }
       }

@@ -30,6 +30,38 @@ class SidebarCellView: NSTableCellView {
         return shadow
     }()
     
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        observeInterfaceTextSize()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        observeInterfaceTextSize()
+    }
+
+    private func observeInterfaceTextSize() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(interfaceTextSizeDidChange),
+            name: InterfaceTextSize.didChangeNotification, object: nil)
+    }
+
+    @objc private func interfaceTextSizeDidChange() {
+        applyInterfaceTextSize()
+    }
+
+    /// Reapplies text-size dependent fonts and metrics; called on every
+    /// `InterfaceTextSize` change.
+    func applyInterfaceTextSize() {}
+
+    /// Leading inset and title gap for an icon of `iconSize` centered where a
+    /// tab row's favicon is, so its title starts where a tab's title does.
+    static func faviconColumnMetrics(iconSize: CGFloat) -> (leading: CGFloat, titleGap: CGFloat) {
+        let slot = InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        let offset = (slot - iconSize) / 2
+        return (6 + offset, 8 + offset)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         cancellables.forEach { $0.cancel() }
@@ -126,10 +158,14 @@ struct SplitOneTabLook: Equatable {
 /// Leads a split shown as one tab: the split's icon when it has one, else
 /// its pane count.
 final class SplitPaneCountBadge: NSView {
-    static let size = CGSize(width: 16, height: 16)
-    private static let iconSize: CGFloat = 14
+    static var size: CGSize {
+        let side = InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        return CGSize(width: side, height: side)
+    }
+    private static var iconSize: CGFloat { InterfaceTextSize.current.faviconSize(14) }
     private let label = NSTextField(labelWithString: "")
     private let iconView = NSImageView()
+    private var iconSizeConstraint: Constraint?
 
     var count = 0 {
         didSet { label.stringValue = "\(count)" }
@@ -139,11 +175,7 @@ final class SplitPaneCountBadge: NSView {
     var icon: String? {
         didSet {
             guard icon != oldValue else { return }
-            let image = icon.flatMap { IconPickerSelection.fromStorageValue($0) }?.image(size: Self.iconSize)
-            iconView.image = image
-            iconView.isHidden = image == nil
-            label.isHidden = image != nil
-            needsDisplay = true
+            updateIcon()
         }
     }
 
@@ -152,9 +184,7 @@ final class SplitPaneCountBadge: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 4
         layer?.cornerCurve = .continuous
-        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         label.textColor = .labelColor
         label.alignment = .center
         addSubview(label)
@@ -166,8 +196,28 @@ final class SplitPaneCountBadge: NSView {
         addSubview(iconView)
         iconView.snp.makeConstraints { make in
             make.center.equalToSuperview()
-            make.size.equalTo(Self.iconSize)
+            iconSizeConstraint = make.size.equalTo(Self.iconSize).constraint
         }
+        applyInterfaceTextSize()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(applyInterfaceTextSize),
+            name: InterfaceTextSize.didChangeNotification, object: nil)
+    }
+
+    @objc private func applyInterfaceTextSize() {
+        let textSize = InterfaceTextSize.current
+        layer?.cornerRadius = 4 * Self.size.width / InterfaceTextSize.Base.Icon.favicon
+        label.font = textSize.font(InterfaceTextSize.Base.Font.badge, weight: .semibold)
+        iconSizeConstraint?.update(offset: Self.iconSize)
+        updateIcon()
+    }
+
+    private func updateIcon() {
+        let image = icon.flatMap { IconPickerSelection.fromStorageValue($0) }?.image(size: Self.iconSize)
+        iconView.image = image
+        iconView.isHidden = image == nil
+        label.isHidden = image != nil
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) {
@@ -596,17 +646,7 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
             browserState: state,
             placement: .rightTopAttached,
             anchorRectProvider: { [weak tab] view in
-                let bounds = view.bounds
-                let leadingInset = WebContentConstant.edgesSpacing
-                let trailingInset = tab?.groupToken == nil
-                    ? WebContentConstant.edgesSpacing
-                    : 2
-                return CGRect(
-                    x: bounds.minX + leadingInset,
-                    y: bounds.minY + 2,
-                    width: max(0, bounds.width - leadingInset - trailingInset),
-                    height: max(0, bounds.height - 4)
-                )
+                SideTabView.rowRect(in: view.bounds, isInGroup: tab?.groupToken != nil)
             }
         )
     }
@@ -632,8 +672,13 @@ class SidebarTabCellView: SidebarCellView, TabPreviewInteractionCancelling, Side
 /// when any pane's tab is focused; otherwise it stays at the cell-level
 /// hover tint.
 class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, SidebarIconAnchoring {
-    private static let faviconSize: CGFloat = 16
-    private static let faviconCornerRadius: CGFloat = 3
+    private static let baseFaviconSize = InterfaceTextSize.Base.Icon.favicon
+    private static let baseFaviconCornerRadius: CGFloat = 3
+    private static var faviconSize: CGFloat { InterfaceTextSize.current.faviconSize(baseFaviconSize) }
+    private static var faviconCornerRadius: CGFloat { baseFaviconCornerRadius * faviconSize / baseFaviconSize }
+    private static var discardedOutlineSize: CGFloat {
+        TabCornerBadgeMetrics.discardedOutlineSize(for: faviconSize, cornerRadius: faviconCornerRadius)
+    }
     private static let closeButtonSize: CGFloat = 24
     private static let titleTrailingSpacing: CGFloat = 5
     /// The first segment is already inset 2 points from the row
@@ -662,6 +707,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         /// pane using the microphone / camera / screen share reads the same.
         let recordingHost: TabRecordingIconHostingView
         var muteWidth: Constraint?
+        var iconSize: Constraint?
+        var discardedOutlineSize: Constraint?
         var titlePaneTrailing: Constraint?
         var titleCloseTrailing: Constraint?
         var faviconHandle: ProfileScopedFaviconLoadHandle?
@@ -683,7 +730,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
                 rootView: TabDiscardedFaviconOutline(
                     model: statusModel,
                     faviconSize: faviconSize,
-                    faviconCornerRadius: faviconCornerRadius
+                    faviconCornerRadius: faviconCornerRadius,
+                    scalesWithTextSize: true
                 )
             )
             // Match normal-tab close buttons (24x24 with rounded hover fill)
@@ -753,6 +801,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
     /// is open: the pane count, then the name.
     private let nameView = HoverableView()
     private let paneCountBadge = SplitPaneCountBadge()
+    private var paneCountBadgeSize: Constraint?
     private let nameLabel = TrailingFadeTextField()
     private lazy var nameCloseHost = ZeroSafeAreaHostingView(rootView: AnyView(
         UnifiedTabCloseButton(systemImage: "xmark", shrinksToFit: true) { [weak self] in
@@ -853,14 +902,37 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         visibleSegments.compactMap(\.tab)
     }
 
-    override init(frame frameRect: NSRect) {
+    private let isInGroup: Bool
+    private var nameEditorHeight: Constraint?
+
+    init(frame frameRect: NSRect = .zero, isInGroup: Bool = false) {
+        self.isInGroup = isInGroup
         super.init(frame: frameRect)
         setupViews()
     }
 
     required init?(coder: NSCoder) {
+        isInGroup = false
         super.init(coder: coder)
         setupViews()
+    }
+
+    override func applyInterfaceTextSize() {
+        let size = InterfaceTextSize.current
+        let font = size.font(InterfaceTextSize.Base.Font.title)
+        nameLabel.font = font
+        nameEditorHeight?.update(offset: size.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField))
+        paneCountBadgeSize?.update(offset: SplitPaneCountBadge.size.width)
+        for segment in segments {
+            segment.titleLabel.font = font
+            segment.iconView.cornerRadius = Self.faviconCornerRadius
+            segment.iconSize?.update(offset: Self.faviconSize)
+            segment.discardedOutlineSize?.update(offset: Self.discardedOutlineSize)
+            if let tab = segment.tab {
+                refreshFavicon(segment: segment, for: tab)
+            }
+        }
+        needsLayout = true
     }
 
     func handledPaneClick(onMouseDown event: NSEvent) -> Bool {
@@ -930,8 +1002,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
             self?.updateSelected()
         }
         outerBackground.snp.makeConstraints { make in
-            make.edges.equalToSuperview().inset(NSEdgeInsets(
-                top: 2, left: WebContentConstant.edgesSpacing, bottom: 2, right: WebContentConstant.edgesSpacing))
+            make.edges.equalToSuperview().inset(SideTabView.rowInsets(isInGroup: isInGroup))
         }
         setupNameView()
     }
@@ -962,7 +1033,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         paneCountBadge.snp.makeConstraints { make in
             make.centerY.equalToSuperview()
             make.leading.equalToSuperview().offset(Self.firstIconLeadingSpacing)
-            make.size.equalTo(SplitPaneCountBadge.size)
+            paneCountBadgeSize = make.size.equalTo(SplitPaneCountBadge.size).constraint
         }
 
         nameCloseHost.isHidden = true
@@ -973,7 +1044,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
             make.size.equalTo(CGSize(width: Self.closeButtonSize, height: Self.closeButtonSize))
         }
 
-        nameLabel.font = NSFont.systemFont(ofSize: 13)
+        nameLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         nameLabel.phi.setTextColor(.textPrimary)
         nameLabel.lineBreakMode = .byClipping
         nameLabel.maximumNumberOfLines = 1
@@ -996,7 +1067,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         nameView.addSubview(field)
         field.snp.makeConstraints { make in
             make.centerY.equalToSuperview()
-            make.height.equalTo(22)
+            nameEditorHeight = make.height.equalTo(InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)).constraint
             make.leading.equalTo(nameLabel)
             make.trailing.equalToSuperview().offset(-Self.titleTrailingSpacing)
         }
@@ -1033,7 +1104,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
     /// Opens the split's name field for a plain double-click.
     @discardableResult
     private func beginNameEditingOnDoubleClick(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+        guard PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
+              event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
               let state = splitState, let splitId = configuredSplitId,
               state.canRenameSplit(splitId) else { return false }
         state.beginSplitTitleEditing(splitId)
@@ -1076,11 +1148,12 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         while segments.count <= index {
             let segmentIndex = segments.count
             let segment = PaneSegment(
-                faviconCornerRadius: Self.faviconCornerRadius,
-                faviconSize: Self.faviconSize,
+                faviconCornerRadius: Self.baseFaviconCornerRadius,
+                faviconSize: Self.baseFaviconSize,
                 closeTapped: { [weak self] in self?.closeTapped(index: segmentIndex) },
                 themeObserver: themeObserver
             )
+            segment.iconView.cornerRadius = Self.faviconCornerRadius
             configureSegment(segment, index: segmentIndex)
             outerBackground.addSubview(segment.pane)
             segments.append(segment)
@@ -1132,25 +1205,19 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
             make.centerY.equalToSuperview()
             make.leading.equalToSuperview()
                 .offset(index == 0 ? Self.firstIconLeadingSpacing : Self.dividedIconLeadingSpacing)
-            make.size.equalTo(CGSize(
+            segment.iconSize = make.size.equalTo(CGSize(
                 width: Self.faviconSize,
                 height: Self.faviconSize
-            ))
+            )).constraint
         }
 
         pane.addSubview(segment.discardedOutlineHost)
         segment.discardedOutlineHost.snp.makeConstraints { make in
             make.center.equalTo(icon)
-            make.size.equalTo(CGSize(
-                width: TabCornerBadgeMetrics.discardedOutlineSize(
-                    for: Self.faviconSize,
-                    cornerRadius: Self.faviconCornerRadius
-                ),
-                height: TabCornerBadgeMetrics.discardedOutlineSize(
-                    for: Self.faviconSize,
-                    cornerRadius: Self.faviconCornerRadius
-                )
-            ))
+            segment.discardedOutlineSize = make.size.equalTo(CGSize(
+                width: Self.discardedOutlineSize,
+                height: Self.discardedOutlineSize
+            )).constraint
         }
 
         // Same top-trailing corner as `SideTabFaviconView`'s recording badge.
@@ -1162,7 +1229,7 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
         }
 
         let title = segment.titleLabel
-        title.font = NSFont.systemFont(ofSize: 13)
+        title.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         title.phi.setTextColor(.textPrimary)
         title.lineBreakMode = .byClipping
         title.maximumNumberOfLines = 1
@@ -1538,13 +1605,8 @@ class SidebarSplitCellView: SidebarCellView, TabPreviewInteractionCancelling, Si
                 target: target,
                 browserState: state,
                 placement: .rightTopAttached,
-                anchorRectProvider: { view in
-                    CGRect(
-                        x: view.bounds.minX + WebContentConstant.edgesSpacing,
-                        y: view.bounds.minY + 2,
-                        width: max(0, view.bounds.width - WebContentConstant.edgesSpacing * 2),
-                        height: max(0, view.bounds.height - 4)
-                    )
+                anchorRectProvider: { [isInGroup] view in
+                    SideTabView.rowRect(in: view.bounds, isInGroup: isInGroup)
                 }
             )
         } else {
@@ -2234,7 +2296,7 @@ class NewTabButtonCellView: SidebarCellView {
         let config = LottieAnimationViewConfig(
             animationName: "new-tab",
             reverseAnimationName: "new-tab-reverse",
-            size: CGSize(width: 16, height: 16),
+            size: CGSize(width: Self.iconSize, height: Self.iconSize),
             animationTrigger: .manual,
             themedTintColor: .textTertiary,
             reverseOnHoverExit: true,
@@ -2245,10 +2307,20 @@ class NewTabButtonCellView: SidebarCellView {
 
     private var titleLabel: NSTextField = {
         let titleLabel = NSTextField(labelWithString: NSLocalizedString("sidebar.newTabRow.title", value: "New Tab", comment: "side bar new tab button text"))
-        titleLabel.font = NSFont.systemFont(ofSize: 13)
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         titleLabel.phi.setTextColor(.textTertiary)
         return titleLabel
     }()
+    private static let iconSize: CGFloat = 16
+    private var iconLeading: Constraint?
+    private var titleGap: Constraint?
+
+    override func applyInterfaceTextSize() {
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        let metrics = Self.faviconColumnMetrics(iconSize: Self.iconSize)
+        iconLeading?.update(offset: metrics.leading)
+        titleGap?.update(offset: metrics.titleGap)
+    }
     
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2318,14 +2390,15 @@ class NewTabButtonCellView: SidebarCellView {
         backgoundView.addSubview(iconView)
         backgoundView.addSubview(titleLabel)
 
+        let metrics = Self.faviconColumnMetrics(iconSize: Self.iconSize)
         iconView.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(6)
+            iconLeading = make.leading.equalToSuperview().offset(metrics.leading).constraint
             make.centerY.equalToSuperview()
-            make.size.equalTo(16)
+            make.size.equalTo(Self.iconSize)
         }
 
         titleLabel.snp.makeConstraints { make in
-            make.leading.equalTo(iconView.snp.trailing).offset(8)
+            titleGap = make.leading.equalTo(iconView.snp.trailing).offset(metrics.titleGap).constraint
             make.trailing.lessThanOrEqualToSuperview().inset(8)
             make.centerY.equalToSuperview()
         }

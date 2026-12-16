@@ -181,19 +181,14 @@ class OmniBoxTextField: NSView {
         textFiled.isBordered = false
         textFiled.backgroundColor = NSColor.clear
         textFiled.textColor = NSColor.labelColor
-        textFiled.font = NSFont.systemFont(ofSize: 13)
+        textFiled.font = Self.inputFont
         textFiled.focusRingType = .none
         textFiled.lineBreakMode = .byTruncatingTail
         textFiled.cell?.truncatesLastVisibleLine = true
         textFiled.cell?.wraps = false
         textFiled.delegate = self
 
-        let placeholder = NSMutableAttributedString(string: NSLocalizedString("addressBar.input.placeholder", value: "Search or enter URL", comment: "Address bar - Text field placeholder prompting the user to search or enter a URL"))
-        placeholder.addAttributes([
-            .foregroundColor: NSColor.placeholderTextColor,
-            .font: NSFont.systemFont(ofSize: 16)
-        ], range: NSRange(location: 0, length: placeholder.length))
-        textFiled.placeholderAttributedString = placeholder
+        setPlaceholder(NSLocalizedString("addressBar.input.placeholder", value: "Search or enter URL", comment: "Address bar - Text field placeholder prompting the user to search or enter a URL"))
         addSubview(textFiled)
         
         textFiled.snp.makeConstraints { make in
@@ -223,9 +218,22 @@ class OmniBoxTextField: NSView {
         } else {
             placeholder = NSLocalizedString("addressBar.keywordSearch.queryPlaceholder", value: "Search…", comment: "Address bar - Empty query placeholder beside the selected search engine badge")
         }
-        textFiled.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+        setPlaceholder(placeholder)
+    }
+
+    func applyTextSize() {
+        textFiled.font = Self.inputFont
+        setPlaceholder(textFiled.placeholderAttributedString?.string ?? "")
+    }
+
+    private static var inputFont: NSFont {
+        .systemFont(ofSize: InterfaceTextSize.current.omniboxInputFontSize)
+    }
+
+    private func setPlaceholder(_ text: String) {
+        textFiled.placeholderAttributedString = NSAttributedString(string: text, attributes: [
             .foregroundColor: NSColor.placeholderTextColor,
-            .font: NSFont.systemFont(ofSize: 16)
+            .font: Self.inputFont
         ])
     }
     

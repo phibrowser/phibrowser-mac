@@ -298,8 +298,10 @@ final class BrowserStateSplitPanesTests: XCTestCase {
         }
         // Row widths at the minimum sidebar width: in the tab list, and
         // inside a tab group.
-        for rowWidth: CGFloat in [193, 173] {
-            let cell = SidebarSplitCellView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 36))
+        for isInGroup in [false, true] {
+            let rowWidth: CGFloat = isInGroup ? 173 : 193
+            let cell = SidebarSplitCellView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 36),
+                                            isInGroup: isInGroup)
             cell.configure(with: SplitSidebarItem(groupId: "narrow", panes: tabs, browserState: nil))
             // A table pins its cell's width. As a window's content view the
             // cell could widen the window instead of running out of room.
@@ -313,6 +315,13 @@ final class BrowserStateSplitPanesTests: XCTestCase {
             cell.setHovered(true)
             container.layoutSubtreeIfNeeded()
             XCTAssertEqual(cell.frame.width, rowWidth, "The row keeps the width under test")
+
+            // The outermost panes sit 2 points inside the same card as a normal tab.
+            let first = try XCTUnwrap(cell.closeButtonLayout(paneIndex: 0))
+            let last = try XCTUnwrap(cell.closeButtonLayout(paneIndex: tabs.count - 1))
+            XCTAssertEqual(first.pane.minX - 2, WebContentConstant.edgesSpacing, accuracy: 0.5)
+            XCTAssertEqual(rowWidth - last.pane.maxX - 2,
+                           isInGroup ? 2 : WebContentConstant.edgesSpacing, accuracy: 0.5)
 
             for index in tabs.indices {
                 let layout = try XCTUnwrap(cell.closeButtonLayout(paneIndex: index))

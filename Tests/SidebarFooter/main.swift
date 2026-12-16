@@ -9,6 +9,22 @@ struct FooterTests {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let state = SidebarBottomBarState()
+        let visibleBounds = CGRect(x: 0, y: 0, width: 193, height: 24)
+        let spacer = CGRect(x: 0, y: 0, width: 153, height: 24)
+        let button = CGRect(x: 160, y: 0, width: 24, height: 24)
+        state.itemFrames = [.spacer: spacer]
+        precondition(state.arrangeTipAnchor(in: visibleBounds) == nil, "The empty slot is not a tip anchor")
+        state.itemFrames[.downloads] = button
+        precondition(state.arrangeTipAnchor(in: visibleBounds) == button, "Anchor to the actual visible button")
+        state.draggedItem = .downloads
+        precondition(state.arrangeTipAnchor(in: visibleBounds) == nil, "An empty drag slot is not an anchor")
+        state.draggedItem = nil
+        state.itemFrames[.profile] = CGRect(x: -30, y: 0, width: 24, height: 24)
+        precondition(state.arrangeTipAnchor(in: visibleBounds) == button, "Ignore offscreen controls")
+        state.itemFrames[.downloads] = CGRect(x: 8, y: 0, width: 24, height: 24)
+        precondition(state.arrangeTipAnchor(in: visibleBounds)?.minX == 8, "Use the mirrored or updated frame")
+        state.itemFrames = [:]
+        precondition(state.arrangeTipAnchor(in: visibleBounds) == nil, "A removed anchor is no longer valid")
         let cards = NotificationCardManager()
         let root = SidebarBottomBarSwiftUI(state: state, downloadViewModel: DownloadButtonViewModel(),
             cardManager: cards, onFeedbackTap: {}, onBookmarkTap: {},

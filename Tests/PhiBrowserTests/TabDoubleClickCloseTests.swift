@@ -10,33 +10,69 @@ import XCTest
 @MainActor
 final class TabDoubleClickCloseTests: XCTestCase {
     private let preference = PhiPreferences.GeneralSettings.doubleClickToCloseTabs
+    private let renamePreference = PhiPreferences.GeneralSettings.doubleClickToRenameTabs
     private var originalPreference: Any?
+    private var originalRenamePreference: Any?
     private var directories: [URL] = []
 
     override func setUpWithError() throws {
-        originalPreference = UserDefaults.standard.object(forKey: preference.rawValue)
+        let domain = UserDefaults.standard.persistentDomain(forName: try XCTUnwrap(Bundle.main.bundleIdentifier))
+        originalPreference = domain?[preference.rawValue]
+        originalRenamePreference = domain?[renamePreference.rawValue]
         UserDefaults.standard.set(true, forKey: preference.rawValue)
     }
 
     override func tearDownWithError() throws {
-        if let originalPreference {
-            UserDefaults.standard.set(originalPreference, forKey: preference.rawValue)
-        } else {
-            UserDefaults.standard.removeObject(forKey: preference.rawValue)
-        }
+        UserDefaults.standard.set(originalPreference, forKey: preference.rawValue)
+        UserDefaults.standard.set(originalRenamePreference, forKey: renamePreference.rawValue)
         for directory in directories {
             try FileManager.default.removeItem(at: directory)
         }
         directories.removeAll()
     }
 
-    func testPreferenceDefaultsOffAndPersistsAcrossReaders() throws {
+    func testRenameDefaultsOnAndRespectsExistingClosePreferenceWithoutWritingOnRead() throws {
         let suite = "TabDoubleClickCloseTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertFalse(preference.loadValue(from: defaults))
-        defaults.set(true, forKey: preference.rawValue)
-        XCTAssertTrue(preference.loadValue(from: try XCTUnwrap(UserDefaults(suiteName: suite))))
+        XCTAssertTrue(renamePreference.loadValue(from: defaults))
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?[preference.rawValue])
+        for close in [true, false] {
+            defaults.set(close, forKey: preference.rawValue)
+            let reader = try XCTUnwrap(UserDefaults(suiteName: suite))
+            XCTAssertEqual(renamePreference.loadValue(from: reader), !close)
+            XCTAssertEqual(preference.loadValue(from: reader), close)
+            let stored = reader.persistentDomain(forName: suite)
+            XCTAssertEqual(stored?[preference.rawValue] as? Bool, close)
+            XCTAssertNil(stored?[renamePreference.rawValue])
+        }
+    }
+
+    func testDoubleClickRenameHonorsLiveToggleForTabsAndSplitsWithoutDisablingManualRename() throws {
+        let tab = makeTab(1)
+        let state = try makeState(tabs: [tab, makeTab(2)])
+        UserDefaults.standard.set(true, forKey: renamePreference.rawValue)
+        XCTAssertFalse(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: []))
+        UserDefaults.standard.set(false, forKey: preference.rawValue)
+        XCTAssertFalse(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: [.command]))
+        XCTAssertTrue(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: []))
+        XCTAssertTrue(tab.isEditingTitle)
+        state.endTabTitleEditing()
+
+        UserDefaults.standard.set(false, forKey: renamePreference.rawValue)
+        XCTAssertFalse(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: []))
+        XCTAssertFalse(tab.isEditingTitle)
+        state.beginTitleEditing(for: tab)
+        XCTAssertTrue(tab.isEditingTitle)
+        state.endTabTitleEditing()
+
+        state.splits = [SplitGroup(id: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])]
+        XCTAssertFalse(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: []))
+        XCTAssertNil(state.editingSplitTitleId)
+        UserDefaults.standard.set(true, forKey: renamePreference.rawValue)
+        XCTAssertTrue(state.beginTitleEditingOnDoubleClick(tab, modifierFlags: []))
+        XCTAssertEqual(state.editingSplitTitleId, "split")
     }
 
     func testCloseActionReadsToggleImmediatelyAndPreservesPinnedTabsAndModifiedClicks() {
@@ -74,8 +110,15 @@ final class TabDoubleClickCloseTests: XCTestCase {
         view.mouseUp(with: try event(.leftMouseUp, at: point, count: 2, window: window))
         XCTAssertEqual(tab.closeCount, 1)
         UserDefaults.standard.set(false, forKey: preference.rawValue)
+        UserDefaults.standard.set(false, forKey: renamePreference.rawValue)
         view.mouseDown(with: try event(.leftMouseDown, at: point, count: 2, window: window))
         view.mouseUp(with: try event(.leftMouseUp, at: point, count: 2, window: window))
+        XCTAssertEqual(tab.closeCount, 1)
+        XCTAssertFalse(tab.isEditingTitle)
+        UserDefaults.standard.set(true, forKey: renamePreference.rawValue)
+        view.mouseDown(with: try event(.leftMouseDown, at: point, count: 2, window: window))
+        view.mouseUp(with: try event(.leftMouseUp, at: point, count: 2, window: window))
+        XCTAssertTrue(tab.isEditingTitle)
         XCTAssertEqual(tab.closeCount, 1)
     }
 

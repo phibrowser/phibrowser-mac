@@ -34,6 +34,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         if layoutMode == .balanced && edgeToEdgeEnabled {
             return WebContentConstant.headerHeight / 2 - 12
         }
+        // Balanced centers this row on the page header, which grows with the text size.
+        if layoutMode == .balanced {
+            return 15.5 + InterfaceTextSize.current.rowGrowth / 2
+        }
         return 15.5
     }
 
@@ -58,7 +62,13 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         guard addressInSidebar else { return band }
         return band + addressViewTopOffsetBelowSpaceSwitch - addressViewTopOffset
     }
-    private let addressViewHeight: CGFloat = 32
+    private static var addressViewHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarAddressBar)
+    }
+    /// Header height the sidebar address bar adds below the nav row.
+    static var addressRowHeight: CGFloat {
+        addressViewTopOffset + addressViewHeight
+    }
     private var sidebarButtonLeadingOffset: CGFloat = 78
     private let defaultSidebarButtonTrailingInset: CGFloat = 5
     private let balancedSidebarButtonTrailingInset: CGFloat = 9
@@ -566,7 +576,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             } else {
                 make.top.equalTo(stackView.snp.bottom).offset(Self.addressViewTopOffset)
             }
-            make.height.equalTo(addressViewHeight)
+            make.height.equalTo(Self.addressViewHeight)
         }
     }
 
@@ -657,6 +667,15 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             .sink { [weak self] _ in
                 guard let self else { return }
                 updateUpgradeAndSidebarVisibility(layoutMode: self.browserState?.layoutMode ?? .performance)
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                makeAddressViewConstraints()
+                updateLayoutVisibility(layoutMode: browserState?.layoutMode ?? .performance)
             }
             .store(in: &cancellables)
     }

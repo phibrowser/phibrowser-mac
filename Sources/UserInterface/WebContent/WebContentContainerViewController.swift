@@ -1191,6 +1191,9 @@ class WebContentContainerViewController: NSViewController {
             .dropFirst()
             .sink { [weak self] _ in self?.updateLayoutForMode() }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.updateLayoutForMode() }
+            .store(in: &cancellables)
         browserState?.$isInFullScreenMode
             .removeDuplicates()
             .receive(on: DispatchQueue.main)

@@ -471,7 +471,13 @@ final class BrowserStateAIChatPanelRecordTests: XCTestCase {
     }
 
     func testARecordInAnotherVersionOrNamingNoValidConversationReadsAsNone() {
+        #if ATHENA_CANARY_TRIAL
+        let record = AIChatPanelRecord(isExpanded: true, conversationId: conversationX)!
+        XCTAssertEqual(AIChatPanelRecord(encoded: record.encoded), record)
+        XCTAssertNil(AIChatPanelRecord(encoded: #"{"conversationId":"\#(conversationX)","expanded":true,"v":1}"#))
+        #else
         XCTAssertNotNil(AIChatPanelRecord(encoded: #"{"conversationId":"\#(conversationX)","expanded":true,"v":1}"#))
+        #endif
         XCTAssertNil(AIChatPanelRecord(encoded: #"{"conversationId":"\#(conversationX)","expanded":true,"v":2}"#))
         XCTAssertNil(AIChatPanelRecord(encoded: #"{"conversationId":"x&tabId=1","expanded":true,"v":1}"#))
     }
@@ -666,6 +672,33 @@ final class BrowserStateAIChatPanelRecordTests: XCTestCase {
         XCTAssertNil(AIChatPanelRecord(encoded: #"{"conversationId":"\#(conversationX)","v":1}"#))
         XCTAssertNil(AIChatPanelRecord(encoded: #"{"expanded":"yes","v":1}"#))
     }
+
+    #if ATHENA_CANARY_TRIAL
+    func testTrialSwitchReplacesOnlyExpandedPanelsAndLogoutClosesThem() throws {
+        let bridge = FakeAIChatPanelBridge()
+        let state = try makeSplitWithPanelOnTab1(bridge: bridge)
+        let collapsed = arrive(state, guid: 5, record: record(expanded: false, conversationY),
+                               isActiveAtCreation: false)
+        let before = bridge.panelRequests.count
+        state.applyTrialSidebarPolicy(enabled: true, identity: .unchanged)
+        XCTAssertEqual(bridge.panelRequests.count, before)
+        XCTAssertNotNil(state.aiChatTabs["1"])
+
+        state.applyTrialSidebarPolicy(enabled: true, identity: .switched)
+        XCTAssertTrue(state.aiChatTabs.isEmpty)
+        XCTAssertTrue(state.pendingAIChatConversations.isEmpty)
+        XCTAssertTrue(collapsed.aiChatCollapsed)
+        XCTAssertEqual(bridge.panelRequests.count, before + 1)
+        XCTAssertEqual(bridge.panelRequests.last?.url, BrowserState.aiChatPanelURL(chromeTabId: 1, conversationId: nil))
+        XCTAssertEqual(state.tabs.filter { !$0.aiChatCollapsed }.map(\.guid), [1, 2])
+
+        state.applyTrialSidebarPolicy(enabled: false, identity: .signedOut)
+        XCTAssertFalse(state.lastPhiAIEnabled)
+        XCTAssertTrue(state.tabs.allSatisfy(\.aiChatCollapsed))
+        XCTAssertTrue(state.aiChatTabsBeingCreated.isEmpty)
+        XCTAssertTrue(state.aiChatPanelRecordsPushed.isEmpty)
+    }
+    #endif
 
     func testTurningTheAISwitchOffClearsEveryTabsRecord() throws {
         let bridge = FakeAIChatPanelBridge()

@@ -776,6 +776,14 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// selector get the behaviour from before the switch existed (NO).
 - (BOOL)isPictureInPictureOnFullscreenDesktopsEnabled;
 
+/// Browser-window fullscreen only. The localized message contains the plain
+/// keycap text. Return YES when shown or opted out, NO for Chromium fallback.
+/// The existing dismissToast:windowId: callback ends this hint on early exit.
+- (BOOL)showBrowserFullscreenExitHint:(int64_t)windowId
+                              toastId:(NSString *)toastId
+                              message:(NSString *)message
+                               keycap:(NSString *)keycap;
+
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
 /// tab (0 for window-scoped notices); `shareURL` is empty unless sharing a link.
@@ -1602,6 +1610,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                      tokenHex:(NSString *)tokenHex
                    toWindowId:(int64_t)targetWindowId
                    afterTabId:(int64_t)anchorTabId;
+
+/// Cross-window: same as the beforeTabId variant, but lands at strip index
+/// `toIndex` in the target. Works on a target window with no tabs.
+- (void)moveGroupWithWindowId:(int64_t)sourceWindowId
+                     tokenHex:(NSString *)tokenHex
+                   toWindowId:(int64_t)targetWindowId
+                      toIndex:(NSInteger)toIndex;
 
 /// Tear-off: move the group identified by `tokenHex` into a new
 /// Browser window. Group identity, active member, and member order

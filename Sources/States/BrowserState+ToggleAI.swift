@@ -74,6 +74,28 @@ extension BrowserState {
         }
     }
 
+    #if ATHENA_CANARY_TRIAL
+    @MainActor
+    func applyTrialSidebarPolicy(enabled: Bool, identity: ApplicationState.TrialIdentityChange) {
+        let wasEnabled = lastPhiAIEnabled
+        if wasEnabled != enabled { lastPhiAIEnabled = enabled }
+        guard identity == .switched || identity == .signedOut || (wasEnabled && !enabled) else { return }
+
+        // Keep expansion only. Closing removes panel pages, pending conversations,
+        // output indicators and undo records before any new page can be created.
+        aiChatTabsBeingCreated.removeAll()
+        let expanded = enabled && identity == .switched ? tabs.filter { !$0.aiChatCollapsed } : []
+        let wasCollapsed = aiChatCollapsed
+        closeAllAIContent()
+        guard !expanded.isEmpty else { return }
+        aiChatCollapsed = wasCollapsed
+        for tab in expanded where tabs.contains(where: { $0 === tab }) {
+            tab.toggleAIChat(false)
+            createAIChatTab(for: chatIdentifier(for: tab), chromeTabId: tab.guid)
+        }
+    }
+    #endif
+
     func closeAllAIContent() {
         MainActor.assumeIsolated {
             SidecarAIOutputStateStore.shared.removeAll()

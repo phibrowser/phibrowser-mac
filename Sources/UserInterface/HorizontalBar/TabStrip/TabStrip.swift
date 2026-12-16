@@ -202,6 +202,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     // MARK: - Dependencies
     private let browserState: BrowserState
     private var cancellables = Set<AnyCancellable>()
+    private var textSizeCancellable: AnyCancellable?
     /// Per-group `objectWillChange` subscriptions. `WebContentGroupInfo`
     /// is a class — its title / color / collapsed mutations don't
     /// republish `BrowserState.$groups`, and tab → group membership
@@ -531,6 +532,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         dragController.delegate = self
         groupDragController.delegate = self
         setupUI()
+        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.applyInterfaceTextSize() }
     }
 
     required init?(coder: NSCoder) {
@@ -1544,6 +1547,21 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         bindData()
     }
 
+    /// Rebuilds every tab and chip view so fonts, chip widths and frames
+    /// pick up the new size.
+    private func applyInterfaceTextSize() {
+        let tabHeight = TabStripMetrics.Strip.tabHeight
+        pinnedContainer.snp.updateConstraints { make in
+            make.height.equalTo(tabHeight)
+        }
+        normalContainer.snp.updateConstraints { make in
+            make.height.equalTo(tabHeight + TabStripMetrics.Strip.bottomSpacing)
+        }
+        guard isActive else { return }
+        deactivate()
+        activate()
+    }
+
     private func deactivate() {
         guard isActive else { return }
         isActive = false
@@ -2220,7 +2238,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             item.target = self
             item.representedObject = tab
             if let data = tab.liveFaviconData ?? tab.cachedFaviconData, let image = NSImage(data: data) {
-                image.size = TabStripMetrics.Content.faviconSize
+                image.size = TabStripMetrics.Content.baseFaviconSize
                 item.image = image
             }
             menu.addItem(item)

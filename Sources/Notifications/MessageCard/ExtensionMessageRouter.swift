@@ -139,6 +139,14 @@ final class ExtensionMessageRouter {
             NotificationCardManager.shared.handleAgentRequest(context: context)
         }
 
+        register(type: "notification.working") { context in
+            NotificationCardManager.shared.handleAgentWorkingRequest(context: context)
+        }
+
+        register(type: "notification.revoke") { context in
+            NotificationCardManager.shared.handleAgentRevokeRequest(context: context)
+        }
+
         // Page actions (PageActionRegistry): menu rows a direct channel asks
         // Phi to show while it is open; invocations go back to that channel.
         register(type: "pageActions.register") { context in
@@ -154,6 +162,16 @@ final class ExtensionMessageRouter {
             ExtensionDialogManager.shared.handleRequest(context: context)
             return nil
         }
+
+        #if ATHENA_CANARY_TRIAL
+        register(type: "sidecar.focusSelection") { context in
+            MainActor.assumeIsolated { EmbeddedChatViewController.focusSelection(context) }
+            return "{}"
+        }
+        register(type: "sidecar.openAthena") { context in
+            MainActor.assumeIsolated { AppController.shared.openTrialAthena(for: context) }
+        }
+        #endif
 
         register(type: "sidecar.nativeMenu") { context in
             MainActor.assumeIsolated { SidebarNativeMenu.handle(context) }
@@ -223,6 +241,18 @@ final class ExtensionMessageRouter {
         register(type: "reader.extractResult") { context in
             ReaderExtensionBridge.handleExtractResult(context)
             return "{}"
+        }
+
+        register(type: "sidecar.getCustomIcon") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  context.payload.utf8.count <= 1024,
+                  let request = try? JSONDecoder().decode([String: String].self, from: Data(context.payload.utf8)),
+                  let icon = request["icon"], icon.utf8.count <= 128 else { return "{}" }
+            return MainActor.assumeIsolated {
+                guard let selection = IconPickerSelection.fromStorageValue(icon),
+                      let url = selection.pngDataURL() else { return "{}" }
+                return #"{"dataUrl":"\#(url)"}"#
+            }
         }
 
         register(type: "sidecar.chat.profiles") { context in

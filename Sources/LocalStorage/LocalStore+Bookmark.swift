@@ -1657,11 +1657,12 @@ extension LocalStore {
     /// Publishes bookmark changes from the underlying store, scoped to a Space.
     /// Pre-Spaces rows are backfilled to `LocalStore.defaultSpaceId` by the
     /// V5→V6 migration, so this filter is total — no nil-equivalence rule.
-    /// Consumers that maintain an indexed projection can opt into visit-only
-    /// deliveries on the main queue. Other consumers keep receiving snapshots.
+    /// Consumers that maintain an indexed projection can opt into visit and
+    /// stored-favicon deliveries on the main queue. Other consumers keep
+    /// receiving snapshots.
     func bookmarksPublisher(profileId: String,
                             spaceId: String = LocalStore.defaultSpaceId,
-                            onLastSeenChange: (([TabDataModel]) -> Void)? = nil) -> AnyPublisher<[TabDataModel], Never> {
+                            onRowMetadataChange: (([TabDataModel]) -> Void)? = nil) -> AnyPublisher<[TabDataModel], Never> {
         guard mainContext != nil else {
             return Just([]).eraseToAnyPublisher()
         }
@@ -1710,7 +1711,7 @@ extension LocalStore {
             .compactMap { saveEvidence.consume($0) }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] change in
-                if hasSnapshot, case .lastSeen(let guids) = change, let onLastSeenChange {
+                if hasSnapshot, case .rowMetadata(let guids) = change, let onRowMetadataChange {
                     let affected = Array(currentGuids.intersection(guids))
                     guard !affected.isEmpty, let context = self?.mainContext else { return }
                     do {
@@ -1723,10 +1724,10 @@ extension LocalStore {
                         // another account's store can contain the same GUID. Only changed rows
                         // are fetched; no full tree projection or opened-state reconciliation.
                         let rows = try context.fetch(descriptor)
-                        if !rows.isEmpty { onLastSeenChange(rows) }
+                        if !rows.isEmpty { onRowMetadataChange(rows) }
                         return
                     } catch {
-                        AppLogError("Failed to fetch bookmark visit metadata: \(error)")
+                        AppLogError("Failed to fetch bookmark row metadata: \(error)")
                         // A failed fast path must not hide an update from the ordinary path.
                     }
                 }
@@ -2953,13 +2954,14 @@ extension LocalStore {
 #endif
 
 /// Capture changed keys before Core Data clears them at didSave. Only proven
-/// visit-only updates take the fast path; every other bookmark edit reloads.
+/// visit or stored-favicon updates take the fast path; every other bookmark
+/// edit reloads.
 /// This evidence is subscription-owned, like SyncSaveEvidence, and never passes
 /// managed objects across queues. It does not change persistence or sync signals.
 private final class BookmarkSaveEvidence {
     enum Change {
         case reload
-        case lastSeen(Set<String>)
+        case rowMetadata(Set<String>)
     }
 
     private struct Row {
@@ -2997,7 +2999,7 @@ private final class BookmarkSaveEvidence {
         let capture = captures.object(forKey: context)
         captures.removeObject(forKey: context)
         lock.unlock()
-        var visits = Set<String>()
+        var metadataRows = Set<String>()
         for key in [NSInsertedObjectsKey, NSDeletedObjectsKey, NSUpdatedObjectsKey] {
             for object in notification.userInfo?[key] as? Set<NSManagedObject> ?? [] {
                 // Profile relationship-derived membership can change without a tab scalar edit.
@@ -3012,14 +3014,18 @@ private final class BookmarkSaveEvidence {
                 }
                 guard isBookmark(type) || isBookmark(row?.previousType) else { continue }
                 guard key == NSUpdatedObjectsKey, let row else { return .reload }
-                guard row.keys.isSubset(of: ["lastSeen", "updatedDate"]) else { return .reload }
-                if row.keys.contains("lastSeen"), type == TabDataType.bookmark.rawValue {
+                let isLeafBookmark = type == TabDataType.bookmark.rawValue
+                let metadataKeys: Set<String> = isLeafBookmark
+                    ? ["lastSeen", "updatedDate", "favicon"]
+                    : ["lastSeen", "updatedDate"]
+                guard row.keys.isSubset(of: metadataKeys) else { return .reload }
+                if isLeafBookmark, !row.keys.isDisjoint(with: ["lastSeen", "favicon"]) {
                     guard let guid = object.value(forKey: "guid") as? String else { return .reload }
-                    visits.insert(guid)
+                    metadataRows.insert(guid)
                 }
             }
         }
-        return visits.isEmpty ? nil : .lastSeen(visits)
+        return metadataRows.isEmpty ? nil : .rowMetadata(metadataRows)
     }
 
     deinit {

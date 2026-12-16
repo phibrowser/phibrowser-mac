@@ -3,7 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-import Foundation
+import AppKit
 
 enum IconPickerSelection: Hashable, Identifiable {
     case phiIcon(id: String)
@@ -35,6 +35,19 @@ enum IconPickerSelection: Hashable, Identifiable {
     var isEmoji: Bool {
         if case .emoji = self { return true }
         return false
+    }
+
+    /// Rasterize the same artwork as the sidebar at twice the NTP row size.
+    @MainActor
+    func pngDataURL() -> String? {
+        let size = NSSize(width: 32, height: 32)
+        guard let image = image(size: size.width) else { return nil }
+        let canvas = NSImage(size: size, flipped: false) { bounds in
+            image.draw(in: bounds)
+            return true
+        }
+        guard let data = canvas.pngData() else { return nil }
+        return "data:image/png;base64," + data.base64EncodedString()
     }
 
     static func fromStorageValue(_ value: String,

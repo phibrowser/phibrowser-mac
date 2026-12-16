@@ -67,6 +67,9 @@ final class SpaceRootChevronView: NSView {
 
 /// Space bookmark header, shared by both sidebar surfaces.
 final class SpaceRootCellView: SidebarCellView {
+    private static let chevronWidth: CGFloat = 16
+    private var chevronLeading: Constraint?
+    private var titleGap: Constraint?
     static var disclosureAnimationDuration: TimeInterval {
         let spring = CASpringAnimation()
         spring.stiffness = 420
@@ -125,16 +128,17 @@ final class SpaceRootCellView: SidebarCellView {
         backgoundView.addSubview(chevron)
         backgoundView.addSubview(titleLabel)
         backgoundView.addSubview(moreButton)
+        let metrics = Self.faviconColumnMetrics(iconSize: Self.chevronWidth)
         chevron.snp.makeConstraints {
-            $0.leading.equalToSuperview().offset(6)
+            chevronLeading = $0.leading.equalToSuperview().offset(metrics.leading).constraint
             $0.centerY.equalToSuperview()
-            $0.width.equalTo(16)
+            $0.width.equalTo(Self.chevronWidth)
             $0.height.equalTo(20)
         }
-        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        applyInterfaceTextSize()
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.snp.makeConstraints {
-            $0.leading.equalTo(chevron.snp.trailing).offset(8)
+            titleGap = $0.leading.equalTo(chevron.snp.trailing).offset(metrics.titleGap).constraint
             $0.trailing.equalTo(moreButton.snp.leading).offset(-4)
             $0.centerY.equalToSuperview()
         }
@@ -148,6 +152,13 @@ final class SpaceRootCellView: SidebarCellView {
         setAccessibilityChildren([])
         chevron.setAccessibilityElement(false)
         titleLabel.setAccessibilityElement(false)
+    }
+
+    override func applyInterfaceTextSize() {
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: .medium)
+        let metrics = Self.faviconColumnMetrics(iconSize: Self.chevronWidth)
+        chevronLeading?.update(offset: metrics.leading)
+        titleGap?.update(offset: metrics.titleGap)
     }
 
     override func configure(with item: SidebarItem) {

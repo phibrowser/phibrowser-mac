@@ -29,6 +29,8 @@ struct OmniboxNativeEntity: Codable, Equatable, Sendable {
     var lastSeen: Double?
     /// Two to four panes, in layout order, for a split; nil otherwise.
     var panes: [OmniboxNativePane]?
+    /// Display only. The NTP resolves this picker value on demand.
+    var customIcon: String?
 
     var isSplit: Bool { panes != nil }
 }
@@ -206,14 +208,16 @@ enum OmniboxNativeSnapshotReader {
         } catch SplitError.skip {
             return nil
         }
+        let icon = row.icon.utf8.count <= 128 && (row.icon.hasPrefix("phi:") || row.icon.hasPrefix("emoji:"))
+            ? row.icon : nil
         guard let split else {
             return OmniboxNativeEntity(kind: kind, entityID: row.guid, title: displayTitle(row),
-                url: row.url.absoluteString, lastSeen: row.lastSeen?.timeIntervalSince1970)
+                url: row.url.absoluteString, lastSeen: row.lastSeen?.timeIntervalSince1970, customIcon: icon)
         }
         return OmniboxNativeEntity(kind: kind, entityID: row.guid,
             title: split.panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
             url: row.url.absoluteString, lastSeen: split.lastSeen?.timeIntervalSince1970,
-            panes: split.panes)
+            panes: split.panes, customIcon: kind == .bookmark ? icon : nil)
     }
 
     private struct Split {

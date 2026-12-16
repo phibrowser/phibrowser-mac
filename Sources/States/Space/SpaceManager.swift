@@ -6468,7 +6468,9 @@ final class SpaceManager: ObservableObject {
                             }
                         }
                     } else {
-                        targetState.createTabAtNewTabPosition(url ?? "")
+                        let undo = sourceState.tabSpaceMoveUndo([tab], to: targetSpaceId)
+                        guard targetState.openCopies(of: [tab], activeTabId: tab.guid) else { return }
+                        sourceState.recordSpaceMove([undo], spaceId: targetSpaceId)
                         if sourceState.isKioskWindow {
                             self?.captureKioskOpenedInSpace()
                         }
@@ -6651,9 +6653,10 @@ final class SpaceManager: ObservableObject {
                             stripOffset += unit.normalTabCount
                         }
                     }
+                    completion(true)
                 } else {
-                    var createdTabCount = 0
-                    for (offset, unit) in movingUnits.enumerated() {
+                    var copiedUnits: [SpaceMoveTabUnit] = []
+                    for unit in movingUnits {
                         if sourceState.travelBackAllowed,
                            let sidebar = unit.tabs.compactMap({ sourceState.carriedConversationSidebar(for: $0) }).first {
                             Task { @MainActor in
@@ -6665,23 +6668,75 @@ final class SpaceManager: ObservableObject {
                             }
                             continue
                         }
-                        switch unit {
-                        case .tab(let tab):
-                            targetState.createTabAtNewTabPosition(tab.url ?? "",
-                                                                  focusAfterCreate: offset == movingUnits.count - 1,
-                                                                  offset: createdTabCount)
-                            createdTabCount += 1
-                            unit.closeSourceTabsAfterCrossProfileMove()
-                        case .split(let panes):
-                            guard Self.reopenSplitPanesFromURLs(panes,
-                                                                in: targetState,
-                                                                logContext: "moveTabs") else {
-                                continue
-                            }
-                            unit.closeSourceTabsAfterCrossProfileMove()
-                        }
+                        copiedUnits.append(unit)
                     }
+                    let copiedTabs = copiedUnits.flatMap(\.tabs)
+                    let copiedIds = Set(copiedTabs.map(\.guid))
+                    let splits = sourceState.splits.filter { $0.tabIds.allSatisfy(copiedIds.contains) }
+                    guard copiedTabs.isEmpty
+                            || targetState.openCopies(of: copiedTabs, splits: splits,
+                                                      activeTabId: copiedTabs.last?.guid) else {
+                        completion(false)
+                        return
+                    }
+                    copiedUnits.forEach { $0.closeSourceTabsAfterCrossProfileMove() }
+                    completion(true)
                 }
+            }
+        })
+        return true
+    }
+
+    /// Moves the tab group `token` of `sourceState` to another Space and shows
+    /// that Space. Within one profile Chromium moves the group whole; across
+    /// profiles its pages reopen in the target as a new group and the source
+    /// tabs close. `completion(true)` means the target-side command was issued.
+    @discardableResult
+    func moveTabGroup(_ token: String,
+                      from sourceState: BrowserState,
+                      toSpaceId targetSpaceId: String,
+                      completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+        let members = sourceState.normalTabs.filter { $0.groupToken == token }
+        guard !members.isEmpty, let group = sourceState.groups[token],
+              targetSpaceId != sourceState.spaceId else { return false }
+        guard let targetSpace = spaces.first(where: { $0.spaceId == targetSpaceId }) else {
+            AppLogWarn("[SpaceManager] moveTabGroup: unknown target space \(targetSpaceId)")
+            return false
+        }
+        guard let slot = slot(forWindowId: sourceState.windowId) else {
+            AppLogWarn("[SpaceManager] moveTabGroup: no slot owns windowId \(sourceState.windowId)")
+            return false
+        }
+        let sameProfile = !sourceState.isIncognito
+            && targetSpace.profileId == sourceState.profileId
+        if !sameProfile, members.contains(where: { ($0.url ?? "").isEmpty }) {
+            AppLogWarn("[SpaceManager] moveTabGroup: cross-profile move contains an empty URL")
+            return false
+        }
+
+        slot.activate(spaceId: targetSpaceId, onActivationFailed: {
+            MainActor.assumeIsolated { completion(false) }
+        }, onSwapSettled: { [weak slot] in
+            MainActor.assumeIsolated {
+                guard let slot,
+                      let targetState = slot.windowController(for: targetSpaceId)?.browserState else {
+                    AppLogWarn("[SpaceManager] moveTabGroup: target window unavailable after activate")
+                    completion(false)
+                    return
+                }
+                if sameProfile {
+                    completion(sourceState.moveGroup(token, toSpaceWindow: targetState))
+                    return
+                }
+                let memberIds = Set(members.map(\.guid))
+                let splits = sourceState.splits.filter { $0.tabIds.allSatisfy(memberIds.contains) }
+                let activeTabId = sourceState.focusingTab.map(\.guid).flatMap { memberIds.contains($0) ? $0 : nil }
+                guard targetState.openCopies(of: members, group: group,
+                                             splits: splits, activeTabId: activeTabId) else {
+                    completion(false)
+                    return
+                }
+                members.forEach { $0.close(recordingUndo: false) }
                 completion(true)
             }
         })
@@ -9365,6 +9420,10 @@ final class SpaceWindowSlot: ObservableObject {
     /// just left and dropped on the strip of the Space now shown.
     @Published var stripReorderDraggingId: String?
 
+    /// The bottom Space switcher's scroll position, shared by the docked and
+    /// floating sidebars of this window.
+    var bottomSwitcherScrollOffset: CGFloat = 0
+
     /// The reorder surface of the strip on screen — the presented session's
     /// — for a drag that began as a press in another Space's strip.
     func presentedSpacesStripReorderView() -> SpacesStripReorderView? {
@@ -9996,6 +10055,23 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     // MARK: - Interactive Space switching
+
+    /// Mouse side buttons and Shift-wheel step once in this window's strip
+    /// order. Like a swipe, they stop at the edges instead of wrapping.
+    func activateAdjacentSpace(by step: Int, onEdge: () -> Void) -> Bool {
+        guard PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue(),
+              !isCreatingSpace, !isTearingDown, manager?.acceptsStoreAction() == true,
+              let activeSpaceId else { return false }
+        let spaces = presentedSpaces
+        guard let index = spaces.firstIndex(where: { $0.spaceId == activeSpaceId }) else { return false }
+        let target = index + step
+        guard spaces.indices.contains(target) else {
+            onEdge()
+            return true
+        }
+        activate(spaceId: spaces[target].spaceId, userInitiated: true)
+        return true
+    }
 
     /// Shared across the resident sidebar trees: hit testing can move to the
     /// incoming tree during a swipe, but the gesture still belongs to this window.

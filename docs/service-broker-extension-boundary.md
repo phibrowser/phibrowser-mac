@@ -91,7 +91,13 @@ Only `ATHENA_CANARY_TRIAL` admits the pinned Sidecar ID to the
 [Athena mode](companion-apps.md#athena-canary-internal-trial). The browser
 accepts only these explicit methods and literal paths (no query):
 
-- `GET /athena-sidebar/v1/page`, no body.
+- `GET /athena-sidebar/v1/manifest`, no body: what the files of the page
+  are named now, each by the SHA-256 of its bytes.
+- `GET /athena-sidebar/v1/files/<name>`, no body, the name being exactly 64
+  lowercase hexadecimal digits. Since 2026-12-16 Sidecar keeps each file and
+  asks only for the manifest when it has them; the browser keeps nothing.
+- `GET /athena-sidebar/v1/page`, no body: both files in one JSON answer, for
+  a Sidecar or an Athena from before the two above.
 - `POST /athena-sidebar/v1/open`, `Content-Type: application/json`, a JSON
   object encoded as canonical `bodyBase64`. The decoded body may not exceed
   16 KiB or the negotiated JSON request limit, whichever is smaller.

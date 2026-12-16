@@ -1608,6 +1608,8 @@ extension PhiScriptingDependencies {
                 return false
             }
             didFinish = true
+            NSApp.activate(ignoringOtherApps: true)
+            controller.window?.makeKeyAndOrderFront(nil)
             if let processedAddress, !createLiveTabStrictly(processedAddress, windowId: controller.windowId) {
                 completion(.failed)
                 return true

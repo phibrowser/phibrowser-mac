@@ -41,6 +41,12 @@ extension AppController: SPUUpdaterDelegate {
     @MainActor
     func setupSparkle() {
         #if ATHENA_CANARY_TRIAL
+        // Local signed pairs share Canary defaults. Never create a Sparkle
+        // updater for them, even when the packaged trial feed is still set.
+        guard !AthenaCanaryInstaller.isLocalTrial(.main) else {
+            AppLogInfo("Sparkle disabled for a local paired trial")
+            return
+        }
         guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == Self.trialFeedURL else {
             AppLogError("Sparkle: Athena trial update feed is missing or misconfigured")
             return

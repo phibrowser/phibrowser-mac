@@ -1,6 +1,10 @@
+import Foundation
+
 @main struct Check {
     @MainActor static func main() async {
-        let registry = AgentDirectChannelRegistry.shared
+        let channel = AgentDirectChannelRegistry()
+        let registry = EmbeddedBrowserSession(channel: channel)
+        defer { withExtendedLifetime(channel) {} }
         let personal = AgentDirectConnection(), work = AgentDirectConnection()
         let first = UUID().uuidString.lowercased(), second = UUID().uuidString.lowercased()
         func open(_ id: String, _ profile: String, _ mode: String) -> [String: Any] {
@@ -64,10 +68,10 @@
                 "linkURL": "https://example.test/article", "imageURL": "file:///local",
                 "x": 40, "y": 250
             ]
-            let count = registry.emittedMenus.count
+            let count = channel.emittedMenus.count
             NotificationCenter.default.post(name: .init("PhiPageContextMenuRequest"),
                                             object: source, userInfo: ["request": request])
-            guard registry.emittedMenus.count > count, let event = registry.emittedMenus.last else { return nil }
+            guard channel.emittedMenus.count > count, let event = channel.emittedMenus.last else { return nil }
             precondition(event.owner == personal.id && event.type == SidebarCommand.prefix + "contextMenu")
             let info = payload(event.json)
             precondition(info["attachmentId"] as? String == first)
@@ -261,7 +265,14 @@
         registry.send(personal, 5, "info", ["attachmentId": first])
         verify(personal.results[5], tab, true)
         drives.driver = nil
+        let retiring = registry.sidebarTabs[personal.id]!
+        let closingPanel = NSSavePanel()
+        let pendingPanel = panel(panelOwner, closingPanel)
         registry.send(personal, 6, "close", ["attachmentId": first])
+        precondition(closingPanel.cancelled && !validate(pendingPanel))
+        precondition(retiring.current() == nil && !retiring.attach() && !retiring.spawn())
+        precondition(!retiring.finish(activate: true) && !retiring.resume(tab, command: retiring.request))
+        precondition(tab.operations.filter { $0 == "close" }.count == 1)
         precondition(tab.operations.last == "close")
         precondition(ApplicationState.promotions == 0)
         precondition(windows.values.allSatisfy { $0.slot?.isAthenaSidebarHidden == true })
@@ -336,7 +347,7 @@
         precondition(drives.driver == parked.guid && drives.reclaimed == priorReclaims)
         drives.driver = nil
         precondition(ApplicationState.promotions == 2)
-        precondition(AgentDirectChannelRegistry.returnedTemporarySpace)
+        precondition(registry.returnedTemporarySpace)
         ApplicationState.isTemporarySpace = false
         precondition(own.results[3]?.contains("parked") == true)
         registry.disconnect(own)

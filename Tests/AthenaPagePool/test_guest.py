@@ -133,6 +133,24 @@ class PagePoolTests(unittest.TestCase):
         self.assertEqual([line for line in log if line.startswith(("reply ", "event "))],
                          [f"reply {first['id']} 65537", f"event {second['id']} {{}}", f"reply {second['id']} -1"])
 
+    def test_late_reply_cannot_reach_a_reopened_document(self):
+        self.start()
+        page = opening(url=URL+"?send")
+        requests = []
+        for attempt in range(2):
+            self.send(page)
+            requests.append(json.loads(self.read(self.guest.stdout))["requestID"])
+            self.expect(page, "attached")
+            if attempt == 0:
+                self.send(dict(op="close", id=page["id"]))
+                self.expect(page, "closed")
+        self.assertNotEqual(*requests)
+        self.send(dict(op="reply", id=page["id"], requestID=requests[0], data="eA=="),
+                  dict(op="reply", id=page["id"], requestID=requests[1], data="e30="))
+        log = self.finish()
+        self.assertEqual([line for line in log if line.startswith("reply ")],
+                         [f"reply {page['id']} -1", f"reply {page['id']} 2"])
+
     def test_rejected_event_fails_only_its_page(self):
         self.start()
         peer, target = opening(), opening()

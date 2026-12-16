@@ -150,6 +150,27 @@ each returned handle. The former native lab and single-document loopback
 protocols were removed to prevent launchers falling back to a weaker
 document admission path. The layer probe above remains development-only.
 
+From 2026-12-16 the browser compiles the unmodified public header from
+`chromium-phibrowser` commit `a949a37e255d8e396be6378d4816aff6fa213534`.
+Keep `Sources/ChromiumBridge/phi_embedded_view_bridge.h` byte-identical to
+`chrome/app_shim/phi_embedded_view_bridge.h` when updating this pin. Its
+license is in `Vendor/Chromium-LICENSE.txt`. Import it through
+`PhiEmbeddedViewClient.h` so the expected protocol has a private name.
+Otherwise Objective-C can merge protocols across images and hide a type
+mismatch. Both the framework class and protocol are still resolved at runtime.
+
+Run this check with the Athena checkout and the public header from the
+matching Chromium revision. The second argument enables byte comparison.
+
+```sh
+build-scripts/test-embedded-view-abi.sh "$ATHENA" "$CHROMIUM/chrome/app_shim/phi_embedded_view_bridge.h"
+```
+
+The check compiles Athena's preflight and host negotiation against a test
+provider with Chromium's method encodings. It removes each marker in turn
+to check coverage. It never loads a framework or starts a browser. A signed
+runtime check is still needed for the assembled product.
+
 A borrowed browser tab uses a separate named service. Both apps pin the
 expected peer identifier from their own signed configuration. The framework
 checks that the peer matches the local signing team and certificate category.
@@ -254,3 +275,24 @@ an HTTPS referrer based on the application bundle identifier. Chromium
 under the unprivileged player. The article, its URL and user identifiers
 are never used for the referrer. Other documents and providers retain
 their original policy. A missing identity caused provider error 153.
+
+### Signed paired Canary delivery (2026-12-16)
+
+A locally signed Canary trial sets the Boolean `AthenaLocalPairedTrial`
+in Phi's signed Info.plist. In `ATHENA_CANARY_TRIAL` builds this suppresses
+Sparkle setup even if a trial feed remains configured. Local trials keep
+the developer workflow for a separately signed QA companion and refuse
+an embedded installer. No update preference is written to the shared Canary defaults.
+The ordinary Canary and Stable update paths are unchanged.
+
+The release builder rejects local trial markers and checks both app identities,
+the trial feed and the companion's paired runtime settings. At companion
+build time the builder compiles Athena's own `PhiNativeABI.swift` and loads
+the signed browser's framework in a separate process to negotiate the
+provider ABI and capabilities. The seal job rechecks the staged metadata.
+The embedded ZIP digest protects archive integrity. A compatible framework
+can change independently of the companion.
+
+Run `bash build-scripts/test-athena-installer.sh` for isolated policy checks,
+or pass a signed trial browser with its companion ZIP for an installation
+and reuse test in a temporary directory.

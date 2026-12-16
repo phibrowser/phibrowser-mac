@@ -979,10 +979,13 @@ extension LocalStore {
         return object.value(forKey: "type") as? Int
     }
 
+    /// Consumers that keep their pinned tabs in place can opt into stored-favicon
+    /// deliveries on the main queue. Other consumers keep receiving snapshots.
     @MainActor
     func pinnedTabsPublisher(
         for profileID: String,
-        spaceId: String = LocalStore.defaultSpaceId
+        spaceId: String = LocalStore.defaultSpaceId,
+        onFaviconChange: (([TabDataModel]) -> Void)? = nil
     ) -> AnyPublisher<[TabDataModel], Never> {
         guard mainContext != nil else {
             return Just([]).eraseToAnyPublisher()
@@ -1003,23 +1006,35 @@ extension LocalStore {
         var lastSnapshot = initialTabs.map(PinnedTabSnapshot.init)
         subject.send(initialTabs)
 
+        let saveEvidence = PinnedTabSaveEvidence()
         let notificationCenter = NotificationCenter.default
         let cancellable = notificationCenter
             .publisher(for: .NSManagedObjectContextDidSave)
-            .filter {
-                Self.notificationContainsChanges(
-                    $0,
-                    matching: {
-                        if $0.entity.name == BrowserDataSettingsModel.entityName {
-                            return true
-                        }
-                        return $0.entity.name == TabDataModel.entityName &&
-                            Self.tabType(from: $0) == TabDataType.pinnedTab.rawValue
-                    }
-                )
-            }
+            // Read Core Data objects only on the saving queue; deliver value evidence to main.
+            .compactMap { saveEvidence.consume($0) }
             .receive(on: DispatchQueue.main)
-            .sink { _ in
+            .sink { [weak self] change in
+                if case .favicon(let guids) = change, let onFaviconChange {
+                    let affected = lastSnapshot.map(\.guid).filter(guids.contains)
+                    guard !affected.isEmpty else { return }
+                    if let context = self?.mainContext {
+                        do {
+                            let pinnedRaw = TabDataType.pinnedTab.rawValue
+                            // Read from this subscription's store, never from the notifying context:
+                            // another account's store can contain the same GUID.
+                            // Leave lastSnapshot alone: a fetched row can already carry a later
+                            // non-favicon save, which must still reach the full path below.
+                            let rows = try context.fetch(FetchDescriptor<TabDataModel>(predicate: #Predicate {
+                                affected.contains($0.guid) && $0.type == pinnedRaw
+                            }))
+                            if !rows.isEmpty { onFaviconChange(rows) }
+                            return
+                        } catch {
+                            AppLogError("Failed to fetch pinned tab favicons: \(error)")
+                            // A failed fast path must not hide an update from the ordinary path.
+                        }
+                    }
+                }
                 let updatedTabs = fetchPinnedTabs()
                 let snapshot = updatedTabs.map(PinnedTabSnapshot.init)
                 guard snapshot != lastSnapshot else { return }
@@ -1429,6 +1444,73 @@ private struct PinnedTabSnapshot: Equatable {
         lineageId = model.pinLineageId
         profileId = model.profileId
         spaceId = model.spaceId
+    }
+}
+
+/// Capture changed keys before Core Data clears them at didSave, so stored-favicon
+/// writes on pinned rows skip the full refetch in every Space. Any other pinned-row
+/// or scope change reloads. Never passes managed objects across queues.
+private final class PinnedTabSaveEvidence {
+    enum Change {
+        case reload
+        case favicon(Set<String>)
+    }
+
+    private struct Row {
+        let previousType: Int?
+        let keys: Set<String>
+    }
+    private final class Capture {
+        var rows: [NSManagedObjectID: Row] = [:]
+    }
+    private static let faviconKeys: Set<String> = ["favicon", "updatedDate"]
+    private let lock = NSLock()
+    private let captures = NSMapTable<NSManagedObjectContext, Capture>(
+        keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private var observer: NSObjectProtocol?
+
+    init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSManagedObjectContextWillSave, object: nil, queue: nil
+        ) { [weak self] notification in
+            guard let self, let context = notification.object as? NSManagedObjectContext else { return }
+            let capture = Capture()
+            for object in context.updatedObjects.union(context.deletedObjects) where object.entity.name == TabDataModel.entityName {
+                capture.rows[object.objectID] = Row(
+                    previousType: object.committedValues(forKeys: ["type"])["type"] as? Int,
+                    keys: Set(object.changedValues().keys))
+            }
+            self.lock.lock()
+            self.captures.setObject(capture, forKey: context)
+            self.lock.unlock()
+        }
+    }
+
+    func consume(_ notification: Notification) -> Change? {
+        guard let context = notification.object as? NSManagedObjectContext else { return .reload }
+        lock.lock()
+        let capture = captures.object(forKey: context)
+        captures.removeObject(forKey: context)
+        lock.unlock()
+        let pinnedRaw = TabDataType.pinnedTab.rawValue
+        var faviconRows = Set<String>()
+        for key in [NSInsertedObjectsKey, NSDeletedObjectsKey, NSUpdatedObjectsKey] {
+            for object in notification.userInfo?[key] as? Set<NSManagedObject> ?? [] {
+                if object.entity.name == BrowserDataSettingsModel.entityName { return .reload }
+                guard object.entity.name == TabDataModel.entityName else { continue }
+                let row = capture?.rows[object.objectID]
+                guard LocalStore.tabType(from: object) == pinnedRaw || row?.previousType == pinnedRaw else { continue }
+                guard key == NSUpdatedObjectsKey, let row, row.keys.contains("favicon"),
+                      row.keys.isSubset(of: Self.faviconKeys),
+                      let guid = object.value(forKey: "guid") as? String else { return .reload }
+                faviconRows.insert(guid)
+            }
+        }
+        return faviconRows.isEmpty ? nil : .favicon(faviconRows)
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 }
 

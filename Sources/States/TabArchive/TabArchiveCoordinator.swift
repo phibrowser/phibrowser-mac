@@ -44,6 +44,7 @@ final class TabArchiveCoordinator {
     private var dirtyActivityKeys = Set<String>()
     private var activityStoreId: UUID?
     private var activityFlush: DispatchWorkItem?
+    private var sleepTimes: [(date: Date, uptime: TimeInterval)] = []
     /// Kiosk activity is per window and in memory: a Kiosk is ephemeral, and its
     /// URL bucket would collide with tabs of the Space whose id it carries.
     private var kioskActivity: [Int: Date] = [:]
@@ -85,7 +86,11 @@ final class TabArchiveCoordinator {
                 self?.kioskActivity[controller.browserState.windowId] = Date()
             }
         }))
-        observers.append((NSWorkspace.shared.notificationCenter, NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        let workspace = NSWorkspace.shared.notificationCenter
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteSleep() }
+        }))
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleCheck() }
         }))
         scheduleCheck()
@@ -280,7 +285,23 @@ final class TabArchiveCoordinator {
         }
     }
 
-    func check(now: Date = Date()) async {
+    func noteSleep(now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        sleepTimes.removeAll { now.timeIntervalSince($0.date) > TabArchivePreference.activityRetention }
+        sleepTimes.append((now, uptime))
+    }
+
+    // Chromium TimeTicks and systemUptime pause during sleep. Convert using the
+    // first sleep after the event, before any subsequent sleeps skew the date.
+    private func nativeActivityDate(elapsedMs: Int64, now: Date, uptime: TimeInterval) -> Date {
+        let elapsed = Double(max(0, elapsedMs)) / 1000
+        let eventUptime = uptime - elapsed
+        if let sleep = sleepTimes.first(where: { $0.uptime >= eventUptime }) {
+            return sleep.date.addingTimeInterval(eventUptime - sleep.uptime)
+        }
+        return now.addingTimeInterval(-elapsed)
+    }
+
+    func check(now: Date = Date(), uptime: TimeInterval? = nil) async {
         guard !checking, let store = storeProvider(), isCurrent(store) else { return }
         checking = true
         defer { checking = false }
@@ -322,13 +343,14 @@ final class TabArchiveCoordinator {
                 let state = unit.state
                 let elapsedById = elapsedByWindow[state.windowId] ?? elapsedProvider(state.windowId)
                 elapsedByWindow[state.windowId] = elapsedById
+                let sampleUptime = uptime ?? ProcessInfo.processInfo.systemUptime
                 for member in unit.members {
                     let key = activityKey(member, in: state)
                     let previous = activity[key]?.date ?? saved[key] ?? now
                     let lastUse: Date
                     // Unknown Chromium timing is not evidence of idleness.
                     if !protected(member, in: state), let elapsed = elapsedById[member.guid], elapsed != Int64.max {
-                        lastUse = max(previous, now.addingTimeInterval(-Double(max(0, elapsed)) / 1000))
+                        lastUse = max(previous, nativeActivityDate(elapsedMs: elapsed, now: now, uptime: sampleUptime))
                     } else {
                         lastUse = now
                     }

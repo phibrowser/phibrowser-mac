@@ -34,52 +34,63 @@ final class SidebarSpacePaginationTests: XCTestCase {
         XCTAssertNil(Layout.expandedIndex(hovered: nil, active: nil))
     }
 
-    func testDotRowSharesTheRowAndKeepsItsWidthWhileTheExpandedSlotMoves() {
-        // 80pt viewport: one 22pt icon slot, three 58 / 3pt dot slots.
-        let atRest = Layout.slotWidths(count: 4, rowWidth: 100, expandedIndex: 2)
-        let hovering = Layout.slotWidths(count: 4, rowWidth: 100, expandedIndex: 0)
-
-        XCTAssertEqual(atRest[2], Layout.expandedSlotWidth)
-        XCTAssertEqual(atRest[0], 58.0 / 3, accuracy: 0.001)
-        XCTAssertEqual(atRest.reduce(0, +), 80, accuracy: 0.001)
-        XCTAssertEqual(hovering.reduce(0, +), 80, accuracy: 0.001)
+    func testDotCentersUseTheAvailableWidthAndLeaveRoomForEitherEndIcon() {
+        let row = Layout(count: 4, rowWidth: 100)
+        XCTAssertEqual(row.step, 58.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(row.frame(at: 0, scrollOffset: 0, height: 32).minX, 0)
+        XCTAssertEqual(row.frame(at: 3, scrollOffset: 0, height: 32).maxX, 80, accuracy: 0.001)
+        XCTAssertEqual(row.maxScrollOffset, 0)
     }
 
     func testDotSlotsStopAtTheirMinimumAndScroll() {
-        let widths = Layout.slotWidths(count: 20, rowWidth: 100, expandedIndex: 0)
-        XCTAssertEqual(widths[1], Layout.minDotSlotWidth)
-        XCTAssertGreaterThan(Layout.maxScrollOffset(widths: widths, viewportWidth: 80), 0)
+        let row = Layout(count: 20, rowWidth: 100)
+        XCTAssertEqual(row.step, Layout.minDotSlotWidth)
+        XCTAssertEqual(row.maxScrollOffset, 208)
+        XCTAssertEqual(row.frame(at: 19, scrollOffset: row.maxScrollOffset, height: 32).maxX, 80)
     }
 
     func testDotSlotsWideEnoughForAnIconStayEven() {
-        let widths = Layout.slotWidths(count: 10, rowWidth: 250, expandedIndex: 3)
-        XCTAssertEqual(widths, Array(repeating: 23, count: 10))
+        XCTAssertEqual(Layout(count: 10, rowWidth: 250).step, 23)
     }
 
     func testSwitchingModesKeepsTheRowWidth() {
-        let dots = Layout.slotWidths(count: 10, rowWidth: 259, expandedIndex: 3)
-        let icons = Layout.slotWidths(count: 10, rowWidth: 260, expandedIndex: 3)
-        XCTAssertEqual(dots.reduce(0, +), 239, accuracy: 0.001)
-        XCTAssertEqual(icons.reduce(0, +), 240)
+        let dots = Layout(count: 10, rowWidth: 259)
+        let icons = Layout(count: 10, rowWidth: 260)
+        XCTAssertEqual(dots.frame(at: 9, scrollOffset: 0, height: 32).maxX, 239, accuracy: 0.001)
+        XCTAssertEqual(icons.frame(at: 9, scrollOffset: 0, height: 32).maxX, 240)
     }
 
-    func testIconRowUsesEqualSlots() {
-        XCTAssertEqual(Layout.slotWidths(count: 3, rowWidth: 400, expandedIndex: 1),
-                       Array(repeating: Layout.maxIconSlotWidth, count: 3))
+    func testFittingIconRowIsCenteredWithEqualSlots() {
+        let row = Layout(count: 3, rowWidth: 400)
+        XCTAssertEqual(row.step, Layout.maxIconSlotWidth)
+        XCTAssertEqual(row.frame(at: 1, scrollOffset: 0, height: 32).midX, 190)
+        XCTAssertNil(row.index(at: 10, scrollOffset: 0))
+        XCTAssertNil(row.index(at: 370, scrollOffset: 0))
+        XCTAssertEqual(row.scrollOffset(revealing: 1, current: 40), 0)
     }
 
-    func testFittingRowIsCenteredAndIgnoresScrollOffset() {
-        let origins = Layout.slotOrigins(widths: [10, 20], viewportWidth: 100, scrollOffset: 40)
-        XCTAssertEqual(origins, [35, 45])
+    func testOverlappingIconFramesHitTheNearestDotAfterScrolling() {
+        let row = Layout(count: 20, rowWidth: 100)
+        // At offset 28 the third and fourth centers are at 11 and 25.
+        XCTAssertEqual(row.index(at: 17.9, scrollOffset: 28), 2)
+        XCTAssertEqual(row.index(at: 18, scrollOffset: 28), 3)
+        XCTAssertEqual(row.index(at: 0, scrollOffset: 0), 0)
+        XCTAssertEqual(row.index(at: 79.9, scrollOffset: row.maxScrollOffset), 19)
+        XCTAssertNil(Layout(count: 0, rowWidth: 100).index(at: 40, scrollOffset: 0))
     }
 
     func testOverflowingRowScrollsJustEnoughToRevealTheActiveSpace() {
-        let widths = Array(repeating: CGFloat(10), count: 20)
-
-        XCTAssertEqual(Layout.scrollOffset(revealing: 15, widths: widths, viewportWidth: 100, current: 0), 60)
-        XCTAssertEqual(Layout.scrollOffset(revealing: 2, widths: widths, viewportWidth: 100, current: 60), 20)
-        XCTAssertEqual(Layout.scrollOffset(revealing: 10, widths: widths, viewportWidth: 100, current: 60), 60)
-        XCTAssertEqual(Layout.slotOrigins(widths: widths, viewportWidth: 100, scrollOffset: 60).first, -60)
+        let row = Layout(count: 20, rowWidth: 260)
+        var offset: CGFloat = 0
+        for index in [0, 8, 4, 15, 0] {
+            offset = row.scrollOffset(revealing: index, current: offset)
+            XCTAssertEqual(offset, 0)
+            XCTAssertEqual(row.frame(at: 4, scrollOffset: offset, height: 32).midX, 67)
+        }
+        offset = row.scrollOffset(revealing: 16, current: offset)
+        XCTAssertEqual(offset, 6)
+        XCTAssertEqual(row.scrollOffset(revealing: 8, current: offset), 6)
+        XCTAssertEqual(row.scrollOffset(revealing: 0, current: offset), 0)
     }
 
     func testViewportKeepsEqualEdgeInsets() {

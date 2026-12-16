@@ -459,6 +459,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)canShowChromiumWindow;
 - (BOOL)canOpenExternalLinksInKiosk;
 - (BOOL)isPhiGuestMode;
+/// Phi Memory collection for the profile with this directory basename, for
+/// the signed-in account. NO whenever the setting cannot be read yet.
+- (BOOL)isMemoryCollectionEnabledForProfileId:(NSString *)profileId;
 - (void)showLoginUI;
 - (NSString *)getAuth0AccessTokenSyncly;
 
@@ -775,6 +778,14 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// applies to the next one shown. Must not block. Clients omitting this
 /// selector get the behaviour from before the switch existed (NO).
 - (BOOL)isPictureInPictureOnFullscreenDesktopsEnabled;
+
+/// Browser-window fullscreen only. The localized message contains the plain
+/// keycap text. Return YES when shown or opted out, NO for Chromium fallback.
+/// The existing dismissToast:windowId: callback ends this hint on early exit.
+- (BOOL)showBrowserFullscreenExitHint:(int64_t)windowId
+                              toastId:(NSString *)toastId
+                              message:(NSString *)message
+                               keycap:(NSString *)keycap;
 
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
@@ -1603,6 +1614,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    toWindowId:(int64_t)targetWindowId
                    afterTabId:(int64_t)anchorTabId;
 
+/// Cross-window: same as the beforeTabId variant, but lands at strip index
+/// `toIndex` in the target. Works on a target window with no tabs.
+- (void)moveGroupWithWindowId:(int64_t)sourceWindowId
+                     tokenHex:(NSString *)tokenHex
+                   toWindowId:(int64_t)targetWindowId
+                      toIndex:(NSInteger)toIndex;
+
 /// Tear-off: move the group identified by `tokenHex` into a new
 /// Browser window. Group identity, active member, and member order
 /// are preserved. Mirrors upstream `MoveGroupToNewWindow` helper in
@@ -1710,6 +1728,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 // delegate; here NSApp's delegate is the Swift AppController, which forwards.
 - (void)commandDispatchFromMenu:(id)sender;
 - (BOOL)validateUserInterfaceItemFromMenu:(id<NSValidatedUserInterfaceItem>)item;
+
+/// Call whenever NSApp's accessibilityRole is read. Turns on basic web page
+/// accessibility until quit, which Hover Text, Hover Typing and other
+/// non-VoiceOver assistive technology need. Does nothing before Chromium has
+/// created the main menu or while VoiceOver is on. Main thread only.
+- (void)applicationAccessibilityRoleRequested;
 - (NSMenu*)applicationDockMenu:(NSApplication*)sender;
 - (BOOL)application:(NSApplication*)application
     willContinueUserActivityWithType:(NSString*)userActivityType;
@@ -1996,6 +2020,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Callers must guard with respondsToSelector: (version skew).
 - (void)markWindowRecordsNothingOnClose:(int64_t)windowId;
 
+/// Closes the windows of one Window together, or none of them. Every page is
+/// asked through beforeunload, in the order of `windowIds`, before the first
+/// window closes. `completion` runs once on the main thread, possibly before
+/// this returns: YES after every window was told to close, NO when this closed
+/// none, because the user stayed on a page or because a quit has taken over
+/// and closes the windows itself.
+- (void)closeWindowGroup:(NSArray<NSNumber *> *)windowIds
+              completion:(void (^)(BOOL closing))completion;
+
 /// Read-only probe for the window-group close cascade: reports where a
 /// window is in Browser's two-phase close (browser.h). The Mac client polls
 /// this at each veto-recovery deadline and treats a cascade as vetoed only
@@ -2179,6 +2212,28 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// never diverge. Main thread only.
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
+
+/// Adaptive Dark Mode darkens pages that have no dark appearance of their own
+/// while they prefer dark, that is while Phi's appearance is dark. A site is a
+/// page's host. The app-level switch, off by default, covers sites without a
+/// choice of their own. Both live in Chromium local state, shared by every
+/// profile, and a change applies to open pages at once. Main thread only.
+- (BOOL)isAdaptiveDarkModeEnabled;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled;
+
+/// The site of `url`, or @"" for a page that is not http(s).
+- (NSString *)adaptiveDarkModeSiteForURL:(NSString *)url;
+
+/// The sites with a choice of their own, mapped to it (NSNumber BOOL).
+- (NSDictionary<NSString *, NSNumber *> *)adaptiveDarkModeSiteChoices;
+
+/// Whether Adaptive Dark Mode is on for `site`: its own choice, else the
+/// app-level switch.
+- (BOOL)isAdaptiveDarkModeEnabledForSite:(NSString *)site;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled forSite:(NSString *)site;
+
+/// Drops `site`'s own choice so the app-level switch covers it again.
+- (void)removeAdaptiveDarkModeSiteChoice:(NSString *)site;
 
 /// History retention: how many days of browsing history every profile keeps
 /// before Chromium deletes it, held in Chromium local state (absent means 90).
@@ -2374,6 +2429,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// @return YES if accepted for broadcast; NO if payload invalid or too large
 - (BOOL)broadcastMessageToExtensionsWithType:(NSString *)type
                                    payload:(NSString *)payload;
+
+/// Post a message from the native app to one extension in one loaded profile,
+/// over onAppMessage. Unlike the broadcast it reaches no other extension, no
+/// other profile and no CDP observer.
+/// @param profileId The profile directory basename
+/// @return YES if dispatched; NO if the profile is not loaded or the payload
+///         is invalid or too large
+- (BOOL)sendMessageToExtensionWithId:(NSString *)extensionId
+                           profileId:(NSString *)profileId
+                                type:(NSString *)type
+                             payload:(NSString *)payload;
 
 /// Send a response back to an extension's pending request
 /// @param requestId The request ID from the original extension message
@@ -3119,6 +3185,19 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// until the new document reports, and drops it if no report arrives within 3
 /// seconds.
 @property(nonatomic, strong, readonly, nullable) NSColor* pageColor;
+
+/// Whether the page shows only a light appearance: its root or body paints a
+/// light background, or, with no background of its own, it uses neither a dark
+/// color scheme nor light text. Meaningful while the page is asked to prefer
+/// dark. `completion` runs on the main thread with NO when the page is gone.
+- (void)checkPageLacksDarkAppearanceWithCompletion:
+    (void (^)(BOOL lacksDarkAppearance))completion;
+
+/// Whether Adaptive Dark Mode is darkening the page right now: NO for a page
+/// with a dark appearance of its own, or one that opts out. `completion` runs
+/// on the main thread with NO when the page is gone.
+- (void)checkPageIsDarkenedWithCompletion:
+    (void (^)(BOOL isDarkened))completion;
 
 /// DevTools page target id for this tab, or nil when the contents are gone.
 /// Lets the app open its own CDP session on the tab through the FD-injection

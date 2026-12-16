@@ -436,7 +436,7 @@ final class TrafficLightPositioner: NSObject {
     }
 }
 
-private extension NSWindow {
+extension NSWindow {
     private static let setTitlebarLayoutDirectionSelector = NSSelectorFromString("setPhiTitlebarLayoutDirection:")
 
     /// Sets the titlebar's layout direction on a window that takes one: the

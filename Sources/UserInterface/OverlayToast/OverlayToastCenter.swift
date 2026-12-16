@@ -4,7 +4,7 @@
 // found in the LICENSE file.
 
 import Combine
-import Foundation
+import SwiftUI
 
 final class OverlayToastCenter: ObservableObject {
     static let shared = OverlayToastCenter()
@@ -69,8 +69,10 @@ final class OverlayToastCenter: ObservableObject {
         shareURLs: [URL] = [],
         in target: OverlayToastTarget = .activeWindow,
         action: OverlayToastAction? = nil,
+        secondaryAction: OverlayToastAction? = nil,
         id: UUID? = nil,
-        messageKeycap: String? = nil
+        messageKeycap: String? = nil,
+        colorScheme: ColorScheme? = nil
     ) -> UUID? {
         performOnMainQueue {
             showOnMainQueue(
@@ -81,8 +83,10 @@ final class OverlayToastCenter: ObservableObject {
                 shareURLs: shareURLs,
                 in: target,
                 action: action,
+                secondaryAction: secondaryAction,
                 id: id,
-                messageKeycap: messageKeycap
+                messageKeycap: messageKeycap,
+                colorScheme: colorScheme
             )
         }
     }
@@ -136,8 +140,10 @@ final class OverlayToastCenter: ObservableObject {
         shareURLs: [URL],
         in target: OverlayToastTarget,
         action: OverlayToastAction? = nil,
+        secondaryAction: OverlayToastAction? = nil,
         id: UUID? = nil,
-        messageKeycap: String? = nil
+        messageKeycap: String? = nil,
+        colorScheme: ColorScheme? = nil
     ) -> UUID? {
         guard let windowId = targetResolver(target) else {
             AppLogWarn("[OverlayToast] Drop toast without target window: title=\(title)")
@@ -152,7 +158,9 @@ final class OverlayToastCenter: ObservableObject {
             placement: placement,
             shareURLs: shareURLs,
             action: action,
-            messageKeycap: messageKeycap
+            secondaryAction: secondaryAction,
+            messageKeycap: messageKeycap,
+            colorScheme: colorScheme
         )
         enqueueOnMainQueue(toast, for: windowId)
         return toast.id
@@ -233,8 +241,11 @@ final class OverlayToastCenter: ObservableObject {
         queue.active[placement] = nextToast
         queuesByWindowId[windowId] = queue
 
-        dismissalsByToastId[nextToast.id] = scheduler(nextToast.duration) { [weak self] in
-            _ = self?.dismiss(id: nextToast.id)
+        // An infinite duration keeps the toast until one of its actions runs.
+        if nextToast.duration.isFinite {
+            dismissalsByToastId[nextToast.id] = scheduler(nextToast.duration) { [weak self] in
+                _ = self?.dismiss(id: nextToast.id)
+            }
         }
 
         publishVisibleToastsOnMainQueue(for: windowId)
@@ -287,6 +298,27 @@ final class OverlayToastCenter: ObservableObject {
 }
 
 extension OverlayToastCenter {
+    /// An opt-out consumes the request so Chromium won't show its own bubble.
+    func showBrowserFullscreenExitHint(message: String, keycap: String, id: UUID,
+                                       windowId: Int, defaults: UserDefaults = .standard) -> Bool {
+        let preference = PhiPreferences.GeneralSettings.suppressBrowserFullscreenExitHint
+        guard !preference.loadValue(from: defaults) else { return true }
+        // A held Esc can request the same hint again after timeout or replacement.
+        if visibleToasts(for: windowId).contains(where: { $0.id == id }) { return true }
+
+        let title = NSLocalizedString(
+            "browser.fullscreenHint.dontShowAgain",
+            value: "Don't show again",
+            comment: "Button that permanently hides the browser window's full screen exit tip on this Mac")
+        return show(
+            title: "", message: message, duration: 5, placement: .topCenter,
+            in: .windowId(windowId),
+            action: OverlayToastAction(title: title, isBordered: true) {
+                defaults.set(true, forKey: preference.rawValue)
+            },
+            id: id, messageKeycap: keycap) != nil
+    }
+
     @MainActor
     @discardableResult
     func showBackgroundTabCreation(_ tab: Tab, in browserState: BrowserState) -> UUID? {

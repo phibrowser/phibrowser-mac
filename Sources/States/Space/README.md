@@ -39,7 +39,7 @@ Browser or shows the placeholder page.
 
 `unregisterWindow` classifies the close and hands off to `unregisterHostedSession`.
 
-- **Window-driven close of the shell** (red ✕, ⇧⌘W on the shell): `ShellWindowCoordinator.windowShouldClose` → `slot.shellRequestedClose()`, which starts the same cascade a window-driven close does — `IDC_CLOSE_WINDOW` for every session through Chromium — and refuses the AppKit close. The shell is closed by `removeSlot` → `closeShellIfPresent` once the last session has unregistered, or kept (with the survivor re-presented by the cascade-veto recovery) when a `beforeunload` prompt vetoes. Once drained, the shell is taken off screen first (`ShellWindowCoordinator.hideForTeardown`: `orderOut` and a flushed transaction) and the dormant sessions are discarded after, so the window does not wait on screen for a teardown the user cannot see; a shell in fullscreen, in a fullscreen or display-move transition, or miniaturized keeps the plain close. The shell leaves the screen earlier still, once no session's close is waiting on the user: each is past its beforeunload phase or delete-scheduled (`windowCloseState` is `.unloading` or `.gone`; checked after the cascade is issued, every few milliseconds for the first seconds, and as each session unregisters). `hideAheadOfTeardown` orders it out with its delegate intact while the slot keeps draining as before. A Dock click that finds only such hidden shells is answered once they are gone (`SpaceManager.deferReopenDuringHiddenClose`), and a drain that stops making progress puts the shell back on screen. Each such close logs its steps under one id (`[WindowClose]`).
+- **Window-driven close of the shell** (red ✕, ⇧⌘W on the shell): `ShellWindowCoordinator.windowShouldClose` → `slot.shellRequestedClose()`, which starts the same cascade a window-driven close does — Chromium closes every session as one group — and refuses the AppKit close. The shell is closed by `removeSlot` → `closeShellIfPresent` once the last session has unregistered, or kept, with every Space intact, when the user stays on a page whose `beforeunload` prompts. Once drained, the shell is taken off screen first (`ShellWindowCoordinator.hideForTeardown`: `orderOut` and a flushed transaction) and the dormant sessions are discarded after, so the window does not wait on screen for a teardown the user cannot see; a shell in fullscreen, in a fullscreen or display-move transition, or miniaturized keeps the plain close. The shell leaves the screen earlier still, once no session's close is waiting on the user: each is past its beforeunload phase or delete-scheduled (`windowCloseState` is `.unloading` or `.gone`; checked when Chromium reports that every page agreed and the group is closing, and as each session unregisters). `hideAheadOfTeardown` orders it out with its delegate intact while the slot keeps draining as before. A Dock click that finds only such hidden shells is answered once they are gone (`SpaceManager.deferReopenDuringHiddenClose`), and a drain that stops making progress puts the shell back on screen. Each such close logs its steps under one id (`[WindowClose]`).
 - **A session's Chromium window closing** (⌘W on the last tab, `window.close()`, an Incognito Space reap, a Space deleted): `windowWillClose` on the hidden window → `unregisterWindow` → `unregisterHostedSession`. Presented + tab-driven with a sibling that has tabs → `activate(sibling)`. Presented otherwise → cascade the rest, as above. A background session → dropped from the map with no side effects (it was never on screen). When the map empties, `removeSlot` closes the shell.
 - **The shell closing with no live session left** (a vetoed cascade whose survivor then closed on its own, a presented dormant session whose spawn never landed): `shellDidClose` removes the slot itself, so a windowless slot never lingers in the registry.
 - **Dormant sessions** (`dormantSessionsBySpaceId`, built ahead of their Browser under a reserved window id) have no Chromium window and never reach `unregisterWindow`; `discardDormant` retires them when their Space leaves the slot or the slot closes.
@@ -250,7 +250,7 @@ Space and presents one session at a time. The close trigger determines which
 sessions should close.
 
 - **Tab-driven close** — the user closed the last tab in the active Space through the tab UI. Chromium used to auto-close the Browser, which closed the NSWindow; today it enters placeholder mode instead and the window stays (see "The tag is cancelled…" below). The user is saying "I'm done with this Space," not "I'm done with this window."
-- **Window-driven close** — the user explicitly closed the window itself (red ✕, ⇧⌘W via the Close Window menu item's `performClose:` action, ⌘W on the last tab, Chromium's internal `BrowserWindowCocoa::Close`). The user is saying "I'm done with this whole window."
+- **Window-driven close** — the user explicitly closed the window itself (red ✕, ⇧⌘W, which `CommandDispatcher` turns into the shell's `performClose:` before Chromium can close the presented Space alone, ⌘W on the last tab, Chromium's internal `BrowserWindowCocoa::Close`). The user is saying "I'm done with this whole window."
 
 ⌘W on the last tab is deliberately window-driven, not tab-driven: closing a Space's last tab with the keyboard tears the whole slot down like ⇧⌘W / the red ✕, rather than switching to a sibling Space.
 
@@ -302,12 +302,23 @@ Because that final write is a no-op, the snapshot a reopen restores from is whic
 
 ## How the cascade closes windows (`cascadeCloseRemainingWindows`)
 
-The cascade closes each remaining window **through Chromium**, via
-`bridge.executeCommand(IDC_CLOSE_WINDOW, windowId:)` →
-`chrome::FindBrowserWithID` → `chrome::ExecuteCommand` →
-`BrowserWindow::Close`. This is the same path the user's own window close
-takes, and it is the fix for the flaky teardown:
+The cascade closes the remaining windows **through Chromium, all of them or
+none**, via `bridge.closeWindowGroup(_:completion:)` →
+`phi::PhiWindowGroupClose`:
 
+- **Asking comes before closing.** Chromium runs `beforeunload` for every page
+  of every Space, the presented Space first, and closes the first window only
+  once all of them agreed. This is how it handles a quit too. Staying on one
+  page reports `closing == false`, and `recoverFromVetoedCascade` ends the
+  cascade with every Space still open. A background Space that prompts is
+  presented for its prompt (`adoptSessionForDisplayDuringCascade`) and stays
+  presented if the user stays. The warning about downloads an incognito or
+  guest profile would lose is asked at the same stage.
+- **A late prompt can still keep one Space.** After `closing == true`, only a
+  page that took its `beforeunload` handler after it was asked can stop its
+  window. `scheduleCascadeVetoRecovery` polls for that.
+- **A quit takes over.** ⌘Q while a prompt is up reports `closing == false`;
+  the quit then asks every window itself.
 - **Why not `NSWindow.close()`.** An earlier version poked each sibling's
   `NSWindow.close()` directly. The slot's windows live in one native tab
   group, and closing several of them — even serialized one per runloop turn —
@@ -319,18 +330,8 @@ takes, and it is the fix for the flaky teardown:
   `unregisterWindow` (fired when Chromium finishes its teardown) just drop
   from the map instead of re-running a hand-off/cascade; the last drop clears
   the flag and removes the slot.
-- **Trade-off: `beforeunload` is honored.** Unlike `NSWindow.close()`,
-  `IDC_CLOSE_WINDOW` runs `beforeunload`, so a background Space with unsaved
-  changes *and* prior user interaction can surface a dialog — the same
-  behavior the visible window already has. (Chrome suppresses the dialog for
-  pages with no user gesture, so untouched background Spaces close silently.)
-- **Siblings on the placeholder page depend on a Chromium-side whitelist.** A
-  window parked on the placeholder page has an empty tab strip, and
-  `BrowserCommandController::ExecuteCommandWithDisposition` drops every command
-  that is not on the placeholder whitelist it keeps for that state.
-  `IDC_CLOSE_WINDOW` sits on that list for this cascade's sake; take it off and
-  placeholder siblings silently survive the cascade, which the slot then reads
-  as a vetoed close and puts back on screen seconds later.
+- **Prompts need prior interaction.** Chromium suppresses the dialog for pages
+  with no user gesture, so untouched background Spaces close silently.
 
 ## Sequence (matching log tags)
 
@@ -338,7 +339,7 @@ Window-driven close of a slot with N Spaces:
 
 ```
 [SpaceWindowSlot] window-driven close of <visibleSpaceId>; cascading N-1 sibling(s) via Chromium
-  → cascadeCloseRemainingWindows issues IDC_CLOSE_WINDOW for each remaining sibling;
+  → cascadeCloseRemainingWindows hands the remaining siblings to Chromium as one group;
     each closing sibling drains via the isCascadingSlotClose guard (no further log line),
     and the last drop removes the slot.
 ```

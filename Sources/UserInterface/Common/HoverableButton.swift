@@ -101,6 +101,8 @@ struct HoverableButtonConfig {
 class HoverableButtonState: ObservableObject {
     @Published var isImageMirrored = false
     @Published var isEnabled: Bool
+    /// Replaces `HoverableButtonConfig.image` when set.
+    @Published var image: NSImage?
     
     init(isEnabled: Bool = true) {
         self.isEnabled = isEnabled
@@ -150,7 +152,7 @@ struct HoverableButton: View {
 
     private var displayImage: NSImage? {
         if isTriggered, let img = config.triggeredImage { return img }
-        return config.image
+        return state.image ?? config.image
     }
 
     private var resolvedDisplayImageTintColor: Color? {
@@ -434,6 +436,11 @@ class HoverableButtonNSView: NSView {
     var isEnabled: Bool {
         get { buttonState.isEnabled }
         set { buttonState.isEnabled = newValue }
+    }
+
+    var image: NSImage? {
+        get { buttonState.image }
+        set { buttonState.image = newValue }
     }
     
     init(

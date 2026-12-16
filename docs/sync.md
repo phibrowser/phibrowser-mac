@@ -471,14 +471,13 @@ no envelope (`.needsJoin`), or when bootstrap answered `already_initialized`
 store, which only the setup window's model receives from the gate.
 
 The choice is offered only where the sync server has the reset-request routes
-(`KeyEnvelopeAPIClient.resetRequestsAvailable`, which follows `syncBaseURL`
-branch for branch): on builds that talk to staging (Canary, and Debug with
-staging sign-in). Stable builds talk to production, which does not have the
-routes yet, so they hide it; a request there would answer 404 without a code
-and leave an error page and a journal that cannot be cancelled. Make the
-production branch true once sync-service with the routes, the core-service
-reset notice and the Auth0 `auth_time` Action are live in production. A request
-already journaled is followed on any build.
+(`KeyEnvelopeAPIClient.resetRequestsAvailable`). Both servers have them, staging
+since 2026-12-01 and production since 2026-12-09 (sync-service with the routes,
+the core-service reset notice and the Auth0 `auth_time` Action), so the switch is
+true on every build: Canary, Debug and stable. It stays as the one switch for the
+feature, because a server without the routes would answer 404 without a code and
+leave an error page and a journal that cannot be cancelled. A request already
+journaled is followed whatever the switch says.
 
 The same flag gates the other half, a Mac set up for sync answering such a request
 (next section): where it is false, `SyncResetApprovalCenter` makes no request to
@@ -741,7 +740,7 @@ it. It asks only while this Mac holds the account key (`manager.currentARK != ni
 a Mac without it sends no request, and a pending request whose `device_key_id` is
 this Mac's own is ignored. Approval and decline go through `DeviceApprovalService`.
 On a build whose sync server has no reset-request routes
-(`KeyEnvelopeAPIClient.resetRequestsAvailable` false, stable builds today) it asks
+(`KeyEnvelopeAPIClient.resetRequestsAvailable` false; no build today) it asks
 and answers nothing at all (`requestsAvailable`; see the gate in the previous section).
 
 **The pending check.** `GET /keys/v1/reset-requests/pending` (200 the request, 204

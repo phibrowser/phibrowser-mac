@@ -247,6 +247,8 @@ final class OverlayToastCenterTests: XCTestCase {
 
         private var scheduledActions: [ScheduledAction] = []
 
+        var scheduledCount: Int { scheduledActions.count }
+
         var pendingCount: Int {
             scheduledActions.filter { !$0.isCancelled }.count
         }
@@ -267,6 +269,107 @@ final class OverlayToastCenterTests: XCTestCase {
                 return
             }
         }
+    }
+
+    @MainActor
+    func testBrowserFullscreenHintButtonDismissesAndPersistsAcrossWindows() throws {
+        let suite = "FullscreenHint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = makeCenter(scheduler: ManualScheduler())
+        let message = "To exit full screen, press and hold esc"
+        let id = UUID()
+        XCTAssertTrue(center.showBrowserFullscreenExitHint(
+            message: message, keycap: "esc", id: id, windowId: 1, defaults: defaults))
+        let toast = try XCTUnwrap(center.visibleToasts(for: 1).first)
+        XCTAssertEqual(toast.id, id)
+        XCTAssertEqual(toast.message, message)
+        XCTAssertEqual(toast.messageKeycap, "esc")
+        XCTAssertEqual(toast.placement, .topCenter)
+        XCTAssertTrue(center.visibleToasts(for: 2).isEmpty)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 90),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: OverlayToastView(toast: toast, toastCenter: center))
+        host.sizingOptions = []
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 50, "The English hint should fit on one line")
+        host.layoutSubtreeIfNeeded()
+
+        // The hidden width probe also contains an NSButton. Only the visible
+        // copy should receive a click through the hosting view.
+        func actionButton(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.accessibilityIdentifier() == "overlayToast.action" {
+                let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+                if host.hitTest(button.convert(center, to: host.superview)) === button { return button }
+            }
+            return view.subviews.lazy.compactMap { actionButton(in: $0) }.first
+        }
+        let button = try XCTUnwrap(actionButton(in: host))
+        XCTAssertEqual(button.title, "Don't show again")
+        let rect = button.convert(button.bounds, to: host)
+        XCTAssertTrue(host.bounds.contains(rect), "Button \(rect) outside host \(host.bounds)")
+        button.performClick(nil)
+        XCTAssertTrue(center.visibleToasts(for: 1).isEmpty)
+
+        let next = makeCenter(scheduler: ManualScheduler())
+        let reloaded = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertTrue(next.showBrowserFullscreenExitHint(
+            message: message, keycap: "esc", id: UUID(), windowId: 2, defaults: reloaded))
+        XCTAssertTrue(next.visibleToasts(for: 2).isEmpty)
+        XCTAssertNotNil(next.show(title: "Other notice", in: .windowId(2)))
+    }
+
+    func testBrowserFullscreenHintCanReshowAfterTimeoutWithoutExtendingVisibleToast() throws {
+        let suite = "FullscreenHint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scheduler = ManualScheduler()
+        let center = makeCenter(scheduler: scheduler)
+        let id = UUID()
+        func requestHint() {
+            XCTAssertTrue(center.showBrowserFullscreenExitHint(
+                message: "To exit full screen, press and hold esc", keycap: "esc",
+                id: id, windowId: 1, defaults: defaults))
+        }
+
+        requestHint()
+        requestHint()
+        XCTAssertEqual(scheduler.scheduledCount, 1)
+        XCTAssertEqual(center.visibleToasts(for: 1).map(\.id), [id])
+        scheduler.fireNext()
+        XCTAssertTrue(center.visibleToasts(for: 1).isEmpty)
+        requestHint()
+        XCTAssertEqual(center.visibleToasts(for: 1).map(\.id), [id])
+        let replacement = center.show(title: "Another toast", in: .windowId(1))
+        XCTAssertFalse(center.dismiss(id: id))
+        XCTAssertEqual(center.visibleToasts(for: 1).first?.id, replacement)
+        requestHint()
+        XCTAssertEqual(center.visibleToasts(for: 1).map(\.id), [id])
+    }
+
+    @MainActor
+    func testBrowserFullscreenHintFitsLongerInstructionOnOneLine() throws {
+        let suite = "FullscreenHint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = makeCenter(scheduler: ManualScheduler())
+        XCTAssertTrue(center.showBrowserFullscreenExitHint(
+            message: "To exit full screen mode in this browser window, press and hold ⌃⌘F",
+            keycap: "⌃⌘F", id: UUID(), windowId: 1, defaults: defaults))
+        let toast = try XCTUnwrap(center.visibleToasts(for: 1).first)
+        let host = NSHostingView(rootView: OverlayToastView(toast: toast, toastCenter: center))
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 50)
+    }
+
+    func testBrowserFullscreenHintBridgeDeclinesMissingWindow() {
+        XCTAssertTrue(PhiChromiumCoordinator.shared.responds(
+            to: NSSelectorFromString("showBrowserFullscreenExitHint:toastId:message:keycap:")))
+        XCTAssertFalse(PhiChromiumCoordinator.shared.showBrowserFullscreenExitHint(
+            -987654321, toastId: UUID().uuidString, message: "Hold esc", keycap: "esc"))
     }
 
     func testToastCallbacksAreExposedToObjectiveC() {

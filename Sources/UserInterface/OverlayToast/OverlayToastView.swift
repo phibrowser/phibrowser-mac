@@ -11,10 +11,20 @@ struct OverlayToastView: View {
     var toastCenter: OverlayToastCenter = .shared
 
     private let cornerRadius: CGFloat = 10
-    private let maxWidth: CGFloat = 360
+    // Keep the shortcut beside its instruction when the action also needs space.
+    private var maxWidth: CGFloat {
+        toast.messageKeycap != nil && toast.action != nil ? 640 : 360
+    }
     @State private var naturalContentWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var inheritedColorScheme
 
     var body: some View {
+        toastBody
+            .environment(\.colorScheme, toast.colorScheme ?? inheritedColorScheme)
+    }
+
+    @ViewBuilder
+    private var toastBody: some View {
         if let action = toast.action, action.usesWholeToast {
             Button {
                 action.handler()
@@ -43,7 +53,7 @@ struct OverlayToastView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .overlayToastBackground(cornerRadius: cornerRadius)
+        .overlayToastBackground(cornerRadius: cornerRadius, colorScheme: toast.colorScheme)
         .shadow(color: Color.black.opacity(0.15), radius: 20, x: 0, y: 10)
         .shadow(color: Color.black.opacity(0.1), radius: 1, x: 0, y: 0)
         .contentShape(Rectangle())
@@ -57,9 +67,14 @@ struct OverlayToastView: View {
                     .fixedSize()
             }
 
+            if let secondaryAction = toast.secondaryAction {
+                OverlayToastBorderedActionButton(action: secondaryAction, toastID: toast.id, toastCenter: toastCenter, colorScheme: toast.colorScheme)
+                    .fixedSize()
+            }
+
             if let action = toast.action, !action.usesWholeToast {
                 if action.isBordered {
-                    OverlayToastBorderedActionButton(action: action, toastID: toast.id, toastCenter: toastCenter)
+                    OverlayToastBorderedActionButton(action: action, toastID: toast.id, toastCenter: toastCenter, colorScheme: toast.colorScheme)
                         .fixedSize()
                 } else {
                     Button {
@@ -112,7 +127,7 @@ struct OverlayToastView: View {
     private func styledMessage(_ message: String) -> some View {
         if let keycap = toast.messageKeycap, !keycap.isEmpty,
            let range = message.range(of: keycap) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
+            let instruction = HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(message[..<range.lowerBound]))
                 Text(keycap)
                     .monospaced()
@@ -124,6 +139,17 @@ struct OverlayToastView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(message))
+
+            if toast.action != nil {
+                // Let very long translations wrap as a single sentence so
+                // the key stays in reading order.
+                ViewThatFits(in: .horizontal) {
+                    instruction.fixedSize(horizontal: true, vertical: false)
+                    Text(message)
+                }
+            } else {
+                instruction
+            }
         } else {
             Text(message)
         }
@@ -183,6 +209,7 @@ private struct OverlayToastBorderedActionButton: NSViewRepresentable {
     let action: OverlayToastAction
     let toastID: UUID
     let toastCenter: OverlayToastCenter
+    let colorScheme: ColorScheme?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(action: action, toastID: toastID, toastCenter: toastCenter)
@@ -199,6 +226,7 @@ private struct OverlayToastBorderedActionButton: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSButton, context: Context) {
         nsView.title = action.title
+        nsView.appearance = colorScheme?.overlayToastAppearance
         context.coordinator.action = action
         context.coordinator.toastID = toastID
     }
@@ -275,12 +303,21 @@ private struct OverlayToastShareButton: NSViewRepresentable {
     }
 }
 
+private extension ColorScheme {
+    var overlayToastAppearance: NSAppearance? {
+        NSAppearance(named: self == .dark ? .darkAqua : .aqua)
+    }
+}
+
 private struct OverlayToastLegacyBackgroundView: NSViewRepresentable {
+    let colorScheme: ColorScheme?
+
     func makeNSView(context: Context) -> NSView {
         let view = ColoredVisualEffectView()
         view.material = .hudWindow
         view.blendingMode = .withinWindow
-        view.backgroundColor = NSColor.white
+        view.appearance = colorScheme?.overlayToastAppearance
+        view.backgroundColor = colorScheme == .dark ? .black : .white
         view.colorAlphaComponent = 0.5
         view.state = .active
         return view
@@ -291,12 +328,12 @@ private struct OverlayToastLegacyBackgroundView: NSViewRepresentable {
 
 private extension View {
     @ViewBuilder
-    func overlayToastBackground(cornerRadius: CGFloat) -> some View {
+    func overlayToastBackground(cornerRadius: CGFloat, colorScheme: ColorScheme?) -> some View {
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
         } else {
             self
-                .background(OverlayToastLegacyBackgroundView())
+                .background(OverlayToastLegacyBackgroundView(colorScheme: colorScheme))
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius)

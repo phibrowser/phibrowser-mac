@@ -280,6 +280,8 @@ private struct AIEnableToggleRow: View {
 // MARK: - Browser Memory Section
 
 private struct BrowserMemorySectionView: View {
+    @State private var showsProfileCollection = false
+
     let enabled: Bool
 
     var body: some View {
@@ -292,7 +294,16 @@ private struct BrowserMemorySectionView: View {
                     enabled: enabled,
                     action: openBrowserMemoryPage
                 )
+                Divider()
+                AINavigationRow(
+                    title: NSLocalizedString("settings.ai.browserMemory.profileCollectionButtonTitle", value: "Manage profile memory collection", comment: "AI settings - Row title that opens the sheet for turning memory collection on or off per browser profile"),
+                    enabled: enabled,
+                    action: { showsProfileCollection = true }
+                )
             }
+        }
+        .sheet(isPresented: $showsProfileCollection) {
+            ProfileMemoryCollectionSheet()
         }
     }
 
@@ -303,6 +314,83 @@ private struct BrowserMemorySectionView: View {
             focusAfterCreate: true
         )
         FirstTimeActionTracker.capture(.memoryOpened)
+    }
+}
+
+private struct ProfileMemoryCollectionSheet: View {
+    @ObservedObject private var profileManager = ProfileManager.shared
+    @ObservedObject private var spaceManager = SpaceManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var collectingProfileIds: Set<String> = []
+
+    private var profiles: [PhiBrowserProfile] { profileManager.userAssignableProfiles }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(NSLocalizedString("settings.ai.browserMemory.profileCollection.title", value: "Profile Memory Collection", comment: "Profile memory collection sheet - Title"))
+                .font(.system(size: 15, weight: .semibold))
+                .themedForeground(.textPrimary)
+            Text(NSLocalizedString("settings.ai.browserMemory.profileCollection.intro", value: "Choose which profiles add what you browse to memory. Turning a profile off keeps the memory already saved.", comment: "Profile memory collection sheet - Introductory sentence"))
+                .font(.system(size: 12))
+                .themedForeground(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                SettingsDetailCard {
+                    ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+                        if index > 0 { Divider() }
+                        row(profile)
+                    }
+                }
+            }
+            .frame(height: min(CGFloat(profiles.count) * 52 + 2, 320))
+            HStack {
+                Spacer()
+                Button(NSLocalizedString("settings.ai.browserMemory.profileCollection.done", value: "Done", comment: "Profile memory collection sheet - Button that closes the sheet")) {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+        .themedBackground(PhiPreferences.fixedWindowBackground)
+        .onAppear(perform: reload)
+        .onChange(of: profiles.map(\.profileId)) { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
+            .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
+            .receive(on: DispatchQueue.main)) { _ in reload() }
+    }
+
+    private func row(_ profile: PhiBrowserProfile) -> some View {
+        let spaceCount = spaceManager.spaces.filter { $0.profileId == profile.profileId }.count
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(profile.displayName)
+                    .font(.system(size: 13))
+                    .themedForeground(.textPrimary)
+                    .lineLimit(1)
+                Text(ProfilesSettingsView.spaceUsageLabel(spaceCount))
+                    .font(.system(size: 11))
+                    .themedForeground(.textSecondary)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: Binding(
+                get: { collectingProfileIds.contains(profile.profileId) },
+                set: { newValue in
+                    ProfileMemoryCollection.setEnabled(newValue, profileID: profile.profileId)
+                    reload()
+                }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .themedTint(.themeColor)
+        }
+        .frame(height: 52)
+    }
+
+    private func reload() {
+        collectingProfileIds = Set(profiles.map(\.profileId)
+            .filter { ProfileMemoryCollection.isEnabled(profileID: $0) })
     }
 }
 

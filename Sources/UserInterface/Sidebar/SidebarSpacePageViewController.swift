@@ -176,8 +176,8 @@ final class SidebarSpacePageViewController: NSViewController, BrowserThemeContex
         pinnedTabViewController.$contentHeight
             .combineLatest(state.$isDraggingTab, pinnedTabViewController.$isEmptyDropZoneRevealed)
             .debounce(for: .seconds(0.01), scheduler: DispatchQueue.main)
-            .sink { [weak self] newHeight, draggingTab, _ in
-                self?.updateFavoriteHeight(newHeight, isDragging: draggingTab)
+            .sink { [weak self] _ in
+                self?.updateFavoriteHeight()
             }
             .store(in: &contentCancellables)
 
@@ -191,26 +191,20 @@ final class SidebarSpacePageViewController: NSViewController, BrowserThemeContex
             .sink { [weak self] in
                 guard let self else { return }
                 self.pinnedTabViewController.formRestoredContentNow()
-                self.updateFavoriteHeight(self.pinnedTabViewController.contentHeight,
-                                          isDragging: self.state.isDraggingTab)
+                self.updateFavoriteHeight()
             }
             .store(in: &contentCancellables)
 
-        updateFavoriteHeight(pinnedTabViewController.contentHeight, isDragging: state.isDraggingTab)
+        updateFavoriteHeight()
     }
 
-    private func updateFavoriteHeight(_ newHeight: CGFloat, isDragging: Bool = false) {
-        let clampedHeight: CGFloat
-        if newHeight < 20 && pinnedTabViewController.isEmptyDropZoneRevealed {
-            clampedHeight = 100
-        } else {
-            clampedHeight = newHeight
-        }
-
-        pinnedTabsHeightConstraint?.update(offset: clampedHeight)
-        headerSpacerHeightConstraint?.update(offset: clampedHeight > 0 ? 0 : 3)
+    private func updateFavoriteHeight() {
+        let height = pinnedTabViewController.displayedHeight
+        pinnedTabsHeightConstraint?.update(offset: height)
+        headerSpacerHeightConstraint?.update(offset: height > 0 ? 0 : 3)
         view.layoutSubtreeIfNeeded()
-        persistFavoriteHeightIfNeeded(clampedHeight, isDragging: isDragging)
+        // Never restore the temporary drop zone on the next launch.
+        persistFavoriteHeightIfNeeded(pinnedTabViewController.contentHeight, isDragging: state.isDraggingTab)
     }
 
     private func loadCachedFavoriteHeight() -> CGFloat {
@@ -285,7 +279,7 @@ extension SidebarSpacePageViewController: SpaceSwitchBandSurface {
         timing?.mark("sidebar.content_activation.end")
         if !state.isIncognito {
             pinnedTabViewController.formRestoredContentNow()
-            updateFavoriteHeight(pinnedTabViewController.contentHeight, isDragging: state.isDraggingTab)
+            updateFavoriteHeight()
         }
         timing?.mark("sidebar.pinned_items.end")
     }

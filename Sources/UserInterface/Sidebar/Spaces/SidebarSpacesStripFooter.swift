@@ -12,6 +12,8 @@ import SwiftUI
 /// vertical stack lets notification and media cards reserve their own space
 /// above the switcher rather than overlap it.
 final class SidebarSpacesStripFooter: NSView {
+    // The selection background already leaves 3 pt inside the row.
+    private static let bottomBarGap: CGFloat = 5
     private lazy var rowHeight = heightAnchor.constraint(equalToConstant: 0)
     private var switcher: SidebarSpaceSwitcherView?
     private(set) var isActive = false
@@ -28,7 +30,8 @@ final class SidebarSpacesStripFooter: NSView {
         let switcher = SidebarSpaceSwitcherView(slot: slot, resolveOwnerController: resolveOwnerController)
         addSubview(switcher)
         switcher.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+            make.top.leading.trailing.equalToSuperview()
+            make.height.equalTo(SpacesStripRowView.height)
         }
         self.switcher = switcher
         updateVisibility()
@@ -44,14 +47,13 @@ final class SidebarSpacesStripFooter: NSView {
         let visible = isActive && switcher != nil
             && PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
             && SpaceManager.shared.spaces.count > 1
-        rowHeight.constant = visible ? SpacesStripRowView.height : 0
+        rowHeight.constant = visible ? SpacesStripRowView.height + Self.bottomBarGap : 0
         switcher?.isHidden = !visible
     }
 }
 
-/// One slot per Space. Hover and clicks are resolved here against the slot
-/// layout rather than by the item views, which overlap while a dot row widens
-/// the slot under the pointer.
+/// Resolve hover and clicks against the fixed Space centers because
+/// neighboring item views can overlap in a compact row.
 final class SidebarSpaceSwitcherView: NSView {
     private typealias Layout = SidebarSpacePagination
 
@@ -61,7 +63,7 @@ final class SidebarSpaceSwitcherView: NSView {
     private static let edgeFadeWidth: CGFloat = 16
 
     private let slot: SpaceWindowSlot
-    private let manager = SpaceManager.shared
+    private let manager: SpaceManager
     private let resolveOwnerController: () -> BrowserWindowController?
     private let viewport = NSView()
     private let selectionLayer = CALayer()
@@ -72,8 +74,13 @@ final class SidebarSpaceSwitcherView: NSView {
     private var activeSpaceId: String?
     private var hoveredSpaceId: String?
     private var pressedSpaceId: String?
-    private var scrollOffset: CGFloat = 0
-    private var mode: Layout.Mode = .dots
+    /// Shared through the slot so the docked and floating switchers keep the
+    /// active Space at the same place.
+    private var scrollOffset: CGFloat {
+        get { slot.bottomSwitcherScrollOffset }
+        set { slot.bottomSwitcherScrollOffset = newValue }
+    }
+    private var appliedScrollOffset: CGFloat?
     private var laidOutSize: NSSize = .zero
     private var needsReload = true
     private var pendingTooltipWork: DispatchWorkItem?
@@ -82,7 +89,9 @@ final class SidebarSpaceSwitcherView: NSView {
     private var cancellables: Set<AnyCancellable> = []
     private var themeSubscription: AnyObject?
 
-    init(slot: SpaceWindowSlot, resolveOwnerController: @escaping () -> BrowserWindowController?) {
+    init(manager: SpaceManager = .shared, slot: SpaceWindowSlot,
+         resolveOwnerController: @escaping () -> BrowserWindowController?) {
+        self.manager = manager
         self.slot = slot
         self.resolveOwnerController = resolveOwnerController
         super.init(frame: .zero)
@@ -132,8 +141,12 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func catchUpIfShown() {
-        guard needsReload, isShown else { return }
-        reload(relayout: true)
+        guard isShown else { return }
+        if needsReload {
+            reload(relayout: true)
+        } else if appliedScrollOffset != scrollOffset {
+            applyLayout(animated: false)
+        }
     }
 
     private func bindModel() {
@@ -272,8 +285,20 @@ final class SidebarSpaceSwitcherView: NSView {
 
     override func layout() {
         super.layout()
+        // A hidden switcher's active Space may be stale; revealing it would
+        // move the shared offset under the shown one. Forget the size so the
+        // first layout once shown lays out again.
+        guard isShown else {
+            needsReload = true
+            laidOutSize = .zero
+            return
+        }
         guard bounds.size != laidOutSize else { return }
         laidOutSize = bounds.size
+        if needsReload {
+            reload(relayout: true)
+            return
+        }
         revealActiveSpace()
         applyLayout(animated: false)
     }
@@ -283,24 +308,16 @@ final class SidebarSpaceSwitcherView: NSView {
         refreshIcons()
     }
 
-    private var viewportWidth: CGFloat { Layout.viewportWidth(for: bounds.width) }
+    private var pagination: Layout { Layout(count: items.count, rowWidth: bounds.width) }
 
     private func index(of spaceId: String?) -> Int? {
         guard let spaceId else { return nil }
         return items.firstIndex { $0.spaceId == spaceId }
     }
 
-    private func slotWidths() -> [CGFloat] {
-        let expanded = Layout.expandedIndex(hovered: index(of: hoveredSpaceId), active: index(of: activeSpaceId))
-        return Layout.slotWidths(count: items.count, rowWidth: bounds.width, expandedIndex: expanded)
-    }
-
-    /// Only the active Space scrolls into view; hovering never moves the row.
+    /// Only the active Space scrolls into view. Hovering never moves the row.
     private func revealActiveSpace() {
-        let widths = Layout.slotWidths(count: items.count, rowWidth: bounds.width,
-                                       expandedIndex: index(of: activeSpaceId))
-        scrollOffset = Layout.scrollOffset(revealing: index(of: activeSpaceId) ?? -1, widths: widths,
-                                           viewportWidth: viewportWidth, current: scrollOffset)
+        scrollOffset = pagination.scrollOffset(revealing: index(of: activeSpaceId), current: scrollOffset)
     }
 
     private var animatesTransitions: Bool {
@@ -315,11 +332,10 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func applyLayout(animated: Bool) {
-        viewport.frame = NSRect(x: Layout.edgeInset, y: 0, width: viewportWidth, height: bounds.height)
-        mode = Layout.mode(count: items.count, rowWidth: bounds.width)
-        let widths = slotWidths()
-        scrollOffset = min(scrollOffset, Layout.maxScrollOffset(widths: widths, viewportWidth: viewportWidth))
-        let origins = Layout.slotOrigins(widths: widths, viewportWidth: viewportWidth, scrollOffset: scrollOffset)
+        let layout = pagination
+        viewport.frame = NSRect(x: Layout.edgeInset, y: 0, width: layout.viewport, height: bounds.height)
+        scrollOffset = min(scrollOffset, layout.maxScrollOffset)
+        appliedScrollOffset = scrollOffset
         let itemWidth = SidebarSpaceSwitcherItemView.width
         let backgroundSize = Layout.backgroundSize(
             forSlotWidth: Layout.iconSlotWidth(count: items.count, rowWidth: bounds.width))
@@ -333,18 +349,18 @@ final class SidebarSpaceSwitcherView: NSView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         selectionLayer.bounds = CGRect(origin: .zero, size: backgroundSize)
         if let activeIndex {
-            selectionLayer.position = CGPoint(x: origins[activeIndex] + widths[activeIndex] / 2,
-                                              y: viewport.bounds.midY)
+            let frame = layout.frame(at: activeIndex, scrollOffset: scrollOffset, height: bounds.height)
+            selectionLayer.position = CGPoint(x: frame.midX, y: frame.midY)
         }
-        selectionLayer.opacity = mode == .icons && activeIndex != nil ? 1 : 0
-        updateEdgeFades(maxScrollOffset: Layout.maxScrollOffset(widths: widths, viewportWidth: viewportWidth))
+        selectionLayer.opacity = layout.mode == .icons && activeIndex != nil ? 1 : 0
+        updateEdgeFades(maxScrollOffset: layout.maxScrollOffset)
         CATransaction.commit()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Self.transitionDuration : 0
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             context.allowsImplicitAnimation = animate
             for (index, item) in items.enumerated() {
-                let center = origins[index] + widths[index] / 2
+                let center = layout.frame(at: index, scrollOffset: scrollOffset, height: bounds.height).midX
                 let frame = viewport.backingAlignedRect(
                     NSRect(x: center - itemWidth / 2, y: 0, width: itemWidth, height: bounds.height),
                     options: .alignAllEdgesNearest)
@@ -354,7 +370,7 @@ final class SidebarSpaceSwitcherView: NSView {
                     item.frame = frame
                 }
                 let state: SidebarSpaceSwitcherItemView.State
-                switch mode {
+                switch layout.mode {
                 case .icons:
                     let isEmphasized = index == hoveredIndex || item.spaceId == activeSpaceId
                     state = isEmphasized
@@ -394,10 +410,7 @@ final class SidebarSpaceSwitcherView: NSView {
     private func spaceId(at event: NSEvent) -> String? {
         let point = viewport.convert(event.locationInWindow, from: nil)
         guard viewport.bounds.contains(point) else { return nil }
-        let widths = slotWidths()
-        let origins = Layout.slotOrigins(widths: widths, viewportWidth: viewportWidth, scrollOffset: scrollOffset)
-        guard let index = origins.indices.first(where: { point.x >= origins[$0] && point.x < origins[$0] + widths[$0] })
-        else { return nil }
+        guard let index = pagination.index(at: point.x, scrollOffset: scrollOffset) else { return nil }
         return items[index].spaceId
     }
 
@@ -424,8 +437,7 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let widths = slotWidths()
-        let maxOffset = Layout.maxScrollOffset(widths: widths, viewportWidth: viewportWidth)
+        let maxOffset = pagination.maxScrollOffset
         guard maxOffset > 0 else {
             super.scrollWheel(with: event)
             return
@@ -486,9 +498,7 @@ final class SidebarSpaceSwitcherView: NSView {
               let window,
               let space = liveSpace(spaceId),
               let index = index(of: spaceId) else { return }
-        let widths = slotWidths()
-        let origins = Layout.slotOrigins(widths: widths, viewportWidth: viewportWidth, scrollOffset: scrollOffset)
-        let slotRect = NSRect(x: origins[index], y: 0, width: widths[index], height: viewport.bounds.height)
+        let slotRect = pagination.frame(at: index, scrollOffset: scrollOffset, height: viewport.bounds.height)
             .intersection(viewport.bounds)
         let screenRect = window.convertToScreen(viewport.convert(slotRect, to: nil))
         let provider = themeStateProvider
@@ -522,12 +532,10 @@ final class SidebarSpaceSwitcherView: NSView {
             guard let self, let popover, self.iconPopover === popover,
                   let window = self.window,
                   let index = self.index(of: spaceId) else { return }
-            // A dot row widens the hovered slot; anchor on the active icon.
+            // Show the active icon while the picker is anchored to it.
             self.setHoveredSpace(nil, animated: false)
-            let widths = self.slotWidths()
-            let origins = Layout.slotOrigins(widths: widths, viewportWidth: self.viewportWidth,
-                                             scrollOffset: self.scrollOffset)
-            let slotRect = NSRect(x: origins[index], y: 0, width: widths[index], height: self.viewport.bounds.height)
+            let slotRect = self.pagination.frame(at: index, scrollOffset: self.scrollOffset,
+                                                 height: self.viewport.bounds.height)
                 .intersection(self.viewport.bounds)
             HoverShield.cover(window, until: popover)
             popover.show(relativeTo: slotRect, of: self.viewport, preferredEdge: .maxY)

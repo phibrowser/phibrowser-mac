@@ -227,9 +227,7 @@ struct ProfilesSettingsView: View {
             SettingsDefaultBadge()
         }
         Spacer(minLength: 4)
-        Text(count == 0
-             ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
-             : Self.spaceCountLabel(count))
+        Text(Self.spaceUsageLabel(count))
             .font(.system(size: 11))
             .themedForeground(.textSecondary)
     }
@@ -238,7 +236,11 @@ struct ProfilesSettingsView: View {
                                help: String,
                                disabled: Bool = false,
                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        // Deferred past SwiftUI's action dispatch: these actions run a
+        // synchronous Phi alert, and SwiftUI holds back the alert's own button
+        // actions until the action that opened it returns, which would leave
+        // the alert unanswerable (PHI-2455).
+        Button(action: { DispatchQueue.main.async(execute: action) }) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : Color.primary.opacity(0.7))
@@ -340,6 +342,12 @@ struct ProfilesSettingsView: View {
     }
 
     // MARK: - Helpers
+
+    static func spaceUsageLabel(_ count: Int) -> String {
+        count == 0
+            ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
+            : spaceCountLabel(count)
+    }
 
     static func spaceCountLabel(_ count: Int, bundle: Bundle = .main) -> String {
         String.localizedStringWithFormat(

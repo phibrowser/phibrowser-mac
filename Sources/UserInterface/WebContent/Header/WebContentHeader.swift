@@ -358,6 +358,13 @@ class WebContentHeader: NSView {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: AdaptiveDarkModePreference.didChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updatePageColor()
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .browserAccessStateDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -585,8 +592,14 @@ class WebContentHeader: NSView {
             || BookmarkManagerRoute.matches(tab?.url)
             || owningBrowserState?.isInPlaceholderMode == true
             || owningBrowserState?.groupOverviewState != nil
+        // The page color is the page's own; a page Phi darkens paints dark
+        // over a light reported color.
+        let pageColor = tab?.pageColor.flatMap { color in
+            fallbackAppearance == .dark && color.isLight()
+                && AdaptiveDarkModePreference.isEnabled(forURL: tab?.url) ? nil : color
+        }
         let pageBackground = canApplyPageStyle && !usesExtensionSurface
-            ? tab?.pageColor.map { Self.compositePageColor($0, over: fallback) }
+            ? pageColor.map { Self.compositePageColor($0, over: fallback) }
             : nil
         // Share the NTP/Chat surface when page colors are unavailable, including
         // the address bar and adjacent chrome that consume this presentation.

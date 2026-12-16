@@ -163,6 +163,12 @@ struct ExtensionList<Manager: ExtensionManagerProtocol>: View {
                             onToggled: { browserState.focusingTab?.reload() }
                         )
 
+                        if let site = WebContentAddressBarMenuPresenter.adaptiveDarkModeSite(
+                            browserState: browserState, urlString: rawURLString
+                        ) {
+                            WebsiteAdaptiveDarkModeButton(site: site, onMenuActionSelected: onRequestDismiss)
+                        }
+
                         WebsiteSettingsButton(
                             browserState: browserState,
                             onMenuActionSelected: onRequestDismiss
@@ -608,16 +614,15 @@ struct WebsiteContentBlockingButton: View {
                     Text(SiteContentBlockingToggle.title)
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
-
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.secondary)
                         .opacity(toggle.isBlocking == true ? 1 : 0)
                 }
-                .frame(height: 22)
+                .frame(minHeight: 22)
                 .padding(.horizontal, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
@@ -631,6 +636,68 @@ struct WebsiteContentBlockingButton: View {
             }
             .onAppear { settings.refresh() }
         }
+    }
+}
+
+/// The popover counterpart of the address bar menu's Adaptive Tint
+/// item: the site's state below the title, the same submenu on click.
+struct WebsiteAdaptiveDarkModeButton: View {
+    let site: String
+    let onMenuActionSelected: (() -> Void)?
+
+    @State private var isHovered = false
+    @State private var anchorView: NSView?
+
+    var body: some View {
+        Button(action: presentMenu) {
+            HStack(spacing: 4) {
+                if let icon = AdaptiveDarkModePageState.icon(isDark: AdaptiveDarkModePreference.isEnabled(forSite: site)) {
+                    Image(nsImage: icon)
+                        .renderingMode(.template)
+                        .resizable()
+                        .foregroundColor(.secondary)
+                        .frame(width: 14, height: 14)
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(WebContentAddressBarMenuPresenter.adaptiveDarkModeTitle)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    Text(WebContentAddressBarMenuPresenter.adaptiveDarkModeState(site: site))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.7))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.secondary.opacity(0.6))
+            }
+            .padding(.vertical, 2)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isHovered ? Color.gray.opacity(0.1) : Color.clear)
+            )
+        }
+        .buttonStyle(PlainButtonStyle())
+        .background(MenuAnchorViewRepresentable(anchorView: $anchorView))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    private func presentMenu() {
+        guard let anchorView, let window = anchorView.window else { return }
+        let menu = WebContentAddressBarMenuPresenter.makeAdaptiveDarkModeMenu(
+            site: site, onAction: onMenuActionSelected
+        )
+        let anchorRect = anchorView.convert(anchorView.bounds, to: nil)
+        let pointInWindow = NSPoint(x: anchorRect.maxX + 4, y: anchorRect.maxY - 2)
+        menu.popUp(positioning: nil, at: window.convertPoint(toScreen: pointInWindow), in: nil)
     }
 }
 
@@ -735,7 +802,7 @@ struct WebsiteSettingsButton: View {
         menu.addItem(.separator())
 
         addMenuItem(title: NSLocalizedString("extensions.popover.siteSettings.openAction", value: "More Settings", comment: "Extension list - Website settings item to open more settings")) {
-            let url = URLProcessor.processUserInput("chrome://settings/content/siteDetails?site=\(rawURLString)")
+            let url = URLProcessor.siteSettingsURL(for: rawURLString)
             browserState.createTab(url)
         }
 

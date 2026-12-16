@@ -105,6 +105,25 @@ class SideAddressBar: NSView {
         return button
     }()
 
+    private lazy var adaptiveDarkModeButton: HoverableButtonNSView = {
+        let config = HoverableButtonConfig(
+            image: AdaptiveDarkModePageState.icon(isDark: true),
+            imageSize: .init(width: 16, height: 16),
+            hoverBackgroundColor: .hover,
+            imageTintColor: .textPrimary,
+            cornerRadius: 4
+        )
+        let button = HoverableButtonNSView(config: config) { [weak self] in
+            MainActor.assumeIsolated { self?.currentTab?.toggleAdaptiveDarkMode() }
+        }
+        button.setAccessibilityIdentifier("addressBar.adaptiveDarkMode")
+        button.snp.makeConstraints { make in
+            make.size.equalTo(CGSize(width: 24, height: 24))
+        }
+        button.isHidden = true
+        return button
+    }()
+
     private lazy var extensionMenuHostingView: NSHostingView<ExtensionPopoverButton> = {
         let hosting = NSHostingView(rootView: ExtensionPopoverButton(
             extensionManager: nil,
@@ -124,6 +143,9 @@ class SideAddressBar: NSView {
         return layer
     }()
     private var rightStackView: CustomStackView!
+    private var rightStackTrailingConstraint: Constraint?
+    private var adaptiveDarkMode: AdaptiveDarkModePageState = .inactive
+    private var isAnnouncingAdaptiveDarkMode = false
     private var areAccessoryButtonsVisible = true
     private var accessoryVisibilityGeneration = 0
     private var extensionIconsStackView: ExtensionReorderStackView!
@@ -131,6 +153,7 @@ class SideAddressBar: NSView {
     private let isFloating: Bool
     
     private var cancellables = Set<AnyCancellable>()
+    private var textSizeCancellable: AnyCancellable?
     // The last (unfiltered) pinned set handed to updateExtensionIcons, so a
     // dynamic-icon or visibility change can rebuild and re-apply the visibility
     // filter without re-deriving the display gating.
@@ -146,6 +169,7 @@ class SideAddressBar: NSView {
         // Keep each button's page-specific visibility and the text frame intact.
         guard areAccessoryButtonsVisible != visible else { return }
         areAccessoryButtonsVisible = visible
+        updateAdaptiveDarkModeButton()
         accessoryVisibilityGeneration += 1
         let generation = accessoryVisibilityGeneration
         let shouldAnimate = animated && window != nil && !isHiddenOrHasHiddenAncestor
@@ -220,6 +244,10 @@ class SideAddressBar: NSView {
         setupTextField()
         setupRightStackView()
         setupLayout()
+
+        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyTextSize() }
     }
 
     override func layout() {
@@ -244,9 +272,14 @@ class SideAddressBar: NSView {
         // when the controls are hidden, preserving the translucent background.
         let controlsFrame = textField.convert(rightStackView.bounds, from: rightStackView)
         let width = textField.bounds.width
-        let fadeEnd = !areAccessoryButtonsVisible || rightStackView.bounds.width == 0
-            ? width
-            : min(width, max(0, controlsFrame.minX))
+        let controlsMinX = if areAccessoryButtonsVisible, rightStackView.bounds.width > 0 {
+            controlsFrame.minX
+        } else if !adaptiveDarkModeButton.isHidden {
+            textField.convert(adaptiveDarkModeButton.bounds, from: adaptiveDarkModeButton).minX
+        } else {
+            width
+        }
+        let fadeEnd = min(width, max(0, controlsMinX))
         let fadeStart = max(0, fadeEnd - LayoutMetrics.textFadeWidth)
         textFadeMaskLayer.frame = textField.bounds
         let locations: [NSNumber] = [
@@ -355,6 +388,32 @@ class SideAddressBar: NSView {
             .store(in: &cancellables)
 
         $currentTab
+            .map { tab -> AnyPublisher<(AdaptiveDarkModePageState, Bool), Never> in
+                guard let tab else { return Just((.inactive, false)).eraseToAnyPublisher() }
+                return tab.$adaptiveDarkMode
+                    .combineLatest(tab.$isAnnouncingAdaptiveDarkMode)
+                    .map { ($0, $1) }
+                    .eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .combineLatest(browserState.$isInPlaceholderMode)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] tabState, isPlaceholder in
+                guard let self else { return }
+                // No button in private windows: the choice would persist beyond them.
+                let isHidden = isPlaceholder || browserState.isIncognito
+                let state = isHidden ? .inactive : tabState.0
+                let isAnnouncing = !isHidden && tabState.1
+                guard state != self.adaptiveDarkMode || isAnnouncing != self.isAnnouncingAdaptiveDarkMode else { return }
+                self.adaptiveDarkMode = state
+                self.isAnnouncingAdaptiveDarkMode = isAnnouncing
+                self.updateAdaptiveDarkModeButton()
+                self.updateTextFadeMask()
+                if !isPlaceholder { self.updateDisplayedURL(self.displayedTab?.url) }
+            }
+            .store(in: &cancellables)
+
+        $currentTab
             .map { tab -> AnyPublisher<String?, Never> in
                 tab?.$url.eraseToAnyPublisher() ?? Just(nil).eraseToAnyPublisher()
             }
@@ -365,10 +424,14 @@ class SideAddressBar: NSView {
                     .receive(on: DispatchQueue.main)
                     .map { _ in PhiPreferences.AISettings.memoryAvailable }
                     .prepend(PhiPreferences.AISettings.memoryAvailable)
-                    .removeDuplicates()
+                    .removeDuplicates(),
+                NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
+                    .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
+                    .map { _ in () }
+                    .prepend(())
             )
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] url, isPlaceholder, memoryAvailable in
+            .sink { [weak self] url, isPlaceholder, memoryAvailable, _ in
                 guard let self else { return }
                 let visible = !isPlaceholder && SiteMemoryMenuActions(
                     urlString: url ?? "", profileID: browserState.profileId,
@@ -376,6 +439,11 @@ class SideAddressBar: NSView {
                     isPhiAIEnabled: memoryAvailable, service: nil
                 ) != nil
                 self.memoryMenuButton.isHidden = !visible
+                guard visible else { return }
+                let isCollecting = SiteMemoryMenuActions.current(
+                    browserState: browserState, urlString: url ?? "")?.isCollecting ?? true
+                self.memoryMenuButton.image = NSImage(
+                    named: SiteMemoryMenuActions.buttonImageName(isCollecting: isCollecting))
             }
             .store(in: &cancellables)
 
@@ -498,6 +566,10 @@ class SideAddressBar: NSView {
             textField.stringValue = ""
             return
         }
+        guard !(isAnnouncingAdaptiveDarkMode && adaptiveDarkMode.isDarkened) else {
+            textField.stringValue = AdaptiveDarkModePageState.announcementText
+            return
+        }
         // A reader page stands in for its article: show the article's URL.
         let displayURL = ReaderExtensionBridge.sourceURLString(fromReaderPageURL: url) ?? url
         textField.stringValue = URLProcessor.displayName(for: displayURL)
@@ -618,6 +690,21 @@ class SideAddressBar: NSView {
         browserState.toggleReaderView(for: tab, from: .addressBar)
     }
 
+    /// Outside the accessory stack, so it shows during the tab's announcement
+    /// even while the other controls are hidden; otherwise it shows with them.
+    /// Callers update the text fade mask, so a hover change can animate it.
+    private func updateAdaptiveDarkModeButton() {
+        let isReserved = adaptiveDarkMode != .inactive
+        adaptiveDarkModeButton.isHidden = !isReserved || !(isAnnouncingAdaptiveDarkMode || areAccessoryButtonsVisible)
+        adaptiveDarkModeButton.alphaValue = adaptiveDarkMode.isDarkened ? 1 : 0.4
+        adaptiveDarkModeButton.image = adaptiveDarkMode.icon
+        adaptiveDarkModeButton.toolTip = adaptiveDarkMode.buttonTitle
+        adaptiveDarkModeButton.setAccessibilityLabel(adaptiveDarkMode.buttonTitle)
+        rightStackTrailingConstraint?.update(
+            inset: isReserved ? 2 + LayoutMetrics.extensionButtonWidth + LayoutMetrics.extensionButtonSpacing : 2
+        )
+    }
+
     private func updateReaderButtonVisibility() {
         let isPlaceholder = sessionBrowserState?.isInPlaceholderMode ?? false
         // The tab's verdict comes from the extraction service (site rule or
@@ -680,15 +767,8 @@ class SideAddressBar: NSView {
         textField.layer?.zPosition = 0
         textField.isBordered = false
         textField.backgroundColor = NSColor.clear
-        textField.font = NSFont.systemFont(ofSize: 13)
-        
-        let placeholder = NSMutableAttributedString(string: NSLocalizedString("sidebar.addressBar.placeholder", value: "Search or Enter URL", comment: "Sidebar address bar - Placeholder text prompting user to enter URL or search query"))
-        placeholder.addAttributes([
-            .foregroundColor: NSColor.placeholderTextColor,
-            .font: NSFont.systemFont(ofSize: 13)
-        ], range: NSRange(location: 0, length: placeholder.length))
-        textField.placeholderAttributedString = placeholder
-        
+        applyTextSize()
+
         textField.cell?.usesSingleLineMode = true
         textField.cell?.wraps = false
         textField.cell?.isScrollable = true
@@ -702,6 +782,18 @@ class SideAddressBar: NSView {
         containerView.addSubview(textField)
     }
     
+    private func applyTextSize() {
+        let font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        textField.font = font
+        textField.placeholderAttributedString = NSAttributedString(
+            string: NSLocalizedString("sidebar.addressBar.placeholder", value: "Search or Enter URL", comment: "Sidebar address bar - Placeholder text prompting user to enter URL or search query"),
+            attributes: [
+                .foregroundColor: NSColor.placeholderTextColor,
+                .font: font
+            ]
+        )
+    }
+
     private func setupRightStackView() {
         rightStackView = CustomStackView()
         rightStackView.wantsLayer = true
@@ -739,6 +831,9 @@ class SideAddressBar: NSView {
             make.width.height.equalTo(24)
         }
         containerView.addSubview(rightStackView)
+        adaptiveDarkModeButton.wantsLayer = true
+        adaptiveDarkModeButton.layer?.zPosition = 1
+        containerView.addSubview(adaptiveDarkModeButton)
     }
     
     private func setupLayout() {
@@ -751,8 +846,12 @@ class SideAddressBar: NSView {
         rightStackView.setContentCompressionResistancePriority(.init(1000), for: .horizontal)
         rightStackView.snp.makeConstraints { make in
             make.centerY.equalToSuperview()
-            make.trailing.equalToSuperview().inset(2)
+            rightStackTrailingConstraint = make.trailing.equalToSuperview().inset(2).constraint
             make.height.equalToSuperview()
+        }
+        adaptiveDarkModeButton.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.trailing.equalToSuperview().inset(2)
         }
 
         textField.setContentHuggingPriority(.init(1), for: .horizontal)

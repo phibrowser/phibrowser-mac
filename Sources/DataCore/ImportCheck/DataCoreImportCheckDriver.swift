@@ -91,9 +91,51 @@ final class DataCoreImportCheckDriver {
         var copyAttempts = 0
         var mismatches: [String: UInt64] = [:]
         var exportProblem: Phi_Host_V1_LegacyExportProblem?
+        /// Which rules refused which kinds of record, from the answer to the
+        /// build step (core ABI 1.69): empty when the build passed, nil when
+        /// the run never got that answer.
+        var refusalDetails: [RefusalDetail]?
+        /// What the core's import would change or leave out to bring the
+        /// store in as the legacy client showed it, from the answer to the
+        /// build step (core ABI 1.70): nil when the run never got it.
+        var dispositions: [Disposition]?
+        /// How what the target shows differs from what the legacy client
+        /// showed, from the answer to the verify step (core ABI 1.70): empty
+        /// when both show the same, nil when no comparison was made.
+        var shownDifferences: [ShownDifference]?
         /// The requests that the run sent to the core, in order (for tests
         /// and the local log; never reported).
         var requests: [String] = []
+    }
+
+    /// One entry of the core's refusal detail as raw numbers, so that a
+    /// value that a newer core adds is kept: the reason's code
+    /// (`MigrationRefusalReason`), the record kind's code
+    /// (`MigrationRecordKind`) and how many records it refused.
+    struct RefusalDetail: Equatable {
+        let reason: Int
+        let record: Int
+        let count: UInt64
+    }
+
+    /// One entry of the core's dispositions as raw numbers: the reason's
+    /// code (`MigrationRefusalReason`), the record kind's code
+    /// (`MigrationRecordKind`), what was done
+    /// (`MigrationDispositionAction`) and with how many records.
+    struct Disposition: Equatable {
+        let reason: Int
+        let record: Int
+        let action: Int
+        let count: UInt64
+    }
+
+    /// One entry of the core's comparison as raw numbers: the surface's code
+    /// (`MigrationShownSurface`), the kind of difference
+    /// (`MigrationShownDifferenceKind`) and how many items differ.
+    struct ShownDifference: Equatable {
+        let surface: Int
+        let kind: Int
+        let count: UInt64
     }
 
     struct Configuration {
@@ -479,12 +521,20 @@ final class DataCoreImportCheckDriver {
                 $0.exportDigest = export.digest
             })) else { return lastEnd }
             let attempt = after.attempt
+            report.dispositions = attempt.dispositions.map {
+                Disposition(reason: $0.reason.rawValue, record: $0.record.rawValue,
+                            action: $0.action.rawValue, count: $0.count)
+            }
             if attempt.stage == .blocked, attempt.blocked == .refused {
+                report.refusalDetails = attempt.refusalDetails.map {
+                    RefusalDetail(reason: $0.reason.rawValue, record: $0.record.rawValue, count: $0.count)
+                }
                 var counts: [Int: UInt64] = [:]
                 for refusal in attempt.refusals { counts[refusal.class.rawValue, default: 0] += refusal.count }
                 return .needsRepair(counts)
             }
             if attempt.stage == .building, after.hasBuild, after.build.complete {
+                report.refusalDetails = []
                 built = true
                 break
             }
@@ -499,6 +549,11 @@ final class DataCoreImportCheckDriver {
             $0.exportDigest = export.digest
         })) else { return lastEnd }
         guard verified.attempt.stage == .verified else { return .failed(.verify, failure: "unexpected_stage") }
+        if verified.attempt.hasShownComparison {
+            report.shownDifferences = verified.attempt.shownComparison.differences.map {
+                ShownDifference(surface: $0.surface.rawValue, kind: $0.kind.rawValue, count: $0.count)
+            }
+        }
         // The real import would activate here. The check stops.
         return .wouldImport
     }

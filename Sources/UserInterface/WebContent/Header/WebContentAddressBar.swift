@@ -16,6 +16,8 @@ final class WebContentAddressBarViewModel: ObservableObject {
     /// readerability heuristic passing in the live page.
     @Published var isReaderApplicable: Bool = false
     @Published var isReaderViewActive: Bool = false
+    @Published var adaptiveDarkMode: AdaptiveDarkModePageState = .inactive
+    @Published var isAnnouncingAdaptiveDarkMode = false
 
     private weak var browserState: BrowserState?
     private var cancellables = Set<AnyCancellable>()
@@ -55,6 +57,8 @@ final class WebContentAddressBarViewModel: ObservableObject {
             displayText = ""
             isReaderApplicable = false
             isReaderViewActive = false
+            adaptiveDarkMode = .inactive
+            isAnnouncingAdaptiveDarkMode = false
             return
         }
 
@@ -70,6 +74,18 @@ final class WebContentAddressBarViewModel: ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .assign(to: \.isReaderViewActive, on: self)
+            .store(in: &cancellables)
+
+        tab.$adaptiveDarkMode
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .assign(to: \.adaptiveDarkMode, on: self)
+            .store(in: &cancellables)
+
+        tab.$isAnnouncingAdaptiveDarkMode
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .assign(to: \.isAnnouncingAdaptiveDarkMode, on: self)
             .store(in: &cancellables)
 
         let alwaysShowURLPathPublisher = NotificationCenter.default
@@ -205,10 +221,13 @@ struct WebContentAddressBarView: View {
     @State private var memoryMenuAnchorView: NSView?
     @State private var isMemoryMenuShown = false
     @State private var isMemoryButtonHovering = false
+    @State private var isSiteMemoryCollecting = true
     @State private var showCopyConfirmation = false
     @StateObject private var lottieState = LottieAnimationViewState()
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
 
     private let onAnchorResolved: ((NSView?) -> Void)?
 
@@ -244,7 +263,7 @@ struct WebContentAddressBarView: View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(displayText)
-                    .font(.system(size: 13))
+                    .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title)))
                     .foregroundColor(displayTextColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -269,11 +288,12 @@ struct WebContentAddressBarView: View {
                     memoryMenuButton
                     copyURLButton
                     menuButton
+                    adaptiveDarkModeButton
                 }
                 .overlay { touchRevealSurface }
             }
         }
-        .frame(height: 26)
+        .frame(height: textSize.rowHeight(InterfaceTextSize.Base.Height.addressBar))
         .background(progressBackgroundInline)
         .background(backgroundShape)
         .background(anchorBackground)
@@ -386,6 +406,10 @@ struct WebContentAddressBarView: View {
         if viewModel.displayText.isEmpty {
             return ""
         }
+        if viewModel.isAnnouncingAdaptiveDarkMode, viewModel.adaptiveDarkMode.isDarkened,
+           browserState?.isIncognito == false {
+            return AdaptiveDarkModePageState.announcementText
+        }
         return viewModel.displayText
     }
 
@@ -451,6 +475,22 @@ struct WebContentAddressBarView: View {
         }
     }
 
+    /// Shown during the tab's announcement, otherwise hover-gated like the
+    /// other controls.
+    @ViewBuilder
+    private var adaptiveDarkModeButton: some View {
+        // No button in private windows: the choice would persist beyond them.
+        if viewModel.adaptiveDarkMode != .inactive, browserState?.isIncognito == false {
+            let isShown = viewModel.isAnnouncingAdaptiveDarkMode || isHoverActive || isMenuShown
+            AdaptiveDarkModeButtonView(
+                state: viewModel.adaptiveDarkMode,
+                action: { currentTab?.toggleAdaptiveDarkMode() }
+            )
+            .opacity(isShown ? 1 : 0)
+            .animation(.easeInOut(duration: 0.15), value: isShown)
+        }
+    }
+
     @ViewBuilder
     private var memoryMenuButton: some View {
         if let browserState,
@@ -472,7 +512,7 @@ struct WebContentAddressBarView: View {
                     isMenuShown = isPresented
                 }
             } label: {
-                Image("memory-manage-icon")
+                Image(SiteMemoryMenuActions.buttonImageName(isCollecting: isSiteMemoryCollecting))
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
@@ -488,7 +528,17 @@ struct WebContentAddressBarView: View {
             .opacity(isHoverActive || isMenuShown ? 1 : 0)
             .animation(.easeInOut(duration: 0.15), value: isHoverActive || isMenuShown)
             .accessibilityLabel(title)
+            .onAppear(perform: refreshSiteMemoryIcon)
+            .onChange(of: currentTab?.url) { refreshSiteMemoryIcon() }
+            .onReceive(NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
+                .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
+                .receive(on: DispatchQueue.main)) { _ in refreshSiteMemoryIcon() }
         }
+    }
+
+    private func refreshSiteMemoryIcon() {
+        isSiteMemoryCollecting = SiteMemoryMenuActions.current(
+            browserState: browserState, urlString: currentTab?.url ?? "")?.isCollecting ?? true
     }
 
     @ViewBuilder
@@ -693,6 +743,38 @@ private struct ReaderButtonView: View {
         .animation(.easeInOut(duration: 0.15), value: isAddressBarHovering || isMenuShown)
         .animation(.easeInOut(duration: 0.15), value: isButtonHovering)
         .animation(.easeInOut(duration: 0.15), value: isActive)
+    }
+}
+
+private struct AdaptiveDarkModeButtonView: View {
+    let state: AdaptiveDarkModePageState
+    let action: () -> Void
+
+    @State private var isButtonHovering = false
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color(.sidebarTabHovered))
+                    .opacity(isButtonHovering ? 1 : 0)
+                if let icon = state.icon {
+                    Image(nsImage: icon)
+                        .renderingMode(.template)
+                        .foregroundStyle(ThemedColor.textPrimary.swiftUIColor(theme: theme, appearance: appearance))
+                        .opacity(state.isDarkened ? 1 : 0.4)
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .onHover { isButtonHovering = $0 }
+        .animation(.easeInOut(duration: 0.15), value: state)
+        .help(state.buttonTitle)
+        .accessibilityLabel(state.buttonTitle)
+        .accessibilityIdentifier("addressBar.adaptiveDarkMode")
     }
 }
 

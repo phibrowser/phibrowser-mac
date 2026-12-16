@@ -2693,6 +2693,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             || ApplicationState.shared.isGuest
     }
 
+    func isMemoryCollectionEnabled(forProfileId profileId: String) -> Bool {
+        MainActor.assumeIsolated { ProfileMemoryCollection.isEnabled(profileID: profileId) }
+    }
+
     /// Returns the current Phi account identity from the same per-account
     /// profile cache used by the Mac account settings page. The ID-token
     /// identity covers the short window before the init prefetch completes.
@@ -3811,6 +3815,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         ) { _ in
             Task { @MainActor in PhiChromiumCoordinator.shared.invalidateSyncKeyController() }
         }
+        // Another account has its own memory switches: Lexington must not keep
+        // the previous account's answer until its next re-read.
+        NotificationCenter.default.addObserver(
+            forName: .mainAccountChanged, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ProfileMemoryCollection.notifyChanged(
+                    profileIDs: ProfileManager.shared.profiles.map(\.profileId))
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .loginStatusRefreshCompleted, object: nil, queue: .main
@@ -4183,6 +4197,18 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func tabLeftGroup(_ windowId: Int64, tabId: Int64, tokenHex: String) {
         dispatchGroupAction(.tabLeftGroup(tabId: tabId.intValue, token: tokenHex),
                             windowId: windowId)
+    }
+
+    @objc(showBrowserFullscreenExitHint:toastId:message:keycap:)
+    func showBrowserFullscreenExitHint(_ windowId: Int64, toastId: String,
+                                       message: String, keycap: String) -> Bool {
+        guard Thread.isMainThread, !message.isEmpty, let id = UUID(uuidString: toastId),
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId))
+        else { return false }
+        // A background Space must not present a hint over the current one.
+        guard controller.isPresentedOrLegacy else { return true }
+        return OverlayToastCenter.shared.showBrowserFullscreenExitHint(
+            message: message, keycap: keycap, id: id, windowId: controller.windowId)
     }
 
     @objc(showToast:windowId:toastId:message:shareURL:duration:)

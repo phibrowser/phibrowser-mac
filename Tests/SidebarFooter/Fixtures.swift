@@ -8,8 +8,9 @@ enum SidebarPosition { static let isOnRight = false }
 enum PhiPreferences {
     enum GeneralSettings: String {
         case sidebarBottomBarShowsProfile, sidebarBottomBarShowsDownloads
-        case sidebarBottomBarShowsMemory, sidebarBottomBarShowsFeedback
+        case sidebarBottomBarShowsMemory, sidebarBottomBarShowsFeedback, sidebarBottomBarShowsChat
         var defaultValue: Bool { true }
+        static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
     }
 }
 class ApplicationState { static let shared = ApplicationState(); let isGuest = false }

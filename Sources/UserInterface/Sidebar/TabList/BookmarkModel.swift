@@ -216,6 +216,12 @@ class Bookmark: WebContentRepresentable {
             faviconSnapshotUpdater?(data)
         }
     }
+
+    /// Mirrors the favicon stored on this bookmark's row without writing it back.
+    func applyStoredFaviconData(_ data: Data?) {
+        guard cachedFaviconData != data else { return }
+        cachedFaviconData = data
+    }
     
     private func setupObservers<Wrapper: WebContentWrapper & NSObject>(for wrapper: Wrapper?) {
         cancellables.forEach { $0.cancel() }
@@ -344,9 +350,9 @@ class BookmarkManager: ObservableObject {
         Task { @MainActor [weak self, weak store] in
             guard let self, let store, self.localStore != nil else { return }
             store.bookmarksPublisher(profileId: scope.profileId, spaceId: scope.spaceId,
-                                     onLastSeenChange: { [weak self] rows in
+                                     onRowMetadataChange: { [weak self] rows in
                     guard let self, self.localStore != nil else { return }
-                    self.applyLastSeenUpdates(from: rows)
+                    self.applyRowMetadataUpdates(from: rows)
                 })
                 .sink { [weak self] bookmarkModels in
                     guard let self, self.localStore != nil else { return }
@@ -432,7 +438,6 @@ class BookmarkManager: ObservableObject {
                   left.secondaryTitle == right.secondaryTitle,
                   left.splitExtraPanes == right.splitExtraPanes,
                   left.profileId == right.profileId,
-                  left.cachedFaviconData == right.cachedFaviconData,
                   left.isFolder == right.isFolder,
                   bookmarkTreesMatch(left.children, right.children) else {
                 return false
@@ -442,11 +447,12 @@ class BookmarkManager: ObservableObject {
         return true
     }
 
-    /// Keep Search Tabs recency current without mapping or comparing the sidebar tree.
-    private func applyLastSeenUpdates(from rows: [TabDataModel]) {
+    /// Keep Search Tabs recency and row favicons current without mapping or comparing the sidebar tree.
+    private func applyRowMetadataUpdates(from rows: [TabDataModel]) {
         for row in rows {
             guard let bookmark = bookmarkIndex[row.guid], !bookmark.isFolder else { continue }
             if bookmark.lastSeen != row.lastSeen { bookmark.lastSeen = row.lastSeen }
+            bookmark.applyStoredFaviconData(row.favicon)
         }
     }
 
@@ -459,6 +465,7 @@ class BookmarkManager: ObservableObject {
                 if existing.folderIconName != bookmark.folderIconName {
                     existing.folderIconName = bookmark.folderIconName
                 }
+                existing.applyStoredFaviconData(bookmark.cachedFaviconData)
             }
             bookmark.children.forEach(traverse)
         }

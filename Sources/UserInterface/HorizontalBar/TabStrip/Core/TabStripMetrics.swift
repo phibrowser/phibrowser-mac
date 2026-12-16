@@ -8,9 +8,11 @@ import AppKit
 enum TabStripMetrics {
     // Global constants for the tab strip container.
     enum Strip {
-        static let tabHeight: CGFloat = 32
+        static var tabHeight: CGFloat {
+            InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.tabStripTab)
+        }
         static let bottomSpacing: CGFloat = 4
-        static let height: CGFloat = tabHeight + bottomSpacing
+        static var height: CGFloat { tabHeight + bottomSpacing }
         static let insets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         static let backgroundColor = NSColor.clear
 
@@ -54,13 +56,20 @@ enum TabStripMetrics {
 
     // Layout constants for tab content.
     enum Content {
-        static let faviconSize = CGSize(width: 16, height: 16)
-        static let faviconCornerRadius: CGFloat = 4
+        /// Pinned tabs, compact split cells and menus keep the base size.
+        static let baseFaviconSize = CGSize(width: InterfaceTextSize.Base.Icon.favicon,
+                                            height: InterfaceTextSize.Base.Icon.favicon)
+        static var faviconSize: CGSize {
+            let side = InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+            return CGSize(width: side, height: side)
+        }
+        /// The image inside a favicon slot, matching the sidebar's.
+        static let baseFaviconImageSize: CGFloat = 14
+        static var faviconImageSize: CGFloat { InterfaceTextSize.current.faviconSize(baseFaviconImageSize) }
         static let faviconLeading: CGFloat = 6
 
-        static let titleFontSize: CGFloat = 13
-        static let titleFont = NSFont.systemFont(ofSize: titleFontSize, weight: .regular)
-        static let titleHeight: CGFloat = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+        static var titleFont: NSFont { InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title) }
+        static var titleHeight: CGFloat { InterfaceTextSize.current.lineHeight(InterfaceTextSize.Base.Font.title) }
         static let titleToFavicon: CGFloat = 8
         static let titleTrailing: CGFloat = 10
         static let titleToCloseButton: CGFloat = 6
@@ -79,9 +88,12 @@ enum TabStripMetrics {
             DefaultColors.separator.color(for: appearance)
         }
 
-        // FaviconLeading 6 + FaviconSize 16 + titleToCloseButton 6
-        // + CloseButtonSize 24 + CloseButtonTrailing 4 = 56, with 8pt slack.
-        static let compactModeThreshold: CGFloat = 64
+        /// Favicon, title gap and close button, with 8pt slack: 64 at the
+        /// base text size.
+        static var compactModeThreshold: CGFloat {
+            faviconLeading + faviconSize.width + titleToCloseButton
+                + closeButtonSize.width + closeButtonTrailing + 8
+        }
         /// Merged split cells lay that same content out once per pane, so
         /// the compact cutoff scales with the pane count: below this, the
         /// per-pane hover close buttons (at each pane's trailing edge) would

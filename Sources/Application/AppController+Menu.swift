@@ -1487,11 +1487,13 @@ extension AppController {
             return
         }
         SaveForLaterService.save(tab: tab, in: state)
+        SaveForLaterService.captureSaveRequested(from: .fileMenu)
     }
 
     @MainActor
     @objc func openSaveForLaterLibrary(_ sender: Any?) {
-        SaveForLaterService.openLibrary()
+        guard SaveForLaterService.openLibrary() else { return }
+        SaveForLaterService.captureLibraryOpened(from: .fileMenu)
     }
 
     /// A page-action row: reports the page it was chosen on to the channel

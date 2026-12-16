@@ -171,6 +171,168 @@ final class OmniBoxThemeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(background.phi.selectedColor)[blue, .dark], NSColor(hex: 0x000000))
     }
 
+    func testTabTitleAndSwitchableURLsRenderTheSameUntintedIcon() throws {
+        let url = "https://www.163.com/news/article/LDS1H36G000189FH.html"
+        let key = "phi:phi-icon-mail"
+        let expected = try XCTUnwrap(IconPickerSelection.fromStorageValue(key)?.image(size: SideTabFaviconView.imageSize))
+        let row: [String: Any] = [
+            "contents": url, "description": "Original", "customTitle": "test",
+            "destinationUrl": url, "fillIntoEdit": url, "customIcon": key, "hasTabMatch": true,
+            "type": "open-tab"
+        ]
+        let tableRow = NSTableRowView(frame: NSRect(x: 0, y: 0, width: 740, height: 40))
+        let cell = OmniBoxSuggestionCellView(
+            suggestion: OmniBoxSuggestion(chromiumDic: row), index: 0, showsSwitchToTabHint: true)
+        cell.frame = tableRow.bounds
+        tableRow.addSubview(cell)
+        tableRow.isSelected = true
+        let imageView = try XCTUnwrap(Self.firstSubview(of: NSImageView.self, in: cell))
+        for type in ["open-tab", "url-what-you-typed", "history-url", "history-title"] {
+            var match = row
+            match["type"] = type
+            let suggestion = OmniBoxSuggestion(chromiumDic: match)
+            cell.configure(with: suggestion, index: 0)
+            XCTAssertEqual(suggestion.url, url)
+            XCTAssertTrue(suggestion.swapContentsAndDescription)
+            XCTAssertEqual(suggestion.subtitle, "test")
+            XCTAssertEqual(suggestion.fillIntoEdit, url)
+            XCTAssertFalse(cell.isSwitchToTabViewHiddenForTesting)
+            XCTAssertEqual(imageView.image, expected, type)
+            XCTAssertNil(imageView.contentTintColor, type)
+        }
+
+        var unresolved = row
+        unresolved["type"] = "url-what-you-typed"
+        unresolved["customIcon"] = nil
+        unresolved["customTitle"] = nil
+        let fallback = OmniBoxSuggestion(chromiumDic: unresolved)
+        cell.configure(with: fallback, index: 0)
+        XCTAssertNil(fallback.openTabIcon)
+        XCTAssertEqual(fallback.subtitle, "Original")
+        XCTAssertNotEqual(imageView.image, expected)
+        XCTAssertFalse(cell.isSwitchToTabViewHiddenForTesting)
+
+        var unrelated = row
+        unrelated["hasTabMatch"] = false
+        unrelated["type"] = "url-what-you-typed"
+        let plain = OmniBoxSuggestion(chromiumDic: unrelated)
+        cell.configure(with: plain, index: 0)
+        XCTAssertNil(plain.openTabIcon)
+        XCTAssertEqual(plain.subtitle, "Original")
+        XCTAssertFalse(plain.swapContentsAndDescription)
+        XCTAssertNotEqual(imageView.image, expected)
+        XCTAssertTrue(cell.isSwitchToTabViewHiddenForTesting)
+    }
+
+    func testPinTitleUsesAvailableSpaceBeforeSwitchHint() throws {
+        let title = Array(repeating: "A long page title for a pinned tab", count: 3).joined(separator: " | ")
+        let pin = OmniBoxSuggestion(chromiumDic: [
+            "type": "bookmark-title", "contents": "example.com", "description": title,
+            "swapContentsAndDescription": true,
+            "destinationUrl": "https://example.com", "fillIntoEdit": "", "line": 0,
+            "phiV2": ["presentationID": "p", "request": UInt64(1), "revision": UInt64(1),
+                      "resultId": "r", "kind": "pin"] as [String: Any],
+        ])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = try XCTUnwrap(window.contentView)
+        let suggestions = OmniBoxSuggestionView(frame: host.bounds)
+        suggestions.autoresizingMask = [.width, .height]
+        host.addSubview(suggestions)
+        suggestions.updateSuggestions([pin], selectedIndex: 0, dataSourceChanged: true)
+
+        for width: CGFloat in [1440, 540] {
+            window.setContentSize(NSSize(width: width, height: 200))
+            host.layoutSubtreeIfNeeded()
+            let cell = try XCTUnwrap(Self.firstSubview(of: OmniBoxSuggestionCellView.self, in: suggestions))
+            let label = try XCTUnwrap(Self.firstSubview(of: NSTextField.self, in: cell))
+            let subtitle = try XCTUnwrap(label.superview?.subviews.compactMap { $0 as? NSTextField }
+                .first { $0.stringValue == "- example.com" })
+            let hint = try XCTUnwrap(Self.firstSubview(of: SwitchToTabView.self, in: cell))
+            XCTAssertEqual(label.stringValue, title)
+            XCTAssertFalse(hint.isHidden)
+            XCTAssertFalse(subtitle.isHidden)
+            XCTAssertGreaterThanOrEqual(subtitle.frame.width, subtitle.intrinsicContentSize.width)
+            XCTAssertLessThanOrEqual(label.frame.maxX, subtitle.frame.minX)
+            XCTAssertLessThanOrEqual(subtitle.frame.maxX, hint.frame.minX)
+            XCTAssertLessThanOrEqual(cell.convert(cell.bounds, to: suggestions).maxX, width)
+            if width == 1440 {
+                XCTAssertGreaterThanOrEqual(label.frame.width, label.intrinsicContentSize.width)
+            } else {
+                XCTAssertLessThan(label.frame.width, label.intrinsicContentSize.width)
+                XCTAssertEqual(subtitle.frame.width, subtitle.intrinsicContentSize.width, accuracy: 1)
+                XCTAssertGreaterThan(label.frame.width, 0)
+            }
+        }
+    }
+
+    func testLongHistoryTitleLeavesRoomForURLOnHover() throws {
+        let title = String(repeating: "A long history page title ", count: 8)
+        let url = "example.com/articles/a-long-path-to-the-current-page"
+        let history = OmniBoxSuggestion(chromiumDic: [
+            "type": "history-url", "contents": url, "description": title,
+            "swapContentsAndDescription": true, "destinationUrl": "https://\(url)",
+            "deletable": true, "hasTabMatch": true,
+        ])
+        let cell = OmniBoxSuggestionCellView(suggestion: history, index: 0, showsSwitchToTabHint: true)
+        cell.frame = NSRect(x: 0, y: 0, width: 540, height: 40)
+        cell.configure(with: history, index: 0)
+        let background = try XCTUnwrap(cell.subviews.first as? HoverableView)
+        let subtitle = try XCTUnwrap(background.subviews.compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == "- \(url)" })
+        let hint = try XCTUnwrap(Self.firstSubview(of: SwitchToTabView.self, in: cell))
+        let delete = try XCTUnwrap(Self.firstSubview(of: NSButton.self, in: cell))
+        for hovered in [false, true] {
+            background.hoverStateChanged?(hovered)
+            cell.layoutSubtreeIfNeeded()
+            XCTAssertEqual(delete.isHidden, !hovered)
+            XCTAssertFalse(hint.isHidden)
+            XCTAssertEqual(subtitle.frame.width, 120, accuracy: 1)
+            XCTAssertLessThanOrEqual(subtitle.frame.maxX, hint.frame.minX)
+            if hovered { XCTAssertLessThanOrEqual(hint.frame.maxX, delete.frame.minX) }
+        }
+    }
+
+    func testMixedSuggestionsAllocateURLSpacePerRow() throws {
+        let sharedTitle = String(repeating: "City journal and neighborhood stories ", count: 5)
+        let pages: [(title: String, url: String)] = [
+            ("Weekend walking guide", "example.com/guide"),
+            (sharedTitle, "example.com/alpha"),
+            (sharedTitle, "example.com/beta"),
+            ("Notes", "example.com/" + String(repeating: "long-path/", count: 16) + "report"),
+        ]
+        let rows = pages.enumerated().map { index, page in
+            OmniBoxSuggestion(chromiumDic: [
+                "type": "open-tab", "contents": page.url, "description": page.title, "line": index,
+                "destinationUrl": "https://\(page.url)", "swapContentsAndDescription": true, "hasTabMatch": true,
+            ])
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 280),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = try XCTUnwrap(window.contentView)
+        let suggestions = OmniBoxSuggestionView(frame: host.bounds)
+        host.addSubview(suggestions)
+        suggestions.updateSuggestions(rows, selectedIndex: 2, dataSourceChanged: true)
+        host.layoutSubtreeIfNeeded()
+
+        let table = try XCTUnwrap(Self.firstSubview(of: NSTableView.self, in: suggestions))
+        XCTAssertEqual(table.numberOfRows, pages.count)
+        for (index, page) in pages.enumerated() {
+            let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: false))
+            let background = try XCTUnwrap(Self.firstSubview(of: HoverableView.self, in: cell))
+            let fields = background.subviews.compactMap { $0 as? NSTextField }
+            let title = try XCTUnwrap(fields.first { $0.stringValue == page.title })
+            let url = try XCTUnwrap(fields.first { $0.stringValue == "- \(page.url)" })
+            XCTAssertFalse(url.isHidden)
+            XCTAssertGreaterThanOrEqual(url.frame.width, min(120, url.intrinsicContentSize.width))
+            if page.title == "Notes" {
+                XCTAssertGreaterThanOrEqual(title.frame.width, title.intrinsicContentSize.width)
+                XCTAssertGreaterThan(url.frame.width, 120)
+                XCTAssertLessThan(url.frame.width, url.intrinsicContentSize.width)
+            }
+        }
+    }
+
     func testLongSplitTitleStaysInsideItsRow() throws {
         let longTitle = Array(repeating: "腾讯网 | 青春华章·我们的新长征|天津：闲置楼宇变身创新高地_腾讯新闻", count: 4)
             .joined(separator: " | ")
@@ -196,6 +358,9 @@ final class OmniBoxThemeTests: XCTestCase {
         let cellFrame = cell.convert(cell.bounds, to: suggestionView)
         XCTAssertLessThanOrEqual(cellFrame.maxX, suggestionView.bounds.width)
         XCTAssertFalse(cell.isSwitchToTabViewHiddenForTesting)
+        let label = try XCTUnwrap(Self.firstSubview(of: NSTextField.self, in: cell))
+        let hint = try XCTUnwrap(Self.firstSubview(of: SwitchToTabView.self, in: cell))
+        XCTAssertEqual(hint.frame.minX - label.frame.maxX, 7, accuracy: 1)
     }
 
     private static func firstSubview<View: NSView>(of type: View.Type, in view: NSView) -> View? {

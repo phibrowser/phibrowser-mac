@@ -8,9 +8,10 @@ import XCTest
 @MainActor
 final class TestUndoWindow: SpaceUndoWindow {
     let undoHistory = WindowUndoHistory()
-    private let states: [BrowserState]
+    var states: [BrowserState]
     var shownSpaceId: String?
     var switchSucceeds = true
+    var confirmDeletion: (Space) -> Bool = { _ in false }
     private(set) var switches: [String] = []
 
     init(_ states: [BrowserState]) {
@@ -32,6 +33,10 @@ final class TestUndoWindow: SpaceUndoWindow {
 
     func spaceExists(_ spaceId: String) -> Bool {
         browserState(forSpace: spaceId) != nil
+    }
+
+    func confirmSpaceDeletion(_ space: Space) async -> Bool {
+        confirmDeletion(space)
     }
 
     func show(spaceId: String) async -> Bool {

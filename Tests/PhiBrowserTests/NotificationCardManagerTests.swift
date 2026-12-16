@@ -231,6 +231,125 @@ final class NotificationCardManagerTests: XCTestCase {
         wait(for: [published], timeout: 1)
     }
 
+    func testAgentWorkingCardUpdatesInPlaceForItsOwnerOnly() throws {
+        let messenger = TestMessenger()
+        let manager = NotificationCardManager(now: { 1000 }, messenger: messenger)
+        let reply = manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"title":"Saving to Folio","message":"One","expiresInSeconds":60}"#))
+        let id = try XCTUnwrap(decode(reply)?["notificationId"] as? String)
+        _ = manager.handleAgentRequest(context: agentContext(principalId: "agent-b"))
+
+        let update = #"{"notificationId":"\#(id)","title":"Saving 2 pages to Folio","message":"One\nTwo"}"#
+        XCTAssertEqual(manager.handleAgentWorkingRequest(
+            context: agentContext(payload: update, principalId: "agent-b")),
+            #"{"ok":false,"error":"not_found"}"#)
+        XCTAssertEqual(decode(manager.handleAgentWorkingRequest(
+            context: agentContext(payload: update)))?["notificationId"] as? String, id)
+
+        // The update neither added a card nor moved the working one in front.
+        XCTAssertEqual(manager.count, 2)
+        XCTAssertEqual(manager.oldestTaskId, id)
+        let published = expectation(description: "working card published")
+        DispatchQueue.main.async {
+            let card = manager.allCards.last
+            XCTAssertEqual(card?.kind, .working)
+            XCTAssertNil(card?.buttonTitle)
+            XCTAssertEqual(card?.title, "Saving 2 pages to Folio")
+            XCTAssertEqual(card?.message, "One\nTwo")
+            XCTAssertEqual(card?.expiresAt, 301_000)
+            published.fulfill()
+        }
+        wait(for: [published], timeout: 1)
+        XCTAssertTrue(messenger.agentEvents.isEmpty)
+    }
+
+    func testAgentWorkingCardStaysInFrontOfItsSessionsNewCardsOnly() throws {
+        let manager = NotificationCardManager(now: { 1000 }, messenger: TestMessenger())
+        let working = try XCTUnwrap(decode(manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"title":"Saving"}"#)))?["notificationId"] as? String)
+        let result = try XCTUnwrap(decode(manager.handleAgentRequest(
+            context: agentContext()))?["notificationId"] as? String)
+        XCTAssertEqual(manager.latestTaskId, working)
+        XCTAssertEqual(manager.oldestTaskId, result)
+
+        // Another session's card, and an extension's, go in front as before.
+        let other = try XCTUnwrap(decode(manager.handleAgentRequest(
+            context: agentContext(principalId: "agent-b")))?["notificationId"] as? String)
+        XCTAssertEqual(manager.latestTaskId, other)
+        manager.enqueueCard(envelope: makeCardEnvelope(taskID: "extension"), correlationId: nil)
+        XCTAssertEqual(manager.latestTaskId, "extension")
+
+        // Once the working card is gone, the session's cards lead again.
+        let revoke = #"{"notificationId":"\#(working)"}"#
+        XCTAssertEqual(manager.handleAgentRevokeRequest(context: agentContext(payload: revoke)),
+                       #"{"revoked":true}"#)
+        let next = try XCTUnwrap(decode(manager.handleAgentRequest(
+            context: agentContext()))?["notificationId"] as? String)
+        XCTAssertEqual(manager.latestTaskId, next)
+    }
+
+    func testAgentWorkingCardCannotBeUpdatedOnceClosedOrWhenItIsAnActionCard() throws {
+        let messenger = TestMessenger()
+        let manager = NotificationCardManager(now: { 1000 }, messenger: messenger)
+        let actionId = try XCTUnwrap(decode(manager.handleAgentRequest(
+            context: agentContext()))?["notificationId"] as? String)
+        XCTAssertEqual(manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"notificationId":"\#(actionId)","title":"Saving"}"#)),
+            #"{"ok":false,"error":"not_found"}"#)
+
+        let id = try XCTUnwrap(decode(manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"title":"Saving"}"#)))?["notificationId"] as? String)
+        let closed = expectation(description: "working card closed")
+        DispatchQueue.main.async {
+            if let card = manager.latestCard {
+                manager.decide(card: card, decision: .reject)
+            }
+            closed.fulfill()
+        }
+        wait(for: [closed], timeout: 1)
+        XCTAssertEqual(decode(messenger.agentEvents.last?.payload ?? "")?["notificationId"] as? String, id)
+        XCTAssertEqual(decode(messenger.agentEvents.last?.payload ?? "")?["decision"] as? String, "reject")
+        XCTAssertEqual(manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"notificationId":"\#(id)","title":"Saving"}"#)),
+            #"{"ok":false,"error":"not_found"}"#)
+        XCTAssertEqual(manager.count, 1)
+    }
+
+    func testAgentWorkingAndRevokeRejectBadCallers() {
+        let manager = NotificationCardManager()
+        XCTAssertEqual(manager.handleAgentWorkingRequest(context: agentContext(principalId: nil)),
+                       #"{"ok":false,"error":"agent_session_required"}"#)
+        XCTAssertEqual(manager.handleAgentRevokeRequest(context: agentContext(senderId: "extension")),
+                       #"{"ok":false,"error":"agent_session_required"}"#)
+        for payload in ["{}", #"{"title":" "}"#, #"{"title":"Saving","expiresInSeconds":0}"#] {
+            XCTAssertEqual(manager.handleAgentWorkingRequest(context: agentContext(payload: payload)),
+                           #"{"ok":false,"error":"invalid_params"}"#)
+        }
+        for payload in ["{}", #"{"notificationId":""}"#] {
+            XCTAssertEqual(manager.handleAgentRevokeRequest(context: agentContext(payload: payload)),
+                           #"{"ok":false,"error":"invalid_params"}"#)
+        }
+        XCTAssertEqual(manager.count, 0)
+    }
+
+    func testAgentRevokeTakesDownOnlyTheCallersCardWithoutDecision() throws {
+        let messenger = TestMessenger()
+        let manager = NotificationCardManager(now: { 1000 }, messenger: messenger)
+        let id = try XCTUnwrap(decode(manager.handleAgentWorkingRequest(context: agentContext(payload:
+            #"{"title":"Saving"}"#)))?["notificationId"] as? String)
+        let revoke = #"{"notificationId":"\#(id)"}"#
+
+        XCTAssertEqual(manager.handleAgentRevokeRequest(
+            context: agentContext(payload: revoke, principalId: "agent-b")), #"{"revoked":false}"#)
+        XCTAssertEqual(manager.count, 1)
+        XCTAssertEqual(manager.handleAgentRevokeRequest(context: agentContext(payload: revoke)),
+                       #"{"revoked":true}"#)
+        XCTAssertEqual(manager.handleAgentRevokeRequest(context: agentContext(payload: revoke)),
+                       #"{"revoked":false}"#)
+        XCTAssertEqual(manager.count, 0)
+        XCTAssertTrue(messenger.agentEvents.isEmpty)
+    }
+
     func testWorkingCardHasNoButtonAndUnknownKindFallsBackToAction() {
         let manager = NotificationCardManager(maxQueueSize: 5, now: { 1000 }, messenger: TestMessenger())
         manager.enqueueCard(

@@ -226,6 +226,12 @@ struct CommandDispatcher {
                 return true
             }
             return false
+        case .IDC_CLOSE_WINDOW:
+            // Chromium would close the presented Space's window on its own,
+            // before the other Spaces' pages are asked.
+            guard windowController.isHosted, let shell = windowController.window else { return false }
+            shell.performClose(nil)
+            return true
         case .IDC_CLOSE_TAB:
             if (windowController as? SpaceSessionWindowController)?.handleCloseTab() == true {
                 return true
@@ -328,6 +334,7 @@ struct CommandDispatcher {
                 return false
             }
             SaveForLaterService.save(tab: tab, in: state)
+            SaveForLaterService.captureSaveRequested(from: .shortcut)
             return true
         case .PHI_SPLIT_WITH_NEW_TAB:
             return windowController.browserState.splitFocusedTabWithNewTab()

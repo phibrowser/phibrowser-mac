@@ -272,8 +272,8 @@ import Foundation
         precondition(closingPanel.cancelled && !validate(pendingPanel))
         precondition(retiring.current() == nil && !retiring.attach() && !retiring.spawn())
         precondition(!retiring.finish(activate: true) && !retiring.resume(tab, command: retiring.request))
-        precondition(tab.operations.filter { $0 == "close" }.count == 1)
-        precondition(tab.operations.last == "close")
+        precondition(windows[1]!.tabs.isEmpty, "A hidden browser must close with its last page")
+        precondition(!tab.operations.contains("close"))
         precondition(ApplicationState.promotions == 0)
         precondition(windows.values.allSatisfy { $0.slot?.isAthenaSidebarHidden == true })
         drives.driver = sibling.guid
@@ -362,7 +362,7 @@ import Foundation
         registry.send(denied, 2, "return", ["attachmentId": first])
         precondition(denied.results[2] == "error")
         precondition(latest.isAthenaSidebarHidden && latest.returned == nil)
-        precondition(hidden.operations == ["close"])
+        precondition(latest.visibleController!.tabs.isEmpty && hidden.operations.isEmpty)
         ApplicationState.mayPromote = true
         let watcher = AgentDirectConnection(), driver = AgentDirectConnection()
         registry.send(watcher, 1, "watch", [:])
@@ -430,6 +430,9 @@ import Foundation
         drives.driver = sibling.guid
         let source = windows[2]!
         source.window?.isVisible = true
+        source.splits = [.init(tabIds: [sibling.guid, 42])]
+        precondition(!registry.canOfferToAthena(sibling))
+        source.splits = []
         registry.offerToAthena(sibling)
         precondition(watcher.events.last?.0 == SidebarCommand.prefix + "offer")
         let offer = payload(watcher.events.last!.1)

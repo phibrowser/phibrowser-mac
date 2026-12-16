@@ -155,17 +155,10 @@ struct AboutView: View {
             Spacer(minLength: 28)
 
             VStack(spacing: 18) {
-                AboutConchView(mapping: selectedMapping)
-                    .frame(width: 112, height: 120)
-                    .overlay(alignment: .top) {
-                        if AboutSantaHat.isVisible(on: currentDate) {
-                            AboutSantaHat()
-                                .scaleEffect(0.88, anchor: .bottom)
-                                .offset(x: 8, y: -20)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                AboutConchLogo(
+                    mapping: selectedMapping,
+                    showsSantaHat: AboutSantaHat.isVisible(on: currentDate)
+                )
                     .padding(.bottom, 10)
                     .accessibilityLabel(Text(NSLocalizedString(
                         "about.conch.accessibilityLabel",
@@ -222,8 +215,30 @@ struct AboutView: View {
     }
 }
 
+private struct AboutConchLogo: View {
+    let mapping: AboutConchMapping
+    let showsSantaHat: Bool
+    @State private var frame = (row: 5, column: 5)
+
+    var body: some View {
+        AboutConchView(mapping: mapping) { row, column in
+            guard frame != (row, column) else { return }
+            frame = (row, column)
+        }
+        .frame(width: 112, height: 120)
+        .overlay(alignment: .top) {
+            if showsSantaHat {
+                AboutSantaHat(row: frame.row, column: frame.column)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 private struct AboutSantaHat: View {
-    private let furShadow = Color(red: 0.83, green: 0.80, blue: 0.79)
+    let row: Int
+    let column: Int
 
     static func isVisible(on date: Date, timeZone: TimeZone = .current) -> Bool {
         var calendar = Calendar(identifier: .gregorian)
@@ -233,57 +248,25 @@ private struct AboutSantaHat: View {
         return components.month == 12 && (1...26).contains(day)
     }
 
+    // The 3D hat is rendered from the same 10 × 10 viewpoints as setting_<row>-<column>.
+    // Each cell includes the crown offset and the conch's occlusion of the rear brim.
+    private static let atlas = NSImage(named: "about-santa-hat")?.cgImage(
+        forProposedRect: nil, context: nil, hints: nil
+    )
+
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Path { path in
-                path.move(to: CGPoint(x: 6, y: 32))
-                path.addQuadCurve(to: CGPoint(x: 16, y: 10), control: CGPoint(x: 10, y: 18))
-                path.addCurve(to: CGPoint(x: 48, y: 14), control1: CGPoint(x: 25, y: -3), control2: CGPoint(x: 40, y: 2))
-                path.addQuadCurve(to: CGPoint(x: 51, y: 23), control: CGPoint(x: 51, y: 18))
-                path.addQuadCurve(to: CGPoint(x: 37, y: 17), control: CGPoint(x: 44, y: 21))
-                path.addQuadCurve(to: CGPoint(x: 45, y: 38), control: CGPoint(x: 39, y: 28))
-                path.closeSubpath()
+        if let atlas = Self.atlas {
+            let width = atlas.width / 10
+            let height = atlas.height / 10
+            let cell = CGRect(x: (column - 1) * width, y: (row - 1) * height, width: width, height: height)
+            if let image = atlas.cropping(to: cell) {
+                Image(decorative: image, scale: 2)
+                    .resizable()
+                    .frame(width: 96, height: 64)
+                    .shadow(color: .black.opacity(0.17), radius: 2, x: 0, y: 1)
+                    .offset(x: 4, y: -24)
             }
-            .fill(RadialGradient(
-                colors: [Color(red: 0.99, green: 0.33, blue: 0.35), Color(red: 0.66, green: 0.04, blue: 0.15)],
-                center: UnitPoint(x: 0.35, y: 0.24),
-                startRadius: 2,
-                endRadius: 31
-            ))
-
-            Path { path in
-                path.move(to: CGPoint(x: 37, y: 17))
-                path.addQuadCurve(to: CGPoint(x: 45, y: 38), control: CGPoint(x: 39, y: 28))
-                path.addLine(to: CGPoint(x: 33, y: 36))
-                path.addQuadCurve(to: CGPoint(x: 37, y: 17), control: CGPoint(x: 33, y: 28))
-            }
-            .fill(Color(red: 0.47, green: 0.02, blue: 0.09).opacity(0.30))
-
-            Path { path in
-                path.move(to: CGPoint(x: 4, y: 3))
-                path.addQuadCurve(to: CGPoint(x: 42, y: 2), control: CGPoint(x: 22, y: -0.5))
-                path.addCurve(to: CGPoint(x: 42, y: 10), control1: CGPoint(x: 48, y: 2.5), control2: CGPoint(x: 47, y: 10))
-                path.addQuadCurve(to: CGPoint(x: 5, y: 11), control: CGPoint(x: 23, y: 9))
-                path.addCurve(to: CGPoint(x: 4, y: 3), control1: CGPoint(x: -1, y: 11.5), control2: CGPoint(x: -1, y: 4))
-            }
-            .fill(LinearGradient(colors: [.white, furShadow], startPoint: .top, endPoint: .bottom))
-            .frame(width: 46, height: 12)
-            .rotationEffect(.degrees(9))
-            .position(x: 26, y: 35)
-
-            Circle()
-                .fill(RadialGradient(
-                    colors: [.white, furShadow],
-                    center: .topLeading,
-                    startRadius: 2,
-                    endRadius: 12
-                ))
-                .frame(width: 11, height: 11)
-                .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 0.5)
-                .position(x: 51, y: 23)
         }
-        .frame(width: 57, height: 45)
-        .shadow(color: .black.opacity(0.17), radius: 2, x: 0, y: 1)
     }
 }
 
@@ -300,9 +283,11 @@ private struct AboutConchMapping: Equatable {
 /// Interactive logo using the existing multi-angle conch frames.
 private struct AboutConchView: NSViewControllerRepresentable {
     let mapping: AboutConchMapping
+    let onFrameDisplayed: (Int, Int) -> Void
 
     func makeNSViewController(context: Context) -> AboutConchViewController {
         let controller = AboutConchViewController()
+        controller.onFrameDisplayed = onFrameDisplayed
         controller.updateMapping(mapping)
         return controller
     }

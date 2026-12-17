@@ -4463,6 +4463,7 @@ class WebContentHostView: NSView {
         private enum State { case active, detaching, invalid, finished }
         private var state = State.active
         private var observation: CALayer?
+        fileprivate weak var inspector: NSPanel?
         private var viewport = CGSize.zero
 
         // Chromium supplies only the top-level page's compositor output.
@@ -4539,7 +4540,22 @@ class WebContentHostView: NSView {
             discardObservation()
             let detached = detach()
             state = .finished
+            // Closing can synchronously deliver Chromium's detach callback.
+            // Release the lease first, even on a failed return or a park.
+            defer {
+                inspector?.close()
+                inspector = nil
+            }
             if let page, WebContentHostView.presentation(of: page) === self {
+                // Admission requires a visible page. Undo the loan's hide
+                // independently of whether this host may mount it again.
+                // A replacement, a new parent or a DevTools layout owns its
+                // own visibility and must never be changed by a late return.
+                if page.superview == nil ||
+                    (page.superview === host && host?.remotePresentation === self &&
+                     host?.subviews.count == 1 && host?.isFrameSyncPaused == false) {
+                    page.isHidden = false
+                }
                 objc_setAssociatedObject(page, &WebContentHostView.presentationKey, nil, .OBJC_ASSOCIATION_ASSIGN)
             }
             guard let host, host.remotePresentation === self else { return false }
@@ -4586,6 +4602,12 @@ class WebContentHostView: NSView {
     @objc(phiObservationLayerForPage:viewport:)
     func observationLayer(for page: NSView, viewport: NSSize) -> CALayer? {
         remotePresentation?.observe(page, viewport: viewport)
+    }
+
+    static func trackRemoteInspector(_ panel: NSPanel, for page: NSView) -> Bool {
+        guard let lease = presentation(of: page), lease.matches(page) else { return false }
+        lease.inspector = panel
+        return true
     }
 
     static func isRemotelyPresented(_ page: NSView) -> Bool {

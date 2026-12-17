@@ -291,6 +291,16 @@ final class PageScreenshotServiceTests: XCTestCase {
         XCTAssertTrue(fixture.calls.allSatisfy { $0.timeout > 0 && $0.timeout <= 15 })
     }
 
+    func testCDPCaptureConvertsCSSClipToZoomedDIPs() async throws {
+        let fixture = CDPFixture(data: try png().base64EncodedString())
+        fixture.size = ["x": 0, "y": 0, "width": 1000, "height": 2000]
+        fixture.viewport["zoom"] = 0.9
+        fixture.dpr = 1.8
+        _ = try await capture(fixture)
+        let clip = try XCTUnwrap(fixture.calls.first { $0.method == "Page.captureScreenshot" }?.params["clip"] as? [String: Double])
+        XCTAssertEqual(clip, ["x": 0, "y": 0, "width": 900, "height": 1800, "scale": 1])
+    }
+
     func testCDPCaptureFitsRetinaLongPagesInBothOrientations() async throws {
         for (width, height) in [(1719, 8718), (8718, 1719)] {
             let fixture = CDPFixture(data: try png().base64EncodedString())

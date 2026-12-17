@@ -210,6 +210,9 @@ final class PageScreenshotService {
             throw AppDevToolsPageSession.SessionError.commandFailed("Invalid screenshot page dimensions")
         }
         var clipRect = CGRect(x: x, y: y, width: rawWidth, height: rawHeight)
+        // captureScreenshot reads the clip in DIPs, which include browser zoom; everything here is CSS px.
+        let zoom = ((metrics["cssVisualViewport"] as? [String: Any]).flatMap { finiteNumber($0["zoom"]) })
+            .flatMap { $0 > 0 ? $0 : nil } ?? 1
         func readViewport(_ metrics: [String: Any]) async throws -> PageScreenshotViewport {
             let info = try await send("Runtime.evaluate", params: [
                 "expression": "({scrollbarWidth: Math.max(0, window.innerWidth - document.documentElement.clientWidth), scrollbarHeight: Math.max(0, window.innerHeight - document.documentElement.clientHeight), scale: window.visualViewport ? window.visualViewport.scale : 1})",
@@ -300,7 +303,8 @@ final class PageScreenshotService {
         }
         let shot = try await send("Page.captureScreenshot", params: [
             "format": "png", "fromSurface": true, "captureBeyondViewport": true,
-            "clip": ["x": clipRect.minX, "y": clipRect.minY, "width": width, "height": height, "scale": scale],
+            "clip": ["x": clipRect.minX * zoom, "y": clipRect.minY * zoom, "width": width * zoom, "height": height * zoom,
+                     "scale": scale],
         ])
         guard let base64 = shot["data"] as? String,
               base64.hasPrefix("iVBORw0KGgo"), base64.utf8.count <= maxBase64Bytes else {

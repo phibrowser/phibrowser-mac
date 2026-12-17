@@ -150,8 +150,9 @@ each returned handle. The former native lab and single-document loopback
 protocols were removed to prevent launchers falling back to a weaker
 document admission path. The layer probe above remains development-only.
 
-From 2026-12-16 the browser compiles the unmodified public header from
-`chromium-phibrowser` commit `a949a37e255d8e396be6378d4816aff6fa213534`.
+From 2026-12-17 the browser uses the ABI 1 header with the optional
+`PhiEmbeddedViewDevelopmentChat` capability (bit 3). Packaged documents
+work with the earlier ABI 1 framework without that capability.
 Keep `Sources/ChromiumBridge/phi_embedded_view_bridge.h` byte-identical to
 `chrome/app_shim/phi_embedded_view_bridge.h` when updating this pin. Its
 license is in `Vendor/Chromium-LICENSE.txt`. Import it through
@@ -234,7 +235,7 @@ still activates, a returned temporary Space appears and Chat accepts
 keyboard input with Athena in front.
 
 Each UTF-8 JSON line on stdin carries a lowercase document UUID in `id`
-and an operation in `op`. Open, resize and close are limited to 8192 bytes
+and an operation in `op`. Standard open, resize and close use up to 8192 bytes
 including LF. Open specifies dimensions from 1 to 4096, a Reader boolean
 and an approved `chrome-untrusted` URL. Chat and settings require Reader
 off. Reader and its isolated player require Reader on. Only the player may
@@ -242,6 +243,23 @@ supply a `playerURL`, restricted to canonical YouTube or Bilibili embeds.
 Up to 32 documents may be pending or attached. A pending close skips
 creation. Invalid commands, duplicate active IDs and capacity violations
 terminate the guest.
+
+Since 2026-12-17 a separate development Chat open carries two extra
+fields, `kind: "developmentChat"` and a nonempty UTF-8 `bootstrap` string
+of at most 1 MiB. The encoded line uses the existing 44 MiB frame limit.
+It requires `reader: false` and no player. Only literal `localhost`,
+`127.0.0.1` or `[::1]` HTTP(S) addresses with an explicit canonical,
+nondefault port are accepted. Paths and queries pass through to the
+development server. Credentials and fragments are refused.
+
+The browser verifies the Canary Athena parent at launch and checks the
+Boolean `AthenaDevelopmentChat` in its code-signing metadata. A command
+cannot enable it. The development selector also requires the framework
+capability. An invalid development open with a fresh document ID or an
+unsupported framework fails just that document, preserving other views.
+Athena owns the listener identity check. Chromium owns navigation and
+the document-scoped broker. Never expose the bootstrap on the network
+or include it in logs.
 
 On stdout a document state is attached, failed or closed. Terminal states
 follow synchronous detachment. A `send` frame may precede attachment.

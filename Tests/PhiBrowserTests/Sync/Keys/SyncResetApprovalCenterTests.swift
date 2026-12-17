@@ -81,8 +81,8 @@ final class SyncResetApprovalCenterTests: XCTestCase {
         XCTAssertTrue(presenter.prompts.isEmpty)
     }
 
-    /// A build whose sync server has no reset-request routes (`resetRequestsAvailable` false,
-    /// stable builds today) asks nothing from any trigger and answers nothing.
+    /// A build whose sync server has no reset-request routes (`resetRequestsAvailable` false;
+    /// no build today, the switch is kept) asks nothing from any trigger and answers nothing.
     func testABuildWithoutTheRoutesNeverAsksOrAnswers() async throws {
         let center = try await makeCenter(available: false)
         api.pendingResetResults = [.success(request())]

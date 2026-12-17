@@ -569,6 +569,13 @@ import Foundation
         let original = extraHost.focusingTab!
         let extra = Tab(extraHost.windowId, "Default", childURL, guid: 9991)
         extraHost.tabs.append(extra)
+        precondition(registry.divertUnexpectedFocus(extra, in: extraHost))
+        await Task.yield()
+        precondition(ChromiumLauncher.shared.relocated == [extra.guid])
+        precondition(extraHost.tabs.count == 1 && extraHost.focusingTab === original)
+        // If the external insertion raced a disconnect before the move,
+        // releasing the owner must still preserve the actual extra tab.
+        extraHost.tabs.append(extra)
         extraHost.focusTabWithTabId(extra.guid)
         registry.send(survivor, 2, "info", ["attachmentId": single["attachmentId"]!])
         precondition(survivor.results[2] != "error", "Focus change must preserve the attached target")

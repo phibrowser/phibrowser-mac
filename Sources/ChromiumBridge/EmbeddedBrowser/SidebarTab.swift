@@ -157,10 +157,11 @@ final class SidebarTab {
         guard state.isIncognito == request.incognito, !state.isAgentSpace, !state.isKioskWindow,
               state.profileId.utf8.elementsEqual(profile.utf8),
               state.contentSurfaceView == nil || PhiSupportsPairedSurface(),
-              let tab = (parked || carrier != nil) ? original : state.focusingTab, tab.guid >= 0, tab.windowId == windowID,
+              let tab = controller == nil ? state.focusingTab : original,
+              tab.guid >= 0, tab.windowId == windowID,
               state.tabs.contains(where: { $0 === tab }),
               tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
-              !tab.devToolsAttached, !tab.isInContentFullscreen,
+              !tab.devToolsAttached, (hosted != nil || parked || !tab.isInContentFullscreen),
               !state.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
               let url = tab.url, SidebarCommand.http(url) || (request.url == "about:blank" && url == "about:blank")
         else { return nil }
@@ -384,10 +385,9 @@ final class SidebarTab {
             window?.browserState.focusTabWithTabId(tab.guid)
         }
         let same = window === controller && tab != nil &&
-            (window?.browserState.focusingTab === tab ||
-             ((carrier != nil || wasParked && !activate) &&
-              window?.browserState.tabs.contains(where: { $0 === tab }) == true))
-        let restored = wasParked || previousHost?.restore(sameTab: same, activate: false) == true
+            window?.browserState.tabs.contains(where: { $0 === tab }) == true
+        let sameView = same && (carrier != nil || window?.browserState.focusingTab === tab)
+        let restored = wasParked || previousHost?.restore(sameTab: sameView, activate: false) == true
         if borrowed {
             // Even a lost remote channel must release the local loan.
             // Never close, replace or navigate a tab the user lent us.
@@ -396,20 +396,14 @@ final class SidebarTab {
             carrier = nil
             tab?.isLentToAthena = false
             controller?.browserState.updateNormalTabs()
-            guard same, let tab, let window else { return false }
-            if slot?.isAthenaSidebarHidden == true {
-                // A web-created child in our own shell is not a loan
-                // from a user window, even though it uses the same carrier.
-                if activate, let session = window as? SpaceSessionWindowController {
-                    return restored && slot?.returnSidebarSession(session) == true
-                }
-                if hasSibling {
-                    tab.webContentWrapper?.close()
-                } else {
-                    window.closeChromiumWindow()
-                }
-                return restored
+            if let slot, slot.isAthenaSidebarHidden {
+                // A child can close itself before the socket disappears.
+                // Its host still needs a terminal ownership decision.
+                guard let window, window === controller, window.slot === slot else { return false }
+                return finishHidden(window, owned: same ? tab : nil, activate: activate,
+                                    restored: restored, hasSibling: hasSibling)
             }
+            guard same, let tab, let window else { return false }
             if activate {
                 guard ApplicationState.promoteAthenaBrowser() else { return false }
                 if let session = window as? SpaceSessionWindowController, !session.isPresentedOrLegacy {
@@ -428,29 +422,48 @@ final class SidebarTab {
             }
             return restored
         }
-        if activate && restored && same, let session = controller as? SpaceSessionWindowController,
-           slot?.returnSidebarSession(session) == true {
-            // The native drive mask owns focus while the agent is operating.
-            if let tab, !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
-               let view = tab.webContentView { session.window?.makeFirstResponder(view) }
-            return true
-        }
-        // Closing just the last tab seeds a replacement New Tab and
-        // strands the hidden Browser. Retire only our own hidden host.
         guard let slot, slot.isAthenaSidebarHidden else { return false }
-        if let window {
-            guard window.slot === slot, window.lifecycleWindow === createdWindow,
-                  createdWindow != nil else { return false }
-            if hasSibling {
-                guard same, let tab else { return false }
-                tab.webContentWrapper?.close()
-                return restored && !activate
-            }
-            ChromiumLauncher.sharedInstance().bridge?.markWindowRecordsNothing(onClose: Int64(windowID))
-            window.closeChromiumWindow()
-        } else if controller == nil {
-            createdWindow?.close()
+        guard let window else {
+            if controller == nil { createdWindow?.close() }
+            return false
         }
-        return !activate && restored && same
+        guard window.slot === slot, window.lifecycleWindow === createdWindow,
+              createdWindow != nil else { return false }
+        return finishHidden(window, owned: same ? tab : nil, activate: activate,
+                            restored: restored, hasSibling: hasSibling)
+    }
+
+    private func finishHidden(_ window: BrowserWindowController, owned: Tab?, activate: Bool,
+                              restored: Bool, hasSibling: Bool) -> Bool {
+        guard let slot, slot.isAthenaSidebarHidden else { return false }
+        let others = window.browserState.tabs.filter { $0 !== owned }
+        if hasSibling {
+            owned?.webContentWrapper?.close()
+            return !activate && restored && owned != nil
+        }
+        if let session = window as? SpaceSessionWindowController,
+           (activate && restored && owned != nil) ||
+           (!others.isEmpty && (target != nil || others.count > 1)),
+           slot.returnSidebarSession(session) {
+            // A missed offer or an external insertion may own a real tab
+            // outside sidebarTabs. Preserve it in its original profile.
+            if !activate {
+                owned?.webContentWrapper?.close()
+            } else if let owned {
+                if window.browserState.focusingTab !== owned {
+                    owned.webContentWrapper?.setAsActiveTab()
+                    window.browserState.focusTabWithTabId(owned.guid)
+                }
+                if !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: owned.guid),
+                   let view = owned.webContentView { session.window?.makeFirstResponder(view) }
+            }
+            return restored && owned != nil
+        }
+        // Closing just the last tab seeds a replacement New Tab. Retire
+        // only the exact empty or single-page private browser.
+        guard others.isEmpty || (target == nil && others.count == 1) else { return false }
+        ChromiumLauncher.sharedInstance().bridge?.markWindowRecordsNothing(onClose: Int64(window.windowId))
+        window.closeChromiumWindow()
+        return !activate && restored && owned != nil
     }
 }

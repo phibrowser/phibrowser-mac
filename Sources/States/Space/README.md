@@ -4,21 +4,54 @@ Defines what happens when a Space's NSWindow closes, depending on how the close 
 
 ## The shell window
 
-Every Space session is hosted: a slot owns one visible `ShellWindow` (`ShellWindowController.swift`) and Chromium never shows a browser window. The shell owns the window's one split (`ShellSplitViewController.swift`: the sidebar column with its vibrancy backdrop, width and collapsed state | the page area), so the sidebar reads as one sidebar across Space switches; each Space's `SpaceSessionController` keeps its sidebar content (`SidebarViewController.view`, painting no backdrop) *resident* in the column — added once it has a shell, hidden unless presented, sized with the column — and keeps its page tree (`MainSplitViewController.view`, which builds no split of its own when hosted) resident and hidden in the page area. A switch reuses these attachments: the vertical-layout switch shows the entering session's resident content with only its band visible and slides that band in while the leaving band slides out (`HostedBandSlide`), the entering page cross-fades on the same animation clock, and the Chromium round trips (`setPresented:`, the Browser spawn of a dormant Space) run one turn after the first frame. The session's Chromium NSWindow only carries the Browser's lifecycle and mirrors the shell's frame; the shell takes the presented session's title from it (its active tab's), since the Dock menu, the Window menu and Mission Control list the shell, and shows the Space name instead while the session has no Browser yet or is on the placeholder page (`SpaceWindowSlot.retitleShell`). The close model maps onto the legacy one as follows; `unregisterWindow` still classifies, then hands off to `unregisterHostedSession`.
+For each Browser managed by Phi, `BrowserWindowController` owns the Browser's
+identity, `BrowserState` and window lifecycle. Shadow windows use this base
+class directly. Two subclasses handle the other window types.
 
-- **Window-driven close of the shell** (red ✕, ⇧⌘W on the shell): `ShellWindowController.windowShouldClose` → `slot.shellRequestedClose()`, which starts the same cascade a window-driven close does — `IDC_CLOSE_WINDOW` for every session through Chromium — and refuses the AppKit close. The shell is closed by `removeSlot` → `closeShellIfPresent` once the last session has unregistered, or kept (with the survivor re-presented by the cascade-veto recovery) when a `beforeunload` prompt vetoes. Once drained, the shell is taken off screen first (`ShellWindowController.hideForTeardown`: `orderOut` and a flushed transaction) and the dormant sessions are discarded after, so the window does not wait on screen for a teardown the user cannot see; a shell in fullscreen, in a fullscreen or display-move transition, or miniaturized keeps the plain close. The shell leaves the screen earlier still, once no session's close is waiting on the user: each is past its beforeunload phase or delete-scheduled (`windowCloseState` is `.unloading` or `.gone`; checked after the cascade is issued, every few milliseconds for the first seconds, and as each session unregisters). `hideAheadOfTeardown` orders it out with its delegate intact while the slot keeps draining as before. A Dock click that finds only such hidden shells is answered once they are gone (`SpaceManager.deferReopenDuringHiddenClose`), and a drain that stops making progress puts the shell back on screen. Each such close logs its steps under one id (`[WindowClose]`).
+- `KioskBrowserWindowController` manages a Kiosk window and its commands.
+- `SpaceSessionWindowController` owns a Space's page tree and sidebar pages.
+  It can join a slot before Chromium creates its Browser (a dormant session).
+  A standalone Incognito window uses the same subclass in its own window.
+
+A `SpaceWindowSlot` owns one visible `ShellWindow` through `ShellWindowCoordinator`.
+The shell's `ShellSplitViewController` owns the page area, the sidebar column
+(including its vibrancy backdrop, width and collapsed state) and the docked
+`SidebarViewController`. The header, Spaces strip and bottom bar follow the
+presented Space through `PresentedSession`.
+
+Each session contributes a `SidebarSpacePageViewController` for its pinned
+tabs and tab list. That page and the session's page tree
+(`MainSplitViewController.view`) stay mounted in the shell while inactive,
+hidden until needed. A hosted `MainSplitViewController` builds no split of
+its own.
+
+In vertical layout, `HostedBandSlide` slides the entering and leaving bands
+side by side. The entering page tree starts transparent. When the slide lands,
+the shell reveals that tree and updates the shared sidebar controls. Chromium
+work (`setPresented:` and spawning a dormant session's Browser) runs one
+turn after the first frame.
+
+Each live session's hidden Chromium window mirrors the shell's frame and
+carries the Browser's lifecycle. The Dock menu, Window menu and Mission Control
+list the shell. `SpaceWindowSlot.retitleShell` uses the presented session's
+active tab title, falling back to the Space name while the session has no
+Browser or shows the placeholder page.
+
+`unregisterWindow` classifies the close and hands off to `unregisterHostedSession`.
+
+- **Window-driven close of the shell** (red ✕, ⇧⌘W on the shell): `ShellWindowCoordinator.windowShouldClose` → `slot.shellRequestedClose()`, which starts the same cascade a window-driven close does — `IDC_CLOSE_WINDOW` for every session through Chromium — and refuses the AppKit close. The shell is closed by `removeSlot` → `closeShellIfPresent` once the last session has unregistered, or kept (with the survivor re-presented by the cascade-veto recovery) when a `beforeunload` prompt vetoes. Once drained, the shell is taken off screen first (`ShellWindowCoordinator.hideForTeardown`: `orderOut` and a flushed transaction) and the dormant sessions are discarded after, so the window does not wait on screen for a teardown the user cannot see; a shell in fullscreen, in a fullscreen or display-move transition, or miniaturized keeps the plain close. The shell leaves the screen earlier still, once no session's close is waiting on the user: each is past its beforeunload phase or delete-scheduled (`windowCloseState` is `.unloading` or `.gone`; checked after the cascade is issued, every few milliseconds for the first seconds, and as each session unregisters). `hideAheadOfTeardown` orders it out with its delegate intact while the slot keeps draining as before. A Dock click that finds only such hidden shells is answered once they are gone (`SpaceManager.deferReopenDuringHiddenClose`), and a drain that stops making progress puts the shell back on screen. Each such close logs its steps under one id (`[WindowClose]`).
 - **A session's Chromium window closing** (⌘W on the last tab, `window.close()`, an Incognito Space reap, a Space deleted): `windowWillClose` on the hidden window → `unregisterWindow` → `unregisterHostedSession`. Presented + tab-driven with a sibling that has tabs → `activate(sibling)`. Presented otherwise → cascade the rest, as above. A background session → dropped from the map with no side effects (it was never on screen). When the map empties, `removeSlot` closes the shell.
 - **The shell closing with no live session left** (a vetoed cascade whose survivor then closed on its own, a presented dormant session whose spawn never landed): `shellDidClose` removes the slot itself, so a windowless slot never lingers in the registry.
 - **Dormant sessions** (`dormantSessionsBySpaceId`, built ahead of their Browser under a reserved window id) have no Chromium window and never reach `unregisterWindow`; `discardDormant` retires them when their Space leaves the slot or the slot closes.
 
-Retiring a Space's window from code must go through `SpaceSessionController.closeChromiumWindow()`, never `window?.close()`: in hosted mode `window` is the shell, and closing it would tear the whole slot down.
+Retiring a Space's window from code must go through `BrowserWindowController.closeChromiumWindow()`, never `window?.close()`: in hosted mode `window` is the shell, and closing it would tear the whole slot down.
 
 ## What leaves the shell with a Space
 
 A Space's page tree and sidebar content stay resident in the shell, hidden,
 between its turns. Three things belong to a Space but do not live in its
 tree, and each is handled at the moment the Space withdraws
-(`SpaceSessionController.removeSessionViewFromShell`):
+(`SpaceSessionWindowController.removeSessionViewFromShell`):
 
 - A page in HTML fullscreen sits under the shell's content view, above
   every Space. The withdrawing session puts it back under its tree first
@@ -52,6 +85,11 @@ tree, and each is handled at the moment the Space withdraws
   (`AgentSpaceRouter.renderWindow`, `AgentSpaceRouter.pageAreaSize`),
   because the Browser's own NSWindow is never shown and a hidden tree draws
   nothing into a bitmap.
+  Only a presented session with no switch in progress can capture the entire
+  shell. For background sessions and during a switch, `renderWindow` draws
+  the requested session's page tree and, if mounted and expanded, its docked
+  sidebar page. The shared header, address bar and bottom bar can still show
+  another Space and must stay out of that capture.
 
 ## Sidebar geometry ownership
 
@@ -67,32 +105,46 @@ geometry. Spawn contexts carry frame placement only. Standalone Incognito
 windows use their own `MainSplitViewController` split; Kiosk surfaces always
 report a collapsed, zero-width sidebar.
 
-Every resident Space keeps its own Spaces strip row (`SpacesStripRowView`,
-AppKit) in the window. A row follows the manager and slot only while it is
-shown: a hidden row skips the switch and catches up without animation when it
-is shown again, so the entering row is at rest when the landing reveals it, and
-the hidden residents' rows cost nothing per switch. Each row keeps its own
-sliding viewport and re-centers it on the active pip at the width it has on
-screen, so the leaving and entering rows agree at the hand-over. Only the row on
-screen — the leaving Space's, during the band slide — animates a switch: its
+The window has two Spaces strip rows (`SpacesStripRowView`, AppKit): one in
+the docked sidebar and one in the floating panel's. A row follows the manager
+and slot only while it is shown: a hidden row skips the switch and catches up
+without animation when it is shown again, so it costs nothing per switch. Each
+row keeps its own sliding viewport and re-centers it on the active pip at the
+width it has on screen. Only the row on screen animates a switch: its
 chip, viewport and edge fades move as Core Animation animations added in the
 turn that flips the active Space, so they keep playing while the switch blocks
 the main thread. The Comfortable layout's `SpaceChipView` follows the same
-shown-only rule. The band's Core Animation clock starts one run-loop turn after
-the entering side is prepared. A Space never shown in the window
+shown-only rule. The band slide's animations set no begin time: Core Animation
+starts them all when their transaction is committed, so the commit's own
+window-level layout and display delay the slide instead of being cut out of its
+100 ms. The window theme ramp, which is driven from the main thread, starts
+from that same moment.
+
+A band slide in motion gives way to the next user switch. Going back to the
+Space it is leaving turns it around in place: both bands head back from where
+they show, the backdrops ramp back, and the slide lands on the Space it was
+leaving, whose page never left the screen; the interrupted switch's
+`onSwapSettled` runs at the turn. Any other Space lands the slide at once and
+starts its own. A slide still waiting for a cold session, a swipe under the
+fingers and the Comfortable layout's page slide stay atomic: further user
+switches are dropped until they settle. A Space never shown in the window
 (no tabs yet) slides in without waiting for its first tab; its rows fill in
 when Chromium reports that tab.
 
 The shell also owns one `FloatingSidebarHostViewController`: its hover trigger,
-panel container, width and dismissal timers survive Space switches. While the
-panel is hidden, a switch only makes the presented Space's resident tree the
-panel's content; its activation, layout and row realization wait for the
-collapse-time activation or the first hover. The panel
+panel container, width, dismissal timers and the panel's one sidebar
+(`FloatingSidebarViewController`, whose header, Spaces strip and bottom bar
+follow the presented Space) survive Space switches. While the panel is hidden,
+a switch only records the presented Space; the sidebar's turn to that Space's
+page, with its activation, layout and row realization, waits for the
+collapse-time activation or the first hover. If a background session creates
+the panel during warm-up, the host still installs the presented session's
+page before showing it. The panel
 opens at the shell split's last expanded column width (seeded from the
 account's saved width), so docked and floating widths share one source; the
-presented Space's floating tree stays mounted and is realized off screen when
-the column collapses, before the hover trigger enables. Each hosted session keeps its floating content mounted, hidden
-while another Space is presented, just like its docked content. Content is
+presented Space's floating page stays hosted and is realized off screen when
+the column collapses, before the hover trigger enables. Each hosted session keeps its page of the floating sidebar hosted, hidden
+while another Space is presented, just like its page of the docked one. A page is
 evicted only when the session leaves the shell. The same `HostedBandSlide` animates the
 pinned/tab band in the docked and floating surfaces (when both Spaces show one shared
 pinned collection — the same pinned rows, per the Pinned Tab Scope — only the tab list
@@ -101,10 +153,15 @@ content until landing and holds pointer-driven dismissal during the transition.
 Both modes retain their band backing layers between switches. Live targets
 reconcile pending native row changes before motion. A dormant target forms the
 available native rows (pinned tabs, bookmarks, New Tab) before motion starts;
-its normal tabs appear when its Browser reports them, after the slide. Initial floating layout runs during session hosting; return visits do not
-remount or reactivate it. Both backgrounds use the band's Core Animation clock; the
-incoming floating surface removes its theme-fill binding while transparent so
-later theme updates cannot paint over the outgoing rows.
+its normal tabs appear when its Browser reports them, after the slide. The
+host lays out each floating page when it first mounts it and reuses the page
+on return visits.
+
+The docked column and floating panel each own a single backdrop. During a
+slide the floating panel animates its current fill toward the entering Space's
+theme in the same transaction as the rows. The pages paint no background. At
+landing the panel follows the presented Space's theme again.
+
 Standalone windows mount a separate host in their own content controller.
 
 ## Native startup preparation
@@ -167,7 +224,9 @@ row refresh/layout/realization/display, page installation, animation setup and
 submission, deferred Chromium visibility, profile loading, Browser creation or
 ghost reconstruction, native window attachment, initial-tab seeding, and
 animation completion/cleanup. A forced settle or failure has its own marker.
-The animation clock and transaction submission are CPU-side milestones, not a
+`animation.commit.begin` to `animation.clock_start` is what the slide's commit
+cost; `animation.clock_start` is the begin time Core Animation gave the slide,
+read back after the commit. Both are CPU-side milestones, not a
 measurement of the first frame displayed by the render server. Initial-tab
 seeding does not measure page-load completion.
 
@@ -186,7 +245,9 @@ replace measurements from actual clicks in a running Canary build.
 
 ## Why two paths exist
 
-A `SpaceWindowSlot` is the user-perceived window. It hosts one `SpaceSessionController` per Space ever surfaced from this slot; exactly one is visible at a time. Two close triggers map to different user intent:
+A `SpaceWindowSlot` hosts a `SpaceSessionWindowController` for each resident
+Space and presents one session at a time. The close trigger determines which
+sessions should close.
 
 - **Tab-driven close** — the user closed the last tab in the active Space through the tab UI. Chromium used to auto-close the Browser, which closed the NSWindow; today it enters placeholder mode instead and the window stays (see "The tag is cancelled…" below). The user is saying "I'm done with this Space," not "I'm done with this window."
 - **Window-driven close** — the user explicitly closed the window itself (red ✕, ⇧⌘W via the Close Window menu item's `performClose:` action, ⌘W on the last tab, Chromium's internal `BrowserWindowCocoa::Close`). The user is saying "I'm done with this whole window."

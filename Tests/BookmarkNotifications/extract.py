@@ -13,16 +13,20 @@ def block(text, signature):
     return text[start:end]
 methods=[block(store,s) for s in ['    func updateLastSeen(', '    func performBackgroundWrite(',
     '    static func notificationContainsChanges(', '    static func tabType(']]
+authority=(root/'Sources/ChromiumBridge/OmniboxNativeSearchAuthority.swift').read_text()
+methods.append(block(store, '    private func postOmniboxNativeDataWillChange('))
+start=store.index('    static let omniboxNativeDataWillChangeNotification')
+methods.append(store[start:store.index(')', start)+1])
 methods+=['    @MainActor\n'+block(bookmark,'    func bookmarksPublisher(')]
 fifo_start=store.index('            let actor = LocalStoreActor(')
 fifo_end=store.index('\n            do {',fifo_start)
-parts={'PRODUCTION_TYPES':block(model,'enum TabDataType:')+'\nextension TabDataModel {\n'+block(model,'    var dataType:')+'\n}',
+parts={'PRODUCTION_TYPES':block(authority, 'enum OmniboxNativeQueryError:')+'\n'+block(model,'enum TabDataType:')+'\nextension TabDataModel {\n'+block(model,'    var dataType:')+'\n}',
        'PRODUCTION_ACTOR':block(store,'@ModelActor\nactor LocalStoreActor'),
        'PRODUCTION_FIFO_SETUP':store[fifo_start:fifo_end].replace('let actor = LocalStoreActor(modelContainer: modelContainer)', 'let actor = suppliedWriter ?? LocalStoreActor(modelContainer: container)'),
        'PRODUCTION_METHODS':'\n'.join(methods)}
 parts['PRODUCTION_BOOKMARK_EVIDENCE'] = bookmark[bookmark.index('private final class BookmarkSaveEvidence'):] if 'private final class BookmarkSaveEvidence' in bookmark else ''
 manager=(root/'Sources/UserInterface/Sidebar/TabList/BookmarkModel.swift').read_text()
-parts['PRODUCTION_VISIT_PROJECTION'] = block(manager, '    private func applyLastSeenUpdates(')
+parts['PRODUCTION_VISIT_PROJECTION'] = block(manager, '    private func applyRowMetadataUpdates(')
 text=(root/'Tests/BookmarkNotifications/main.swift').read_text()
 for key,value in parts.items():text=text.replace('/* '+key+' */',value)
 text += '\n' + (root/'Tests/BookmarkNotifications/Background.swift').read_text()

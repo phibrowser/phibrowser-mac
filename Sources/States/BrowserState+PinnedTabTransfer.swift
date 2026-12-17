@@ -140,7 +140,8 @@ extension BrowserState {
                 title: tab.title,
                 url: url,
                 paneTabIds: splitGroup?.tabIds ?? [],
-                layout: splitGroup?.layout.rawValue
+                layout: splitGroup?.layout.rawValue,
+                icon: tab.customIcon
             )
         }
         let result = try await targetState.localStore.createPinnedTabsForCrossWindowDrop(

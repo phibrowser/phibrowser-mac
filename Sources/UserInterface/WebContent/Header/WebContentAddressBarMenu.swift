@@ -157,7 +157,7 @@ final class WebContentAddressBarMenuPresenter {
                 keyEquivalent: ""
             )
             let moreSettingsTarget = MenuActionTarget {
-                let url = URLProcessor.processUserInput("chrome://settings/content/siteDetails?site=\(rawURLString)")
+                let url = URLProcessor.siteSettingsURL(for: rawURLString)
                 browserState?.createTab(url)
             }
             actionTargets.append(moreSettingsTarget)
@@ -337,7 +337,7 @@ final class WebContentAddressBarMenuPresenter {
             return
         }
         guard let docWindow =
-                SpaceSessionControllersManager.shared.activeWindowController?.window
+                BrowserWindowControllersManager.shared.activeWindowController?.window
                 ?? NSApp.keyWindow else {
             return
         }

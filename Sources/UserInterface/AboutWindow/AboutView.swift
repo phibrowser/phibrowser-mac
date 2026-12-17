@@ -8,6 +8,7 @@ import AppKit
 
 struct AboutView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @State private var currentDate = Date()
     static let contentSize = NSSize(width: 290, height: 392)
 
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
@@ -39,7 +40,7 @@ struct AboutView: View {
     private static let otherOpenSourceLinkMarker = "__PHI_OTHER_OPEN_SOURCE_LINK__"
 
     private var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        Calendar.current.component(.year, from: currentDate)
     }
 
     private var chromiumVersion: String {
@@ -154,8 +155,10 @@ struct AboutView: View {
             Spacer(minLength: 28)
 
             VStack(spacing: 18) {
-                AboutConchView(mapping: selectedMapping)
-                    .frame(width: 112, height: 120)
+                AboutConchLogo(
+                    mapping: selectedMapping,
+                    showsSantaHat: AboutSantaHat.isVisible(on: currentDate)
+                )
                     .padding(.bottom, 10)
                     .accessibilityLabel(Text(NSLocalizedString(
                         "about.conch.accessibilityLabel",
@@ -202,10 +205,68 @@ struct AboutView: View {
         .padding(.horizontal, 20)
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(Color(NSColor.windowBackgroundColor))
+        .onAppear { currentDate = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in currentDate = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in currentDate = Date() }
     }
 
     private var selectedMapping: AboutConchMapping {
         colorScheme == .dark ? .dark : .light
+    }
+}
+
+private struct AboutConchLogo: View {
+    let mapping: AboutConchMapping
+    let showsSantaHat: Bool
+    @State private var frame = (row: 5, column: 5)
+
+    var body: some View {
+        AboutConchView(mapping: mapping) { row, column in
+            guard frame != (row, column) else { return }
+            frame = (row, column)
+        }
+        .frame(width: 112, height: 120)
+        .overlay(alignment: .top) {
+            if showsSantaHat {
+                AboutSantaHat(row: frame.row, column: frame.column)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct AboutSantaHat: View {
+    let row: Int
+    let column: Int
+
+    static func isVisible(on date: Date, timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.month, .day], from: date)
+        guard let day = components.day else { return false }
+        return components.month == 12 && (1...26).contains(day)
+    }
+
+    // The 3D hat is rendered from the same 10 × 10 viewpoints as setting_<row>-<column>.
+    // Each cell includes the crown offset and the conch's occlusion of the rear brim.
+    private static let atlas = NSImage(named: "about-santa-hat")?.cgImage(
+        forProposedRect: nil, context: nil, hints: nil
+    )
+
+    var body: some View {
+        if let atlas = Self.atlas {
+            let width = atlas.width / 10
+            let height = atlas.height / 10
+            let cell = CGRect(x: (column - 1) * width, y: (row - 1) * height, width: width, height: height)
+            if let image = atlas.cropping(to: cell) {
+                Image(decorative: image, scale: 2)
+                    .resizable()
+                    .frame(width: 96, height: 64)
+                    .shadow(color: .black.opacity(0.17), radius: 2, x: 0, y: 1)
+                    .offset(x: 4, y: -24)
+            }
+        }
     }
 }
 
@@ -222,9 +283,11 @@ private struct AboutConchMapping: Equatable {
 /// Interactive logo using the existing multi-angle conch frames.
 private struct AboutConchView: NSViewControllerRepresentable {
     let mapping: AboutConchMapping
+    let onFrameDisplayed: (Int, Int) -> Void
 
     func makeNSViewController(context: Context) -> AboutConchViewController {
         let controller = AboutConchViewController()
+        controller.onFrameDisplayed = onFrameDisplayed
         controller.updateMapping(mapping)
         return controller
     }
@@ -373,7 +436,7 @@ private struct AboutAcknowledgementsTextView: NSViewRepresentable {
                 return false
             }
 //            NSWorkspace.shared.open(url)
-            SpaceSessionControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
+            BrowserWindowControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
             return true
         }
     }

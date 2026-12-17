@@ -31,7 +31,7 @@ final class LogoutWindowCleanupTests: XCTestCase {
         let windows = [settings, invitation, importPanel]
         windows.forEach { $0.delegate = observer }
 
-        SpaceSessionControllersManager.closeNonBrowserWindows(in: windows, excluding: [])
+        BrowserWindowControllersManager.closeNonBrowserWindows(in: windows, excluding: [])
 
         XCTAssertEqual(observer.closedWindows, windows)
     }
@@ -56,7 +56,7 @@ final class LogoutWindowCleanupTests: XCTestCase {
             }
         }
 
-        SpaceSessionControllersManager.closeNonBrowserWindows(
+        BrowserWindowControllersManager.closeNonBrowserWindows(
             in: windows, excluding: [browser, hiddenChromiumWindow, danglingBrowser]
         )
 

@@ -206,7 +206,7 @@ final class FloatingSidebarSpringTests: XCTestCase {
         state.tabs = [tab]
         state.updateNormalTabs()
         state.focusingTab = tab
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: "first", account: store.account,
             slot: slot, browserState: state, dormant: true)
         slot.registerWindow(session, for: "first")

@@ -630,6 +630,7 @@ final class WebContentMountGeometryTests: XCTestCase {
         window.contentViewController = container
         window.orderFront(nil)
         if mountingFirstTab {
+            container.mountActiveTabForRestore()
             try waitUntilMounted(webViews[0])
         }
         return Fixture(state: state, container: container, window: window, tabs: tabs,

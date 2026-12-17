@@ -46,8 +46,8 @@ final class AccountController {
     static let shared = AccountController()
     var localDataAccount: Account?
 }
-final class SpaceSessionControllersManager {
-    static let shared = SpaceSessionControllersManager()
+final class BrowserWindowControllersManager {
+    static let shared = BrowserWindowControllersManager()
     var isGuestTransitionInteractionBlocked = false
 }
 final class PhiChromiumCoordinator {
@@ -287,6 +287,35 @@ enum OmniboxEntityDispatchTests {
         state.pendingPrimarySplitTargetByGuid.removeAll()
         precondition(dispatchSplit(bookmarkSplit) == .openedSplit)
         precondition(state.opened == ["bookmark|s"] && bridge.calls.isEmpty)
+
+        let source = Tab()
+        source.guid = 10
+        source.guidInLocalDB = nil
+        source.isPinned = false
+        source.groupToken = "group"
+        state.tabs = [source]
+        state.focusingTab = source
+        state.groupOverviewState = true
+        precondition(state.currentOmniboxNativeScope() == nil)
+        state.groupOverviewState = nil
+        state.tabsAwaitingSplit.insert(source.guid)
+        precondition(state.currentOmniboxNativeScope() == nil)
+        state.tabsAwaitingSplit.removeAll()
+        state.manager.entries = [bookmark]
+        state.opened.removeAll()
+        for inSplit in [false, true] {
+            if inSplit { state.splitTabs.insert(source.guid) }
+            let groupedAuthority = OmniboxNativeContextAuthority()
+            guard let scope = state.currentOmniboxNativeScope(), scope.targetID == source.guid,
+                  let binding = groupedAuthority.finishBinding(scope) else {
+                fatalError("Grouped tabs and grouped split panes must support omnibox sessions")
+            }
+            for (value, copy) in [(saved, false), (pinSplit, true)] {
+                let effect = state.dispatchOmniboxEntity(value, binding: binding, ticket: ticket,
+                    duplicatesSplit: copy, isBindingCurrent: { groupedAuthority.binding == binding })
+                precondition(effect == nil && bridge.calls.isEmpty && state.opened.isEmpty)
+            }
+        }
         print("OmniboxEntityDispatch: actual helper scope/binding/submission checks passed")
     }
 }

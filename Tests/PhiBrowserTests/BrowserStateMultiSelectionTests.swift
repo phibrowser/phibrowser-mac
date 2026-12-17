@@ -260,13 +260,13 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         )
         let event = try makeKeyDownEvent(in: window, characters: "\u{1B}", keyCode: 53)
 
-        XCTAssertNil(SpaceSessionController.handleMultiSelectionEscape(
+        XCTAssertNil(SpaceSessionWindowController.handleMultiSelectionEscape(
             event,
             in: window,
             browserState: state
         ))
         XCTAssertFalse(state.multiSelection.isActive)
-        let unhandledEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let unhandledEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             event,
             in: window,
             browserState: state
@@ -294,12 +294,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let escape = try makeKeyDownEvent(in: eventWindow, characters: "\u{1B}", keyCode: 53)
         let regularKey = try makeKeyDownEvent(in: eventWindow, characters: "x", keyCode: 7)
 
-        let otherWindowEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let otherWindowEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             escape,
             in: otherWindow,
             browserState: state
         )
-        let regularKeyEvent = SpaceSessionController.handleMultiSelectionEscape(
+        let regularKeyEvent = SpaceSessionWindowController.handleMultiSelectionEscape(
             regularKey,
             in: eventWindow,
             browserState: state
@@ -545,12 +545,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
         let soloBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e3.example/"
+            $0.url.absoluteString == "https://e3.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertNil(soloBookmark.secondaryUrl)
         XCTAssertFalse(state.multiSelection.isActive)
         XCTAssertEqual(state.splits.map(\.id), ["split-1-2"])
@@ -577,11 +577,11 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let bookmarks = state.localStore.fetchBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         XCTAssertEqual(Set(bookmarks.map { $0.url.absoluteString }),
-                       ["https://e1.example/", "https://e3.example/"])
+                       ["https://e1.example", "https://e3.example"])
         let splitBookmark = try XCTUnwrap(bookmarks.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertFalse(state.multiSelection.isActive)
         XCTAssertEqual(state.splits.map(\.id), ["split-1-2"])
     }
@@ -614,12 +614,12 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
         let children = state.localStore.fetchBookmarks(parentId: folder.guid,
                                                        profileId: state.profileId)
         let splitBookmark = try XCTUnwrap(children.first {
-            $0.url.absoluteString == "https://e1.example/"
+            $0.url.absoluteString == "https://e1.example"
         })
         let soloBookmark = try XCTUnwrap(children.first {
-            $0.url.absoluteString == "https://e3.example/"
+            $0.url.absoluteString == "https://e3.example"
         })
-        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example/")
+        XCTAssertEqual(splitBookmark.secondaryUrl?.absoluteString, "https://e2.example")
         XCTAssertNil(soloBookmark.secondaryUrl)
         XCTAssertFalse(state.multiSelection.isActive)
     }
@@ -769,9 +769,9 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
             .sorted { $0.index < $1.index }
         guard bookmarks.count == 3 else { return }
         XCTAssertEqual(bookmarks.map { $0.url.absoluteString },
-                       ["https://e1.example/", "https://e2.example/", "https://e4.example/"])
+                       ["https://e1.example", "https://e2.example", "https://e4.example"])
         XCTAssertEqual(bookmarks[1].secondaryUrl?.absoluteString,
-                       "https://e3.example/")
+                       "https://e3.example")
     }
 
     func testMoveNormalTabsToBookmarksReportsSplitAsSingleRecord() throws {
@@ -2213,6 +2213,10 @@ final class BrowserStateMultiSelectionTests: XCTestCase {
     }
 
     func testActiveSplitBookmarkCanCrossSelectNormalTabOrSplitPair() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let originalLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(originalLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         let bookmarkGuid = "split-bookmark-1"
         state.localStore.createBookmark(url: "https://e1.example",
@@ -2622,6 +2626,8 @@ private final class TestWebContentWrapper: NSObject, WebContentWrapper {
                   afterTabId anchorTabId: Int64) {}
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
+    func updateTabCustomTitle(_ title: String) {}
+    func updateTabCustomIcon(_ icon: String) {}
     func updateTabCustomValue(_ customValue: String) { updatedCustomValues.append(customValue) }
     func focus() {}
     func restoreFocus() {}

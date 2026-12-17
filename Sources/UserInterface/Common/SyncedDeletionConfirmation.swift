@@ -36,19 +36,27 @@ enum SyncedDeletionNotice {
 enum SpaceDeletionConfirmation {
     /// Returns true when the user confirmed the deletion.
     static func run(space: Space) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = String(
-            format: NSLocalizedString("settings.spaces.deleteConfirmation.title", value: "Delete \u{201C}%@\u{201D}?", comment: "Title of the delete-Space confirmation"),
-            space.name
+        let configuration = PhiAlertAppKitConfiguration(
+            title: String(
+                format: NSLocalizedString("settings.spaces.deleteConfirmation.title", value: "Delete \u{201C}%@\u{201D}?", comment: "Title of the delete-Space confirmation"),
+                space.name
+            ),
+            message: informativeText(
+                pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinnedTabScope(),
+                showsSyncedDevicesNote: SyncedDeletionNotice.appliesToSpace(space.spaceId)
+            ),
+            style: .critical,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
         )
-        alert.informativeText = informativeText(
-            pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinnedTabScope(),
-            showsSyncedDevicesNote: SyncedDeletionNotice.appliesToSpace(space.spaceId)
-        )
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        return alert.runModal() == .alertFirstButtonReturn
+        return NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn
     }
 
     static func informativeText(pinnedTabScope: PinnedTabScope?, showsSyncedDevicesNote: Bool) -> String {
@@ -77,8 +85,7 @@ enum SpaceDeletionConfirmation {
 enum ProfileDeletionFlow {
     static func confirmAndDelete(_ profile: PhiBrowserProfile) {
         guard profile.profileId != LocalStore.defaultProfileId else { return }
-        let alert = NSAlert()
-        alert.messageText = String(
+        let title = String(
             format: NSLocalizedString("settings.profiles.deleteConfirmation.title", value: "Delete profile \u{201C}%@\u{201D}?", comment: "Title of the delete-profile confirmation"),
             profile.displayName
         )
@@ -99,18 +106,28 @@ enum ProfileDeletionFlow {
             loggedIn: LoginController.shared.isLoggedin(),
             paired: ProfilePairingGate.shared.isPaired,
             drained: PhiSpaceSyncState.shared.hasDrainedFullReplay)
-        alert.informativeText = informativeText(
-            showsSyncedDevicesNote: SyncedDeletionNotice.appliesToProfile(profile.profileId),
-            showsNotDrainedWarning: showsNotDrainedWarning
+        let configuration = PhiAlertAppKitConfiguration(
+            title: title,
+            message: informativeText(
+                showsSyncedDevicesNote: SyncedDeletionNotice.appliesToProfile(profile.profileId),
+                showsNotDrainedWarning: showsNotDrainedWarning
+            ),
+            style: .critical,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
         )
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn else { return }
         // Re-check AFTER the modal: the delete control was validated before it
         // opened, and a Space can be bound to this profile while the
         // confirmation sits on screen (background work — the agent surface
-        // included — keeps running under runModal). Nothing below this guard
+        // included — keeps running while the alert is up). Nothing below this guard
         // re-checks: neither ProfileManager nor the Chromium bridge knows
         // about Space bindings.
         guard !SpaceManager.shared.isProfileInUse(profile.profileId) else {
@@ -168,9 +185,16 @@ enum ProfileDeletionFlow {
     }
 
     private static func presentFailure(_ reason: String) {
-        let errAlert = NSAlert()
-        errAlert.messageText = NSLocalizedString("settings.profiles.deleteFailure.title", value: "Couldn't delete profile", comment: "Title of the profile-delete error")
-        errAlert.informativeText = reason
-        errAlert.runModal()
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.profiles.deleteFailure.title", value: "Couldn't delete profile", comment: "Title of the profile-delete error"),
+            message: reason,
+            icon: .phiAlertIcon,
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.deleteFailure.dismissButton", value: "OK", comment: "Profiles settings - Button dismissing the error shown when a profile couldn't be deleted"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        _ = NSApp.runPhiAlert(configuration)
     }
 }

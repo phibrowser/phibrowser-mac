@@ -209,6 +209,8 @@ struct WebContentAddressBarView: View {
     @StateObject private var lottieState = LottieAnimationViewState()
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
 
     private let onAnchorResolved: ((NSView?) -> Void)?
 
@@ -244,7 +246,7 @@ struct WebContentAddressBarView: View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(displayText)
-                    .font(.system(size: 13))
+                    .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title)))
                     .foregroundColor(displayTextColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -273,7 +275,7 @@ struct WebContentAddressBarView: View {
                 .overlay { touchRevealSurface }
             }
         }
-        .frame(height: 26)
+        .frame(height: textSize.rowHeight(InterfaceTextSize.Base.Height.addressBar))
         .background(progressBackgroundInline)
         .background(backgroundShape)
         .background(anchorBackground)

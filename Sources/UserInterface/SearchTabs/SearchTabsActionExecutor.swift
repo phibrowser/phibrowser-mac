@@ -95,6 +95,6 @@ final class SearchTabsActionExecutor {
             return browserState
         }
 
-        return SpaceSessionControllersManager.shared.getBrowserState(for: windowId)
+        return BrowserWindowControllersManager.shared.getBrowserState(for: windowId)
     }
 }

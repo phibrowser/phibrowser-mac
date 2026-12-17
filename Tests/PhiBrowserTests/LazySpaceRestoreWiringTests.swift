@@ -1047,7 +1047,7 @@ final class LazySpaceRestoreWiringTests: XCTestCase {
         // A window built for the open mid-transition would carry Guest
         // identifiers the migration receipt cannot rebind. This pins the rule
         // only: the instance property feeds the input from app-wide state
-        // (`SpaceSessionControllersManager.shared`, `ApplicationState.shared`)
+        // (`BrowserWindowControllersManager.shared`, `ApplicationState.shared`)
         // that no test can stage.
         XCTAssertFalse(Self.forwardsWithoutWindow(isGuestTransitionInProgress: true))
     }

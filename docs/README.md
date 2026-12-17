@@ -49,6 +49,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 - [Sentinel lifecycle](sentinel-lifecycle.md) and [Phi Chat hotkey](sentinel-phi-chat-hotkey.md)
 - [Bitwarden integration](bitwarden-password-manager.md)
 - [Native sync contracts](sync.md) and [Sync E2E cases](sync-e2e-test-cases.md)
+- [Data core import check](data-core-import-check.md): whether the legacy store would import into the Phi data core, checked in the background and reported, never imported
 - [Crash feedback](crash-feedback.md) and [feedback attachments](feedback-attachments.md)
 - [Time Machine](time-machine.md) and [uninstall](phi-uninstall.md)
 

@@ -127,6 +127,51 @@ enum SaveForLaterService {
         }
     }
 
+    enum AnalyticsEntryPoint: String {
+        case fileMenu = "file_menu"
+        case shortcut
+    }
+
+    static func captureSaveRequested(from entryPoint: AnalyticsEntryPoint) {
+        PostHogSDK.shared.capture("folio_save_requested", properties: [
+            "entry_point": entryPoint.rawValue,
+        ])
+    }
+
+    static func captureLibraryOpened(from entryPoint: AnalyticsEntryPoint) {
+        PostHogSDK.shared.capture("folio_library_opened", properties: [
+            "entry_point": entryPoint.rawValue,
+        ])
+    }
+
+    /// Reports the item count across every Folio folder, counted the way
+    /// the library page lists items: one per `.md` file. Only folders the
+    /// broker has listed before are read, so launch never triggers a macOS
+    /// folder-access prompt; skipped while there are none.
+    static func captureLibrarySnapshot() {
+        let listed = PhiPreferences.SaveForLater.listedFolderPaths
+        let folders = Set(PhiPreferences.SaveForLater.allFolderPaths.map {
+            URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+        }).filter { listed.contains($0.path) }
+        guard !folders.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            var foundFolder = false
+            var itemCount = 0
+            for folder in folders {
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: folder,
+                    includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles]) else { continue }
+                foundFolder = true
+                itemCount += urls.filter { $0.pathExtension == "md" }.count
+            }
+            guard foundFolder else { return }
+            PostHogSDK.shared.capture("folio_snapshot", properties: [
+                "total_items": itemCount,
+            ])
+        }
+    }
+
     static func save(tab: Tab, in state: BrowserState,
                      trigger: SaveTrigger = .manual,
                      highlightBlocks: [String] = []) {
@@ -303,7 +348,7 @@ enum SaveForLaterService {
     /// in any window. The library page the Library hosts is a tab of its
     /// window too, off the strip, and its broker calls name it.
     private static func findTab(_ tabId: Int) -> (tab: Tab, state: BrowserState)? {
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = controller.browserState
             if let tab = state.tabs.first(where: { $0.guid == tabId }) {
                 return (tab, state)
@@ -379,7 +424,7 @@ enum SaveForLaterService {
             value: "Cancel",
             comment: "Folio - Cancel button of the add-note dialog"))
         alert.window.initialFirstResponder = field
-        let window = SpaceSessionControllersManager.shared.getAllWindows()
+        let window = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { $0.browserState.windowId == windowId })?.window
         let response: NSApplication.ModalResponse
         if let window {
@@ -401,7 +446,7 @@ enum SaveForLaterService {
         AppLogWarn("[SaveForLater] legacy saveForLater.highlight from a " +
                    "pre-3.7 Mirage; the extension now owns highlights")
         Task { @MainActor in
-            guard let windowId = SpaceSessionControllersManager.shared
+            guard let windowId = BrowserWindowControllersManager.shared
                 .getActiveWindowState()?.windowId else { return }
             showToast(
                 title: NSLocalizedString(
@@ -420,16 +465,20 @@ enum SaveForLaterService {
     nonisolated static var libraryPageURL: String { extensionPageURL("library.html") }
 
     /// Opens Mirage's Folio library page in the active browser Profile.
-    static func openLibrary() {
-        guard let state = SpaceSessionControllersManager.shared
-                  .activeWindowController?.browserState else { return }
-        openLibrary(in: state)
+    /// Returns whether a tab was opened.
+    @discardableResult
+    static func openLibrary() -> Bool {
+        guard let state = BrowserWindowControllersManager.shared
+                  .activeWindowController?.browserState else { return false }
+        return openLibrary(in: state)
     }
 
     /// Opens the library page as a tab of `state`'s window.
-    static func openLibrary(in state: BrowserState) {
-        guard isAvailable(in: state) else { return }
+    @discardableResult
+    static func openLibrary(in state: BrowserState) -> Bool {
+        guard isAvailable(in: state) else { return false }
         state.createTab(libraryPageURL, customGuid: nil, focusAfterCreate: true)
+        return true
     }
 
     /// The library page as the Library's Folio pane surface: a strip tab of
@@ -473,7 +522,7 @@ enum SaveForLaterService {
 
     private static func openExtensionPage(_ page: String) {
         guard featureEnabled,
-              let state = SpaceSessionControllersManager.shared
+              let state = BrowserWindowControllersManager.shared
                   .activeWindowController?.browserState else { return }
         state.createTab(extensionPageURL(page), customGuid: nil, focusAfterCreate: true)
     }
@@ -515,7 +564,7 @@ enum SaveForLaterService {
         if let tabId, let found = findTab(tabId) {
             return folderURL(forProfile: found.state.profileId)
         }
-        return folderURL(forProfile: SpaceSessionControllersManager.shared
+        return folderURL(forProfile: BrowserWindowControllersManager.shared
             .getActiveWindowState()?.profileId ?? "")
     }
 
@@ -622,6 +671,7 @@ enum SaveForLaterService {
         let tabId = brokerTabId(context)
         Task { @MainActor in
             let folder = libraryFolder(forTab: tabId)
+            PhiPreferences.SaveForLater.noteFolderListed(folder.standardizedFileURL.path)
             let json = await Task.detached(priority: .utility) { () -> String in
                 struct Reply: Encodable {
                     let folder: String
@@ -1072,7 +1122,7 @@ enum SaveForLaterService {
         }
         Task { @MainActor in
             let windowId = payload.tabId.flatMap { findTab($0)?.state.windowId }
-                ?? SpaceSessionControllersManager.shared
+                ?? BrowserWindowControllersManager.shared
                     .getActiveWindowState()?.windowId
             guard let windowId else { return }
             guard let title = toastTitle(forKey: payload.titleKey) else {
@@ -1130,7 +1180,7 @@ enum SaveForLaterService {
     private static func requestExtensionSave(tab: Tab, context: JobContext,
                                              timeout: TimeInterval = 12) async -> Bool {
         let requestId = UUID().uuidString
-        let windowId = SpaceSessionControllersManager.shared.getAllWindows()
+        let windowId = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { controller in
                 controller.browserState.tabs.contains(where: { $0.guid == tab.guid })
             })?.browserState.windowId

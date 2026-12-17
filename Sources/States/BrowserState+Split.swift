@@ -120,18 +120,42 @@ struct SplitGroup: Equatable {
     /// When true the merged sidebar bar shows a pin indicator; the split
     /// otherwise behaves identically. Window-scoped, not persisted.
     var isPinned: Bool = false
+    /// The name the user gave the split; nil when it has none. Chromium keeps
+    /// it with the split's session data.
+    var title: String?
+    /// The icon the user gave the split, an IconPicker storage value; nil
+    /// when it has none. Kept like `title`.
+    var icon: String?
 
     init(id: String,
          tabIds: [Int],
          layout: SplitLayout,
          fractions: [Double],
-         isPinned: Bool = false) {
+         isPinned: Bool = false,
+         title: String? = nil,
+         icon: String? = nil) {
         self.id = id
         self.tabIds = tabIds
         self.layout = layout
         self.fractions = Self.normalizedFractions(fractions, paneCount: tabIds.count)
         self.isPinned = isPinned
+        self.title = Self.nonEmpty(title)
+        self.icon = Self.nonEmpty(icon)
     }
+
+    /// Longest name a tab or split keeps. Chromium saves the name in one
+    /// session record, which has a size limit.
+    static let maxNameLength = 256
+
+    /// Chromium reports a split without a name or icon as an empty string.
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// A split with a name or an icon shows as one tab with them instead of
+    /// its panes.
+    var showsAsOneTab: Bool { title != nil || icon != nil }
 
     var paneCount: Int { tabIds.count }
     var isPair: Bool { tabIds.count == 2 }
@@ -395,7 +419,8 @@ extension BrowserState {
         for record in records {
             localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
         }
-        openURLsAsSplit(urls, insertionIndex: insertionIndex, layout: layout)
+        openURLsAsSplit(urls, insertionIndex: insertionIndex, layout: layout,
+                        paneIcons: records.map(\.customIcon))
     }
 
     /// True when one of the tabs in the split is currently the focusing tab.
@@ -476,7 +501,9 @@ extension BrowserState {
     func handleSplitCreated(splitId: String,
                             tabIds: [Int],
                             layout: SplitLayout,
-                            fractions: [Double]) {
+                            fractions: [Double],
+                            title: String? = nil,
+                            icon: String? = nil) {
         assert(Thread.isMainThread, "handleSplitCreated must run on the main thread")
         guard tabIds.count >= 2 else {
             AppLogError("[Split] created with \(tabIds.count) panes; ignoring \(splitId)")
@@ -500,7 +527,9 @@ extension BrowserState {
                                tabIds: tabIds,
                                layout: layout,
                                fractions: fractions,
-                               isPinned: pinnedFlag)
+                               isPinned: pinnedFlag,
+                               title: title,
+                               icon: icon)
         if let index = splits.firstIndex(where: { $0.id == splitId }) {
             splits[index] = group
         } else {
@@ -599,14 +628,18 @@ extension BrowserState {
     private func openNextPendingPane(splitId: String) {
         guard var urls = pendingSplitAdditionalPaneURLsById[splitId], !urls.isEmpty else { return }
         let url = urls.removeFirst()
+        var icons = pendingSplitAdditionalPaneIconsById.removeValue(forKey: splitId) ?? []
+        let icon = icons.isEmpty ? nil : icons.removeFirst()
         if urls.isEmpty {
             pendingSplitAdditionalPaneURLsById.removeValue(forKey: splitId)
         } else {
             pendingSplitAdditionalPaneURLsById[splitId] = urls
+            pendingSplitAdditionalPaneIconsById[splitId] = icons
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, let group = self.splitGroup(forId: splitId) else { return }
-            self.openNewTabJoiningSplit(splitId: splitId, slot: group.paneCount, navigateURL: url)
+            self.openNewTabJoiningSplit(splitId: splitId, slot: group.paneCount, navigateURL: url,
+                                        customIcon: icon)
         }
     }
 
@@ -649,12 +682,19 @@ extension BrowserState {
     }
 
     @MainActor
-    func handleSplitVisualsChanged(splitId: String, layout: SplitLayout, fractions: [Double]) {
+    func handleSplitVisualsChanged(splitId: String,
+                                   layout: SplitLayout,
+                                   fractions: [Double],
+                                   title: String? = nil,
+                                   icon: String? = nil) {
         guard let index = splits.firstIndex(where: { $0.id == splitId }) else { return }
         let layoutChanged = splits[index].layout != layout
-        splits[index].layout = layout
-        splits[index].fractions = SplitGroup.normalizedFractions(
-            fractions, paneCount: splits[index].paneCount)
+        var group = splits[index]
+        group.layout = layout
+        group.fractions = SplitGroup.normalizedFractions(fractions, paneCount: group.paneCount)
+        group.title = SplitGroup.nonEmpty(title)
+        group.icon = SplitGroup.nonEmpty(icon)
+        splits[index] = group
         notifyTravelBackSceneChanged(tabIds: splits[index].tabIds)
         // A divider drag reports the unchanged orientation; writing it would
         // put this window's value back over one sync landed for the pinned
@@ -806,6 +846,7 @@ extension BrowserState {
         // state where one binding has been cleared and the rest still
         // claim the split is open.
         pendingSplitAdditionalPaneURLsById.removeValue(forKey: splitId)
+        pendingSplitAdditionalPaneIconsById.removeValue(forKey: splitId)
         let clearedBookmarkGuids = splitBookmarkBindings
             .filter { $0.value == splitId }
             .map { $0.key }
@@ -1036,6 +1077,14 @@ extension BrowserState {
             splitId,
             fractions: normalized.map { NSNumber(value: $0) },
             windowId: windowId.int64Value)
+    }
+
+    /// Closes every pane of the split.
+    func closeSplit(_ splitId: String) {
+        guard let group = splitGroup(forId: splitId) else { return }
+        let panes = group.tabIds.compactMap { id in tabs.first { $0.guid == id } }
+        noteBookmarkSplitClosing(group)
+        closeTabs(panes)
     }
 
     /// A pair's divider position: `ratio` is the first pane's share. No-op
@@ -1866,7 +1915,7 @@ extension BrowserState {
     }
 
     private func presentSplitPreview(_ preview: PendingSplitPreview) -> Bool {
-        guard let windowController else { return false }
+        guard let windowController = sessionWindowController else { return false }
         pendingSplitPreview = preview
         // Next turn, after the page container has mounted the preview.
         DispatchQueue.main.async { [weak self, weak windowController] in
@@ -1982,7 +2031,8 @@ extension BrowserState {
                            boundBookmarkGuid: String? = nil,
                            insertionIndex: Int? = nil,
                            closePartnerOnTimeout: Bool = false,
-                           layout: SplitLayout = .vertical) -> Bool {
+                           layout: SplitLayout = .vertical,
+                           paneIcons: [String?] = []) -> Bool {
         guard splitGroup(forTabId: partnerTabId) == nil else { return false }
         // Splits never live in the pinned strip. If the partner is currently
         // pinned, demote it to the normal list first and leave a fresh
@@ -1997,7 +2047,8 @@ extension BrowserState {
                                 additionalPaneURLs: additionalPaneURLs,
                                 boundBookmarkGuid: boundBookmarkGuid,
                                 insertionIndex: insertionIndex,
-                                closePartnerOnTimeout: closePartnerOnTimeout),
+                                closePartnerOnTimeout: closePartnerOnTimeout,
+                                paneIcons: paneIcons),
             navigateURL: partnerNavigateURL)
     }
 
@@ -2014,13 +2065,15 @@ extension BrowserState {
 
     /// `openNewTabIntoSplit` without moving the split, for a split reopening
     /// its own saved panes: those stay wherever the split is bound.
-    private func openNewTabJoiningSplit(splitId: String, slot: Int, navigateURL: String?) -> Bool {
+    private func openNewTabJoiningSplit(splitId: String, slot: Int, navigateURL: String?,
+                                        customIcon: String? = nil) -> Bool {
         guard let group = splitGroup(forId: splitId), group.canAddPane, !group.isPinned else {
             return false
         }
         return openNewTabPendingSplit(
             PendingSplitPartner(target: .existingSplit(splitId: splitId,
-                                                       slot: max(0, min(slot, group.paneCount)))),
+                                                       slot: max(0, min(slot, group.paneCount))),
+                                paneIcons: [customIcon]),
             navigateURL: navigateURL)
     }
 
@@ -2124,6 +2177,9 @@ extension BrowserState {
             return
         }
         pendingSplitPartnerByCustomGuid.removeValue(forKey: customGuid)
+        if let icon = pending.paneIcons.first ?? nil {
+            tab.customIcon = icon
+        }
         // From here on, every exit path must clear the visibility-skip mark
         // on the partners — Chromium clears it idempotently on success, but
         // the early-return guards below would otherwise leave a permanent
@@ -2251,6 +2307,7 @@ extension BrowserState {
             // Chromium has echoed the split back (`handleSplitCreated`).
             if !pending.additionalPaneURLs.isEmpty, let splitId = createdSplitId {
                 pendingSplitAdditionalPaneURLsById[splitId] = pending.additionalPaneURLs
+                pendingSplitAdditionalPaneIconsById[splitId] = Array(pending.paneIcons.dropFirst())
             }
             // Track the bookmark → split pairing so a second click on the same
             // split-view bookmark re-activates this split instead of opening
@@ -2383,7 +2440,8 @@ extension BrowserState {
                          bookmarkGuid: String? = nil,
                          groupToken: String? = nil,
                          insertionIndex: Int? = nil,
-                         layout: SplitLayout = .vertical) {
+                         layout: SplitLayout = .vertical,
+                         paneIcons: [String?] = []) {
         guard urls.count >= 2 else { return }
         let pendingGuid = SplitPendingGuid.primary.mint()
         pendingPrimarySplitTargetByGuid[pendingGuid] = PendingPrimarySplit(
@@ -2392,7 +2450,8 @@ extension BrowserState {
             boundBookmarkGuid: bookmarkGuid,
             groupToken: groupToken,
             insertionIndex: insertionIndex,
-            layout: layout
+            layout: layout,
+            paneIcons: paneIcons
         )
         createTab(urls[0], customGuid: pendingGuid, focusAfterCreate: true)
         schedulePendingPrimarySplitCleanup(pendingGuid: pendingGuid)
@@ -2446,6 +2505,9 @@ extension BrowserState {
         guard let pending = pendingPrimarySplitTargetByGuid.removeValue(forKey: customGuid) else {
             return
         }
+        if let icon = pending.paneIcons.first ?? nil {
+            tab.customIcon = icon
+        }
         // Group drop: pull the primary pane into the destination group before
         // the partner is created. `consumePendingSplitPartner` reads the
         // partner's (this primary's) group token and folds the new pane into
@@ -2465,7 +2527,8 @@ extension BrowserState {
                                           additionalPaneURLs: pending.additionalURLs,
                                           boundBookmarkGuid: pending.boundBookmarkGuid,
                                           insertionIndex: pending.insertionIndex,
-                                          layout: pending.layout)
+                                          layout: pending.layout,
+                                          paneIcons: Array(pending.paneIcons.dropFirst()))
         if !requested {
             listPanesNoLongerOpeningBehindBookmark([tab.guid])
         }
@@ -2557,6 +2620,9 @@ struct PendingSplitPartner {
     /// Used when that partner is a transient bookmark-group seed rather than
     /// user-owned content that should survive a failed split request.
     var closePartnerOnTimeout: Bool = false
+    /// Icons of the arriving pane and the panes after it, in slot order; nil
+    /// shows the favicon. Set when a closed pinned split reopens.
+    var paneIcons: [String?] = []
 
     /// The live tabs the arriving pane joins: the partner, or every pane of
     /// the split. They are marked as pending partners so they do not bounce
@@ -2604,4 +2670,7 @@ struct PendingPrimarySplit {
     var insertionIndex: Int? = nil
     /// Layout to apply once both asynchronously-created panes are available.
     var layout: SplitLayout = .vertical
+    /// Icons of every pane in slot order; nil shows the favicon. Set when a
+    /// closed pinned split reopens.
+    var paneIcons: [String?] = []
 }

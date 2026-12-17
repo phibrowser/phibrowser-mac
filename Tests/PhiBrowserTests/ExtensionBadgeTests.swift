@@ -136,17 +136,17 @@ final class ExtensionBadgeTests: XCTestCase {
             return XCTFail("variant not drawable")
         }
         let rep = NSBitmapImageRep(cgImage: cg)
-        guard let pixel = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?
-            .usingColorSpace(.sRGB) else {
+        guard let linearRGB = CGColorSpace(name: CGColorSpace.linearSRGB).flatMap(NSColorSpace.init(cgColorSpace:)),
+              let pixel = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?
+            .usingColorSpace(linearRGB) else {
             return XCTFail("center pixel unreadable")
         }
-        // Desaturated: channels converge. Lightened ~20% toward white
+        // Measure luma in linear RGB. Lightened ~20% toward white
         // (Chrome's HSL {-1, 0, 0.6}): red's luma ≈ 0.21 → ≈ 0.37. Alpha is
         // untouched (Chrome does not dim disabled icons).
         XCTAssertEqual(pixel.redComponent, pixel.greenComponent, accuracy: 0.06)
         XCTAssertEqual(pixel.greenComponent, pixel.blueComponent, accuracy: 0.06)
-        XCTAssertGreaterThan(pixel.redComponent, 0.2)
-        XCTAssertLessThan(pixel.redComponent, 0.55)
+        XCTAssertEqual(pixel.redComponent, 0.37, accuracy: 0.07)
         XCTAssertGreaterThan(pixel.alphaComponent, 0.9)
     }
 }

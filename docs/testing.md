@@ -92,6 +92,11 @@ The [sync convergence harness](../Tests/SyncConvergence/README.md) models replic
 and reports documented expected failures separately. It does not use the live
 service or real two-device UI.
 
+`bash build-scripts/test-data-core-import-check.sh` runs the
+[data core import check](data-core-import-check.md#verification) against the
+real core with synthetic legacy stores in temporary directories. It needs the
+sibling `phi-data-core` checkout and never reads the app's data.
+
 For an OSS build, follow [artifact verification](open-source-build.md#verification).
 Source guards alone do not prove a bundled dependency was excluded.
 

@@ -68,6 +68,15 @@ class SidebarBottomBarState: ObservableObject {
     /// The right-sidebar layout mirrors the row, so the edge buttons stay at
     /// the window's edge and Chat stays beside the page.
     @Published var isMirrored: Bool = SidebarPosition.isOnRight
+
+    /// The item being dragged, whose slot stays empty.
+    @Published var draggedItem: SidebarBottomBarItem?
+
+    /// The order shown while an item is dragged over the bar.
+    @Published var previewOrder: [SidebarBottomBarItem]?
+
+    /// Button frames in the bar's coordinate space, for hit testing drags.
+    var itemFrames: [SidebarBottomBarItem: CGRect] = [:]
 }
 
 /// SwiftUI implementation of the sidebar bottom bar.
@@ -91,9 +100,16 @@ struct SidebarBottomBarSwiftUI: View {
     private var showsMemory = PhiPreferences.GeneralSettings.sidebarBottomBarShowsMemory.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.rawValue)
     private var showsFeedback = PhiPreferences.GeneralSettings.sidebarBottomBarShowsFeedback.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarOrderKey)
+    private var storedOrder = ""
+
     var body: some View {
         GeometryReader { geometry in
             regularLayout(availableWidth: geometry.size.width)
+        }
+        .coordinateSpace(name: SidebarBottomBarItemFrames.coordinateSpace)
+        .onPreferenceChange(SidebarBottomBarItemFrames.self) { [state] frames in
+            state.itemFrames = frames
         }
         .frame(height: SidebarBottomBarState.singleRowHeight)
         .accessibilityElement(children: .contain)
@@ -106,13 +122,14 @@ struct SidebarBottomBarSwiftUI: View {
         showsMemory && !state.isMemoryHidden
     }
 
-    private var leadingIconCount: Int {
+    /// Shown 24 pt icons other than Feedback.
+    private var iconCountWithoutFeedback: Int {
         (showsProfile ? 1 : 0) + (showsDownloads ? 1 : 0)
             + (isMemoryVisible ? 1 : 0) + (showCardEntry ? 1 : 0)
     }
 
     private var widthWithFeedback: CGFloat {
-        let iconCount = leadingIconCount + 1
+        let iconCount = iconCountWithoutFeedback + 1
         let chatCount = state.isChatHidden ? 0 : 1
         // Include both gaps around the zero-length spacer.
         return CGFloat(iconCount) * 24 + CGFloat(iconCount + chatCount) * 4
@@ -123,60 +140,63 @@ struct SidebarBottomBarSwiftUI: View {
     private func regularLayout(availableWidth: CGFloat) -> some View {
         let showsFeedbackButton = showsFeedback && !state.isFeedbackHidden
             && availableWidth >= widthWithFeedback
-        let iconCount = leadingIconCount + (showsFeedbackButton ? 1 : 0)
+        let iconCount = iconCountWithoutFeedback + (showsFeedbackButton ? 1 : 0)
         let gapCount = max(1, iconCount + (state.isChatHidden ? 0 : 1))
         let controlsWidth = CGFloat(iconCount) * 24
             + (state.isChatHidden ? 0 : ChatButton.preferredContentWidth)
         // Hide Feedback first, then compress only the gaps if the remaining row cannot fit.
         let spacing = min(4, max(0, (availableWidth - controlsWidth
             - 2 * WebContentConstant.edgesSpacing) / CGFloat(gapCount)))
+        let order = state.previewOrder ?? SidebarBottomBarItem.order(from: storedOrder)
+        let items = order.filter { isShown($0, showsFeedbackButton: showsFeedbackButton) }
         return HStack(spacing: spacing) {
-            if state.isMirrored {
-                pageSideButtons(showsFeedbackButton: showsFeedbackButton, mirrored: true)
-                Spacer(minLength: 0)
-                edgeButtons(mirrored: true)
-            } else {
-                edgeButtons(mirrored: false)
-                Spacer(minLength: 0)
-                pageSideButtons(showsFeedbackButton: showsFeedbackButton, mirrored: false)
+            ForEach(state.isMirrored ? Array(items.reversed()) : items, id: \.self) { item in
+                itemView(item)
             }
         }
         .padding(.horizontal, WebContentConstant.edgesSpacing)
     }
 
-    @ViewBuilder
-    private func edgeButtons(mirrored: Bool) -> some View {
-        if mirrored {
-            cardEntryButton
-            memoryButton
-            if showsDownloads { downloadButton }
-            if showsProfile { profileButton }
-        } else {
-            if showsProfile { profileButton }
-            if showsDownloads { downloadButton }
-            memoryButton
-            cardEntryButton
+    private func isShown(_ item: SidebarBottomBarItem, showsFeedbackButton: Bool) -> Bool {
+        switch item {
+        case .profile: return showsProfile
+        case .downloads: return showsDownloads
+        case .memory: return isMemoryVisible
+        case .cardEntry: return showCardEntry
+        case .spacer: return true
+        case .feedback: return showsFeedbackButton
+        case .chat: return !state.isChatHidden
         }
     }
 
     @ViewBuilder
-    private func pageSideButtons(showsFeedbackButton: Bool, mirrored: Bool) -> some View {
-        if mirrored {
-            chatButton
-            if showsFeedbackButton { feedbackButton }
-        } else {
-            if showsFeedbackButton { feedbackButton }
-            chatButton
+    private func itemView(_ item: SidebarBottomBarItem) -> some View {
+        switch item {
+        case .profile: profileButton
+        case .downloads: downloadButton
+        case .memory: memoryButton
+        case .cardEntry:
+            cardEntryButton
+                .sidebarBottomBarItem(.cardEntry, draggedItem: state.draggedItem)
+        case .spacer:
+            SidebarBottomBarSpacerHandle(isArranging: state.draggedItem != nil)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .sidebarBottomBarItem(.spacer, draggedItem: state.draggedItem)
+                .layoutPriority(-1)
+        case .feedback: feedbackButton
+        case .chat: chatButton
         }
     }
 
     private var profileButton: some View {
         ProfileButton(surface: .sidebar)
             .frame(width: 24, height: 24)
+            .sidebarBottomBarItem(.profile, draggedItem: state.draggedItem)
     }
 
     private var feedbackButton: some View {
         FeedbackButtonSwiftUI(action: onFeedbackTap)
+            .sidebarBottomBarItem(.feedback, draggedItem: state.draggedItem)
             .layoutPriority(1)
     }
 
@@ -184,6 +204,7 @@ struct SidebarBottomBarSwiftUI: View {
     private var chatButton: some View {
         if !state.isChatHidden {
             ChatButton(action: onChatTap)
+                .sidebarBottomBarItem(.chat, draggedItem: state.draggedItem)
                 .layoutPriority(2)
         }
     }
@@ -192,6 +213,7 @@ struct SidebarBottomBarSwiftUI: View {
     private var memoryButton: some View {
         if isMemoryVisible {
             MemoryButton(action: onMemoryTap)
+                .sidebarBottomBarItem(.memory, draggedItem: state.draggedItem)
         }
     }
     
@@ -212,6 +234,7 @@ struct SidebarBottomBarSwiftUI: View {
                 downloadsManager: downloadViewModel.downloadsManager
             )
         )
+        .sidebarBottomBarItem(.downloads, draggedItem: state.draggedItem)
     }
     
     // MARK: - Legacy Compact Layout
@@ -341,7 +364,8 @@ private struct SidebarDownloadsPopoverPresenter: NSViewRepresentable {
                     self?.dismiss()
                     self?.onDismiss?()
                     guard let anchorView, let window = anchorView.window,
-                          let owner = SpaceSessionControllersManager.shared.findControllerWith(window: window) else { return }
+                          let owner = BrowserWindowControllersManager.shared.findControllerWith(window: window)
+                              as? SpaceSessionWindowController else { return }
                     owner.showLibrary(from: anchorView, section: .downloads)
                 }
                     .frame(width: Self.contentSize.width, height: Self.contentSize.height),
@@ -504,6 +528,10 @@ struct CardEntryButton: View {
 /// AppKit bridge for the SwiftUI sidebar bottom bar.
 class SidebarBottomBarSwiftUIView: NSView {
     private var hostingView: ThemedHostingView?
+    private var itemDrag: SidebarBottomBarItemDrag?
+    private var arrangeTipWork: DispatchWorkItem?
+    private var arrangeTipPopover: NSPopover?
+    private var arrangeTipKeyObserver: AnyCancellable?
     private let state = SidebarBottomBarState()
     private let downloadViewModel = DownloadButtonViewModel()
     private var cancellables = Set<AnyCancellable>()
@@ -570,6 +598,63 @@ class SidebarBottomBarSwiftUIView: NSView {
         ])
         
         self.hostingView = hosting
+        itemDrag = SidebarBottomBarItemDrag(state: state, hostingView: hosting)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        itemDrag?.setEnabled(window != nil)
+        arrangeTipKeyObserver = nil
+        if let window, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown {
+            arrangeTipKeyObserver = NotificationCenter.default
+                .publisher(for: NSWindow.didBecomeKeyNotification, object: window)
+                .sink { [weak self] _ in self?.scheduleArrangeTip() }
+        }
+        scheduleArrangeTip()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        scheduleArrangeTip()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        scheduleArrangeTip()
+    }
+
+    /// Shows the tip once the bar has settled, so a window or sidebar
+    /// animation does not move the popover's anchor.
+    private func scheduleArrangeTip() {
+        guard window != nil, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown else { return }
+        arrangeTipWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.showArrangeTip() }
+        arrangeTipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func showArrangeTip() {
+        let tip = PhiPreferences.OneTimePopover.sidebarBottomBarArrange
+        guard !tip.hasShown, let window, window.isVisible, window.isKeyWindow,
+              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty, hostingView?.isHidden == false,
+              // A reserved chat slot keeps the bar up with no button in it.
+              state.itemFrames.keys.contains(where: { $0 != .spacer }) else { return }
+        guard state.draggedItem == nil, NSEvent.pressedMouseButtons == 0 else {
+            scheduleArrangeTip()
+            return
+        }
+        tip.markShown()
+        arrangeTipKeyObserver = nil
+        AppLogInfo("[SidebarBottomBar] Show the arrange tip")
+        let controller = ThemedHostingController(rootView: SidebarBottomBarArrangeTip(),
+                                                 themeSource: themeStateProvider)
+        controller.sizingOptions = .preferredContentSize
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.appearance = themeStateProvider.currentAppearance.nsAppearance
+        popover.contentViewController = controller
+        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+        arrangeTipPopover = popover
     }
     
     private func setupObservers() {
@@ -622,6 +707,9 @@ class SidebarBottomBarSwiftUIView: NSView {
     func setChatHidden(_ hidden: Bool) {
         guard state.isChatHidden != hidden else { return }
         state.isChatHidden = hidden
+        if !hidden {
+            scheduleArrangeTip()
+        }
     }
 
     func setChatSlotReserved(_ reserved: Bool) {
@@ -645,6 +733,9 @@ class SidebarBottomBarSwiftUIView: NSView {
     /// unchanged, while SwiftUI hover and native help tracking are deactivated.
     func setCreateSpaceOverlayInteractionSuppressed(_ suppressed: Bool) {
         hostingView?.isHidden = suppressed
+        if !suppressed {
+            scheduleArrangeTip()
+        }
     }
     
     /// Binds the downloads manager for progress display.

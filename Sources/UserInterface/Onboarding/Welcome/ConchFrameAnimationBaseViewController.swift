@@ -33,6 +33,7 @@ class ConchFrameAnimationBaseViewController: NSViewController {
     }
     
     var imageView = NSImageView()
+    var onFrameDisplayed: ((_ row: Int, _ column: Int) -> Void)?
     
     private let rows = 10
     private let cols = 10
@@ -276,16 +277,20 @@ class ConchFrameAnimationBaseViewController: NSViewController {
             return
         }
 
-        lastDisplayedX = currentX
-        lastDisplayedY = currentY
-
         // Prefer the colorized image when available.
         guard let displayImage = displayImageFor(row: currentY, col: currentX) else { return }
-        
+        displayFrame(displayImage, row: currentY, column: currentX)
+    }
+
+    private func displayFrame(_ image: NSImage, row: Int, column: Int) {
+        lastDisplayedX = column
+        lastDisplayedY = row
+
         // Disable implicit animations for frame-by-frame image swaps.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageView.image = displayImage
+        imageView.image = image
+        onFrameDisplayed?(row, column)
         CATransaction.commit()
     }
     
@@ -584,10 +589,7 @@ class ConchFrameAnimationBaseViewController: NSViewController {
                 // Refresh the visible viewpoint immediately, including while tuning it.
                 if currentX == col && currentY == row {
                     AppLogDebug("[PreAnim] colorCenterImageFirst - displaying colored center image")
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    imageView.image = coloredImage
-                    CATransaction.commit()
+                    displayFrame(coloredImage, row: row, column: col)
                 }
             }
         }

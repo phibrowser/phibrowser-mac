@@ -20,6 +20,8 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }
 
     private lazy var cancellables = Set<AnyCancellable>()
+    /// What follows `browserState`; made again for each state the header shows.
+    private var stateCancellables = Set<AnyCancellable>()
     private var sidebarButtonLeadingConstraint: Constraint?
     private var upgradeButtonLeadingConstraint: Constraint?
     private var searchTabsButtonTrailingConstraint: Constraint?
@@ -31,6 +33,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         if layoutMode == .performance { return 8 }
         if layoutMode == .balanced && edgeToEdgeEnabled {
             return WebContentConstant.headerHeight / 2 - 12
+        }
+        // Balanced centers this row on the page header, which grows with the text size.
+        if layoutMode == .balanced {
+            return 15.5 + InterfaceTextSize.current.rowGrowth / 2
         }
         return 15.5
     }
@@ -56,7 +62,13 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         guard addressInSidebar else { return band }
         return band + addressViewTopOffsetBelowSpaceSwitch - addressViewTopOffset
     }
-    private let addressViewHeight: CGFloat = 32
+    private static var addressViewHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarAddressBar)
+    }
+    /// Header height the sidebar address bar adds below the nav row.
+    static var addressRowHeight: CGFloat {
+        addressViewTopOffset + addressViewHeight
+    }
     private var sidebarButtonLeadingOffset: CGFloat = 78
     private let defaultSidebarButtonTrailingInset: CGFloat = 5
     private let balancedSidebarButtonTrailingInset: CGFloat = 9
@@ -344,7 +356,19 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         addressView.setAccessoryButtonsVisible(isFloating || visible, animated: animated)
     }
     
-    private weak var browserState: BrowserState?
+    /// The session whose tab the header's buttons and address bar act on. A
+    /// window's one sidebar points it at the Space the window presents.
+    weak var browserState: BrowserState? {
+        didSet {
+            guard browserState !== oldValue else { return }
+            addressView.bind(to: browserState)
+            guard window != nil else { return }
+            // One layout pass for the new state here; its publishers'
+            // current values would each ask for the same pass again.
+            updateLayoutVisibility(layoutMode: browserState?.layoutMode ?? .performance)
+            bindBrowserState(skippingCurrentLayoutValues: true)
+        }
+    }
     /// Holds the header-button preferences the sidebar's context menu writes.
     private let defaults: UserDefaults
 
@@ -552,7 +576,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             } else {
                 make.top.equalTo(stackView.snp.bottom).offset(Self.addressViewTopOffset)
             }
-            make.height.equalTo(addressViewHeight)
+            make.height.equalTo(Self.addressViewHeight)
         }
     }
 
@@ -621,30 +645,10 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
 
     /// Observe configuration changes
     private func setupConfigObserver() {
-        guard hasSetupConfigObserver == false,
-              let browserState else {
+        guard hasSetupConfigObserver == false, browserState != nil else {
             return
         }
         hasSetupConfigObserver = true
-
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ in }
-            .merge(with: browserState.$isTranscriptDocked.map { _ in })
-            .prepend(())
-            .receive(on: DispatchQueue.main)
-            .map { [weak browserState] _ -> (Bool, Bool) in
-                let layout = WebContentLayout(browserState: browserState)
-                return (layout.edgeToEdgeEnabled, layout.sidebarOnRight)
-            }
-            .removeDuplicates { (previous: (Bool, Bool), current: (Bool, Bool)) in
-                guard previous.0 == current.0 else { return false }
-                return previous.1 == current.1
-            }
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.updateLayoutVisibility(layoutMode: self.browserState?.layoutMode ?? .performance)
-            }
-            .store(in: &cancellables)
 
         // The header buttons the user hides from the sidebar's context menu.
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -666,6 +670,49 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                makeAddressViewConstraints()
+                updateLayoutVisibility(layoutMode: browserState?.layoutMode ?? .performance)
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Subscribes to `browserState`, dropping what followed the state shown before.
+    private func bindBrowserState(skippingCurrentLayoutValues: Bool = false) {
+        stateCancellables.removeAll()
+        guard let browserState else { return }
+        let skipped = skippingCurrentLayoutValues ? 1 : 0
+        if skippingCurrentLayoutValues, browserState.focusingTab == nil {
+            // Nothing below reports for a Space with no tab yet.
+            backButton.isEnabled = false
+            forwardButton.isEnabled = false
+            refreshButton.isHidden = false
+            stopButton.isHidden = true
+        }
+
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in }
+            .merge(with: browserState.$isTranscriptDocked.dropFirst(skipped).map { _ in })
+            .prepend(())
+            .dropFirst(skipped)
+            .receive(on: DispatchQueue.main)
+            .map { [weak browserState] _ -> (Bool, Bool) in
+                let layout = WebContentLayout(browserState: browserState)
+                return (layout.edgeToEdgeEnabled, layout.sidebarOnRight)
+            }
+            .removeDuplicates { (previous: (Bool, Bool), current: (Bool, Bool)) in
+                guard previous.0 == current.0 else { return false }
+                return previous.1 == current.1
+            }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateLayoutVisibility(layoutMode: self.browserState?.layoutMode ?? .performance)
+            }
+            .store(in: &stateCancellables)
+
         if isFloating {
             browserState.sidebarCollapsedPublisher
                 .removeDuplicates()
@@ -674,10 +721,11 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                     guard let self else { return }
                     updateTrafficLights(layoutMode: self.browserState?.layoutMode ?? .performance)
                 }
-                .store(in: &cancellables)
+                .store(in: &stateCancellables)
         }
 
         browserState.$layoutMode
+            .dropFirst(skipped)
             .receive(on: DispatchQueue.main)
             .sink {  [weak self] mode in
                 guard let self else {
@@ -685,22 +733,24 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 }
                 updateLayoutVisibility(layoutMode: mode)
             }
-            .store(in: &cancellables)
+            .store(in: &stateCancellables)
 
         // Re-run layout visibility on placeholder-mode transitions so the
         // back/forward/reload stack hides alongside the placeholder shell.
         // Reuse the same method to avoid overshadowing stackView.isHidden.
         browserState.$isInPlaceholderMode
             .removeDuplicates()
+            .dropFirst(skipped)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.updateLayoutVisibility(layoutMode: PhiPreferences.GeneralSettings.loadLayoutMode())
             }
-            .store(in: &cancellables)
+            .store(in: &stateCancellables)
 
         browserState.$isInFullScreenMode
             .removeDuplicates()
+            .dropFirst(skipped)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -710,13 +760,48 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                     self.updateSidebarButtonLeadingConstraint()
                 }
             }
-            .store(in: &cancellables)
+            .store(in: &stateCancellables)
+
+        browserState.$focusingTab
+            .compactMap { $0 }
+            .map { tab in Publishers.CombineLatest3(Just(tab), tab.$canGoBack, tab.$canGoForward) }
+            .switchToLatest()
+            .sink { [weak self] tab, canBack, canForward in
+                guard let self else { return }
+                self.backButton.isEnabled = canBack
+                self.forwardButton.isEnabled = canForward
+            }
+            .store(in: &stateCancellables)
+
+        browserState.$focusingTab
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] tab in
+                guard let self else { return }
+                self.refreshButton.isHidden = false
+                self.stopButton.isHidden = true
+                self.addressView.currentTab = tab
+            }
+            .store(in: &stateCancellables)
+
+        browserState.$focusingTab
+            .compactMap { $0 }
+            .map { tab in
+                tab.$isLoading.combineLatest(tab.$loadingProgress)
+            }
+            .switchToLatest()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isLoading, progress in
+                guard let self else { return }
+                self.updateStopRefreshButton(isLoading: isLoading, progress: CGFloat(progress))
+            }
+            .store(in: &stateCancellables)
     }
     
     /// The window's own buttons in the floating header while the column is
     /// collapsed, in the Balanced and Performance layouts, and in either
     /// header in right-sidebar full screen
-    /// (`SpaceSessionController.applyTrafficLightVisibility`).
+    /// (`SpaceSessionWindowController.applyTrafficLightVisibility`).
     private func updateTrafficLights(layoutMode: LayoutMode) {
         let fullScreen = browserState?.isInFullScreenMode == true
         trafficLightsView.firstCenter = trafficLightsFirstCenter
@@ -828,41 +913,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         // React to layout-mode and preference changes.
         setupConfigObserver()
         updateLayoutVisibility(layoutMode: browserState?.layoutMode ?? .performance)
-
-        browserState?.$focusingTab
-            .compactMap { $0 }
-            .map { tab in Publishers.CombineLatest3(Just(tab), tab.$canGoBack, tab.$canGoForward) }
-            .switchToLatest()
-            .sink { [weak self] tab, canBack, canForward in
-                guard let self else { return }
-                self.backButton.isEnabled = canBack
-                self.forwardButton.isEnabled = canForward
-            }
-            .store(in: &cancellables)
-
-        browserState?.$focusingTab
-            .compactMap { $0 }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] tab in
-                guard let self else { return }
-                self.refreshButton.isHidden = false
-                self.stopButton.isHidden = true
-                self.addressView.currentTab = tab
-            }
-            .store(in: &cancellables)
-
-        browserState?.$focusingTab
-            .compactMap { $0 }
-            .map { tab in
-                tab.$isLoading.combineLatest(tab.$loadingProgress)
-            }
-            .switchToLatest()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isLoading, progress in
-                guard let self else { return }
-                self.updateStopRefreshButton(isLoading: isLoading, progress: CGFloat(progress))
-            }
-            .store(in: &cancellables)
+        bindBrowserState()
         
         // React to width changes that may affect header layout.
         publisher(for: \.frame)
@@ -957,7 +1008,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     }
 
     @objc private func searchTabsButtonClicked() {
-        browserState?.windowController?.toggleSearchTabs(attachedTo: searchTabsButton)
+        browserState?.sessionWindowController?.toggleSearchTabs(attachedTo: searchTabsButton)
     }
     
     @objc private func backButtonClicked() {

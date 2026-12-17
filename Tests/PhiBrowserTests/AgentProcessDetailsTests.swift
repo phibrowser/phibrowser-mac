@@ -241,12 +241,13 @@ final class AgentProcessDetailsTests: XCTestCase {
             "and it offers no launcher to be answered about instead")
     }
 
-    /// A real peer always resolves to something, so nothing legitimate is
-    /// swept into the refusal: the walk falls back through the script, the
-    /// signature, and finally an unsigned path, and only an unreadable peer
-    /// pid produces no identity at all.
-    func testALiveProcessNeverResolvesToTheStandIn() throws {
-        let resolved = try XCTUnwrap(AgentPeerIdentity.resolveClaimed(pid: getpid()))
+    func testALiveExternalProcessResolvesToANamedIdentity() throws {
+        let peer = Process()
+        peer.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        peer.arguments = ["60"]
+        try peer.run()
+        defer { peer.terminate(); peer.waitUntilExit() }
+        let resolved = try XCTUnwrap(AgentPeerIdentity.resolveClaimed(pid: peer.processIdentifier))
         XCTAssertFalse(resolved.isUnresolved)
         XCTAssertFalse(resolved.key.isEmpty)
     }

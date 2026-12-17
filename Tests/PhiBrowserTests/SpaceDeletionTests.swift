@@ -145,7 +145,7 @@ final class SpaceDeletionTests: XCTestCase {
             state.tabs = [Tab(guid: nextWindowId, url: "https://example.test", isActive: true,
                               index: 0, title: id)]
             state.updateNormalTabs()
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: nextWindowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: nextWindowId,
                 profileId: state.profileId, spaceId: id, account: account, slot: slot,
                 browserState: state, dormant: true)
             slot.registerWindow(session, for: id)

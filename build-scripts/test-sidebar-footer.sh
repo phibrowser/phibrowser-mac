@@ -14,12 +14,14 @@ source = source[source.index('/// State model'):source.index('// MARK: - Downloa
 buttons = (root / 'Sources/UserInterface/Sidebar/Bottom/SidebarBottomBar.swift').read_text()
 buttons = buttons[buttons.index('// MARK: - Feedback Button'):buttons.index('// MARK: - NSView Bridge')]
 source = source.replace('.frame(width: 24, height: 24)', '.frame(width: 24, height: 24).probe("profile")', 1)
-source = source.replace('            downloadButton\n', '            downloadButton.probe("download")\n')
+source = source.replace('case .downloads: downloadButton', 'case .downloads: downloadButton.probe("download")')
 source = source.replace('MemoryButton(action: onMemoryTap)', 'MemoryButton(action: onMemoryTap).probe("memory")')
 source = source.replace('CardEntryButton(action: onCardEntryTap)', 'CardEntryButton(action: onCardEntryTap).probe("card")')
 source = source.replace('FeedbackButtonSwiftUI(action: onFeedbackTap)', 'FeedbackButtonSwiftUI(action: onFeedbackTap).probe("feedback")')
 source = source.replace('.layoutPriority(2)', '.probe("chat").layoutPriority(2)')
-(build / 'Footer.swift').write_text('import SwiftUI\nimport Combine\n' + source + buttons)
+items = (root / 'Sources/UserInterface/Sidebar/Bottom/SidebarBottomBarItemDrag.swift').read_text()
+items = items[items.index('/// The bottom bar\'s items'):items.index('/// Drags bottom bar items')]
+(build / 'Footer.swift').write_text('import SwiftUI\nimport Combine\n' + source + buttons + items)
 chat = (root / 'Sources/UserInterface/Sidebar/Bottom/ChatButton.swift').read_text()
 (build / 'Chat.swift').write_text(chat[:chat.index('// MARK: - AppKit Wrapper')])
 contents = build / 'SidebarFooterFixture.app/Contents'

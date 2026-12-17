@@ -13,7 +13,11 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
     private var tempDirectories: [URL] = []
 
-    override func tearDownWithError() throws {
+    private var stores: [LocalStore] = []
+
+    override func tearDown() async throws {
+        for store in stores { try await store.closeForAccountDirectoryRemoval() }
+        stores.removeAll()
         let fileManager = FileManager.default
         for directory in tempDirectories {
             try? fileManager.removeItem(at: directory)
@@ -33,6 +37,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
         let directory = try makeTemporaryStoreDirectory()
         let store = LocalStore(account: Account(userID: UUID().uuidString),
                                storeDirectoryURL: directory)
+        stores.append(store)
         return BrowserState(windowId: 7, localStore: store, profileId: profileId)
     }
 
@@ -61,10 +66,6 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
                                         initialTabIds: initialIds)
         }
         return constructed
-    }
-
-    private func waitForBackgroundWrite() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
 
     // MARK: - moveNormalTabSlice
@@ -419,7 +420,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
     // MARK: - convertGroupToBookmarks
 
-    func testConvertGroupToBookmarks_createsFolderAndRewiresOpenTabsToChildBookmarks() throws {
+    func testConvertGroupToBookmarks_createsFolderAndRewiresOpenTabsToChildBookmarks() async throws {
         let state = try makeBrowserState()
         let tabs = seed(state: state, tabs: [
             (guid: 100, url: "https://n1.example", token: nil),
@@ -433,7 +434,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
                                         title: "Existing",
                                         profileId: state.profileId,
                                         parentId: nil)
-        waitForBackgroundWrite()
+        await state.localStore.performBackgroundWriteAndWait { _ in }
 
         state.convertGroupToBookmarks(token: "A", parentFolder: nil, at: 0)
 
@@ -448,7 +449,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
             return
         }
 
-        waitForBackgroundWrite()
+        await state.localStore.performBackgroundWriteAndWait { _ in }
         let rootItems = state.localStore.fetchBookmarks(parentId: nil as String?,
                                                         profileId: state.profileId)
         XCTAssertEqual(rootItems.first?.title, "Blue · 2 tabs")
@@ -462,13 +463,13 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
                                                        profileId: state.profileId)
         XCTAssertEqual(children.map(\.guid), [a1BookmarkGuid, a2BookmarkGuid])
         XCTAssertEqual(children.map { $0.url.absoluteString },
-                       ["https://a1.example/", "https://a2.example/"])
+                       ["https://a1.example", "https://a2.example"])
     }
 
     /// A split in the group is saved as one split-view bookmark bound to the
     /// live split, so its panes stay together instead of becoming separate
     /// bookmarks.
-    func testConvertGroupToBookmarks_savesASplitAsOneSplitBookmark() throws {
+    func testConvertGroupToBookmarks_savesASplitAsOneSplitBookmark() async throws {
         let state = try makeBrowserState()
         let tabs = seed(state: state, tabs: [
             (guid: 200, url: "https://a1.example", token: "A"),
@@ -487,22 +488,22 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
         XCTAssertNotNil(state.splitGroup(forId: "split"))
         let boundGuid = try XCTUnwrap(state.splitBookmarkBindings.first { $0.value == "split" }?.key)
 
-        waitForBackgroundWrite()
+        await state.localStore.performBackgroundWriteAndWait { _ in }
         let folder = try XCTUnwrap(state.localStore.fetchBookmarks(parentId: nil as String?,
                                                                     profileId: state.profileId).first)
         let children = state.localStore.fetchBookmarks(parentId: folder.guid, profileId: state.profileId)
             .sorted { $0.index < $1.index }
         XCTAssertEqual(children.count, 2)
-        XCTAssertEqual(children.map(\.url.absoluteString), ["https://a1.example/", "https://left.example/"])
+        XCTAssertEqual(children.map(\.url.absoluteString), ["https://a1.example", "https://left.example"])
         XCTAssertEqual(children[1].guid, boundGuid)
-        XCTAssertEqual(children[1].secondaryUrl?.absoluteString, "https://right.example/")
+        XCTAssertEqual(children[1].secondaryUrl?.absoluteString, "https://right.example")
         XCTAssertEqual(children[1].layout, SplitLayout.horizontal.rawValue)
     }
 
     /// Members hit `moveNormalTab(toBookmark:index:)` in normalTabs order
     /// with monotonically increasing `index`, so the persisted bookmarks
     /// keep the pre-dissolution member order.
-    func testConvertGroupToBookmarks_preservesMemberOrderInBookmarks() throws {
+    func testConvertGroupToBookmarks_preservesMemberOrderInBookmarks() async throws {
         let state = try makeBrowserState()
         seed(state: state, tabs: [
             (guid: 200, url: "https://a1.example", token: "A"),
@@ -512,24 +513,11 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
         state.convertGroupToBookmarks(token: "A", parentFolder: nil, at: 0)
 
-        waitForBackgroundWrite()
-        let stored = state.localStore.fetchBookmarks(parentId: nil as String?,
-                                                     profileId: state.profileId)
-        // Sort by the persisted sibling index since fetchBookmarks isn't
-        // contractually ordered.
-        let ordered = stored.sorted { $0.index < $1.index }
-        let urls = ordered.map { $0.url.absoluteString }
-        let aOnly = urls.filter { $0.contains("example") }
-        XCTAssertEqual(aOnly.count, 3, "expected 3 bookmarks; got \(urls)")
-        let firstA1 = aOnly.firstIndex { $0.contains("a1.example") }
-        let firstA2 = aOnly.firstIndex { $0.contains("a2.example") }
-        let firstA3 = aOnly.firstIndex { $0.contains("a3.example") }
-        XCTAssertNotNil(firstA1)
-        XCTAssertNotNil(firstA2)
-        XCTAssertNotNil(firstA3)
-        if let i1 = firstA1, let i2 = firstA2, let i3 = firstA3 {
-            XCTAssertLessThan(i1, i2, "a1 should precede a2")
-            XCTAssertLessThan(i2, i3, "a2 should precede a3")
-        }
+        await state.localStore.performBackgroundWriteAndWait { _ in }
+        let folder = try XCTUnwrap(state.localStore.fetchBookmarks(parentId: nil as String?,
+                                                                    profileId: state.profileId).first)
+        let children = state.localStore.fetchBookmarks(parentId: folder.guid, profileId: state.profileId)
+        XCTAssertEqual(children.sorted { $0.index < $1.index }.map(\.url.absoluteString),
+                       ["https://a1.example", "https://a2.example", "https://a3.example"])
     }
 }

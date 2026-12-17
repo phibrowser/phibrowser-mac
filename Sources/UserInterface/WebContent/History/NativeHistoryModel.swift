@@ -245,7 +245,7 @@ final class NativeHistoryModel {
     }
     /// Chromium reported new or deleted visits for this Profile.
     func historyChanged(deleted: Bool) {
-        guard !isDemo, !busy else { return }
+        guard tab == .visits, !isDemo, !busy else { return }
         refreshReason = deleted
             ? NSLocalizedString("history.message.visitsChanged", value: "History changed. Refresh to see the current records.", comment: "History - Visits were deleted elsewhere")
             : NSLocalizedString("history.message.newVisits", value: "New history is available. Refresh to see it; current results stay in place.",

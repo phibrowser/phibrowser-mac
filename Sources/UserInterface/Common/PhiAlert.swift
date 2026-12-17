@@ -375,8 +375,15 @@ struct PhiAlertAppKitConfiguration {
 
 /// The default 130-by-36 alert button. Callers can place any other button view
 /// in `PhiAlertActions` when a flow needs different styling or behavior.
+///
+/// `fitsLabel` keeps 130 as the minimum but widens the button to its label
+/// instead of truncating it, for labels whose translations outgrow the
+/// standard width.
 struct PhiAlertButton<Label: View>: View {
+    static var standardWidth: CGFloat { 130 }
+
     let role: PhiAlertButtonRole
+    let fitsLabel: Bool
     let action: () -> Void
     @ViewBuilder let label: Label
 
@@ -384,10 +391,12 @@ struct PhiAlertButton<Label: View>: View {
 
     init(
         role: PhiAlertButtonRole = .secondary,
+        fitsLabel: Bool = false,
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) {
         self.role = role
+        self.fitsLabel = fitsLabel
         self.action = action
         self.label = label()
     }
@@ -399,10 +408,18 @@ struct PhiAlertButton<Label: View>: View {
                 .truncationMode(.tail)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(
+                    minWidth: fitsLabel ? Self.standardWidth : nil,
+                    maxWidth: .infinity,
+                    maxHeight: .infinity
+                )
         }
         .buttonStyle(PhiAlertButtonStyle(role: role, isHovered: isHovered))
-        .frame(width: 130, height: PhiAlertLayout.actionHeight)
+        .fixedSize(horizontal: fitsLabel, vertical: false)
+        .frame(
+            width: fitsLabel ? nil : Self.standardWidth,
+            height: PhiAlertLayout.actionHeight
+        )
         .onHover { hovered in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovered
@@ -415,9 +432,10 @@ extension PhiAlertButton where Label == Text {
     init(
         _ title: String,
         role: PhiAlertButtonRole = .secondary,
+        fitsLabel: Bool = false,
         action: @escaping () -> Void
     ) {
-        self.init(role: role, action: action) {
+        self.init(role: role, fitsLabel: fitsLabel, action: action) {
             Text(title)
         }
     }
@@ -496,6 +514,7 @@ private struct PhiAlertButtonStyle: ButtonStyle {
 private struct PhiAlertAppKitContent: View {
     let configuration: PhiAlertAppKitConfiguration
     let dismiss: PhiAlertDismissAction
+    var suppression: PhiAlertSuppression?
 
     @Environment(\.phiAppearance) private var appearance
 
@@ -508,8 +527,13 @@ private struct PhiAlertAppKitContent: View {
                 .renderingMode(configuration.icon.isTemplate ? .template : .original)
                 .foregroundStyle(appearance.isLight ? Color.black : Color.white)
         } content: {
-            Text(configuration.message)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(configuration.message)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let suppression {
+                    PhiAlertSuppressionCheckbox(suppression: suppression)
+                }
+            }
         } actions: {
             PhiAlertAppKitActions(
                 actions: configuration.actions,
@@ -1165,13 +1189,209 @@ extension NSApplication {
         )
     }
 
+    /// The standard alert with a checkbox under the message, the Phi
+    /// counterpart of `NSAlert.showsSuppressionButton` ("Do not ask again").
+    /// Returns the response and whether the box was checked when it closed.
+    func runPhiAlert(
+        _ configuration: PhiAlertAppKitConfiguration,
+        suppressionTitle: String,
+        relativeTo sourceWindow: NSWindow? = nil
+    ) -> (response: NSApplication.ModalResponse, suppressed: Bool) {
+        let suppression = PhiAlertSuppression(title: suppressionTitle)
+        let response = runPhiAlert(relativeTo: sourceWindow) { dismiss in
+            PhiAlertAppKitContent(
+                configuration: configuration,
+                dismiss: dismiss,
+                suppression: suppression
+            )
+        }
+        return (response, suppression.isOn)
+    }
+
+    /// A text-entry alert, the Phi counterpart of an `NSAlert` with a text
+    /// field accessory. Returns the entered text untrimmed, or nil when the
+    /// user cancelled. `validate` keeps the confirm button disabled, and may
+    /// show a message under the field, while the text is not acceptable.
+    func runPhiTextInputAlert(
+        title: String,
+        message: String,
+        initialText: String = "",
+        placeholder: String,
+        confirmTitle: String,
+        cancelTitle: String,
+        validate: @escaping (String) -> PhiTextInputValidation = { _ in .valid },
+        relativeTo sourceWindow: NSWindow? = nil
+    ) -> String? {
+        var confirmedText: String?
+        _ = runPhiAlert(relativeTo: sourceWindow) { dismiss in
+            PhiTextInputAlert(
+                title: title,
+                message: message,
+                initialText: initialText,
+                placeholder: placeholder,
+                confirmTitle: confirmTitle,
+                cancelTitle: cancelTitle,
+                validate: validate,
+                dismiss: dismiss
+            ) { text in
+                confirmedText = text
+            }
+        }
+        return confirmedText
+    }
+
     private func resolvedPhiAlertSourceWindow(
         _ sourceWindow: NSWindow?
     ) -> NSWindow? {
         sourceWindow
             ?? keyWindow
             ?? mainWindow
-            ?? SpaceSessionControllersManager.shared.activeWindowController?.window
+            ?? BrowserWindowControllersManager.shared.activeWindowController?.window
+    }
+}
+
+// MARK: - Suppression checkbox
+
+/// The checked state of an alert's "Do not ask again" box, read by the caller
+/// once the alert has closed.
+final class PhiAlertSuppression: ObservableObject {
+    let title: String
+    @Published var isOn = false
+
+    init(title: String) {
+        self.title = title
+    }
+}
+
+private struct PhiAlertSuppressionCheckbox: View {
+    @ObservedObject var suppression: PhiAlertSuppression
+
+    var body: some View {
+        Toggle(suppression.title, isOn: $suppression.isOn)
+            .toggleStyle(.checkbox)
+            .font(.system(size: 13))
+    }
+}
+
+// MARK: - Text input
+
+/// Whether the text in a `PhiTextInputAlert` can be confirmed.
+enum PhiTextInputValidation: Equatable {
+    case valid
+    /// Confirm stays disabled; a non-nil message is shown under the field.
+    case invalid(message: String?)
+}
+
+/// The text-entry alert behind `NSApplication.runPhiTextInputAlert`.
+struct PhiTextInputAlert: View {
+    let title: String
+    let message: String
+    let placeholder: String
+    let confirmTitle: String
+    let cancelTitle: String
+    let validate: (String) -> PhiTextInputValidation
+    let dismiss: PhiAlertDismissAction
+    let onConfirm: (String) -> Void
+
+    @State private var text: String
+    @FocusState private var fieldFocused: Bool
+
+    @Environment(\.phiAppearance) private var appearance
+
+    init(
+        title: String,
+        message: String,
+        initialText: String,
+        placeholder: String,
+        confirmTitle: String,
+        cancelTitle: String,
+        validate: @escaping (String) -> PhiTextInputValidation,
+        dismiss: PhiAlertDismissAction,
+        onConfirm: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.message = message
+        self.placeholder = placeholder
+        self.confirmTitle = confirmTitle
+        self.cancelTitle = cancelTitle
+        self.validate = validate
+        self.dismiss = dismiss
+        self.onConfirm = onConfirm
+        _text = State(initialValue: initialText)
+    }
+
+    private var validation: PhiTextInputValidation { validate(text) }
+
+    private var canConfirm: Bool { validation == .valid }
+
+    var body: some View {
+        PhiAlert(title: title) {
+            Image(nsImage: .phiAlertIcon)
+                .renderingMode(NSImage.phiAlertIcon.isTemplate ? .template : .original)
+                .foregroundStyle(appearance.isLight ? Color.black : Color.white)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(message)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextField(placeholder, text: $text)
+                    // Drawn here instead of `.roundedBorder`: the alert's
+                    // content sits in a ScrollView as wide as the field, which
+                    // clips the system focus ring on the left and right and
+                    // leaves only its top and bottom edges showing. This
+                    // border and focus stroke stay inside the field's bounds.
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($fieldFocused)
+                    .onSubmit(confirm)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                fieldFocused ? Color.accentColor : Color.secondary.opacity(0.35),
+                                lineWidth: fieldFocused ? 2 : 1
+                            )
+                    )
+                if case .invalid(let message?) = validation {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } actions: {
+            PhiAlertActions {
+                PhiAlertButton(cancelTitle) {
+                    dismiss(.alertSecondButtonReturn)
+                }
+                .keyboardShortcut(.cancelAction)
+            } primaryAction: {
+                PhiAlertButton(confirmTitle, role: .primary, action: confirm)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canConfirm)
+                    .opacity(canConfirm ? 1 : 0.5)
+            }
+        }
+        .onAppear {
+            DispatchQueue.main.async {
+                fieldFocused = true
+                // Select the initial text, as an alert's text field does, so
+                // typing replaces it. The focused field editor takes the action.
+                DispatchQueue.main.async {
+                    NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                }
+            }
+        }
+    }
+
+    private func confirm() {
+        guard canConfirm else { return }
+        onConfirm(text)
+        dismiss(.alertFirstButtonReturn)
     }
 }
 

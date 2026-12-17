@@ -15,4 +15,6 @@ APPCAST_PATH = mac-nightly/appcast
 // Build Settings for Release
 SWIFT_COMPILATION_MODE = wholemodule
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) NIGHTLY_BUILD
+// The data core import check (Shared.xcconfig, docs/data-core-import-check.md)
+PHI_DATA_CORE_IMPORT_CHECK = YES
 // SWIFT_OPTIMIZATION_LEVEL = -O

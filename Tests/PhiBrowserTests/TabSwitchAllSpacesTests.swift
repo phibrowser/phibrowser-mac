@@ -18,7 +18,7 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     private var previousLayout: Any?
     private var previousAllSpaces: Any?
     private var slots: [SpaceWindowSlot] = []
-    private var sessions: [SpaceSessionController] = []
+    private var sessions: [SpaceSessionWindowController] = []
     private let manager = SpaceManager(observeAccountChanges: false)
     private var nextWindowId = 223457789
     /// Held here: a wrapper's `nativeView` is weak.
@@ -146,7 +146,7 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     /// the order given, so the last one is focused and newest.
     private func makeSlot(
         tabsBySpace: [(spaceId: String, tabIDs: [Int])]
-    ) throws -> (SpaceWindowSlot, SpaceSessionController, SpaceSessionController) {
+    ) throws -> (SpaceWindowSlot, SpaceSessionWindowController, SpaceSessionWindowController) {
         let slot = SpaceWindowSlot(manager: manager, initialSpaceId: tabsBySpace[0].spaceId)
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         slots.append(slot)
@@ -163,7 +163,7 @@ final class TabSwitchAllSpacesTests: XCTestCase {
                 return Tab(guid: id, url: wrapper.urlString, isActive: false, index: index, webContentView: wrapper)
             }
             state.updateNormalTabs()
-            let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+            let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: spaceId, account: store.account,
                 slot: slot, browserState: state, dormant: true)
             slot.registerWindow(session, for: spaceId)

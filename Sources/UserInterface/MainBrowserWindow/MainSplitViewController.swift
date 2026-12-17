@@ -21,7 +21,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
 
     /// Resolved through the session's owning window, including while dormant
     /// or concealed. Presentation never changes sidebar ownership.
-    private var shellSplit: ShellSplitViewController? { state.windowController?.shellSplit }
+    private var shellSplit: ShellSplitViewController? { state.sessionWindowController?.shellSplit }
     private let sidebarGeometryChanges = PassthroughSubject<Void, Never>()
 
     /// An animated expansion of the window's sidebar has started and not
@@ -86,23 +86,39 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     func useMediaController(_ controller: SidebarMediaController) {
         guard sidebarMediaController !== controller else { return }
         sidebarMediaController = controller
-        verticalTabListViewController.useMediaController(controller)
-        floatingSidebarContent.useMediaController(controller)
+        if !isHosted {
+            standaloneSidebar.useMediaController(controller)
+        }
     }
-    private lazy var verticalTabListViewController: SidebarViewController = {
-        SidebarViewController(browserState: state, mediaController: sidebarMediaController)
+
+    /// The player this session's sidebars show: its window's.
+    var mediaController: SidebarMediaController { sidebarMediaController }
+
+    /// This Space's page of the window's sidebar: its pinned tabs and tab
+    /// list. Hosted, it shows in the shell's one sidebar
+    /// (`ShellSplitViewController.sidebar`) while its Space is presented.
+    private(set) lazy var sidebarPage = SidebarSpacePageViewController(state: state)
+
+    /// A standalone window's own sidebar, which only ever shows `sidebarPage`.
+    private lazy var standaloneSidebar: SidebarViewController = {
+        let sidebar = SidebarViewController(presented: PresentedSession(fixed: state),
+                                            mediaController: sidebarMediaController)
+        sidebar.present(sidebarPage)
+        return sidebar
     }()
 
-    /// Per-Space content only; the panel and its visibility belong to the shell.
-    /// Retaining this tree makes a return switch as ready as the docked sidebar.
-    private(set) lazy var floatingSidebarContent = FloatingSidebarViewController(
-        browserState: state, mediaController: sidebarMediaController)
+    /// This Space's page of the window's floating sidebar; the panel, its
+    /// sidebar and its visibility belong to the window
+    /// (`FloatingSidebarHostViewController`). Keeping the page makes a
+    /// return switch as ready as the docked sidebar's.
+    private(set) lazy var floatingSidebarPage = SidebarSpacePageViewController(state: state, style: .floating)
 
 
-    /// This window's sidebar controller. Exposed so `SpaceManager` can drive
-    /// the vertical-layout Space-switch push-in (snapshot a window's content
-    /// band, run the slide overlay) without reaching through private state.
-    var sidebarViewController: SidebarViewController { verticalTabListViewController }
+    /// The sidebar this session shows in: its window's own, or, hosted, the
+    /// shell's, once the session has a shell.
+    var sidebarViewController: SidebarViewController? {
+        isHosted ? shellSplit?.sidebar : standaloneSidebar
+    }
 
     let webContentContainerViewController: WebContentContainerViewController
 
@@ -174,8 +190,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         }
     }
 
-    /// Hosted: the page tree fills this view; the sidebar paints no backdrop
-    /// of its own since it sits on the shell column's.
+    /// Hosted: the page tree fills this view.
     private func setupHostedContent() {
         webContentContainerViewController.paintsOwnBackdrop = false
         addChild(webContentContainerViewController)
@@ -188,8 +203,6 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        verticalTabListViewController.paintsOwnBackdrop = false
-        addChild(verticalTabListViewController)
     }
 
     /// Applies the persisted split position now instead of waiting for the
@@ -239,8 +252,8 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             .store(in: &cancellables)
 
         // Track sidebar width changes from frame updates.
-        verticalTabListViewController.view.postsFrameChangedNotifications = true
-        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: verticalTabListViewController.view)
+        standaloneSidebar.view.postsFrameChangedNotifications = true
+        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: standaloneSidebar.view)
             .sink { [weak self] _ in
                 self?.updateSidebarWidth()
             }
@@ -271,7 +284,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     /// the appearance-time setup explicitly (idempotent) once visible again.
     func phiHandleRestoreFromMinimized() {
         viewWillAppear()
-        verticalTabListViewController.bindDownloadsManagerIfNeeded()
+        sidebarViewController?.bindDownloadsManagerIfNeeded()
         webContentContainerViewController.mountActiveTabForRestore()
     }
 
@@ -344,7 +357,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         guard sideBarSplitViewItem.isCollapsed == false else {
             return false
         }
-        return verticalTabListViewController.view.containsScreenLocation(screenLocation)
+        return standaloneSidebar.view.containsScreenLocation(screenLocation)
     }
 
     private func setupChildSplitViewController() {
@@ -378,7 +391,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         // edge is also the floating sidebar's trigger, and the reveal reports
         // the column as expanded, which hides the floating panel and moves the
         // top bar's borrowed buttons away while the pointer is still there.
-        sideBarSplitViewItem = NSSplitViewItem(viewController: verticalTabListViewController)
+        sideBarSplitViewItem = NSSplitViewItem(viewController: standaloneSidebar)
         sideBarSplitViewItem.minimumThickness = Self.leftItemMinWidth
         sideBarSplitViewItem.maximumThickness = Self.leftItemMaxWidth
         sideBarSplitViewItem.canCollapse = true
@@ -461,7 +474,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
 
     private func setupTitlebarAwareLayout() {
         if let window = view.window, window.styleMask.contains(.fullSizeContentView) {
-            verticalTabListViewController.view.wantsLayer = true
+            standaloneSidebar.view.wantsLayer = true
             
             let titleBarHeight: CGFloat = 28
             let topInset = NSView()
@@ -469,22 +482,22 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             topInset.wantsLayer = true
             topInset.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
             
-            verticalTabListViewController.view.addSubview(topInset)
+            standaloneSidebar.view.addSubview(topInset)
             
             NSLayoutConstraint.activate([
-                topInset.topAnchor.constraint(equalTo: verticalTabListViewController.view.topAnchor),
-                topInset.leadingAnchor.constraint(equalTo: verticalTabListViewController.view.leadingAnchor),
-                topInset.trailingAnchor.constraint(equalTo: verticalTabListViewController.view.trailingAnchor),
+                topInset.topAnchor.constraint(equalTo: standaloneSidebar.view.topAnchor),
+                topInset.leadingAnchor.constraint(equalTo: standaloneSidebar.view.leadingAnchor),
+                topInset.trailingAnchor.constraint(equalTo: standaloneSidebar.view.trailingAnchor),
                 topInset.heightAnchor.constraint(equalToConstant: titleBarHeight)
             ])
             
-            if let scrollView = verticalTabListViewController.view.subviews.first(where: { $0 is NSScrollView }) {
+            if let scrollView = standaloneSidebar.view.subviews.first(where: { $0 is NSScrollView }) {
                 scrollView.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([
                     scrollView.topAnchor.constraint(equalTo: topInset.bottomAnchor),
-                    scrollView.leadingAnchor.constraint(equalTo: verticalTabListViewController.view.leadingAnchor),
-                    scrollView.trailingAnchor.constraint(equalTo: verticalTabListViewController.view.trailingAnchor),
-                    scrollView.bottomAnchor.constraint(equalTo: verticalTabListViewController.view.bottomAnchor)
+                    scrollView.leadingAnchor.constraint(equalTo: standaloneSidebar.view.leadingAnchor),
+                    scrollView.trailingAnchor.constraint(equalTo: standaloneSidebar.view.trailingAnchor),
+                    scrollView.bottomAnchor.constraint(equalTo: standaloneSidebar.view.bottomAnchor)
                 ])
             }
         }
@@ -569,7 +582,7 @@ extension MainSplitViewController {
     /// The docked sidebar's tab list position; see
     /// `SidebarTabListViewController.scrollOffset`.
     var sidebarTabListScrollOffset: NSPoint {
-        get { verticalTabListViewController.tabListScrollOffset }
-        set { verticalTabListViewController.tabListScrollOffset = newValue }
+        get { sidebarPage.tabListScrollOffset }
+        set { sidebarPage.tabListScrollOffset = newValue }
     }
 }

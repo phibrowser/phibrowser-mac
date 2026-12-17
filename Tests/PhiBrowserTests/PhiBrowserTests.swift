@@ -507,6 +507,7 @@ final class PhiBrowserTests: XCTestCase {
         let previousConfiguration = Shortcuts.configuration
         defer { Shortcuts.configuration = previousConfiguration }
         shortcutOverrides.removeValue(forKey: .PHI_SHARE_PAGE)
+        shortcutOverrides.removeValue(forKey: .PHI_CAPTURE_FULL_PAGE)
 
         let menu = NSMenu(title: "File")
         menu.addItem(.separator())
@@ -539,7 +540,8 @@ final class PhiBrowserTests: XCTestCase {
         let areaItems = menu.items.filter { $0.action == NSSelectorFromString("capturePageAreaFromMenu:") }
         XCTAssertEqual(areaItems.count, 1)
         XCTAssertEqual(menu.items.firstIndex(of: try XCTUnwrap(areaItems.first)), shareIndex - 1)
-        XCTAssertEqual(screenshotItem.keyEquivalent, "")
+        XCTAssertEqual(screenshotItem.keyEquivalent, "!")
+        XCTAssertEqual(screenshotItem.keyEquivalentModifierMask, [.command])
         XCTAssertFalse(screenshotItem.isHidden)
         XCTAssertEqual(
             shareItem.action,
@@ -1530,7 +1532,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
         assertColor(
             restoredTheme.color(for: .themeColor, appearance: .light),
@@ -1573,7 +1575,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
         XCTAssertEqual(
             Theme.pure
@@ -1701,7 +1703,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
     }
 

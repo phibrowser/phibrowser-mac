@@ -91,6 +91,7 @@ Feature flag payloads are resolved through `ExperimentConfigProvider`. The live 
 | Flag key | Payload keys | Defaults | Allowed range | Consumer |
 | --- | --- | --- | --- | --- |
 | `auth0-refresh-timing` | `refresh_check_interval_seconds`, `refresh_urgent_window_seconds` | `3600`, `3600` | check interval: `300...86400`; urgent window: `300...604800` | `AuthManager` refresh timer and renew preflight |
+| `data-core-import-check` | none (boolean) | off: in a release build an unknown, unloaded or disabled flag keeps the check from running; the Canary build runs the check without asking the flag | — | `DataCoreImportCheckScheduler`; an operational switch, not an experiment, so it is read with `isFeatureEnabled(_:sendFeatureFlagEvent: false)` and records no exposure ([Data core import check](data-core-import-check.md)) |
 
 ## Events
 
@@ -114,7 +115,7 @@ are out of scope.
 | `oobe_finished` | Authenticated browser access is published or Guest entry succeeds; includes `is_guest`, `steps_completed`, and active `total_duration_seconds` | `Sources/UserInterface/Onboarding/OOBEAnalyticsSession.swift` |
 | `oobe_interrupted` | The user directly closes the OOBE window before success, or Phi terminates while it is active; includes the last step, active duration, and `reason` (`window_closed` or `app_terminated`) | `Sources/UserInterface/Onboarding/OOBEAnalyticsSession.swift` |
 | `onboarding_completed` | **Legacy compatibility event:** user tapped Next on the theme welcome screen. Its historical name and trigger remain unchanged; new OOBE events use the `oobe_` prefix | `Sources/UserInterface/Onboarding/Welcome/OnboardingWelcomeViewController.swift` |
-| `import_viewed` | The browser-data import window is presented or brought forward; `entry_point` is always `menu` | `Sources/UserInterface/MainBrowserWindow/SpaceSessionController+Actions.swift` |
+| `import_viewed` | The browser-data import window is presented or brought forward; `entry_point` is always `menu` | `Sources/UserInterface/MainBrowserWindow/BrowserWindowController.swift` |
 | `import_types_selected` | The user commits an import; emitted once per selected source with normalized `types`. File imports use an empty array because Chromium detects their contents | `Sources/UserInterface/Onboarding/Importer/BrowserDataImporter.swift` |
 | `import_started` | The importer accepts a non-reentrant run and locks its target; includes sorted `source_browsers` | `Sources/UserInterface/Onboarding/Importer/BrowserDataImporter.swift` |
 | `import_finished` | All selected Chromium sources and deferred bookmark persistence finish; includes aggregate success, stable failed sources, duration, and an optional low-cardinality `error_code` | `Sources/UserInterface/Onboarding/Importer/BrowserDataImporter.swift` |
@@ -144,10 +145,11 @@ are out of scope.
 | `bookmark_manager_opened` | A native Bookmark Manager page session starts | `Sources/UserInterface/WebContent/BookmarkManager/BookmarkManagerViewController.swift` |
 | `bookmark_manager_edited` | A Bookmark Manager page session ends after the user performed at least one edit; the event carries no bookmark or edit details | `Sources/UserInterface/WebContent/BookmarkManager/BookmarkManagerViewController.swift` |
 | `highlight_link_copied` | A highlight link is copied while `shortHighlightLinksEnabled` is enabled at callback time; includes only `is_short_link` (bool), covering short-link success and long-link fallback | `Sources/ChromiumBridge/PhiChromiumCoordinator.swift` |
-| `user_defaults_snapshot` | Launch-time snapshot of new-tab behavior, layout mode, edge-to-edge content (`edge_to_edge_content_enabled`; reads `edgeToEdgeWebContent`, default false), active process language (`app_language`), appearance, default browser, proactive suggestions, automatic current-tab context, short highlight links (`short_highlight_links_enabled`), Peek/Kiosk preferences, Group tabs opened from links (`auto_tab_groups_enabled`), and the content blocking switches (`block_ads_enabled`, `block_cookie_banners_enabled`, `block_trackers_enabled`; true when any profile has the switch on), and sync: `sync_enabled` (always present; the pairing gate's `isPaired`, which reads this device's persisted `SyncPairingRecord` in account defaults `sync.pairingEnrollment`, as last mirrored into `metrics.sync.enabled`), `sync_paired_device_count` (active, unrevoked devices in the account as of this client's last device listing), `sync_account_profile_count` (account Profiles as of the last mapping pass), `sync_default_flagged_profile_count` (account Profiles whose envelope carries `default: true`, as of the last mapping pass; 2 or more is the two-defaults condition). Each count is omitted when unknown (never listed, a flag not yet read for every listed Profile, or sync not enabled); 0 is never a stand-in | `Sources/Application/AppControlle+LaunchInfo.swift`, `Sources/Sync/SyncLaunchAnalytics.swift` |
+| `user_defaults_snapshot` | Launch-time snapshot of new-tab behavior, layout mode, edge-to-edge content (`edge_to_edge_content_enabled`; reads `edgeToEdgeWebContent`, default false), active process language (`app_language`), appearance, default browser, proactive suggestions, automatic current-tab context, short highlight links (`short_highlight_links_enabled`), Peek/Kiosk preferences, double-click tab renaming (`double_click_to_rename_tabs_enabled`, defaults to true and reports false whenever double-click closing is enabled), Group tabs opened from links (`auto_tab_groups_enabled`), and the content blocking switches (`block_ads_enabled`, `block_cookie_banners_enabled`, `block_trackers_enabled`; true when any profile has the switch on), and sync: `sync_enabled` (always present; the pairing gate's `isPaired`, which reads this device's persisted `SyncPairingRecord` in account defaults `sync.pairingEnrollment`, as last mirrored into `metrics.sync.enabled`), `sync_paired_device_count` (active, unrevoked devices in the account as of this client's last device listing), `sync_account_profile_count` (account Profiles as of the last mapping pass), `sync_default_flagged_profile_count` (account Profiles whose envelope carries `default: true`, as of the last mapping pass; 2 or more is the two-defaults condition). Each count is omitted when unknown (never listed, a flag not yet read for every listed Profile, or sync not enabled); 0 is never a stand-in | `Sources/Application/AppControlle+LaunchInfo.swift`, `Sources/Sync/SyncLaunchAnalytics.swift` |
 | `sync_attention_entered` | A sync Needs attention problem has been present for 60 seconds; once per problem, persisted across launches. Properties `sync_context` (`phi` / `chromium` / `helper`), `sync_kind` (a `SyncKind` raw value or `none`), `sync_reason` (a `SyncAttentionReason` raw value) and `held_count` | `Sources/Sync/SyncAttentionReporter.swift` |
 | `sync_attention_snapshot` | An entered problem is still present 24 hours after entry or the last snapshot; the entry properties plus `age_seconds` since entry | `Sources/Sync/SyncAttentionReporter.swift` |
 | `sync_attention_cleared` | An entered problem has been absent for 60 seconds; the entry properties plus `duration_seconds` since entry and `cleared_by` (`resolved` / `upgrade`) | `Sources/Sync/SyncAttentionReporter.swift` |
+| `data_core_import_check_finished` | Builds with `PHI_DATA_CORE_IMPORT_CHECK` only: the background check of whether the signed-in account's legacy store would import into the data core ended, was skipped, or an earlier run never finished; at most once per account, app build and core revision. See [Data core import check](#data-core-import-check) | `Sources/DataCore/ImportCheck/DataCoreImportCheck.swift` |
 | *Framework-originated events* | Received through the bridge delegate; see [Framework-originated events](#framework-originated-events) | `Sources/ChromiumBridge/ChromiumAnalyticsRelay.swift` |
 
 For `highlight_link_copied`, the fraction of events with `is_short_link = true`
@@ -199,6 +201,36 @@ name, identifier, URL or account. Their dedupe rules and the reasons that also r
 macOS System Settings is not observable as a user action inside the running
 process; the next launch's `user_defaults_snapshot.app_language` reports the
 language actually active for that process.
+
+## Data core import check
+
+`data_core_import_check_finished` reports one run of the
+[data core import check](data-core-import-check.md). It carries enum tags and
+counts only: never a title, address, name, identifier, path or account. Users
+with metrics reporting off are reported anonymously, as for every native event.
+
+| Property | When | Values |
+| --- | --- | --- |
+| `outcome` | always | `would_import`, `needs_repair`, `would_not_mount`, `source_unreadable`, `failed`, `store_busy`, `timed_out`, `no_legacy_data`, `skipped`, `interrupted` |
+| `check_version` | always | `1`; raised when the check's logic or this event changes |
+| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.69`) |
+| `store_size_bucket` | not `interrupted` | `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
+| `skip_reason` | `skipped` | `low_disk_space`, `store_too_large` |
+| `duration_seconds` | a run | Seconds, one decimal |
+| `copy_attempts` | a run | Copies of the source taken until one held |
+| `refusal_<class>`, `refusal_total` | `needs_repair` | Count per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`) |
+| `refusal_details` | `would_import`, `needs_repair`, `would_not_mount` | The core's refusal detail: one string `"<reason>:<record kind>:<count>"` (decimal codes of `MigrationRefusalReason` and `MigrationRecordKind` in the pinned core's `include/phi_host.proto`, unknown codes by their number), sorted by reason then record kind, at most 64; empty when the build passed |
+| `refusal_details_truncated` | with `refusal_details` | `true` only when entries beyond 64 were cut |
+| `mount_refusal` | `would_not_mount` | `invalid_data`, `unsupported_state`, `other` |
+| `source_problem`, `source_error_type` | `source_unreadable` | `no_store`, `two_stores`, `unreadable_store`; the error's type name |
+| `failed_step`, `failure` | `failed`, `timed_out` | The step (`prepare` … `verify`) and a closed tag such as `verification_failed`, `invalid_export`, `empty_export` |
+| `export_problem` | `invalid_export` | The core's export problem class |
+| `mismatch_total`, `mismatch_fields` | `verification_failed` | The count, and up to 20 schema names `Entity.property` |
+| `store_format` | the store's compatibility record was read | The legacy store format (15 on this line) |
+| `rows_profile`, `rows_space`, `rows_tab`, `rows_url_rule`, `rows_data_settings`, `rows_file_part`, `rows_default` | the export was built | Records by kind |
+| `rows_tab_archive`, `rows_tab_archive_preference`, `rows_tab_archive_activity` | the store was read | Rows that the import does not carry |
+| `other_sync_entries`, `has_sync_state` | the source was discovered | `sync/` entries outside the export's list; whether listed sync files exist |
+| `settings_proven`, `device_seal_source` | the defaults were sealed | Whether the device's settings name this account; `simulated_trusted`, `simulated_untrusted` or `existing_file` |
 
 Naming rule: **don't reuse PostHog-reserved names** (anything starting with `$`, or that collides with SDK-auto events like "app installed"). For features that could be ambiguous with app-level concepts (e.g. downloads), prefix with the feature scope (`file_download_*`, not `download_*`).
 

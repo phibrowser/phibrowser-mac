@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// the Profiles pane): the Space list on the left — drag-to-reorder, with a
 /// +/−/✎ toolbar — and the selected Space's settings on the right (icon, theme,
 /// profile). Mutations route through `SpaceManager`; `ProfileManager` is
-/// observed for the profile picker. The NSAlert/confirmation idioms mirror the
+/// observed for the profile picker. The confirmation alerts mirror the
 /// Spaces menu in AppController+Menu so both entry points stay identical.
 struct SpacesSettingsView: View {
     @ObservedObject private var spaceManager = SpaceManager.shared
@@ -119,7 +119,8 @@ struct SpacesSettingsView: View {
     }
 
     private func manageSpacesInLibrary() {
-        guard let owner = SpaceSessionControllersManager.shared.activeWindowController,
+        guard let owner = BrowserWindowControllersManager.shared.activeWindowController
+                as? SpaceSessionWindowController,
               let window = owner.window,
               let source = window.contentView else { return }
         // Release the focused Spaces list before Settings tears down its
@@ -380,7 +381,11 @@ struct SpacesSettingsView: View {
                                help: String,
                                disabled: Bool = false,
                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        // Deferred past SwiftUI's action dispatch: these actions run a
+        // synchronous Phi alert, and SwiftUI holds back the alert's own button
+        // actions until the action that opened it returns, which would leave
+        // the alert unanswerable (PHI-2455).
+        Button(action: { DispatchQueue.main.async(execute: action) }) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : Color.primary.opacity(0.7))
@@ -579,21 +584,29 @@ struct SpacesSettingsView: View {
         // background the picker already shows the scope being entered.
         let isCopy = newScope.hierarchyLevel < store.pinnedTabScope().hierarchyLevel
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.title", value: "Change Pinned Tab Scope?",
-            comment: "Spaces settings - title of pinned-tab scope migration confirmation"
-        )
-        alert.informativeText = isCopy
+        let message = isCopy
             ? NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.narrowingMessage", value: "Your current pinned tabs will be copied into each existing destination. The copies can then be changed independently.",
                 comment: "Spaces settings - confirmation body for narrowing pinned-tab scope"
             )
             : NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.broadeningMessage", value: "Pinned tabs from the existing destinations will be merged. Unchanged copies will be combined, while different versions will be kept.",
                 comment: "Spaces settings - confirmation body for broadening pinned-tab scope"
             )
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.confirmButton", value: "Change Scope", comment: "Spaces settings - confirm pinned-tab scope change"))
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.title", value: "Change Pinned Tab Scope?",
+                comment: "Spaces settings - title of pinned-tab scope migration confirmation"
+            ),
+            message: message,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.pinnedTabScopeConfirmation.confirmButton", value: "Change Scope", comment: "Spaces settings - confirm pinned-tab scope change"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        guard NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn else {
             pinnedTabScope = previousScope
             return
         }
@@ -691,14 +704,19 @@ struct SpacesSettingsView: View {
     }
 
     private static func showPinnedTabScopeFailure(_ message: String) {
-        let errorAlert = NSAlert()
-        errorAlert.alertStyle = .critical
-        errorAlert.messageText = NSLocalizedString("settings.spaces.pinnedTabScopeFailure.title", value: "Pinned Tab Scope Wasn’t Changed",
-            comment: "Spaces settings - pinned-tab scope migration error title"
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.spaces.pinnedTabScopeFailure.title", value: "Pinned Tab Scope Wasn’t Changed",
+                comment: "Spaces settings - pinned-tab scope migration error title"
+            ),
+            message: message,
+            icon: .phiAlertIcon,
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.pinnedTabScopeFailure.dismissButton", value: "OK", comment: "Dismiss button"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
         )
-        errorAlert.informativeText = message
-        errorAlert.addButton(withTitle: NSLocalizedString("settings.spaces.pinnedTabScopeFailure.dismissButton", value: "OK", comment: "Dismiss button"))
-        errorAlert.runModal()
+        _ = NSApp.runPhiAlert(configuration)
     }
 
     /// The scope being applied when the follower still has work, otherwise the row's.
@@ -779,7 +797,7 @@ struct SpacesSettingsView: View {
 
     // MARK: - Actions
     //
-    // The NSAlert flows mirror the Spaces menu handlers in AppController+Menu so
+    // The alert flows mirror the Spaces menu handlers in AppController+Menu so
     // both entry points stay identical (and share the same localized strings).
 
     private func newSpace() {
@@ -834,16 +852,23 @@ struct SpacesSettingsView: View {
         guard let space = spaceManager.spaces.first(where: { $0.spaceId == spaceId }),
               spaceId != LocalStore.defaultSpaceId,
               space.profileId != profile.profileId else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(
-            format: NSLocalizedString("settings.spaces.changeProfileConfirmation.title", value: "Change Profile to \u{201C}%@\u{201D}?", comment: "Title of the change-Space-profile confirmation"),
-            profile.displayName
+        let configuration = PhiAlertAppKitConfiguration(
+            title: String(
+                format: NSLocalizedString("settings.spaces.changeProfileConfirmation.title", value: "Change Profile to \u{201C}%@\u{201D}?", comment: "Title of the change-Space-profile confirmation"),
+                profile.displayName
+            ),
+            message: changeProfileConfirmationBody,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.changeProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.changeProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
         )
-        alert.informativeText = changeProfileConfirmationBody
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.changeProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"))
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.changeProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn else { return }
         spaceManager.changeProfile(spaceId: spaceId, toProfileId: profile.profileId, expectedStoreIdentifier: storeIdentifier)
     }
 

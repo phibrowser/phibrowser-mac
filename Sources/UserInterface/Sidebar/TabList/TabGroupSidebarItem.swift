@@ -123,6 +123,8 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
         collapseItem.target = self
         menu.addItem(collapseItem)
 
+        appendMoveToSpaceMenuItem(to: menu)
+
         menu.addItem(.separator())
 
         let ungroupItem = NSMenuItem(
@@ -159,12 +161,58 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
     @MainActor
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let state = browserState, groupStillExists,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
+              !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
               !AgentSpaceManager.shared.isAgentOwned(state.spaceId) else { return false }
         guard menuItem.action == #selector(closeTabsInDirection(_:)) else { return true }
         guard let direction = BrowserState.TabCloseDirection(rawValue: menuItem.tag) else { return false }
         return !state.directionalTabCloseCandidates(
             anchoredAt: Set(members.map(\.guid)), direction: direction).isEmpty
+    }
+
+    /// "Move to Space ▶" listing the other Spaces of this window. The group
+    /// moves whole; see `SpaceManager.moveTabGroup`.
+    @MainActor
+    private func appendMoveToSpaceMenuItem(to menu: NSMenu) {
+        guard PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue(),
+              let state = browserState, !state.isIncognito,
+              let slot = SpaceManager.shared.slot(forWindowId: windowId) else { return }
+        let targets = slot.presentedSpaces.filter { $0.spaceId != state.spaceId }
+        guard !targets.isEmpty else { return }
+
+        menu.addItem(.separator())
+        let parent = NSMenuItem(
+            title: NSLocalizedString("sidebar.tabGroupContextMenu.moveToSpaceSubmenu", value: "Move to Space",
+                comment: "Tab group context menu - Submenu to move the whole group to another Space"),
+            action: nil,
+            keyEquivalent: "")
+        let submenu = NSMenu()
+        for space in targets {
+            let entry = NSMenuItem(title: space.name,
+                                   action: #selector(moveGroupToSpace(_:)),
+                                   keyEquivalent: "")
+            entry.target = self
+            entry.image = SpaceIconView.menuImage(for: space.iconName)
+            entry.representedObject = space.spaceId
+            submenu.addItem(entry)
+        }
+        parent.submenu = submenu
+        menu.addItem(parent)
+    }
+
+    @MainActor
+    @objc private func moveGroupToSpace(_ sender: NSMenuItem) {
+        guard let state = browserState, groupStillExists,
+              let targetSpaceId = sender.representedObject as? String else { return }
+        let token = group.token
+        let undo = state.tabGroupSpaceMoveUndo(token, to: targetSpaceId)
+        AppLogDebug(
+            "[TabGroupSpaceMove] moveGroupToSpace windowId=\(windowId) " +
+            "token=\(token) target=\(targetSpaceId)"
+        )
+        SpaceManager.shared.moveTabGroup(token, from: state, toSpaceId: targetSpaceId) { [weak state] moved in
+            guard moved else { return }
+            state?.recordSpaceMove([undo], spaceId: targetSpaceId)
+        }
     }
 
     @MainActor
@@ -269,7 +317,7 @@ extension TabGroupSidebarItem: ContextMenuRepresentable, NSMenuItemValidation {
             "[TAB_GROUPS] closeGroup windowId=\(windowId) " +
             "token=\(group.token)"
         )
-        SpaceSessionControllersManager.shared.getBrowserState(for: windowId)?
+        BrowserWindowControllersManager.shared.getBrowserState(for: windowId)?
             .expectUndoableGroupClose(token: group.token)
         bridge?.closeGroup(withWindowId: Int64(windowId),
                            tokenHex: group.token)

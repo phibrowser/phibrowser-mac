@@ -492,7 +492,7 @@ final class TabDraggingSession {
     /// same bookmark can only have one active binding at a time (the second
     /// open call re-activates the first), but it can live in any window.
     private func openedSplitWrapper(forBookmarkGuid bookmarkGuid: String) -> (WebContentWrapper & NSObject)? {
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             let bs = controller.browserState
             guard let splitId = bs.splitBookmarkBindings[bookmarkGuid],
                   let group = bs.splits.first(where: { $0.id == splitId }) else { continue }
@@ -561,7 +561,7 @@ final class TabDraggingSession {
 
     private func isInsideAnyBrowserWindow(_ screenLocation: CGPoint) -> Bool {
         let point = NSPoint(x: screenLocation.x, y: screenLocation.y)
-        let windows = SpaceSessionControllersManager.shared.getAllWindows()
+        let windows = BrowserWindowControllersManager.shared.getAllWindows()
         if !windows.isEmpty {
             return windows.contains { $0.window?.frame.contains(point) == true }
         }
@@ -571,7 +571,7 @@ final class TabDraggingSession {
     private func isInsideAnyOtherBrowserTabDragBoundary(_ screenLocation: CGPoint) -> Bool {
         let point = NSPoint(x: screenLocation.x, y: screenLocation.y)
         let sourceWindowNumber = sourceWindow?.windowNumber
-        let windows = SpaceSessionControllersManager.shared.getAllWindows()
+        let windows = BrowserWindowControllersManager.shared.getAllWindows()
         if !windows.isEmpty {
             return windows.contains { controller in
                 // A background session of a hosted shell shares the shell's

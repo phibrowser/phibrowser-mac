@@ -276,13 +276,18 @@ final class TabKeepLoadedTests: XCTestCase {
 
 @MainActor
 func drainPageColorUpdates() {
+    XCTAssertEqual(XCTWaiter.wait(for: [pageColorUpdateDrainExpectation()], timeout: 5), .completed)
+}
+
+@MainActor
+func pageColorUpdateDrainExpectation() -> XCTestExpectation {
     let drained = XCTestExpectation(description: "Tab and header main-queue updates completed")
     DispatchQueue.main.async {
         DispatchQueue.main.async {
             DispatchQueue.main.async { drained.fulfill() }
         }
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [drained], timeout: 5), .completed)
+    return drained
 }
 
 final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
@@ -368,6 +373,8 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
 
     private(set) var setAsActiveTabCallCount = 0
     private(set) var updatedCustomValues: [String] = []
+    private(set) var updatedCustomTitles: [String] = []
+    private(set) var updatedCustomIcons: [String] = []
     private(set) var closeCallCount = 0
     private(set) var restoreFocusCallCount = 0
 
@@ -403,6 +410,8 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
                   afterTabId anchorTabId: Int64) {}
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
+    func updateTabCustomTitle(_ title: String) { updatedCustomTitles.append(title) }
+    func updateTabCustomIcon(_ icon: String) { updatedCustomIcons.append(icon) }
     func updateTabCustomValue(_ customValue: String) {
         updatedCustomValues.append(customValue)
         bindingPushLog.append("customValue=\(customValue)")

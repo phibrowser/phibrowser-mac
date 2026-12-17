@@ -258,7 +258,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         }
         XCTAssertFalse(hasRoot(outline))
         XCTAssertFalse(hasRoot(floatingOutline))
-        XCTAssertFalse(hasSeparator(outline))
+        XCTAssertTrue(hasSeparator(outline), "The tab section still has its separator")
         XCTAssertNil(controller.spaceRootDropIndex(item: nil, index: 0))
 
         for isFolder in [true, false] {
@@ -281,8 +281,8 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
             XCTAssertTrue(hasRoot(outline), "A collapsed root still represents existing items")
             state.bookmarkManager.removeBookmark(item)
             guard waitUntil({ !hasRoot(outline) && !hasRoot(floatingOutline) }) else { return }
-            XCTAssertFalse(hasSeparator(outline))
-            XCTAssertFalse(hasSeparator(floatingOutline))
+            XCTAssertTrue(hasSeparator(outline), "The tab section still has its separator")
+            XCTAssertTrue(hasSeparator(floatingOutline))
             XCTAssertGreaterThanOrEqual(outline.row(forItem: tab), 0)
             XCTAssertNil(controller.spaceRootDropIndex(item: root, index: 0))
         }
@@ -390,6 +390,10 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
     }
 
     func testCollapsedSpaceRootKeepsFocusedBookmarkBelowHeaderAndRestoresAfterReactivation() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let previousLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(previousLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         let guid = "space-root-active"
         state.localStore.createBookmark(url: "https://active.example", title: "Active", profileId: state.profileId,
@@ -884,6 +888,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
     @discardableResult
     private func waitUntil(
         timeout: TimeInterval = 1,
+        file: StaticString = #filePath, line: UInt = #line,
         _ condition: () -> Bool
     ) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
@@ -891,7 +896,7 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
             if condition() { return true }
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        XCTFail("Condition was not met before timeout.")
+        XCTFail("Condition was not met before timeout.", file: file, line: line)
         return false
     }
 }

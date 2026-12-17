@@ -31,6 +31,7 @@ final class TabStripUpdateButtonTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 120),
                       "Main window did not appear")
         app.activate()
+        window.assertBrowserWindowIsPastNamePrompt()
     }
 
     override func tearDownWithError() throws {

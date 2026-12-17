@@ -155,7 +155,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     }
 
     private struct ExternalDropTarget {
-        let windowController: SpaceSessionController
+        let windowController: BrowserWindowController
         let zone: TabContainerType
         let index: Int
         /// Non-nil when the resolved intent is JOIN. Identifies the
@@ -202,6 +202,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     // MARK: - Dependencies
     private let browserState: BrowserState
     private var cancellables = Set<AnyCancellable>()
+    private var textSizeCancellable: AnyCancellable?
     /// Per-group `objectWillChange` subscriptions. `WebContentGroupInfo`
     /// is a class — its title / color / collapsed mutations don't
     /// republish `BrowserState.$groups`, and tab → group membership
@@ -531,6 +532,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         dragController.delegate = self
         groupDragController.delegate = self
         setupUI()
+        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.applyInterfaceTextSize() }
     }
 
     required init?(coder: NSCoder) {
@@ -1544,6 +1547,21 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         bindData()
     }
 
+    /// Rebuilds every tab and chip view so fonts, chip widths and frames
+    /// pick up the new size.
+    private func applyInterfaceTextSize() {
+        let tabHeight = TabStripMetrics.Strip.tabHeight
+        pinnedContainer.snp.updateConstraints { make in
+            make.height.equalTo(tabHeight)
+        }
+        normalContainer.snp.updateConstraints { make in
+            make.height.equalTo(tabHeight + TabStripMetrics.Strip.bottomSpacing)
+        }
+        guard isActive else { return }
+        deactivate()
+        activate()
+    }
+
     private func deactivate() {
         guard isActive else { return }
         isActive = false
@@ -1868,7 +1886,10 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             // ungrouped, or all in the same tab group) — a split straddling
             // a group boundary stays as separate cells.
             guard Set(panes.map(\.groupToken)).count == 1 else { continue }
-            info.hostPaneCounts[indices[0]] = indices.count
+            // A split shown as one tab takes one tab's width.
+            if !group.showsAsOneTab {
+                info.hostPaneCounts[indices[0]] = indices.count
+            }
             info.collapsedIndices.formUnion(indices.dropFirst())
             info.mergedPanes[panes[0].uniqueId] = Array(panes.dropFirst())
         }
@@ -2217,7 +2238,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
             item.target = self
             item.representedObject = tab
             if let data = tab.liveFaviconData ?? tab.cachedFaviconData, let image = NSImage(data: data) {
-                image.size = TabStripMetrics.Content.faviconSize
+                image.size = TabStripMetrics.Content.baseFaviconSize
                 item.image = image
             }
             menu.addItem(item)
@@ -3318,7 +3339,12 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         modifierFlags: NSEvent.ModifierFlags
     ) {
         if !isPinned {
-            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
+            if let group = browserState.splitGroup(forTabId: tab.guid),
+               browserState.closeNamedSplitOnDoubleClick(group.id, modifierFlags: modifierFlags) {
+                return
+            }
+            if !tab.closeOnDoubleClick(modifierFlags: modifierFlags),
+               !browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
                 handleTabClick(tab: tab, isPinned: false, modifierFlags: modifierFlags)
             }
             return
@@ -3339,6 +3365,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         isPinned: Bool,
         modifierFlags: NSEvent.ModifierFlags
     ) {
+        browserState.endTabTitleEditing(except: tab)
         if modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {
                 tab.performSplitAction(in: browserState)
@@ -3501,7 +3528,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
 
     private func handleNewTabButtonClick() {
         multiSelectionRangeAnchor = nil
-        unsafeBrowserWindowController?.newBrowserTab(nil)
+        unsafeSessionWindowController?.newBrowserTab(nil)
     }
 
     private func updateDragScreenPoint(from event: NSEvent) {
@@ -4193,10 +4220,10 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         }
     }
 
-    private func visibleExternalTabStripTarget(for screenPoint: CGPoint) -> (windowController: SpaceSessionController, tabStrip: TabStrip)? {
+    private func visibleExternalTabStripTarget(for screenPoint: CGPoint) -> (windowController: BrowserWindowController, tabStrip: TabStrip)? {
         let point = NSPoint(x: screenPoint.x, y: screenPoint.y)
         let sourceWindowController = unsafeBrowserWindowController
-        let windowManager = SpaceSessionControllersManager.shared
+        let windowManager = BrowserWindowControllersManager.shared
 
         for window in NSApp.orderedWindows where window.frame.contains(point) {
             guard let windowController = windowManager.findControllerWith(window: window) else {
@@ -4240,7 +4267,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     /// the focused tab isn't a valid split partner for the dragged tab.
     private func resolveSplitDropTarget(for screenPoint: CGPoint, context: TabDragContext)
         -> (container: SplitTabDropContainer, zone: SplitTabDropContainer.DropZone)? {
-        guard let windowController = unsafeBrowserWindowController,
+        guard let windowController = unsafeSessionWindowController,
               windowController.window?.frame.contains(NSPoint(x: screenPoint.x, y: screenPoint.y)) == true,
               let container = windowController.mainSplitViewController.webContentContainerViewController.splitTabDropContainer as SplitTabDropContainer?,
               let zone = container.splitZoneForScreenPoint(
@@ -4255,7 +4282,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
 
     private func updateSplitHint(for screenPoint: CGPoint?, context: TabDragContext?) {
         guard let screenPoint, let context,
-              let windowController = unsafeBrowserWindowController,
+              let windowController = unsafeSessionWindowController,
               windowController.window?.frame.contains(NSPoint(x: screenPoint.x, y: screenPoint.y)) == true else {
             clearSplitHint()
             return
@@ -5473,7 +5500,7 @@ extension TabStrip: TabStripDragDelegate {
                                          fromPinnedZone: Bool,
                                          zone: SplitTabDropContainer.DropZone) {
         guard browserState.splitGroup(forTabId: draggedTab.guid) == nil,
-              let dropContainer = unsafeBrowserWindowController?.mainSplitViewController
+              let dropContainer = unsafeSessionWindowController?.mainSplitViewController
                 .webContentContainerViewController.splitTabDropContainer else { return }
         // A tab dragged out of the pinned zone must keep its pinned status:
         // route it as `.pinnedTab` so the drop demotes it into a normal split
@@ -6154,7 +6181,7 @@ extension TabStrip: TabGroupDragDelegate {
 
     func groupDragControllerCommitMoveCrossWindow(
         memberTabIds: [Int],
-        targetWindowController: SpaceSessionController,
+        targetWindowController: BrowserWindowController,
         atIndex: Int
     ) {
         browserState.moveGroupSliceToWindow(

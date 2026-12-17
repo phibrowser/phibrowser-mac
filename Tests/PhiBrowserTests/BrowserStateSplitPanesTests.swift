@@ -150,6 +150,10 @@ final class BrowserStateSplitPanesTests: XCTestCase {
     }
 
     func testMakeSplitNormalOpenedReleasesABookmarkBoundSplit() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let originalLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(originalLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         let state = try makeState()
         seed(state, guids: [1, 2, 3, 4])
         state.splits = [SplitGroup(id: "s", tabIds: [1, 2, 3], layout: .vertical,
@@ -294,8 +298,10 @@ final class BrowserStateSplitPanesTests: XCTestCase {
         }
         // Row widths at the minimum sidebar width: in the tab list, and
         // inside a tab group.
-        for rowWidth: CGFloat in [193, 173] {
-            let cell = SidebarSplitCellView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 36))
+        for isInGroup in [false, true] {
+            let rowWidth: CGFloat = isInGroup ? 173 : 193
+            let cell = SidebarSplitCellView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 36),
+                                            isInGroup: isInGroup)
             cell.configure(with: SplitSidebarItem(groupId: "narrow", panes: tabs, browserState: nil))
             // A table pins its cell's width. As a window's content view the
             // cell could widen the window instead of running out of room.
@@ -309,6 +315,13 @@ final class BrowserStateSplitPanesTests: XCTestCase {
             cell.setHovered(true)
             container.layoutSubtreeIfNeeded()
             XCTAssertEqual(cell.frame.width, rowWidth, "The row keeps the width under test")
+
+            // The outermost panes sit 2 points inside the same card as a normal tab.
+            let first = try XCTUnwrap(cell.closeButtonLayout(paneIndex: 0))
+            let last = try XCTUnwrap(cell.closeButtonLayout(paneIndex: tabs.count - 1))
+            XCTAssertEqual(first.pane.minX - 2, WebContentConstant.edgesSpacing, accuracy: 0.5)
+            XCTAssertEqual(rowWidth - last.pane.maxX - 2,
+                           isInGroup ? 2 : WebContentConstant.edgesSpacing, accuracy: 0.5)
 
             for index in tabs.indices {
                 let layout = try XCTUnwrap(cell.closeButtonLayout(paneIndex: index))
@@ -592,6 +605,173 @@ final class BrowserStateSplitPanesTests: XCTestCase {
         // Shares that do not match the pane count spread evenly instead.
         state.handleSplitVisualsChanged(splitId: "split", layout: .horizontal, fractions: [0.5, 0.5])
         assertEqual(try XCTUnwrap(state.splitGroup(forId: "split")).fractions, [1.0 / 3, 1.0 / 3, 1.0 / 3])
+    }
+
+    /// Chromium reports the split's name with its visual data; an empty one
+    /// means the split has none, and pane changes keep it.
+    func testSplitTitleFollowsChromium() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2, 3])
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical,
+                                 fractions: [0.5, 0.5], title: "Reading")
+        XCTAssertEqual(state.splitGroup(forId: "split")?.title, "Reading")
+
+        state.handleSplitContentsChanged(splitId: "split", tabIds: [1, 2, 3])
+        XCTAssertEqual(state.splitGroup(forId: "split")?.title, "Reading")
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical,
+                                        fractions: [0.2, 0.3, 0.5], title: "Trip")
+        XCTAssertEqual(state.splitGroup(forId: "split")?.title, "Trip")
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical,
+                                        fractions: [0.2, 0.3, 0.5], title: "")
+        XCTAssertNil(state.splitGroup(forId: "split")?.title)
+    }
+
+    /// A named split shows its pane count and name instead of the panes; its
+    /// name field starts from the name, or from the pane count without one.
+    func testSidebarCellShowsSplitName() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let cell = SidebarSplitCellView()
+        cell.browserState = state
+        cell.configure(with: SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state))
+        XCTAssertTrue(cell.showsPanes)
+        XCTAssertNil(cell.displayedSplitName)
+
+        XCTAssertTrue(state.canRenameSplit("split"))
+        state.beginSplitTitleEditing("split")
+        XCTAssertEqual(cell.splitNameFieldText, "2 Tabs")
+        XCTAssertFalse(cell.showsPanes)
+        state.endTabTitleEditing()
+        XCTAssertNil(cell.splitNameFieldText)
+        XCTAssertTrue(cell.showsPanes)
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], title: "Reading")
+        XCTAssertTrue(waitUntil { cell.displayedSplitName == "Reading" })
+        XCTAssertFalse(cell.showsPanes)
+        XCTAssertEqual(SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state).title, "Reading")
+        state.beginSplitTitleEditing("split")
+        XCTAssertEqual(cell.splitNameFieldText, "Reading")
+        state.endTabTitleEditing()
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], title: "")
+        XCTAssertTrue(waitUntil { cell.displayedSplitName == nil })
+        XCTAssertTrue(cell.showsPanes)
+    }
+
+    /// The Comfortable tab bar's merged split cell shows the name the same
+    /// way. Named, it is laid out as one tab: it keeps the name down to a
+    /// tab's compact width, and below that shows the pane count alone.
+    func testTabStripCellShowsSplitName() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let view = TabItemView()
+        view.configure(with: TabRenderData(
+            id: "1", title: "One", url: "https://e1.example", isActive: true, isPinned: false,
+            isSplitGroupActive: true, mergedSplitPanes: [state.tabs[1]], sourceTab: state.tabs[0]
+        ), browserState: state)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: TabStripMetrics.Strip.tabHeight)
+        view.layout()
+        XCTAssertNil(view.displayedSplitName)
+
+        state.beginSplitTitleEditing("split")
+        XCTAssertEqual(view.titleFieldText, "2 Tabs")
+        state.endTabTitleEditing()
+        XCTAssertNil(view.titleFieldText)
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], title: "Reading")
+        XCTAssertTrue(waitUntil { view.displayedSplitName == "Reading" })
+
+        XCTAssertTrue(view.showsPaneCountBadge)
+
+        view.frame.size.width = 100
+        view.layout()
+        XCTAssertEqual(view.displayedSplitName, "Reading")
+
+        view.frame.size.width = 50
+        view.layout()
+        XCTAssertNil(view.displayedSplitName)
+        XCTAssertTrue(view.showsPaneCountBadge)
+
+        view.frame.size.width = 400
+        view.layout()
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], title: "")
+        XCTAssertTrue(waitUntil { view.displayedSplitName == nil })
+        XCTAssertFalse(view.showsPaneCountBadge)
+    }
+
+    /// An icon alone also shows the split as one tab, named "N Tabs" until it
+    /// gets a name.
+    func testSidebarCellShowsSplitIcon() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        let icon = IconPickerSelection.defaultSelection.storageValue
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let cell = SidebarSplitCellView()
+        cell.browserState = state
+        cell.configure(with: SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state))
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], icon: icon)
+        XCTAssertTrue(waitUntil { cell.displayedSplitName == "2 Tabs" })
+        XCTAssertTrue(cell.showsSplitIcon)
+        XCTAssertFalse(cell.showsPanes)
+        XCTAssertEqual(SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state).title, "2 Tabs")
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5],
+                                        title: "Reading", icon: icon)
+        XCTAssertTrue(waitUntil { cell.displayedSplitName == "Reading" })
+        XCTAssertTrue(cell.showsSplitIcon)
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5])
+        XCTAssertTrue(waitUntil { cell.displayedSplitName == nil })
+        XCTAssertTrue(cell.showsPanes)
+    }
+
+    func testSidebarPaneShowsItsTabIcon() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        let icon = IconPickerSelection.defaultSelection
+        state.tabs[0].customIcon = icon.storageValue
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let cell = SidebarSplitCellView()
+        cell.browserState = state
+        cell.configure(with: SplitSidebarItem(groupId: "split", panes: state.tabs, browserState: state))
+
+        let expected = icon.image(size: SideTabFaviconView.imageSize)
+        XCTAssertTrue(waitUntil { cell.paneIcons.first.flatMap { $0 } === expected })
+    }
+
+    func testTabStripCellShowsSplitIcon() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        let icon = IconPickerSelection.defaultSelection.storageValue
+        state.handleSplitCreated(splitId: "split", tabIds: [1, 2], layout: .vertical, fractions: [0.5, 0.5])
+        let view = TabItemView()
+        view.configure(with: TabRenderData(
+            id: "1", title: "One", url: "https://e1.example", isActive: true, isPinned: false,
+            isSplitGroupActive: true, mergedSplitPanes: [state.tabs[1]], sourceTab: state.tabs[0]
+        ), browserState: state)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: TabStripMetrics.Strip.tabHeight)
+        view.layout()
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5], icon: icon)
+        XCTAssertTrue(waitUntil { view.displayedSplitName == "2 Tabs" })
+        XCTAssertTrue(view.showsSplitIcon)
+
+        state.handleSplitVisualsChanged(splitId: "split", layout: .vertical, fractions: [0.5, 0.5])
+        XCTAssertTrue(waitUntil { view.displayedSplitName == nil })
+        XCTAssertFalse(view.showsSplitIcon)
+    }
+
+    private func waitUntil(timeout: TimeInterval = 1, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
     }
 
     /// A pane leaving a three-pane split leaves the other two split, back

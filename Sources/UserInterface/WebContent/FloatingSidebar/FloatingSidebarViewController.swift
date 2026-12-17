@@ -8,9 +8,11 @@ import AppKit
 import SnapKit
 import SwiftUI
 /// Floating sidebar shown when the primary sidebar is collapsed in non-comfortable layouts.
-/// Lightweight mirror of SidebarViewController.
+/// Lightweight mirror of SidebarViewController: one per window, its header,
+/// Spaces strip and bottom bar following the presented Space, around one
+/// page per Space (`SidebarSpacePageViewController`).
 class FloatingSidebarViewController: NSViewController, BrowserThemeContextProviding {
-    var providedBrowserThemeContext: BrowserThemeContext? { state.themeContext }
+    var providedBrowserThemeContext: BrowserThemeContext? { presented.themeContext }
     private static let defaultFavoriteHeight: CGFloat = 0
     private let messageCardMaxHeight: CGFloat = 200
 
@@ -27,14 +29,20 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         return stackView
     }()
 
-    private(set) var state: BrowserState
+    private let presented: PresentedSession
+    /// The presented Space's state: what the chrome shows and acts on.
+    var state: BrowserState { presented.state }
+    /// Where the pages sit, between the header and the bottom bar.
+    private let pageContainerView = SidebarPageContainerView()
+    /// The page of the presented Space.
+    private(set) weak var presentedPage: SidebarSpacePageViewController?
     private var mediaController: SidebarMediaController
     private var mediaCancellables = Set<AnyCancellable>()
     private var mediaSurface: SidebarMediaController.Surface { .init(session: state, kind: .floating) }
 
     func useMediaController(_ controller: SidebarMediaController) {
         guard mediaController !== controller else { return }
-        mediaController.setActive(false, on: mediaSurface)
+        mediaController.setActive(false, on: boundMediaSurface ?? mediaSurface)
         mediaCancellables.removeAll()
         mediaController = controller
         guard isViewLoaded else { return }
@@ -56,30 +64,16 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     private lazy var mediaPlayerView: SidebarMediaHostingView = {
         let hosting = SidebarMediaHostingView(
             rootView: SidebarMediaPlayerView(controller: mediaController, surface: mediaSurface),
-            themeSource: state.themeContext)
-        hosting.subtreeThemeSource = state.themeContext
+            themeSource: presented.themeContext)
+        hosting.subtreeThemeSource = presented.themeContext
         hosting.mediaController = mediaController
         hosting.mediaSurface = mediaSurface
+        boundMediaSurface = mediaSurface
         hosting.sizingOptions = []
         hosting.translatesAutoresizingMaskIntoConstraints = false
         return hosting
     }()
     private lazy var headerView = SidebarHeaderView(state: state, isFloating: true)
-    private lazy var pinnedTabViewController = PinnedTabViewController(state: state, hostVC: self)
-    private var initializedTabList: SidebarTabListViewController?
-    private var tabList: SidebarTabListViewController {
-        if let initializedTabList { return initializedTabList }
-        let tabList = SidebarTabListViewController(state: state, hostVC: self)
-        initializedTabList = tabList
-        return tabList
-    }
-
-    private lazy var pinnedTabsContainerView: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
-
     private lazy var messageCardContainerView: NSView = {
         let view = NSView()
         view.wantsLayer = true
@@ -110,15 +104,15 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     func bindSpaceStripToSession() {
         guard state.participatesInSpaces, spacesStripRowView == nil,
               let slot = spacesStripSlot else { return }
-        let row = SpacesStripRowView(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
-        row.subtreeThemeSource = state.themeContext
+        let row = SpacesStripRowView(slot: slot, resolveOwnerController: { [weak self] in self?.state.windowController })
+        row.subtreeThemeSource = presented.themeContext
         row.translatesAutoresizingMaskIntoConstraints = false
         spacesStripRowView = row
         headerView.onSpaceSwitchPlacementChanged = { [weak self, weak row] sitsInControlRow in
             row?.sitsInControlRow = sitsInControlRow
             self?.updateHeaderHeight()
         }
-        spacesStripFooter.bind(slot: slot, resolveOwnerController: { [weak state] in state?.windowController })
+        spacesStripFooter.bind(slot: slot, resolveOwnerController: { [weak self] in self?.state.windowController })
         updateSpaceStripPlacement()
     }
 
@@ -149,7 +143,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
                     NotificationCardManager.shared.decide(card: card, decision: .reject)
                 }
             ),
-            themeSource: state.themeContext
+            themeSource: presented.themeContext
         )
         if #available(macOS 13.0, *) {
             hostingController.sizingOptions = []
@@ -201,15 +195,12 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
 
     private var cancellables = Set<AnyCancellable>()
-    private var contentCancellables = Set<AnyCancellable>()
     private var mediaWindowVisibilityCancellables = Set<AnyCancellable>()
     private weak var mediaObservedWindow: NSWindow?
     private var focusingTabAIChatEnabledCancellable: AnyCancellable?
     /// One subscription per other pane of the focused tab's split.
     private var focusingTabPartnerAIChatEnabledCancellables = Set<AnyCancellable>()
     private var headerHeightConstraint: Constraint?
-    private var pinnedHeightConstraint: Constraint?
-    private var headerSpacerHeightConstraint: Constraint?
     private var bottomBarHeightConstraint: Constraint?
     private var mediaPlayerHeightConstraint: Constraint?
     private var messageCardHeightConstraint: Constraint?
@@ -233,8 +224,8 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     /// updates don't repaint over it.
     private var isSpaceSwitchBackdropOverridden = false
 
-    init(browserState: BrowserState, mediaController: SidebarMediaController) {
-        self.state = browserState
+    init(presented: PresentedSession, mediaController: SidebarMediaController) {
+        self.presented = presented
         self.mediaController = mediaController
         super.init(nibName: nil, bundle: nil)
     }
@@ -275,6 +266,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        didBindDownloadsManager = true
         bottomBarSwiftUI.bindDownloadsManager(state.downloadsManager)
         updateMediaActivation()
     }
@@ -331,18 +323,13 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         return activateAdjacentSpace(by: step, state: state)
     }
 
-    deinit {
-        // Creating the list here would register a weak reference to a deinitializing controller.
-        initializedTabList?.tearDown()
-    }
-
     private func setupPaletteBackdropIfNeeded() {
         guard !(view is BackdropContainerView) else { return }
         view.addSubview(paletteBackdropView)
         paletteBackdropView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
         }
-        paletteBackdropCancellable = state.themeContext.themeAppearancePublisher
+        paletteBackdropCancellable = presented.themeContext.themeAppearancePublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updatePaletteBackdrop() }
         updatePaletteBackdrop()
@@ -350,7 +337,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     private func updatePaletteBackdrop() {
         guard !isSpaceSwitchBackdropOverridden else { return }
-        let context = state.themeContext
+        let context = presented.themeContext
         let noise = context.currentTheme.navigationNoise
         let colors = context.currentTheme.navigationColors(for: context.currentAppearance)
             ?? (noise > 0 ? [ThemedColor.windowOverlayBackground.resolve(in: view)] : nil)
@@ -374,11 +361,6 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     }
 
     private func setupStackView() {
-        if !state.isIncognito {
-            addChild(pinnedTabViewController)
-        }
-        addChild(tabList)
-
         view.addSubview(mainStackView)
         mainStackView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
@@ -398,41 +380,13 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // sidebar, including the window that resolves no slot to bind to.
         bindSpaceStripToSession()
 
-        // 2. Header spacer. Opens to 3 pt only while the pinned band is empty,
-        // matching the docked sidebar (see SidebarViewController.setupStackView);
-        // the band starts empty here.
-        let headerSpacer = NSView()
-        headerSpacer.snp.makeConstraints { make in
-            headerSpacerHeightConstraint = make.height.equalTo(3).constraint
-        }
-        mainStackView.addArrangedSubview(headerSpacer)
-
-        // 3. Pinned tabs. The pinned-tab (favorites) band is a
-        // per-profile feature with no meaning in an incognito session; mounting
-        // it here would expose the default profile's favorites as a drop target
-        // whose writes land in the default Space. Skip it entirely, matching
-        // the docked sidebar (see SidebarViewController.setupStackView).
-        if !state.isIncognito {
-            pinnedTabViewController.enableContextMenuClickRouting()
-            pinnedTabsContainerView.addSubview(pinnedTabViewController.view)
-            pinnedTabViewController.view.snp.makeConstraints { make in
-                make.edges.equalToSuperview()
-            }
-            mainStackView.addArrangedSubview(pinnedTabsContainerView)
-            pinnedTabsContainerView.snp.makeConstraints { make in
-                make.leading.trailing.equalToSuperview()
-                pinnedHeightConstraint = make.height.equalTo(Self.defaultFavoriteHeight).constraint
-            }
-        }
-
-        // 4. Tab list
-        tabList.enableContextMenuClickRouting()
-        mainStackView.addArrangedSubview(tabList.view)
-        tabList.view.snp.makeConstraints { make in
+        // 2. The presented Space's page: its pinned tabs and tab list.
+        mainStackView.addArrangedSubview(pageContainerView)
+        pageContainerView.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview()
         }
-        tabList.view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        tabList.view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        pageContainerView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        pageContainerView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         // 5. Tab list bottom spacer
         mainStackView.addArrangedSubview(createSpacer(height: 3))
@@ -466,7 +420,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         }
 
         mainStackView.addArrangedSubview(bottomBarSwiftUI)
-        bottomBarSwiftUI.contextMenu = tabList.blankAreaContextMenu
+        bottomBarSwiftUI.contextMenu = presentedPage?.blankAreaContextMenu
         bottomBarSwiftUI.snp.makeConstraints { make in
             bottomBarHeightConstraint = make.height.equalTo(SidebarBottomBarState.singleRowHeight).constraint
             make.leading.trailing.equalToSuperview()
@@ -500,21 +454,28 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         guard hasSetupObservers == false else { return }
         hasSetupObservers = true
 
-        // Folders toggled in the main sidebar while this list was already active.
-        state.sidebarCollapsedPublisher
-            .receive(on: DispatchQueue.main)
-            .filter { $0 }
-            .sink { [weak self] _ in self?.tabList.applyBookmarkExpandedFlags() }
+        // In step with the switch, ahead of the sinks below, which all hop
+        // to the main queue.
+        presented.statePublisher
+            .dropFirst()
+            .sink { [weak self] _ in self?.presentedStateDidChange() }
             .store(in: &cancellables)
 
-        state.$layoutMode
+        // Folders toggled in the main sidebar while this list was already active.
+        presented.publisher { $0.sidebarCollapsedPublisher }
+            .receive(on: DispatchQueue.main)
+            .filter { $0 }
+            .sink { [weak self] _ in self?.presentedPage?.applyBookmarkExpandedFlags() }
+            .store(in: &cancellables)
+
+        presented.publisher { $0.$layoutMode }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateSpaceStripPlacement()
             }
             .store(in: &cancellables)
 
-        state.$focusingTab
+        presented.publisher { $0.$focusingTab }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] tab in
                 self?.observeFocusingTabAIChatEnabled(tab)
@@ -526,7 +487,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // keeps the button visible. Refresh observers and visibility on every
         // splits change so the button reacts when a tab joins or leaves a
         // split, or a pane is added or removed.
-        state.$splits
+        presented.publisher { $0.$splits }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -535,7 +496,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
             }
             .store(in: &cancellables)
 
-        state.$groupOverviewState
+        presented.publisher { $0.$groupOverviewState }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateChatButtonVisibility()
@@ -758,7 +719,11 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
                      NSWindow.didMiniaturizeNotification,
                      NSWindow.didDeminiaturizeNotification,
                      NSWindow.didBecomeKeyNotification] {
-            NotificationCenter.default.publisher(for: name, object: window)
+            // Matched by identity rather than `object:`: a Combine
+            // subscription retains its `object`, and this sidebar stays in
+            // its window until the window goes, so the window would never go.
+            NotificationCenter.default.publisher(for: name)
+                .filter { [weak window] in ($0.object as? NSWindow) === window }
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.updateMediaActivation() }
                 .store(in: &mediaWindowVisibilityCancellables)
@@ -833,23 +798,22 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         }
     }
 
-    /// Form rows and their geometry before the band slide starts. The
-    /// normal debounced height update may otherwise land during the slide.
+    /// Form the presented page's rows and their geometry before the band
+    /// slide starts. The normal debounced height update may otherwise land
+    /// during the slide.
     func prepareForSpaceSwitch(timing: SpaceSwitchTiming? = nil) {
         loadViewIfNeeded()
         bindSpaceStripToSession()
         setContentActive(true)
         updateHeaderHeight()
-        timing?.mark("sidebar.content_activation.end")
-        if !state.isIncognito {
-            pinnedTabViewController.formRestoredContentNow()
-            updateFavoriteHeight(pinnedTabViewController.contentHeight, isDragging: state.isDraggingTab)
-        }
-        timing?.mark("sidebar.pinned_items.end")
+        presentedPage?.prepareContent(timing: timing)
         view.layoutSubtreeIfNeeded()
         timing?.mark("sidebar.initial_layout.end")
     }
 
+    /// Whether the panel can show: false while the column is expanded. The
+    /// presented page stops following its Space meanwhile; the others keep
+    /// up, so a Space switch finds them formed.
     func setContentActive(_ active: Bool) {
         guard active != isContentActive else {
             updateMediaActivation()
@@ -857,30 +821,87 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         }
         isContentActive = active
         updateMediaActivation()
+        presentedPage?.setContentActive(active)
+    }
 
-        contentCancellables.removeAll()
-        tabList.setActive(active)
+    // MARK: - Pages
 
-        // The pinned band is not mounted off-the-record (see setupStackView),
-        // so don't spin up its controller or height bindings either.
-        guard !state.isIncognito else { return }
-        pinnedTabViewController.setActive(active)
+    /// Keeps `page` in the panel, out of sight, formed and following its
+    /// Space, so that showing it later costs nothing.
+    func host(_ page: SidebarSpacePageViewController) {
+        loadViewIfNeeded()
+        guard !pageContainerView.pages.contains(where: { $0 === page }) else { return }
+        page.sidebar = self
+        if pageContainerView.bounds.width == 0 {
+            view.layoutSubtreeIfNeeded()
+        }
+        pageContainerView.host(page)
+        page.prepareContent()
+    }
 
-        guard active else { return }
+    /// Shows `page` over the others without making it the panel's own: a
+    /// Space switch slides it in beside the page that is leaving.
+    func show(_ page: SidebarSpacePageViewController) {
+        host(page)
+        pageContainerView.show(page)
+    }
 
-        pinnedTabViewController.$contentHeight
-            .combineLatest(state.$isDraggingTab, pinnedTabViewController.$isEmptyDropZoneRevealed)
-            .debounce(for: .seconds(0.01), scheduler: DispatchQueue.main)
-            .sink { [weak self] newHeight, dragging, _ in
-                self?.updateFavoriteHeight(newHeight, isDragging: dragging)
-            }
-            .store(in: &contentCancellables)
+    /// Makes `page` the panel's page, and its Space the one the header and
+    /// the bottom bar show.
+    func present(_ page: SidebarSpacePageViewController) {
+        show(page)
+        for other in pageContainerView.pages where other !== page {
+            pageContainerView.conceal(other)
+        }
+        presentedPage = page
+        page.setContentActive(isContentActive)
+        bottomBarSwiftUI.contextMenu = page.blankAreaContextMenu
+        presented.present(page.state)
+    }
 
-        state.restoredWindowTransactionSignal
-            .sink { [weak self] in self?.prepareForSpaceSwitch() }
-            .store(in: &contentCancellables)
+    func conceal(_ page: SidebarSpacePageViewController) {
+        pageContainerView.conceal(page)
+    }
 
-        updateFavoriteHeight(pinnedTabViewController.contentHeight, isDragging: state.isDraggingTab)
+    /// Takes `page` out of the panel for good: its Space is leaving the window.
+    func evict(_ page: SidebarSpacePageViewController) {
+        pageContainerView.evict(page)
+        page.setContentActive(false)
+        if page.sidebar === self { page.sidebar = nil }
+        if presentedPage === page { presentedPage = nil }
+        if createSpaceSourcePage === page { createSpaceSourcePage = nil }
+    }
+
+    var hostedPages: [SidebarSpacePageViewController] { pageContainerView.pages }
+
+    /// The chrome's own state for the Space now presented; everything that
+    /// observes it through `presented` has been re-subscribed already.
+    private func presentedStateDidChange() {
+        headerView.browserState = state
+        if didBindDownloadsManager {
+            bottomBarSwiftUI.bindDownloadsManager(state.downloadsManager)
+        }
+        rebindMediaSurface()
+        bindSpaceStripToSession()
+        updateMemoryButtonVisibility()
+        updateChatButtonVisibility()
+        updateHeaderHeight()
+    }
+
+    private var didBindDownloadsManager = false
+    /// The player answers to the presented Space's surface only.
+    private var boundMediaSurface: SidebarMediaController.Surface?
+
+    private func rebindMediaSurface() {
+        let surface = mediaSurface
+        guard boundMediaSurface != surface else { return }
+        if let boundMediaSurface {
+            mediaController.setActive(false, on: boundMediaSurface)
+        }
+        boundMediaSurface = surface
+        mediaPlayerView.setThemedContent(SidebarMediaPlayerView(controller: mediaController, surface: surface))
+        mediaPlayerView.mediaSurface = surface
+        updateMediaActivation()
     }
 
     private func updateHeaderHeight() {
@@ -897,7 +918,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // layout, or the column's offset in docked metrics (see
         // SidebarHeaderView.controlRowTopOffset); both bases leave 3pt under
         // the last header row, as the docked one does.
-        let base = headerView.controlRowTopOffset + (showInSidebar ? 71 : 27)
+        let base = headerView.controlRowTopOffset + 27 + (showInSidebar ? SidebarHeaderView.addressRowHeight : 0)
         let spacesBandHeight = SidebarHeaderView.spaceSwitchBandHeight(addressInSidebar: showInSidebar)
         // A row moved up into the control row adds no height of its own.
         let reservesSpacesBand = spacesEnabled
@@ -943,7 +964,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     /// The active Space theme inherited when the form opened, restored on
     /// cancel, after the new target fronts, or when activation fails.
-    private var themeBeforeCreateSpacePreview: Theme?
+    private var themeBeforeCreateSpacePreview: (context: BrowserThemeContext, theme: Theme)?
+    /// The page the form covers. It stays faded until the form is gone, by
+    /// then possibly behind another Space's page.
+    private weak var createSpaceSourcePage: SidebarSpacePageViewController?
 
     func showCreateSpaceOverlay(initialProfileId: String?) {
         // A successful create retains the source theme until activation
@@ -983,7 +1007,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // the wrong shade. Fading the panel's own content out below the form
         // lets the panel background itself be the sheet — an exact match by
         // construction.
-        let host = ThemedHostingController(rootView: panel, themeSource: state.themeContext)
+        let host = ThemedHostingController(rootView: panel, themeSource: presented.themeContext)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         // Fill the panel at its current width — never let the form's intrinsic
         // size (the icon grid is wider than a narrow panel) push it wider.
@@ -1002,7 +1026,8 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         }
         host.view.alphaValue = 0
         createSpaceOverlay = host
-        themeBeforeCreateSpacePreview = state.themeContext.currentTheme
+        themeBeforeCreateSpacePreview = (state.themeContext, state.themeContext.currentTheme)
+        createSpaceSourcePage = presentedPage
         // Keep the visible strip read-only while creating so a pip click cannot
         // switch the form's window away.
         spacesStripSlot?.isCreatingSpace = true
@@ -1019,7 +1044,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
 
     private func previewCreateSpaceOverlayTheme(_ theme: Theme) {
         guard createSpaceOverlay != nil else { return }
-        state.themeContext.setTheme(theme)
+        themeBeforeCreateSpacePreview?.context.setTheme(theme)
     }
 
     func dismissCreateSpaceOverlay(restorePreviewTheme: Bool = true) {
@@ -1058,11 +1083,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         if suppressed {
             view.window?.customTooltipController.dismissAll()
         }
-        if pinnedTabViewController.isViewLoaded,
-           pinnedTabViewController.view.superview != nil {
-            pinnedTabViewController.setCreateSpaceOverlayInteractionSuppressed(suppressed)
-        }
-        tabList.setCreateSpaceOverlayInteractionSuppressed(suppressed)
+        (createSpaceSourcePage ?? presentedPage)?.setCreateSpaceOverlayInteractionSuppressed(suppressed)
         bottomBarSwiftUI.setCreateSpaceOverlayInteractionSuppressed(suppressed)
 
         if suppressed {
@@ -1076,9 +1097,10 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     /// Restores the source Space after the new target fronts, or immediately
     /// when activation fails and the source window remains visible.
     private func restoreCreateSpacePreviewTheme() {
-        guard let savedTheme = themeBeforeCreateSpacePreview else { return }
+        createSpaceSourcePage = nil
+        guard let saved = themeBeforeCreateSpacePreview else { return }
         themeBeforeCreateSpacePreview = nil
-        state.themeContext.setTheme(savedTheme)
+        saved.context.setTheme(saved.theme)
     }
 
     /// Fades the panel content below the strip row while the create-Space
@@ -1087,24 +1109,11 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
     /// so the stack layout is untouched and the fade can animate.
     private func setContentFadedForCreateOverlay(_ faded: Bool) {
         let alpha: CGFloat = faded ? 0 : 1
-        pinnedTabsContainerView.animator().alphaValue = alpha
-        tabList.view.animator().alphaValue = alpha
+        (createSpaceSourcePage ?? presentedPage)?.view.animator().alphaValue = alpha
         messageCardContainerView.animator().alphaValue = alpha
         bottomBarSwiftUI.animator().alphaValue = alpha
     }
 
-    private func updateFavoriteHeight(_ newHeight: CGFloat, isDragging: Bool = false) {
-        let clampedHeight: CGFloat
-        if newHeight < 20 && pinnedTabViewController.isEmptyDropZoneRevealed {
-            clampedHeight = 100
-        } else {
-            clampedHeight = newHeight
-        }
-
-        pinnedHeightConstraint?.update(offset: clampedHeight)
-        headerSpacerHeightConstraint?.update(offset: clampedHeight > 0 ? 0 : 3)
-        view.layoutSubtreeIfNeeded()
-    }
 }
 
 // MARK: - SpaceSwitchBandSurface
@@ -1113,18 +1122,14 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
     // Same band as the docked sidebar: the Spaces switch lives in the header
     // (with its own scroll animation), so the push-in band is just the pinned
     // strip and the tab list.
-    var spaceSwitchBandViews: [NSView] { [pinnedTabsContainerView, tabList.view] }
-    var spaceSwitchPinnedStrip: NSView { pinnedTabsContainerView }
-    var spaceSwitchBandContainer: NSView { mainStackView }
+    var spaceSwitchBandViews: [NSView] { presentedPage?.spaceSwitchBandViews ?? [] }
+    var spaceSwitchPinnedStrip: NSView { presentedPage?.spaceSwitchPinnedStrip ?? pageContainerView }
+    var spaceSwitchBandContainer: NSView { pageContainerView }
 
     func prepareSpaceSwitchBand(timing: SpaceSwitchTiming? = nil) {
         timing?.mark("sidebar.content_activation.begin")
         prepareForSpaceSwitch(timing: timing)
-        tabList.prepareSpaceSwitchBand(timing: timing)
-        view.layoutSubtreeIfNeeded()
-        timing?.mark("sidebar.layout.end")
-        view.displayIfNeeded()
-        timing?.mark("sidebar.display.end")
+        presentedPage?.prepareSpaceSwitchBand(timing: timing)
     }
 
     func rampSpaceTint(fromHex: String?, toHex: String?, duration: TimeInterval) {
@@ -1133,24 +1138,25 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
         // (see SpaceWindowSlot.rampWindowTheme).
     }
 
-    /// Uses the band slide's clock, just as the docked host's fill does, so
-    /// a cold Browser's main-thread work cannot stall the background ramp.
+    /// Added in the band slide's transaction, just as the docked host's fill
+    /// is, so a cold Browser's main-thread work cannot stall the background ramp.
     /// The backdrop takes the entering Space's whole look, gradient
-    /// included, and ramps to it from what it shows now.
-    func animateSpaceSwitchBackdrop(to target: FloatingSidebarViewController,
-                                    duration: TimeInterval, startTime: CFTimeInterval) {
+    /// included, and ramps to it from what it shows now. `page` is the
+    /// entering Space's page of this panel.
+    func animateSpaceSwitchBackdrop(to page: SidebarSpacePageViewController,
+                                    duration: TimeInterval) {
+        let context = page.state.themeContext
         if let effect = (view as? BackdropContainerView)?.backdrop {
             let from = effect.presentedFill
-            // Resolve the entering Space's theme rather than this panel's,
-            // which keeps ramping for its own tree; unpinned when the slide
-            // lands (`setSpaceSwitchBackdropHidden(false)`).
-            effect.subtreeThemeSource = target.view.themeStateProvider
+            // Resolve the entering Space's theme rather than the panel's,
+            // which follows the leaving Space until the slide lands;
+            // unpinned then (`setSpaceSwitchBackdropHidden(false)`).
+            effect.subtreeThemeSource = context
             effect.rebindThemeProvider()
-            if let from { effect.animateFill(from: from, duration: duration, startTime: startTime) }
+            if let from { effect.animateFill(from: from, duration: duration) }
         } else if let layer = view.layer {
-            let context = target.state.themeContext
             let toColors = context.currentTheme.navigationColors(for: context.currentAppearance)
-                ?? [ThemedColor.windowOverlayBackground.resolve(in: target.view)]
+                ?? [ThemedColor.windowOverlayBackground.resolve(in: page.view)]
             let fromFlat = layer.presentation()?.backgroundColor ?? layer.backgroundColor
             let from = paletteBackdropLayer.isHidden ? fromFlat.map { NavigationPaletteLayer.Fill(primary: $0) }
                 : paletteBackdropLayer.presentedFill
@@ -1162,7 +1168,7 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             paletteBackdropColors = nil
             paletteBackdropLayer.isHidden = false
             if let from {
-                paletteBackdropLayer.animate(from: from, duration: duration, startTime: startTime,
+                paletteBackdropLayer.animate(from: from, duration: duration,
                                              timing: CAMediaTimingFunction(name: .easeInEaseOut), key: "phi.fillRamp")
             }
         }
@@ -1193,7 +1199,7 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
 extension FloatingSidebarViewController {
     /// See `SidebarTabListViewController.scrollOffset`.
     var tabListScrollOffset: NSPoint {
-        get { tabList.scrollOffset }
-        set { tabList.scrollOffset = newValue }
+        get { presentedPage?.tabListScrollOffset ?? .zero }
+        set { presentedPage?.tabListScrollOffset = newValue }
     }
 }

@@ -239,7 +239,7 @@ extension BrowserState {
         guard UUID(uuidString: conversationId) != nil,
               PhiPreferences.AISettings.phiAIEnabled.loadValue(),
               !isIncognito, !isInPlaceholderMode, groupOverviewState == nil,
-              SpaceSessionControllersManager.shared.getBrowserState(for: windowId) === self,
+              BrowserWindowControllersManager.shared.getBrowserState(for: windowId) === self,
               let tab = focusingTab else { return false }
         let partners = (splitGroup(forTabId: tab.guid)?.otherTabIds(of: tab.guid) ?? [])
             .compactMap { partnerId in tabs.first { $0.guid == partnerId } }

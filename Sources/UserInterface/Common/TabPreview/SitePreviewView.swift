@@ -346,6 +346,31 @@ private struct SitePreviewCreateButton: View {
     private static let margin: CGFloat = 8
 
     var body: some View {
+        Placement(margin: Self.margin) {
+            button
+        }
+    }
+
+    /// Bottom-trailing inset by `margin`, or vertically centered when the
+    /// content is too short for the margin above the button.
+    private struct Placement: Layout {
+        let margin: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            proposal.replacingUnspecifiedDimensions()
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard let button = subviews.first else { return }
+            let size = button.sizeThatFits(.unspecified)
+            let y = bounds.height >= size.height + 2 * margin
+                ? bounds.maxY - margin - size.height
+                : bounds.midY - size.height / 2
+            button.place(at: CGPoint(x: bounds.maxX - margin - size.width, y: y), proposal: ProposedViewSize(size))
+        }
+    }
+
+    private var button: some View {
         Button {
             onOpen(action.url)
         } label: {
@@ -362,7 +387,6 @@ private struct SitePreviewCreateButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .padding(Self.margin)
         .onHover { isHovered = $0 }
         .help(action.title)
         .accessibilityLabel(action.title)

@@ -14,6 +14,9 @@ struct AdvancedSettingsView: View {
     @AppStorage(PhiPreferences.GeneralSettings.showTabPreviews.rawValue)
     private var showTabPreviews: Bool = PhiPreferences.GeneralSettings.showTabPreviews.defaultValue
 
+    @AppStorage(PhiPreferences.GeneralSettings.doubleClickToRenameTabs.rawValue)
+    private var doubleClickToRenameTabs = PhiPreferences.GeneralSettings.doubleClickToRenameTabs.defaultValue
+
     @AppStorage(PhiPreferences.GeneralSettings.doubleClickToCloseTabs.rawValue)
     private var doubleClickToCloseTabs = PhiPreferences.GeneralSettings.doubleClickToCloseTabs.defaultValue
 
@@ -47,6 +50,20 @@ struct AdvancedSettingsView: View {
     // Backed by Chromium local state through the bridge, not @AppStorage: the
     // cold-start path reads the same pref, so it is the single source of truth.
     @State private var restoreLastSessionEnabled = SessionRestorePreference.isEnabled
+
+    // Backed by Chromium local state through the bridge, like restore last
+    // session: each profile's history service reads the same pref.
+    @State private var historyRetention = HistoryRetentionPreference.value
+
+    private var historyRetentionLabel: String {
+        NSLocalizedString("settings.advanced.historyRetention.title", value: "Keep browsing history", comment: "Advanced settings - Menu for how long Phi keeps browsing history before deleting it automatically")
+    }
+
+    private var historyRetentionHint: String {
+        historyRetention == .forever
+            ? NSLocalizedString("settings.advanced.historyRetention.foreverHint", value: "Phi keeps your browsing history until you delete it.", comment: "Advanced settings - Hint under Keep browsing history when Forever is chosen")
+            : NSLocalizedString("settings.advanced.historyRetention.limitedHint", value: "Phi deletes browsing history older than this from every profile.", comment: "Advanced settings - Hint under Keep browsing history when a number of days is chosen; older history is deleted automatically in every profile")
+    }
 
     private var restoreLastSessionHint: String {
         restoreLastSessionEnabled
@@ -108,77 +125,88 @@ struct AdvancedSettingsView: View {
         .frame(width: 680, height: 561)
     }
 
+    private var renameOnDoubleClick: Binding<Bool> {
+        Binding(
+            get: { doubleClickToRenameTabs && !doubleClickToCloseTabs },
+            set: { enabled in
+                doubleClickToRenameTabs = enabled
+                if enabled && doubleClickToCloseTabs {
+                    doubleClickToCloseTabs = false
+                }
+            }
+        )
+    }
+
+    private var closeOnDoubleClick: Binding<Bool> {
+        Binding(
+            get: { doubleClickToCloseTabs },
+            set: { enabled in
+                // Turning off a pre-upgrade close preference must leave both switches off.
+                doubleClickToRenameTabs = false
+                doubleClickToCloseTabs = enabled
+            }
+        )
+    }
+
+    private func tabActionToggle(title: String, description: String, isOn: Binding<Bool>, identifier: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .themedForeground(.textPrimary)
+                Text(description)
+                    .font(.system(size: 11))
+                    .themedForeground(.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .themedTint(.themeColor)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(identifier)
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var tabActionsCard: some View {
         SettingsDetailCard {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(NSLocalizedString("settings.advanced.tabs.doubleClickToCloseToggle", value: "Double-click to close tabs", comment: "Advanced settings - Toggle for closing ordinary tabs by double-clicking; pinned tabs and bookmarks keep their existing double-click actions"))
-                        .font(.system(size: 13))
-                        .themedForeground(.textPrimary)
-                    Text(NSLocalizedString("settings.advanced.tabs.doubleClickToCloseDescription", value: "Double-click a tab to close it. In split view, only the clicked pane closes. Pinned tabs and bookmarks keep their existing double-click actions.", comment: "Advanced settings - Explains individual pane closing and the preserved double-click actions on pinned tabs and bookmarks"))
-                        .font(.system(size: 11))
-                        .themedForeground(.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                Toggle("", isOn: $doubleClickToCloseTabs)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .themedTint(.themeColor)
-                    .accessibilityLabel(NSLocalizedString("settings.advanced.tabs.doubleClickToCloseToggle", value: "Double-click to close tabs", comment: "Advanced settings - Toggle for closing ordinary tabs by double-clicking; pinned tabs and bookmarks keep their existing double-click actions"))
-                    .accessibilityIdentifier("settings.tabs.doubleClickToClose")
-            }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            tabActionToggle(
+                title: NSLocalizedString("settings.advanced.tabs.doubleClickToRenameToggle", value: "Double-click to rename tabs", comment: "Advanced settings - Toggle for renaming ordinary tabs by double-clicking"),
+                description: NSLocalizedString("settings.advanced.tabs.doubleClickToRenameDescription", value: "Double-click a tab to edit its name. In split view, this renames the entire split.", comment: "Advanced settings - Explains what gets renamed when double-clicking a tab or a split pane"),
+                isOn: renameOnDoubleClick,
+                identifier: "settings.tabs.doubleClickToRename"
+            )
 
             Divider()
 
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(NSLocalizedString("settings.advanced.tabs.directionalClosingToggle", value: "Close tabs by position", comment: "Advanced settings - Toggle for enabling the options to close tabs before or after a tab or tab group"))
-                        .font(.system(size: 13))
-                        .themedForeground(.textPrimary)
-                    Text(NSLocalizedString("settings.advanced.tabs.directionalClosingDescription", value: "Add options to tab and tab group menus to close tabs to the left or right, or above or below in a vertical tab bar.", comment: "Advanced settings - Explains where positional close options appear and how directions follow the tab bar layout"))
-                        .font(.system(size: 11))
-                        .themedForeground(.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                Toggle("", isOn: $directionalTabClosingEnabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .themedTint(.themeColor)
-                    .accessibilityLabel(NSLocalizedString("settings.advanced.tabs.directionalClosingToggle", value: "Close tabs by position", comment: "Advanced settings - Toggle for enabling the options to close tabs before or after a tab or tab group"))
-                    .accessibilityIdentifier("settings.tabs.directionalClosing")
-            }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            tabActionToggle(
+                title: NSLocalizedString("settings.advanced.tabs.doubleClickToCloseToggle", value: "Double-click to close tabs", comment: "Advanced settings - Toggle for closing ordinary tabs by double-clicking; pinned tabs and bookmarks keep their existing double-click actions"),
+                description: NSLocalizedString("settings.advanced.tabs.doubleClickToCloseDescription", value: "Double-click a tab to close it. In split view, only the clicked pane closes. Pinned tabs and bookmarks keep their existing double-click actions.", comment: "Advanced settings - Explains individual pane closing and the preserved double-click actions on pinned tabs and bookmarks"),
+                isOn: closeOnDoubleClick,
+                identifier: "settings.tabs.doubleClickToClose"
+            )
 
             Divider()
 
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(NSLocalizedString("settings.advanced.tabs.groupTabsOpenedFromLinksToggle", value: "Group tabs opened from links", comment: "Advanced settings - Toggle for putting a link the user opens in a new tab into a tab group with the page it was opened from"))
-                        .font(.system(size: 13))
-                        .themedForeground(.textPrimary)
-                    Text(NSLocalizedString("settings.advanced.tabs.groupTabsOpenedFromLinksDescription", value: "When you Command-click a link, the new tab goes into a tab group for the page it came from.", comment: "Advanced settings - Explains where the tab goes when the user Command-clicks a link"))
-                        .font(.system(size: 11))
-                        .themedForeground(.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                Toggle("", isOn: $groupTabsOpenedFromLinks)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .themedTint(.themeColor)
-                    .accessibilityLabel(NSLocalizedString("settings.advanced.tabs.groupTabsOpenedFromLinksToggle", value: "Group tabs opened from links", comment: "Advanced settings - Toggle for putting a link the user opens in a new tab into a tab group with the page it was opened from"))
-                    .accessibilityIdentifier("settings.tabs.groupTabsOpenedFromLinks")
-            }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            tabActionToggle(
+                title: NSLocalizedString("settings.advanced.tabs.directionalClosingToggle", value: "Close tabs by position", comment: "Advanced settings - Toggle for enabling the options to close tabs before or after a tab or tab group"),
+                description: NSLocalizedString("settings.advanced.tabs.directionalClosingDescription", value: "Add options to tab and tab group menus to close tabs to the left or right, or above or below in a vertical tab bar.", comment: "Advanced settings - Explains where positional close options appear and how directions follow the tab bar layout"),
+                isOn: $directionalTabClosingEnabled,
+                identifier: "settings.tabs.directionalClosing"
+            )
+
+            Divider()
+
+            tabActionToggle(
+                title: NSLocalizedString("settings.advanced.tabs.groupTabsOpenedFromLinksToggle", value: "Group tabs opened from links", comment: "Advanced settings - Toggle for putting a link the user opens in a new tab into a tab group with the page it was opened from"),
+                description: NSLocalizedString("settings.advanced.tabs.groupTabsOpenedFromLinksDescription", value: "When you Command-click a link, the new tab goes into a tab group for the page it came from.", comment: "Advanced settings - Explains where the tab goes when the user Command-clicks a link"),
+                isOn: $groupTabsOpenedFromLinks,
+                identifier: "settings.tabs.groupTabsOpenedFromLinks"
+            )
         }
     }
 
@@ -301,6 +329,36 @@ struct AdvancedSettingsView: View {
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(historyRetentionLabel)
+                        .font(.system(size: 13))
+                        .themedForeground(.textPrimary)
+                    Text(historyRetentionHint)
+                        .font(.system(size: 11))
+                        .themedForeground(.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Picker("", selection: $historyRetention) {
+                    ForEach(HistoryRetention.allCases) { retention in
+                        Text(retention.displayName).tag(retention)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityLabel(historyRetentionLabel)
+                .accessibilityIdentifier("settings.history.retention")
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: historyRetention) { _, newValue in
+                HistoryRetentionPreference.value = newValue
+            }
+
+            Divider()
+
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(NSLocalizedString("settings.advanced.highlightLinks.useShortLinksToggle", value: "Shorten links to selected text", comment: "Advanced settings - Toggle that controls whether Copy Link to Highlight generates a short link"))
                         .font(.system(size: 13))
                         .themedForeground(.textPrimary)
@@ -405,7 +463,7 @@ struct AdvancedSettingsView: View {
     }
 
     private func handleAdditionalBrowserSettingsTap() {
-        SpaceSessionControllersManager
+        BrowserWindowControllersManager
             .shared
             .activeWindowController?
             .browserState

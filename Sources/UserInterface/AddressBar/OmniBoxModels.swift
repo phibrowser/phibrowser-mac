@@ -83,6 +83,9 @@ struct OmniBoxSuggestion: Equatable {
     var keywordSearchEngine: OmniBoxKeywordSearchEngine?
     var keywordSearchQuery: String?
     var keywordSearchFaviconURL: URL?
+    var isOpenTab = false
+    /// Resolved by the tab matcher for both title and URL suggestions.
+    private(set) var openTabIcon: IconPickerSelection?
 
     init(
         type: OmniBoxSuggestionType,
@@ -133,7 +136,7 @@ struct OmniBoxSuggestion: Equatable {
         }
     }
     
-    init(chromiumDic: [String: Any]) {
+    init(chromiumDic: [String: Any], allowsTabSwitch: Bool = true) {
         let relevance = chromiumDic["relevance"] as? Int ?? 0
         let contents = chromiumDic["contents"] as? String ?? ""
         let description = chromiumDic["description"] as? String ?? ""
@@ -141,7 +144,8 @@ struct OmniBoxSuggestion: Equatable {
         let type = chromiumDic["type"] as? String ?? ""
         let fillString = chromiumDic["fillIntoEdit"] as? String ?? ""
         let swap = chromiumDic["swapContentsAndDescription"] as? Bool ?? false
-        let tabMatch = chromiumDic["hasTabMatch"] as? Bool ?? false
+        let tabMatch = allowsTabSwitch && chromiumDic["hasTabMatch"] as? Bool == true
+        let tabTitle = tabMatch ? (chromiumDic["customTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 } : nil
         let index = chromiumDic["line"] as? Int
         let iconUrl = chromiumDic["imageUrl"] as? String
         let deletable = chromiumDic["deletable"] as? Bool ?? false
@@ -179,7 +183,7 @@ struct OmniBoxSuggestion: Equatable {
         let nativeKind = (chromiumDic["phiV2"] as? [String: Any])?["kind"] as? String
         self.init(type: omniTpye,
                   title: title,
-                  subtitle: selectionEngine?.keyword ?? description,
+                  subtitle: selectionEngine?.keyword ?? tabTitle ?? description,
                   url: destinationUrl,
                   iconName: omniTpye == .searchEngine ? "magnifyingglass" :
                     nativeKind == "command" ? (chromiumDic["phiCommandId"] as? String)
@@ -189,10 +193,14 @@ struct OmniBoxSuggestion: Equatable {
                   relevanceScore: relevance,
                   isStarred: omniTpye == .bookmark,
                   stringToFill: fillString,
-                  swapContentsAndDescription: swap,
+                  swapContentsAndDescription: tabTitle != nil || swap,
                   canDelete: selectionEngine == nil && deletable,
                   hasTabMatch: tabMatch)
         self.inlineCompletionString = inlineCompletion
+        self.isOpenTab = type == "open-tab"
+        if tabMatch, let key = chromiumDic["customIcon"] as? String {
+            openTabIcon = IconPickerSelection.fromStorageValue(key)
+        }
         if let metadata = chromiumDic["phiV2"] as? [String: Any],
            let presentation = metadata["presentationID"] as? String,
            let request = metadata["request"] as? UInt64,
@@ -234,7 +242,7 @@ struct OmniBoxSuggestion: Equatable {
 
     var faviconPageURL: URL? {
         if isNativeEntity { return URL(string: v2CurrentURL ?? url) }
-        return type == .history ? URL(string: url) : nil
+        return type == .history || isOpenTab ? URL(string: url) : nil
     }
 }
 
@@ -435,7 +443,10 @@ struct OmniSuggestionIconProvier {
     @MainActor
     static func updateImage(for iconImageView: NSImageView, with suggestion: OmniBoxSuggestion, defaultImage: NSImage? = nil) {
         iconImageView.kf.cancelDownloadTask()
-        if suggestion.type == .searchEngine {
+        if let image = suggestion.openTabIcon?.image(size: SideTabFaviconView.imageSize) {
+            iconImageView.contentTintColor = nil
+            iconImageView.image = image
+        } else if suggestion.type == .searchEngine {
             iconImageView.contentTintColor = nil
             iconImageView.kf.setImage(
                 with: suggestion.keywordSearchFaviconURL,

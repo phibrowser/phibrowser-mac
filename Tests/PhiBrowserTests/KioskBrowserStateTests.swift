@@ -62,11 +62,11 @@ final class KioskBrowserStateTests: XCTestCase {
         wait(for: [drained], timeout: 1)
     }
 
-    func testExternalLinksInKioskDefaultsOff() {
+    func testKioskLinkDefaults() {
         XCTAssertFalse(
             PhiPreferences.GeneralSettings.openExternalLinksInKiosk.defaultValue
         )
-        XCTAssertFalse(
+        XCTAssertTrue(
             PhiPreferences.GeneralSettings.openKioskOnCommandOptionClick.defaultValue
         )
     }
@@ -487,8 +487,6 @@ final class KioskBrowserStateTests: XCTestCase {
         XCTAssertTrue(controller.browserState.isIncognito)
         XCTAssertTrue(controller.handleCommand(.IDC_FOCUS_LOCATION))
         XCTAssertTrue(controller.handleCommand(.IDC_NEW_TAB))
-        controller.openLocationBar(nil)
-        controller.newBrowserTab(nil)
         XCTAssertNil(controller.omniBoxContainerViewController)
         XCTAssertTrue(controller.browserState.tabs.isEmpty)
     }
@@ -545,7 +543,7 @@ final class KioskBrowserStateTests: XCTestCase {
         let coordinator = PhiChromiumCoordinator()
         let state = try makeState()
         let window = makeWindow(frame: NSRect(x: 120, y: 120, width: 640, height: 640))
-        let host = SpaceSessionControllersManager.shared.createWindowController(
+        let host = BrowserWindowControllersManager.shared.createWindowController(
             window: window, windowId: state.windowId, browserType: .kiosk,
             profileId: state.profileId, account: state.localStore.account)
         let request = UUID()
@@ -667,7 +665,7 @@ final class KioskBrowserStateTests: XCTestCase {
         let state = try makeState()
         let destination = try makeState()
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 640, height: 640))
-        let registry = SpaceSessionControllersManager.shared
+        let registry = BrowserWindowControllersManager.shared
         let old = registry.createWindowController(
             window: window, windowId: state.windowId, browserType: .kiosk,
             profileId: state.profileId, account: state.localStore.account,
@@ -1169,14 +1167,16 @@ final class KioskBrowserStateTests: XCTestCase {
         let window = makeWindow(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480)
         )
-        let controller = SpaceSessionController(
+        let controller = BrowserWindowController(
             window: window,
             windowId: state.windowId,
             browserType: .kiosk,
             profileId: state.profileId,
+            spaceId: state.spaceId,
             account: state.localStore.account,
             browserState: state
         )
+        controller.adoptOwnWindow(content: KioskBrowserContentViewController(state: state))
         defer {
             window.close()
             withExtendedLifetime(controller) {}
@@ -1355,6 +1355,8 @@ private final class KioskTestWebContentWrapper: NSObject, WebContentWrapper {
     ) {}
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
+    func updateTabCustomTitle(_ title: String) {}
+    func updateTabCustomIcon(_ icon: String) {}
     func updateTabCustomValue(_ customValue: String) {}
     func updateIsPeekSurface(_ isPeekSurface: Bool) {}
     func updateIsPeekPresented(_ presented: Bool) {}

@@ -438,6 +438,8 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
 
     func testEditingInvalidatesHintAndRejectsStaleResponsesIncludingEmptyInput() throws {
         let (model, state) = try makeModel()
+        var submissions: [String] = []
+        model.submissionURLHandler = { submissions.append($0) }
         model.updateInputText("duck")
         deliver([engineResult()], query: "duck", to: state)
         model.updateInputText("other")
@@ -447,6 +449,7 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
         // Retain the displayed snapshot while waiting, but never activate its stale engine.
         XCTAssertEqual(model.state.suggestions.count, 1)
         model.clickSuggestionAtIndex(0)
+        XCTAssertTrue(submissions.isEmpty, "Clicking a stale keyword must not navigate")
         model.handleEnterPressed()
         XCTAssertNil(model.selectedSearchEngine)
         deliver([["type": "search-what-you-typed", "contents": "other", "line": 0]], query: "other", to: state)
@@ -808,6 +811,6 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
         DispatchQueue.main.async { exited.fulfill() }
         wait(for: [exited], timeout: 1)
         XCTAssertTrue(badge.isHidden)
-        XCTAssertEqual(input.textFiled.placeholderAttributedString?.string, "Search or Enter URL")
+        XCTAssertEqual(input.textFiled.placeholderAttributedString?.string, "Search or enter URL")
     }
 }

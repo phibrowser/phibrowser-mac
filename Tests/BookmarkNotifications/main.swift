@@ -10,13 +10,17 @@ func AppLogError(_ message: String) { fputs("App log: " + message + "\n", stderr
 /* PRODUCTION_ACTOR */
 /* PRODUCTION_BOOKMARK_EVIDENCE */
 
-// The manager seam compiles its production visit-update method against a minimal
+// The manager seam compiles its production row-metadata method against a minimal
 // in-memory Bookmark. It exercises indexed updates, not AppKit or tree projection.
 final class Bookmark {
     let guid: String
     let isFolder: Bool
     var lastSeen: Date?
-    init(_ row: TabDataModel) { guid = row.guid; isFolder = row.type == 3; lastSeen = row.lastSeen }
+    private(set) var cachedFaviconData: Data?
+    init(_ row: TabDataModel) {
+        guid = row.guid; isFolder = row.type == 3; lastSeen = row.lastSeen; cachedFaviconData = row.favicon
+    }
+    func applyStoredFaviconData(_ data: Data?) { cachedFaviconData = data }
 }
 @MainActor final class VisitProjection {
     var bookmarkIndex: [String: Bookmark] = [:]
@@ -26,7 +30,7 @@ final class Bookmark {
     }
     func consume(_ rows: [TabDataModel]) {
         let old = rows.map { bookmarkIndex[$0.guid]?.lastSeen }
-        applyLastSeenUpdates(from: rows)
+        applyRowMetadataUpdates(from: rows)
         changedDates += zip(rows, old).filter { bookmarkIndex[$0.0.guid]?.lastSeen != $0.1 }.count
     }
     /* PRODUCTION_VISIT_PROJECTION */
@@ -131,7 +135,7 @@ final class SaveRecorder: @unchecked Sendable {
     var allCallbacksOnMainThread = true
     init(_ store: LocalStore, profile: String, space: String, name: String) {
         self.name = name
-        subscription = store.bookmarksPublisher(profileId: profile, spaceId: space, onLastSeenChange: { [weak self] rows in
+        subscription = store.bookmarksPublisher(profileId: profile, spaceId: space, onRowMetadataChange: { [weak self] rows in
             guard let self else { return }
             self.metadataCallbacks += 1
             self.allCallbacksOnMainThread = self.allCallbacksOnMainThread && Thread.isMainThread
@@ -365,7 +369,8 @@ func check(_ condition: Bool, _ message: String) {
             let expected: (Int, Int, Int)
             switch name {
             case "one-lastSeen", "other-Space-lastSeen", "other-Profile-lastSeen",
-                 "foreign-store-lastSeen", "after-explicit-cancel", "nil-lastSeen": expected = (0, 1, 1)
+                 "foreign-store-lastSeen", "after-explicit-cancel", "nil-lastSeen",
+                 "favicon-change": expected = (0, 1, 1)
             case "two-queued-lastSeen", "six-retained-subscriptions": expected = (0, 2, 2)
             case "same-value-lastSeen", "pinned-lastSeen", "normal-tab-lastSeen": expected = (0, 0, 0)
             default: expected = (3, 0, 3)
@@ -380,6 +385,10 @@ func check(_ condition: Bool, _ message: String) {
             }
             if name == "two-queued-lastSeen" {
                 check(receivers[0].projection.bookmarkIndex["a-s"]?.lastSeen?.timeIntervalSince1970 == 50, "queued visits must finish at 50")
+            }
+            if name == "favicon-change" {
+                check(receivers[0].projection.bookmarkIndex["a-s"]?.cachedFaviconData == Data([1, 2, 3]),
+                      "stored favicon must reach the indexed Bookmark without a tree reload")
             }
             if name == "nil-lastSeen" {
                 check(receivers[1].projection.bookmarkIndex["a-t"]?.lastSeen == nil, "nil must clear the in-memory visit")

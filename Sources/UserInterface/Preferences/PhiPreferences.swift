@@ -148,6 +148,7 @@ extension PhiPreferences {
         case showBookmarkBarOnNewTabPage // In traditional layout, show bookmark bar on new tab page
         case alwaysShowURLPath // In address bar menu, always show full URL path
         case showTabPreviews // Whether open tabs use custom hover preview cards
+        case doubleClickToRenameTabs
         case doubleClickToCloseTabs // Close ordinary tabs with an unmodified double-click
         case directionalTabClosingEnabled // Show and enable closing ordinary tabs before or after an anchor
         case groupTabsOpenedFromLinks // A link opened in a new tab on purpose forms a tab group with its Opener
@@ -204,6 +205,8 @@ extension PhiPreferences {
                 return false
             case .showTabPreviews:
                 return true
+            case .doubleClickToRenameTabs:
+                return true
             case .doubleClickToCloseTabs:
                 return false
             case .directionalTabClosingEnabled:
@@ -252,7 +255,11 @@ extension PhiPreferences {
         }
 
         func loadValue(from defaults: UserDefaults = .standard) -> Bool {
-            defaults.bool(forKey: rawValue, default: defaultValue)
+            // Existing close preferences take priority over the new rename default without a migration.
+            if self == .doubleClickToRenameTabs, Self.doubleClickToCloseTabs.loadValue(from: defaults) {
+                return false
+            }
+            return defaults.bool(forKey: rawValue, default: defaultValue)
         }
 
         /// The value on subscribe and on each change, on the thread that wrote
@@ -265,6 +272,9 @@ extension PhiPreferences {
         }
 
         static let sidebarMediaPresentationModeKey = "sidebarMediaPresentationMode"
+
+        /// Comma-separated `SidebarBottomBarItem` raw values, arranged by dragging.
+        static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
 
         static func loadSidebarMediaPresentationMode(
             from defaults: UserDefaults = .standard
@@ -376,6 +386,18 @@ extension PhiPreferences {
 
         static func saveSidebarCollapsed(_ collapsed: Bool, to defaults: UserDefaults = .standard) {
             defaults.set(collapsed, forKey: sidebarCollapsedKey)
+        }
+
+        static let interfaceTextSizeKey = "interfaceTitleFontSize"
+
+        static func loadInterfaceTextSize(from defaults: UserDefaults = .standard) -> InterfaceTextSize {
+            (defaults.object(forKey: interfaceTextSizeKey) as? Int).flatMap(InterfaceTextSize.init(rawValue:)) ?? .standard
+        }
+
+        static func saveInterfaceTextSize(_ size: InterfaceTextSize, to defaults: UserDefaults = .standard) {
+            guard loadInterfaceTextSize(from: defaults) != size else { return }
+            defaults.set(size.rawValue, forKey: interfaceTextSizeKey)
+            NotificationCenter.default.post(name: InterfaceTextSize.didChangeNotification, object: nil)
         }
 
         static let layoutModeKey = "layoutMode"
@@ -877,6 +899,7 @@ extension PhiPreferences {
         private static let globalFolderKey = "PhiSaveForLaterFolder"
         private static let profileFolderOverridesKey = "PhiSaveForLaterProfileFolders"
         private static let autoSaveOnSiteActionsKey = "PhiSaveForLaterAutoSaveOnSiteActions"
+        private static let listedFolderPathsKey = "PhiSaveForLaterListedFolders"
 
         /// The user's opt-in for site-action auto-save (liking/bookmarking on
         /// supported sites triggers a save). Default off: auto-writing files
@@ -945,6 +968,26 @@ extension PhiPreferences {
         /// The folder a save from this profile writes into.
         static func effectiveFolderPath(forProfile profileId: String) -> String {
             folderOverride(forProfile: profileId) ?? globalFolderPath
+        }
+
+        /// The global folder and every per-profile override, possibly with
+        /// duplicates.
+        static var allFolderPaths: [String] {
+            let overrides = UserDefaults.standard
+                .dictionary(forKey: profileFolderOverridesKey) as? [String: String]
+            return [globalFolderPath] + (overrides?.values.filter { !$0.isEmpty } ?? [])
+        }
+
+        /// Folders this app has listed on a user's request, so a launch-time
+        /// read of them cannot be the first access macOS asks permission for.
+        static var listedFolderPaths: Set<String> {
+            Set(UserDefaults.standard.stringArray(forKey: listedFolderPathsKey) ?? [])
+        }
+
+        static func noteFolderListed(_ path: String) {
+            var paths = listedFolderPaths
+            guard paths.insert(path).inserted else { return }
+            UserDefaults.standard.set(Array(paths), forKey: listedFolderPathsKey)
         }
     }
 
@@ -1021,6 +1064,21 @@ extension PhiPreferences {
 
         func save(_ value: Bool) {
             UserDefaults.standard.set(value, forKey: rawValue)
+        }
+    }
+
+    /// Popovers shown only once; each records whether it has been shown.
+    enum OneTimePopover: String, CaseIterable {
+        case sidebarBottomBarArrange
+
+        private var defaultsKey: String { "oneTimePopoverShown.\(rawValue)" }
+
+        var hasShown: Bool {
+            UserDefaults.standard.bool(forKey: defaultsKey)
+        }
+
+        func markShown() {
+            UserDefaults.standard.set(true, forKey: defaultsKey)
         }
     }
 }

@@ -153,7 +153,7 @@ final class AccountDeletionController {
     /// first: at click time some floating panel can happen to be key, and the
     /// alert must not attach to it.
     private var alertParentWindow: NSWindow? {
-        SpaceSessionControllersManager.shared.activeWindowController?.window
+        BrowserWindowControllersManager.shared.activeWindowController?.window
             ?? NSApp.keyWindow
     }
 

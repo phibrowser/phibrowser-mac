@@ -56,7 +56,7 @@ final class SpacesStripRowView: NSView {
 
     private let slot: SpaceWindowSlot
     private let manager: SpaceManager
-    private let resolveOwnerController: () -> SpaceSessionController?
+    private let resolveOwnerController: () -> BrowserWindowController?
 
     private let viewport = SpacesStripPassiveView()
     private let content = SpacesStripPassiveView()
@@ -108,7 +108,7 @@ final class SpacesStripRowView: NSView {
     }
 
     init(manager: SpaceManager = .shared, slot: SpaceWindowSlot,
-         resolveOwnerController: @escaping () -> SpaceSessionController?) {
+         resolveOwnerController: @escaping () -> BrowserWindowController?) {
         self.manager = manager
         self.slot = slot
         self.resolveOwnerController = resolveOwnerController
@@ -455,6 +455,14 @@ final class SpacesStripRowView: NSView {
             needsReload = true
             return
         }
+        // The control row positions its middle slot continuously as the width
+        // changes. Keep that slot anchored when another whole pip fits.
+        if sitsInControlRow, laidOutSize.width > 0, laidOutSize.width != bounds.width {
+            let oldWidth = laidOutSize.width - 2 * Self.horizontalPadding
+            let oldCount = Layout.visiblePipCount(pipCount: pipCount, availableWidth: oldWidth)
+            let newCount = Layout.visiblePipCount(pipCount: pipCount, availableWidth: rowWidth)
+            startIndex = max(0, startIndex + oldCount / 2 - newCount / 2)
+        }
         reanchor()
         applyLayout(nil)
     }
@@ -470,18 +478,15 @@ final class SpacesStripRowView: NSView {
 
     private var pipCount: Int { pips.count + (isCreating ? 1 : 0) }
 
-    /// Centers the viewport on the selected pip, within the row's ends.
+    /// Reveal the selection without disturbing a viewport the user has scrolled.
     private func reanchor() {
-        guard rowWidth > 0 else { return }
-        let count = pipCount
-        let visibleCount = Layout.visiblePipCount(pipCount: count, availableWidth: rowWidth)
-        guard visibleCount > 0, let selected = index(of: selectedSpaceId) else { return }
-        if let placeholderIndex {
-            startIndex = Layout.creatingStart(current: min(startIndex, max(0, count - visibleCount)),
-                                              insertion: placeholderIndex, visibleCount: visibleCount)
-        } else {
-            startIndex = Layout.centeredStart(on: selected, visibleCount: visibleCount, pipCount: count)
-        }
+        guard rowWidth > 0, let selected = index(of: selectedSpaceId) else { return }
+        startIndex = startRevealing(placeholderIndex ?? selected)
+    }
+
+    private func startRevealing(_ index: Int) -> Int {
+        Layout.start(revealing: index, from: startIndex, pipCount: pipCount,
+                     rowWidth: rowWidth, sitsInControlRow: sitsInControlRow)
     }
 
     /// Puts every piece at its place for the current state. With `motion`
@@ -496,7 +501,7 @@ final class SpacesStripRowView: NSView {
         startIndex = min(startIndex, max(0, count - visibleCount))
         var target: Int?
         if let swipe, let targetIndex = index(of: swipe.target) {
-            target = Layout.centeredStart(on: targetIndex, visibleCount: visibleCount, pipCount: count)
+            target = startRevealing(targetIndex)
         }
         geometry = Layout.viewport(rowWidth: rowWidth, pipCount: count, start: startIndex, target: target,
                                    progress: swipe?.progress ?? 0, sitsInControlRow: sitsInControlRow)
@@ -862,7 +867,7 @@ final class SpacesStripRowView: NSView {
         slot.activate(spaceId: spaceId, userInitiated: true)
     }
 
-    /// Slides the viewport by whole pips. The next switch re-centers it.
+    /// Slides the viewport by whole pips, even past the selection.
     private func stepViewport(by step: Int) {
         guard step != 0, draggingId == nil, isShown, rowWidth > 0 else { return }
         let count = pipCount

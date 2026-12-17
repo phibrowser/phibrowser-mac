@@ -342,7 +342,7 @@ struct HeaderTrailingArea: View {
         if let manager = downloadViewModel.downloadsManager {
             DownloadsListView(downloadsManager: manager) {
                 isDownloadPopoverShown = false
-                guard let owner = browserState?.windowController,
+                guard let owner = browserState?.sessionWindowController,
                       let source = owner.window?.contentView else { return }
                 owner.showLibrary(from: source, section: .downloads)
             }

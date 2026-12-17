@@ -168,6 +168,12 @@ import PostHog
         if isPostHogConfigured {
             observeProfileSpaceCountsForAnalytics()
         }
+        #if PHI_DATA_CORE_IMPORT_CHECK
+        // The background check of whether the signed-in account's legacy
+        // store would import into the data core; it reports only through
+        // PostHog (docs/data-core-import-check.md).
+        DataCoreImportCheckScheduler.shared.start(postHogConfigured: isPostHogConfigured)
+        #endif
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         
@@ -366,6 +372,7 @@ import PostHog
             captureApplicationOpened()
             observeApplicationActivationForAnalytics()
             captureUserDefaultsSnapshot()
+            SaveForLaterService.captureLibrarySnapshot()
         } else {
             AppLogInfo("PostHog: project token or host not set in PostHogConfig.generated.swift; skipping init")
         }
@@ -742,7 +749,7 @@ import PostHog
         requiresVisibleRegularWindow: Bool,
         requiresActiveApp: Bool
     ) -> Bool {
-        let windows = SpaceSessionControllersManager.shared
+        let windows = BrowserWindowControllersManager.shared
         return Self.mayForwardExternalOpenNow(
             hasLoadedURLRules: SpaceManager.shared.hasLoadedURLRules,
             opensInKiosk:
@@ -807,7 +814,7 @@ import PostHog
             let isReady = self.isPendingColdOpenBatchReady
             if !isReady,
                self.pendingColdOpenRequiresVisibleRegularWindow {
-                if !SpaceSessionControllersManager.shared
+                if !BrowserWindowControllersManager.shared
                         .hasVisibleRegularBrowserWindow,
                    !self.requestedRegularWindowForPendingKioskOpen,
                    self.coldOpenURLForwardAttempts
@@ -1103,7 +1110,7 @@ import PostHog
         let profileId = manager.profileId(
             forURLRuleTargetSpaceId: targetSpaceId
         )
-        let activeProfileId = SpaceSessionControllersManager.shared
+        let activeProfileId = BrowserWindowControllersManager.shared
             .activeWindowController?.profileId ?? "none"
         AppLogDebug(
             "[ExternalKioskRouting] resolved identity targetSpace=\(targetSpaceId) "
@@ -1225,7 +1232,7 @@ import PostHog
         defaultSpaceId: String,
         returnApplication: NSRunningApplication?
     ) {
-        let controllers = SpaceSessionControllersManager.shared
+        let controllers = BrowserWindowControllersManager.shared
             .getAllWindows()
         // A hosted shell is visible for every session of its slot; only the
         // presented one can host the chooser.
@@ -1402,7 +1409,7 @@ import PostHog
             // window. Ask Chromium to create/reopen one only when neither a
             // live nor a dangling browser already exists.
             if !pendingKioskOwnsPostLoginPresentation,
-               SpaceSessionControllersManager.shared.getFirstAvailableWindowId() == nil {
+               BrowserWindowControllersManager.shared.getFirstAvailableWindowId() == nil {
                 ChromiumLauncher.sharedInstance().bridge?
                     .applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             }
@@ -1492,7 +1499,7 @@ import PostHog
             self.pendingHotKioskPresentationInFlight = false
             self.pendingHotKioskPresentationWorkItem = nil
             guard ApplicationState.shared.canUseBrowser,
-                  SpaceSessionControllersManager.shared
+                  BrowserWindowControllersManager.shared
                     .getFirstAvailableWindowId() == nil else {
                 return
             }

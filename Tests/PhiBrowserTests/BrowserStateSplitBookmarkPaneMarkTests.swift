@@ -13,6 +13,7 @@ import XCTest
 @MainActor
 final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
     private var tempDirectories: [URL] = []
+    private var stores: [LocalStore] = []
     private var originalLayoutRawValue: String?
 
     override func setUpWithError() throws {
@@ -21,7 +22,7 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         if let originalLayoutRawValue {
             UserDefaults.standard.set(originalLayoutRawValue,
                                       forKey: PhiPreferences.GeneralSettings.layoutModeKey)
@@ -30,11 +31,15 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification,
                                         object: UserDefaults.standard)
+        for store in stores {
+            try await store.closeForAccountDirectoryRemoval()
+        }
+        stores.removeAll()
         for directory in tempDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
         tempDirectories.removeAll()
-        try super.tearDownWithError()
+        try await super.tearDown()
     }
 
     // MARK: - Opening
@@ -264,17 +269,18 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         XCTAssertTrue(state.addressBarNavigationOpensNewTab(for: try tab(51, in: state)))
     }
 
-    func testAddressBarSubmissionInABookmarkTabOpensANewTab() throws {
+    func testAddressBarSubmissionInABookmarkTabOpensANewTab() async throws {
         let state = try makeState()
-        state.localStore.createBookmark(url: "https://saved.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: "bookmark-tab",
-                                        spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: "bookmark-tab") != nil })
+        let guid = try await state.localStore.createBookmarkThrowing(
+            url: XCTUnwrap(URL(string: "https://saved.example")), title: "Bookmark",
+            profileId: state.profileId, parentId: nil, spaceId: state.spaceId)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while state.bookmarkManager.bookmark(withGuid: guid) == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
         let bookmarkTab = Tab(guid: 51, url: "https://saved.example", isActive: false,
-                              index: 0, customGuid: "bookmark-tab")
+                              index: 0, customGuid: bookmark.guid)
         state.tabs = [bookmarkTab]
 
         XCTAssertTrue(state.addressBarNavigationOpensNewTab(for: bookmarkTab))
@@ -300,8 +306,10 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        return LocalStore(account: Account(userID: UUID().uuidString),
-                          storeDirectoryURL: directory)
+        let store = LocalStore(account: Account(userID: UUID().uuidString),
+                               storeDirectoryURL: directory)
+        stores.append(store)
+        return store
     }
 
     private func makeState() throws -> BrowserState {

@@ -3,6 +3,18 @@
 
 import PackageDescription
 
+// The Swift binding of the Phi data core, taken from the sibling checkout at
+// the core revision of PhiDataCore.pin.json. Only builds with the data core
+// import check use it (docs/data-core-import-check.md), and the package names
+// it only when the environment of the build asks for it
+// (`PHI_DATA_CORE_IMPORT_CHECK=YES xcodebuild ...`): every other build, the
+// open-source one included, resolves and links exactly as before and needs no
+// checkout. SwiftPM keys its manifest cache by the environment, not by the
+// file system, so the switch is the environment and not the checkout's
+// presence. This is the one place that says where the core comes from.
+let phiDataCorePath = "../../phi-data-core/bindings/swift"
+let hasPhiDataCore = Context.environment["PHI_DATA_CORE_IMPORT_CHECK"] == "YES"
+
 let package = Package(
     name: "PhiDependencies",
     platforms: [
@@ -26,7 +38,7 @@ let package = Package(
         .package(url: "https://github.com/PostHog/posthog-ios.git", exact: "3.53.1"),
         .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.38.1"),
 
-    ],
+    ] + (hasPhiDataCore ? [.package(name: "PhiDataCore", path: phiDataCorePath)] : []),
     targets: [
          .target(
             name: "Dependencies",
@@ -43,6 +55,6 @@ let package = Package(
                 .product(name: "Lottie", package: "lottie-spm"),
                 .product(name: "PostHog", package: "posthog-ios"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
-            ])
+            ] + (hasPhiDataCore ? [.product(name: "PhiDataCore", package: "PhiDataCore")] : []))
     ]
 )

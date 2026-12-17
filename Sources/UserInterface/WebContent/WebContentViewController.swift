@@ -86,9 +86,13 @@ struct AIChatSidebarMetricsSession {
 
 enum WebContentConstant {
     static let edgesSpacing: CGFloat = 8.0
-    static let headerHeight: CGFloat = 40  // WebContentHeader
-    static let topBarHeight: CGFloat = TabStripMetrics.Strip.height  // horizontal tab strip
-    static let bookmarkBarHeight: CGFloat = 32
+    static var headerHeight: CGFloat {  // WebContentHeader
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.webContentHeader)
+    }
+    static var topBarHeight: CGFloat { TabStripMetrics.Strip.height }  // horizontal tab strip
+    static var bookmarkBarHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkBar)
+    }
     static let contentEdgeSpacing = 4
 
     static func titleAwareAreaHeight(for layoutMode: LayoutMode) -> CGFloat {
@@ -189,6 +193,10 @@ struct WebContentLayout: Equatable {
     var isFullScreen: Bool = false
 
     var sidebarOnRight: Bool { !layoutMode.isTraditional && sidebarPosition == .right }
+
+    var titlebarLayoutDirection: NSUserInterfaceLayoutDirection {
+        sidebarOnRight ? .rightToLeft : .leftToRight
+    }
 
     func pageInsets(sidebarCollapsed: Bool) -> (leading: CGFloat, trailing: CGFloat) {
         let sidebarVisible = !layoutMode.isTraditional && !sidebarCollapsed
@@ -2601,9 +2609,9 @@ class WebContentViewController: NSViewController {
             guard let state = self?.browserState, let host,
                   slot >= 0, slot < movablePaneTabIds.count,
                   let tab = state.tabs.first(where: { $0.guid == movablePaneTabIds[slot] }),
-                  let split = state.windowController?.mainSplitViewController,
+                  let split = state.sessionWindowController?.mainSplitViewController,
                   !split.isSidebarCollapsed,
-                  let rowRect = split.sidebarViewController.paneExitRect(for: tab) else {
+                  let rowRect = split.sidebarPage.paneExitRect(for: tab) else {
                 return nil
             }
             return host.convert(rowRect, from: nil)
@@ -2618,9 +2626,9 @@ class WebContentViewController: NSViewController {
                   slot >= 0, slot < movablePaneTabIds.count,
                   state.splitGroup(forId: splitId).map(state.splitAllowsPaneRearrangement) == true,
                   let tab = state.tabs.first(where: { $0.guid == movablePaneTabIds[slot] }),
-                  let split = state.windowController?.mainSplitViewController,
+                  let split = state.sessionWindowController?.mainSplitViewController,
                   !split.isSidebarCollapsed,
-                  split.sidebarViewController.beginDraggingPaneAsTab(tab, event: event) else {
+                  split.sidebarPage.beginDraggingPaneAsTab(tab, event: event) else {
                 return false
             }
             removePane(slot)

@@ -410,6 +410,139 @@ final class ContentSurfaceHostingTests: XCTestCase {
         return (fixture, controller, partner, partnerView)
     }
 
+    func testOnlyTheLentPageLeavesSurfacePlacementAndReturnsAtCurrentSize() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        XCTAssertTrue(lease.matches(page))
+        XCTAssertNil(host.beginRemotePresentation(of: page))
+        XCTAssertFalse(host.isFrameSyncPaused)
+        let count = fixture.sends.count
+        let original = page.frame
+        page.isHidden = true
+        fixture.resizeWindow(to: NSSize(width: 1330, height: 820))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(fixture.toldPage(since: count).isEmpty)
+        XCTAssertEqual(page.frame, original)
+        XCTAssertFalse(fixture.hosting.pageClips().keys.contains(ObjectIdentifier(fixture.page)))
+
+        XCTAssertTrue(lease.finish(restore: true) {
+            page.removeFromSuperview()
+            return true
+        })
+        XCTAssertTrue(page.superview === host)
+        XCTAssertFalse(page.isHidden)
+        XCTAssertEqual(page.frame, host.contentFrame)
+        XCTAssertFalse(lease.matches(page))
+        XCTAssertFalse(lease.finish(restore: true) { XCTFail("detach cannot repeat"); return true })
+        waitUntil { !fixture.toldPage(since: count).isEmpty }
+        XCTAssertFalse(fixture.toldPage(since: count).isEmpty)
+    }
+
+    func testFastReturnResendsPlacementEvenWithoutGeometryChange() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let count = fixture.sends.count
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        XCTAssertTrue(lease.finish(restore: true))
+        waitUntil { !fixture.toldPage(since: count).isEmpty }
+        XCTAssertFalse(fixture.toldPage(since: count).isEmpty)
+    }
+
+    func testRevocationClearsOnlyTheLentPagesHide() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        page.isHidden = true
+        page.removeFromSuperview()
+        let native = NSView()
+        native.isHidden = true
+        host.addSubview(native)
+        XCTAssertFalse(lease.finish(restore: false))
+        XCTAssertNil(page.superview)
+        XCTAssertTrue(native.superview === host && native.isHidden)
+        native.removeFromSuperview()
+        host.addSubview(page)
+        XCTAssertFalse(page.isHidden)
+    }
+
+    func testInspectorClosesOnParkAndDisconnectAfterReleasingThePage() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        for connected in [true, false] {
+            let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+            page.isHidden = true
+            let inspector = InspectionTestPanel()
+            inspector.isReleasedWhenClosed = false
+            inspector.onClose = {
+                XCTAssertFalse(WebContentHostView.isRemotelyPresented(page))
+                XCTAssertFalse(page.isHidden)
+            }
+            XCTAssertTrue(WebContentHostView.trackRemoteInspector(inspector, for: page))
+            XCTAssertEqual(lease.finish(restore: connected) { connected }, connected)
+            XCTAssertFalse(lease.finish(restore: true))
+            XCTAssertEqual(inspector.closeCount, 1)
+            XCTAssertFalse(WebContentHostView.trackRemoteInspector(inspector, for: page))
+        }
+    }
+
+    func testStaleReturnCannotReplaceANewlyMountedPage() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        page.removeFromSuperview()
+        let replacement = NSView()
+        host.addSubview(replacement)
+        host.layout()
+        XCTAssertEqual(replacement.frame, host.contentFrame)
+        XCTAssertFalse(lease.matches(page))
+        XCTAssertFalse(lease.matches(replacement))
+        var detached = false
+        XCTAssertFalse(lease.finish(restore: true) { detached = true; return true })
+        XCTAssertTrue(detached)
+        XCTAssertNil(page.superview)
+        XCTAssertTrue(replacement.superview === host)
+    }
+
+    func testAReparentedPageCannotIssueASecondLease() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let original = try XCTUnwrap(page.superview as? WebContentHostView)
+        let lease = try XCTUnwrap(original.beginRemotePresentation(of: page))
+        let replacement = WebContentHostView(frame: original.bounds)
+        original.addSubview(replacement)
+        replacement.addSubview(page)
+        page.isHidden = true
+        XCTAssertFalse(lease.matches(page))
+        XCTAssertTrue(WebContentHostView.isRemotelyPresented(page))
+        XCTAssertNil(replacement.beginRemotePresentation(of: page))
+        XCTAssertFalse(lease.finish(restore: true))
+        XCTAssertTrue(page.superview === replacement)
+        XCTAssertTrue(page.isHidden)
+        XCTAssertFalse(WebContentHostView.isRemotelyPresented(page))
+    }
+
+    func testLeaseRefusesAmbiguousHostsAndDoesNotUndoDevTools() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let sibling = NSView()
+        host.addSubview(sibling)
+        XCTAssertNil(host.beginRemotePresentation(of: page))
+        sibling.removeFromSuperview()
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        host.isFrameSyncPaused = true
+        XCTAssertFalse(lease.matches(page))
+        XCTAssertFalse(lease.finish(restore: true))
+        XCTAssertTrue(host.isFrameSyncPaused)
+        XCTAssertNil(host.beginRemotePresentation(of: page))
+    }
+
     /// A page laid out wider than its host shows only the part inside it.
     func testAPageWiderThanItsHostIsClippedToTheHost() throws {
         let fixture = try makeFixture()
@@ -1158,5 +1291,17 @@ final class ContentSurfaceHostingTests: XCTestCase {
         hosting.takesPlacement = true
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         return fixture
+    }
+}
+
+@MainActor
+private final class InspectionTestPanel: NSPanel {
+    var onClose: (() -> Void)?
+    private(set) var closeCount = 0
+
+    override func close() {
+        closeCount += 1
+        onClose?()
+        super.close()
     }
 }

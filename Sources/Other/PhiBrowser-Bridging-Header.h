@@ -8,3 +8,4 @@
 #import "ChromiumLauncher.h"
 #import "PhiApplication.h"
 #import "PhiChromiumBridgeHeader.h"
+#import "../ChromiumBridge/PhiEmbeddedViewClient.h"

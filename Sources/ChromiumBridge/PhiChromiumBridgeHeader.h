@@ -2853,6 +2853,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// Only a freshly created Athena host can opt in to normal session
+/// persistence, once, on explicit handback to the user.
+- (nullable NSDictionary<NSString *, id> *)createAthenaSidebarWithProfileId:(NSString *)profileId
+    NS_SWIFT_NAME(createAthenaSidebar(profileId:));
+- (BOOL)promoteAthenaSidebarWindow:(int64_t)windowId
+    NS_SWIFT_NAME(promoteAthenaSidebar(windowId:));
+
 /// Restarts the existing OS request at its original URL in the selected Profile.
 /// A failed switch leaves the current authorization page active.
 - (void)switchAuthenticationWindow:(int64_t)windowId

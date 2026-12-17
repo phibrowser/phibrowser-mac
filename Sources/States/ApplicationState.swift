@@ -36,7 +36,10 @@ enum BrowserAccessState: Equatable {
 }
 
 final class ApplicationState {
-    static let shared = ApplicationState()
+    static let launchRole = AthenaLaunchRole(arguments: CommandLine.arguments)
+    static let shared = ApplicationState(supportsAuthentication:
+        PhiBuildCapabilities.supportsAuthentication && !launchRole.isDisposable)
+    static let isTemporarySpace = launchRole == .temporarySpace
 
     private static let guestModeEnabledKey = "guestModeEnabled"
 
@@ -179,7 +182,7 @@ final class ApplicationState {
                 : .loginRequired
         } else {
             storedBrowserAccessState = .guest
-            defaults.set(true, forKey: Self.guestModeEnabledKey)
+            if !Self.launchRole.isDisposable { defaults.set(true, forKey: Self.guestModeEnabledKey) }
         }
     }
 
@@ -392,7 +395,7 @@ final class ApplicationState {
     /// removal drops the whole preferences domain.
     func clearPersistedGuestChoice() {
         stateLock.lock()
-        defaults.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
+        Self.launchRole.dailyBrowserDefaults(defaults)?.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
         stateLock.unlock()
     }
 
@@ -429,7 +432,7 @@ final class ApplicationState {
                 self.guestAccountPromotionInProgress = guestPromotionInProgress
             }
         } else {
-            persistGuestChoiceIfChanged(true)
+            if !Self.launchRole.isDisposable { persistGuestChoiceIfChanged(true) }
             self.guestAccountPromotionInProgress = false
         }
         let oldRecoveryState = self.guestMigrationRecoveryInProgress

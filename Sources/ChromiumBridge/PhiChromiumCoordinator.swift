@@ -11,6 +11,9 @@ import SwiftUI
 @objc class PhiChromiumCoordinator: NSObject {
     @objc static var shared = PhiChromiumCoordinator()
 
+    @MainActor private var sidebarSources: [Int: SidebarInspectionPanel] = [:]
+    @MainActor private var sidebarInspectors: [Int: SidebarInspectionPanel] = [:]
+
     /// App-scoped download events for aggregate views spanning browser windows.
     let downloadEvents = PassthroughSubject<ChromiumDownloadEvent, Never>()
 
@@ -3281,6 +3284,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     @objc func windowRequestedPresentation(_ windowId: Int64, activate: Bool) {
         MainActor.assumeIsolated {
+            guard !ApplicationState.isAthenaBackgroundHidden else { return }
+            // A temporary Space belongs to Athena until explicit handback.
+            // Chromium's startup Show must not activate its bootstrap shell.
+            // Handback presents the chosen session directly in AgentDirectChannel.
+            if ApplicationState.isTemporarySpace && !AgentDirectChannelRegistry.returnedTemporarySpace { return }
             SpaceManager.shared.presentHostedWindow(windowId: Int(windowId), activate: activate)
         }
     }
@@ -3431,6 +3439,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         AppLogDebug("[Tab] newTabCreated: \(tabInfo) \n, windowId: \(windowId)")
 
         let (tab, creationContext) = makeTab(fromBridgeInfo: tabInfo, windowId: windowId)
+        if tab.url?.hasPrefix("view-source:") == true, Thread.isMainThread,
+           MainActor.assumeIsolated({
+               showSidebarSource(tab, openerID: creationContext.openerTabId ?? creationContext.sourceTabId)
+           }) { return }
         let id = tab.guid
         AppLogDebug(
             "[NativeTab] mac newTabCreated " +
@@ -3443,6 +3455,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             MainActor.assumeIsolated {
                 AgentUserSpaceDriveRegistry.shared.noteTabCreated(
                     tabId: id, windowId: windowId.intValue)
+                if let opener = creationContext.openerTabId ?? creationContext.sourceTabId,
+                   creationContext.creationKind == .linkForeground || creationContext.creationKind == .linkBackground {
+                    AgentDirectChannelRegistry.shared.embeddedBrowser.sidebarChildCreated(
+                        tab, openerID: opener, foreground: creationContext.isActiveAtCreation)
+                }
             }
         }
         if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
@@ -3658,6 +3675,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // below must still fire.
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                if sidebarSources[tabId.intValue]?.windowID == windowId.intValue {
+                    sidebarSources.removeValue(forKey: tabId.intValue)?.invalidate()
+                }
+                if sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue {
+                    sidebarInspectors.removeValue(forKey: tabId.intValue)?.invalidate()
+                }
                 // nil window (already torn down) → nothing to detach.
                 let controller = BrowserWindowControllersManager.shared
                     .controller(for: windowId.intValue) as? SpaceSessionWindowController
@@ -3735,9 +3758,26 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         }
         let controller = AppController()
         _Store.app = controller
-        NSApp = PhiApplication.shared
+        let role = ApplicationState.launchRole
+        if role.startsHidden {
+            NSApp = PhiBackgroundApplication.shared
+            guard NSApp is PhiBackgroundApplication, NSApp.setActivationPolicy(.accessory) else { exit(59) }
+        } else {
+            NSApp = PhiApplication.shared
+        }
         NSApp.delegate = controller
-        controller.startObservingMainMenu()
+        if !role.isDocument { controller.startObservingMainMenu() }
+        if role.isDisposable {
+            // Subscribe before dispatching startup. A quit can arrive before
+            // Chromium finishes creating the hidden browser window.
+            if role.isDocument {
+                MainActor.assumeIsolated { _ = AthenaPagePool.shared }
+            }
+            DispatchQueue.main.async { AthenaPageGuest.start() }
+        }
+        #if PHI_OSS_BUILD && PHI_LAYER_PROBE
+        DispatchQueue.main.async { RemoteLayerProbe.start() }
+        #endif
 
         // Here, not with the account-bound seams in `buildSyncKeyControllerIfNeeded`: a Space
         // count is taken at launch, before the login refresh lets the sync wiring be built.
@@ -3797,6 +3837,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
     
     func activeTabChanged(_ tabId: Int64, index: Int32, windowId: Int64) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            sidebarSources[tabId.intValue]?.windowID == windowId.intValue
+        }) { return }
         AppLogDebug("[Tab]: activeTabChanged: \(tabId), atIndex:\(index), window:\(windowId)")
         EventBus.shared
             .send(TabEvent(browserId: windowId.intValue,
@@ -3834,8 +3877,65 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     // DevTools embedding
     // =========================================================================
 
+    // Chromium's native View Source creates a separate foreground tab. Keep
+    // that exact WebContents (including its original cache/isolation state)
+    // out of the main tab presentation so the owner keeps its remote view.
+    @MainActor
+    private func showSidebarSource(_ source: Tab, openerID: Int?) -> Bool {
+        let id = source.guid
+        let window = source.windowId
+        guard id >= 0, sidebarSources[id] == nil,
+              let url = source.url, let view = source.webContentView,
+              let original = AgentDirectChannelRegistry.shared.embeddedBrowser.sidebarSourceOwner(
+                windowID: window, url: url, openerID: openerID),
+              original.guid != id, original.webContentView !== view else { return false }
+        sidebarSources[id] = SidebarInspectionPanel(windowID: window, tabID: id,
+            title: url, view: view) { [weak self, source] _ in
+            self?.sidebarSources[id] = nil
+            source.webContentWrapper?.close()
+        }
+        return true
+    }
+
+    @MainActor
+    private func showSidebarInspector(_ view: NSView, tabID: Int, windowID: Int) -> Bool {
+        guard let tab = AgentDirectChannelRegistry.shared.embeddedBrowser.sidebarInspectionTab(
+            windowID: windowID, tabID: tabID), let page = tab.webContentView, page !== view else { return false }
+        if let panel = sidebarInspectors[tabID], panel.windowID == windowID,
+           WebContentHostView.trackRemoteInspector(panel, for: page) {
+            panel.present(view)
+            return true
+        }
+        let panel = SidebarInspectionPanel(windowID: windowID, tabID: tabID,
+            title: "DevTools", view: view) { [weak self, weak tab, weak page] closing in
+            guard let self, sidebarInspectors[tabID] === closing else { return }
+            // Keep the entry until a synchronous detach is consumed here.
+            // Otherwise the ordinary dock handler could resize a new page.
+            defer {
+                if sidebarInspectors[tabID] === closing { sidebarInspectors[tabID] = nil }
+            }
+            // Chromium delivers detach synchronously when toggled. Never
+            // target a different tab if local focus changed in the meantime.
+            guard let tab, let page, tab.guid == tabID, tab.windowId == windowID,
+                  tab.webContentView === page, tab.webContentWrapper?.isDevToolsOpen == true,
+                  BrowserWindowControllersManager.shared.controller(for: windowID)?.browserState.focusingTab === tab
+            else { return }
+            ChromiumLauncher.sharedInstance().bridge?.executeCommand(
+                Int32(CommandWrapper.IDC_DEV_TOOLS.rawValue), windowId: Int64(windowID))
+        }
+        guard WebContentHostView.trackRemoteInspector(panel, for: page) else {
+            panel.invalidate()
+            return false
+        }
+        sidebarInspectors[tabID] = panel
+        return true
+    }
+
     /// Called by Chromium when DevTools has attached (docked) to a tab.
     func devToolsDidAttach(toTab tabId: Int64, windowId: Int64, devToolsView: NSView) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            showSidebarInspector(devToolsView, tabID: tabId.intValue, windowID: windowId.intValue)
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -3844,6 +3944,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has detached from a tab (closed or undocked).
     func devToolsDidDetach(fromTab tabId: Int64, windowId: Int64) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            guard sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue else { return false }
+            sidebarInspectors.removeValue(forKey: tabId.intValue)?.invalidate()
+            return true
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -3852,6 +3957,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when the inspected page bounds change.
     func updateInspectedPageBounds(_ bounds: CGRect, forTabId tabId: Int64, windowId: Int64, hideInspectedContents hide: Bool) {
+        if Thread.isMainThread, MainActor.assumeIsolated({
+            sidebarInspectors[tabId.intValue]?.windowID == windowId.intValue
+        }) { return }
         guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
@@ -4374,4 +4482,162 @@ extension Int64 {
 
 extension Int {
     var int64Value: Int64 { Int64(self) }
+}
+
+#if PHI_OSS_BUILD && PHI_LAYER_PROBE
+/// The renderer lab starts a private, short-lived guest process. It never
+/// exports the window compositor, which might include unrelated pages.
+/// Chromium's CALayerHost contextId is SPI. Keep this out of shipping builds.
+@MainActor
+private enum RemoteLayerProbe {
+    static func start() {
+        guard CommandLine.arguments.contains("--athena-layer-probe"),
+              let profile = FileSystemUtils.launchUserDataDirectory,
+              profile.hasSuffix("/profile"),
+              let address = ProcessInfo.processInfo.environment["ATHENA_CHAT_DEV_URL"],
+              let page = URL(string: address), page.scheme == "http", page.host == "127.0.0.1",
+              page.port != nil, page.user == nil, page.password == nil else { return }
+        let base = URL(fileURLWithPath: profile).deletingLastPathComponent()
+        let output = base.appendingPathComponent("surface")
+        var requested = false
+        var bound: Tab?
+        var current = ""
+        let parent = getppid()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard getppid() == parent else { exit(0) }
+                let controller = BrowserWindowControllersManager.shared.getAllWindows().first
+                if !requested {
+                    guard let controller, controller.windowId != 0,
+                          let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+                    requested = true
+                    bridge.createNewTab(withUrl: address, windowId: Int64(controller.windowId),
+                                        customGuid: nil, focusAfterCreate: true)
+                    return
+                }
+                guard let controller, controller.browserState.contentSurfaceView == nil,
+                      let tab = controller.browserState.focusingTab, tab.url == address,
+                      bound == nil || bound === tab, let view = tab.webContentView,
+                      let layer = view.layer, let id = findContext(layer) else {
+                    if !current.isEmpty {
+                        try? FileManager.default.removeItem(at: output)
+                        current = ""
+                    }
+                    return
+                }
+                if bound == nil {
+                    bound = tab
+                    readInput(tab, page: page)
+                    view.window?.orderOut(nil)
+                }
+                let description = "\(id) \(view.bounds.width) \(view.bounds.height)"
+                guard current != description else { return }
+                do {
+                    try description.write(to: output, atomically: true, encoding: .utf8)
+                    current = description
+                    fputs("Phi probe published a page layer.\n", stderr)
+                } catch { exit(1) }
+            }
+        }
+    }
+
+    private static func findContext(_ layer: CALayer) -> UInt32? {
+        if NSStringFromClass(type(of: layer)) == "CALayerHost",
+           layer.responds(to: NSSelectorFromString("contextId")),
+           let id = layer.value(forKey: "contextId") as? NSNumber, id.uint32Value != 0 {
+            return id.uint32Value
+        }
+        for child in layer.sublayers ?? [] {
+            if let id = findContext(child) { return id }
+        }
+        return nil
+    }
+
+    private static func readInput(_ tab: Tab, page: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine() {
+                DispatchQueue.main.async {
+                    guard tab.url == page.absoluteString, let view = tab.webContentView,
+                          let window = view.window else { return }
+                    let fields = line.split(separator: " ")
+                    if fields.count == 3, fields[0] == "click",
+                       let x = Double(fields[1]), let y = Double(fields[2]) {
+                        let p = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+                        guard view.bounds.contains(p),
+                              let hit = view.hitTest(view.convert(p, to: view.superview)) else { return }
+                        let location = view.convert(p, to: nil)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                            if type == .leftMouseDown { hit.mouseDown(with: event) }
+                            else { hit.mouseUp(with: event) }
+                        }
+                    } else if line.hasPrefix("text "), let data = Data(base64Encoded: String(line.dropFirst(5))),
+                              let text = String(data: data, encoding: .utf8),
+                              let responder = window.firstResponder as? NSView, responder.isDescendant(of: view),
+                              let input = responder as? NSTextInputClient {
+                        input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
+
+/// A source tab or a DevTools frontend stays in the browser process. Never
+/// insert either into the page's remote host or send it across the bridge.
+@MainActor
+private final class SidebarInspectionPanel: NSPanel, NSWindowDelegate {
+    let windowID: Int
+    let tabID: Int
+    private var dismiss: ((SidebarInspectionPanel) -> Void)?
+
+    init(windowID: Int, tabID: Int, title: String, view: NSView, dismiss: @escaping (SidebarInspectionPanel) -> Void) {
+        self.windowID = windowID
+        self.tabID = tabID
+        self.dismiss = dismiss
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+                   styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        self.title = title
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = false
+        delegate = self
+        contentMinSize = NSSize(width: 320, height: 240)
+        center()
+        present(view)
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    func present(_ view: NSView) {
+        guard let root = contentView else { return }
+        if view.superview !== root {
+            root.subviews.forEach { $0.removeFromSuperview() }
+            view.wantsLayer = true
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.autoresizingMask = [.width, .height]
+            view.frame = root.bounds
+            root.addSubview(view)
+        }
+        view.isHidden = false
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(view)
+    }
+
+    func invalidate() {
+        guard dismiss != nil else { return } // Already closing during a synchronous detach.
+        dismiss = nil
+        close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        contentView?.subviews.forEach { $0.removeFromSuperview() }
+        let action = dismiss
+        dismiss = nil
+        action?(self)
+    }
 }

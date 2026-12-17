@@ -4,10 +4,24 @@
 // found in the LICENSE file.
 
 #import "ChromiumLauncher.h"
+#import "ChromiumGuestImage.h"
+#import "PhiEmbeddedViewClient.h"
+#import <objc/runtime.h>
+#import <string.h>
+#import <unistd.h>
 #import <Cocoa/Cocoa.h>
 #import "Phi-Swift.h"
 #import "PhiLogging.h"
 #import <dlfcn.h>
+
+static BOOL isDisposablePage(int argc, const char **argv) {
+    if (argc < 2 || !argv || !argv[1]) return NO;
+#if ATHENA_LIVE_QA
+    if (!strcmp(argv[1], "--athena-live-check")) return YES;
+    if (argc == 3 && !strcmp(argv[1], "--athena-background")) return YES;
+#endif
+    return !strcmp(argv[1], "--athena-page-guest") || !strcmp(argv[1], "--athena-temporary-space");
+}
 
 @interface ChromiumLauncher ()
 @property (nonatomic, assign) void *chromiumHandle;
@@ -97,29 +111,42 @@
     }
     self.isChromiumInitialized = YES;
     @try {
-        // Resolve the embedded Chromium framework from the app bundle.
-        NSBundle *mainBundle = [NSBundle mainBundle];
-        NSString *frameworksPath = [mainBundle pathForResource:@"Phi Framework" ofType:@"framework"];
-        
-        if (!frameworksPath) {
-            // Fall back to the standard Frameworks directory layout.
-            NSString *bundleFrameworksPath = [[mainBundle bundlePath] stringByAppendingPathComponent:@"Contents/Frameworks/Phi Framework.framework"];
-            if ([[NSFileManager defaultManager] fileExistsAtPath:bundleFrameworksPath]) {
-                frameworksPath = bundleFrameworksPath;
-                AppLogDebug(@"Found Phi framework in bundle Frameworks: %@", frameworksPath);
-            } else {
-                AppLogError(@"Could not find Phi framework in bundle");
-                AppLogError(@"Expected path: %@", bundleFrameworksPath);
-                return NO;
-            }
+        NSString *frameworksPath = nil;
+        if (isDisposablePage(launchArgc, launchArgv)) {
+            id<PhiChromiumBridgeProtocol> bridge = self.bridge;
+            if (![bridge conformsToProtocol:@protocol(PhiChromiumBridgeProtocol)] ||
+                bridge.delegate != [PhiChromiumCoordinator shared]) return NO;
+            NSUInteger required = !strcmp(launchArgv[1], "--athena-page-guest")
+                ? PhiGuestInheritedChannel | PhiGuestDocumentPool : PhiGuestPairedSurface;
+            self.chromiumHandle = PhiOpenLinkedGuestImage(
+                (__bridge const void *)object_getClass(bridge),
+                (__bridge const void *)PhiEmbeddedViewProvider(required));
+            if (!self.chromiumHandle) return NO;
         } else {
-                AppLogError(@"Found Phi framework at: %@", frameworksPath);
+            // Resolve the embedded Chromium framework from the app bundle.
+            NSBundle *mainBundle = [NSBundle mainBundle];
+            frameworksPath = [mainBundle pathForResource:@"Phi Framework" ofType:@"framework"];
+
+            if (!frameworksPath) {
+                // Fall back to the standard Frameworks directory layout.
+                NSString *bundleFrameworksPath = [[mainBundle bundlePath] stringByAppendingPathComponent:@"Contents/Frameworks/Phi Framework.framework"];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:bundleFrameworksPath]) {
+                    frameworksPath = bundleFrameworksPath;
+                    AppLogDebug(@"Found Phi framework in bundle Frameworks: %@", frameworksPath);
+                } else {
+                    AppLogError(@"Could not find Phi framework in bundle");
+                    AppLogError(@"Expected path: %@", bundleFrameworksPath);
+                    return NO;
+                }
+            } else {
+                    AppLogError(@"Found Phi framework at: %@", frameworksPath);
+            }
+
+            // Load the framework dynamically so the app can fail gracefully when it is missing.
+            NSString *chromiumLibPath = [frameworksPath stringByAppendingPathComponent:@"Phi Framework"];
+            self.chromiumHandle = dlopen([chromiumLibPath UTF8String], RTLD_LAZY | RTLD_LOCAL);
         }
-        
-        // Load the framework dynamically so the app can fail gracefully when it is missing.
-        NSString *chromiumLibPath = [frameworksPath stringByAppendingPathComponent:@"Phi Framework"];
-        self.chromiumHandle = dlopen([chromiumLibPath UTF8String], RTLD_LAZY | RTLD_LOCAL);
-        
+
         if (!self.chromiumHandle) {
             AppLogError(@"Failed to load Phi framework: %s", dlerror());
             return NO;
@@ -152,6 +179,11 @@
                 // Build the minimal Chromium argv for the embedded launch.
                 NSMutableArray<NSString *> *arguments = [NSMutableArray array];
                 [arguments addObject:@"Phi"];
+                if (launchArgc == 2 && !strcmp(launchArgv[1], "--athena-background")) {
+                    // A racing second startup reaches the profile singleton.
+                    // Chromium honors this switch on initial and forwarded launches.
+                    [arguments addObject:@"--no-startup-window"];
+                }
 
                 // Set the channel default before forwarding explicit launch overrides.
 #if NIGHTLY_BUILD
@@ -163,7 +195,10 @@
 #if DEBUG || NIGHTLY_BUILD
                 [arguments addObject:@"--phi-ai-debug"];
                 [arguments addObject:@"--phi-no-embed-extensions"];
-                if (![DefaultExtensionManifestWriter registerTrialExtensionsFromFramework:frameworksPath
+                // Trial extensions belong to the daily browser only. Athena
+                // document and temporary guests must not register them.
+                if (!isDisposablePage(launchArgc, launchArgv) &&
+                    ![DefaultExtensionManifestWriter registerTrialExtensionsFromFramework:frameworksPath
                                                                       inUserDataDirectory:applicationSupportDir
                                                                                     error:&error]) {
                     AppLogError(@"Failed to register packaged Canary extensions: %@", error);
@@ -174,7 +209,9 @@
                 [arguments addObject:@"--phi-highlight-link-url=https://stag.phi.to/api/v1/links"];
 #endif
 #if DEBUG
-                [arguments addObject:@"--no-sandbox"];
+                if (!isDisposablePage(launchArgc, launchArgv)) {
+                    [arguments addObject:@"--no-sandbox"];
+                }
 #endif
 
                 // The retired PhiRemoteDebuggingPort default used to feed
@@ -240,7 +277,11 @@
     if ([self.bridge conformsToProtocol:@protocol(PhiChromiumBridgeProtocol)]) {
         self.bridge.delegate = [PhiChromiumCoordinator shared];
     }
-    [self initializeChromiumWithLaunchArgc:argc launchArgv:argv];
+    BOOL launched = [self initializeChromiumWithLaunchArgc:argc launchArgv:argv];
+    if (!launched && isDisposablePage(argc, argv)) {
+        // The disposable role cannot continue into a normal browser.
+        _exit(53);
+    }
 
 }
 

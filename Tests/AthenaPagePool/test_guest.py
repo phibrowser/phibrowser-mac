@@ -22,6 +22,12 @@ def opening(**kwargs):
     return dict(packet, **kwargs)
 
 
+def development(**kwargs):
+    packet = opening(url="http://localhost:18941/?transport=native",
+                     kind="developmentChat", bootstrap="export {};")
+    return dict(packet, **kwargs)
+
+
 def frame(packet):
     return json.dumps(packet).encode() + b"\n"
 
@@ -92,6 +98,57 @@ class PagePoolTests(unittest.TestCase):
         self.assertEqual(log.count("connected"), 1)
         self.assertEqual(len([s for s in log if s.startswith("detach ")]), 4)
         self.assertEqual(log[-3:], [f"resize {peer['id']} 240 200", f"detach {peer['id']}", "released"])
+
+    def test_development_requires_host_permission(self):
+        self.start()
+        page = development()
+        self.send(page)
+        self.expect(page, "failed")
+        peer = opening()
+        self.send(peer)
+        self.expect(peer, "attached")
+        self.assertFalse(any(s.startswith("development ") for s in self.finish()))
+
+    def test_development_opens_and_releases(self):
+        self.start("--verified-debug-host")
+        for url in ("http://localhost:18941/?transport=native",
+                    "https://127.0.0.1:65535/chat/?view=settings&lang=en",
+                    "http://[::1]:3000/chat/index.html?import"):
+            with self.subTest(url=url):
+                bootstrap = "x" * (1024 * 1024)
+                page = development(url=url, bootstrap=bootstrap)
+                self.send(page)
+                self.expect(page, "attached")
+                self.send(dict(op="close", id=page["id"]))
+                self.expect(page, "closed")
+        log = self.finish()
+        self.assertEqual(log.count("development 1048576"), 3)
+        self.assertEqual(log.count("connected"), 1)
+        self.assertEqual(log[-1], "released")
+
+    def test_invalid_development_fails_only_one_page(self):
+        self.start("--verified-debug-host")
+        peer = opening(reader=True, url=READER)
+        self.send(peer)
+        self.expect(peer, "attached")
+        invalid = [dict(reader=True), dict(reader=0), dict(playerURL=EMBED), dict(extra=1),
+                   dict(bootstrap=None), dict(bootstrap=""), dict(bootstrap="a\x00b"),
+                   dict(bootstrap="z" * (1024 * 1024 + 1)), dict(width=False)]
+        invalid.extend(dict(url=u) for u in [
+            "http://localhost/", "http://localhost:0/", "http://localhost:65536/",
+            "http://localhost:80/", "https://localhost:443/", "https://localhost:01234/",
+            "http://user@localhost:1234/", "http://localhost.evil.invalid:1234/",
+            "http://localhost:1234/#x", "http://localhost:1234@localhost:7777/",
+            "http://127.0.0.2:1234/", "http://127.1:1234/", "http://0.0.0.0:1234/",
+            "http://%6cocalhost:1234/", "http://localhost:1234/a b", "file:///a", URL])
+        for index, fields in enumerate(invalid):
+            with self.subTest(case=index):
+                page = development(**fields)
+                self.send(page)
+                self.expect(page, "failed")
+        self.send(dict(op="close", id=peer["id"]))
+        self.expect(peer, "closed")
+        self.assertFalse(any(s.startswith("development ") for s in self.finish()))
 
     def test_command_limit_and_framing(self):
         self.start()

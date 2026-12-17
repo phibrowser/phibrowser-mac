@@ -242,7 +242,8 @@ class BrowserWindowController {
         profileId = profile
         browserType = type
     }
-    func closeChromiumWindow() { tabs.removeAll() }
+    var hostCloseCount = 0
+    func closeChromiumWindow() { hostCloseCount += 1; tabs.removeAll() }
 }
 final class BrowserWindowControllersManager {
     static let shared = BrowserWindowControllersManager()
@@ -264,6 +265,13 @@ final class ChromiumLauncher {
         manager.windows[id] = SpaceSessionWindowController(id, profileId, type)
         return ["windowId": NSNumber(value: id), "window": manager.windows[id]!.lifecycleWindow!,
                 "profileId": profileId, "windowType": NSNumber(value: type.rawValue)]
+    }
+    var relocated = [Int]()
+    func moveTabsToNewWindow(withWindowId windowId: Int64, tabIds: [NSNumber]) {
+        guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return }
+        let ids = tabIds.map(\.intValue)
+        relocated.append(contentsOf: ids)
+        window.tabs.removeAll { ids.contains($0.guid) }
     }
     func createNewTabStrictly(withUrl url: String, windowId: Int64, focusAfterCreate: Bool) -> Bool {
         guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return false }

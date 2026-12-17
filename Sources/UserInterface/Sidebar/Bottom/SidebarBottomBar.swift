@@ -76,7 +76,22 @@ class SidebarBottomBarState: ObservableObject {
     @Published var previewOrder: [SidebarBottomBarItem]?
 
     /// Button frames in the bar's coordinate space, for hit testing drags.
-    var itemFrames: [SidebarBottomBarItem: CGRect] = [:]
+    var itemFrames: [SidebarBottomBarItem: CGRect] = [:] {
+        didSet {
+            if itemFrames != oldValue { onItemFramesChange?() }
+        }
+    }
+
+    var onItemFramesChange: (() -> Void)?
+
+    func arrangeTipAnchor(in visibleBounds: CGRect) -> CGRect? {
+        for item in SidebarBottomBarItem.allCases where item != .spacer && item != draggedItem {
+            guard let frame = itemFrames[item] else { continue }
+            let visibleFrame = frame.intersection(visibleBounds)
+            if !visibleFrame.isEmpty { return visibleFrame }
+        }
+        return nil
+    }
 }
 
 /// SwiftUI implementation of the sidebar bottom bar.
@@ -531,6 +546,7 @@ class SidebarBottomBarSwiftUIView: NSView {
     private var itemDrag: SidebarBottomBarItemDrag?
     private var arrangeTipWork: DispatchWorkItem?
     private var arrangeTipPopover: NSPopover?
+    private var arrangeTipAnchor: NSRect?
     private var arrangeTipKeyObserver: AnyCancellable?
     private let state = SidebarBottomBarState()
     private let downloadViewModel = DownloadButtonViewModel()
@@ -599,11 +615,16 @@ class SidebarBottomBarSwiftUIView: NSView {
         
         self.hostingView = hosting
         itemDrag = SidebarBottomBarItemDrag(state: state, hostingView: hosting)
+        state.onItemFramesChange = { [weak self] in
+            // Frame preferences are delivered while SwiftUI updates its layout.
+            DispatchQueue.main.async { self?.arrangeTipLayoutDidChange() }
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         itemDrag?.setEnabled(window != nil)
+        dismissArrangeTip()
         arrangeTipKeyObserver = nil
         if let window, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown {
             arrangeTipKeyObserver = NotificationCenter.default
@@ -613,6 +634,11 @@ class SidebarBottomBarSwiftUIView: NSView {
         scheduleArrangeTip()
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        dismissArrangeTip()
+    }
+
     override func viewDidUnhide() {
         super.viewDidUnhide()
         scheduleArrangeTip()
@@ -620,7 +646,12 @@ class SidebarBottomBarSwiftUIView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        scheduleArrangeTip()
+        arrangeTipLayoutDidChange()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        if arrangeTipPopover?.isShown == true { arrangeTipLayoutDidChange() }
     }
 
     /// Shows the tip once the bar has settled, so a window or sidebar
@@ -636,16 +667,12 @@ class SidebarBottomBarSwiftUIView: NSView {
     private func showArrangeTip() {
         let tip = PhiPreferences.OneTimePopover.sidebarBottomBarArrange
         guard !tip.hasShown, let window, window.isVisible, window.isKeyWindow,
-              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty, hostingView?.isHidden == false,
-              // A reserved chat slot keeps the bar up with no button in it.
-              state.itemFrames.keys.contains(where: { $0 != .spacer }) else { return }
+              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty,
+              let anchor = currentArrangeTipAnchor() else { return }
         guard state.draggedItem == nil, NSEvent.pressedMouseButtons == 0 else {
             scheduleArrangeTip()
             return
         }
-        tip.markShown()
-        arrangeTipKeyObserver = nil
-        AppLogInfo("[SidebarBottomBar] Show the arrange tip")
         let controller = ThemedHostingController(rootView: SidebarBottomBarArrangeTip(),
                                                  themeSource: themeStateProvider)
         controller.sizingOptions = .preferredContentSize
@@ -653,10 +680,36 @@ class SidebarBottomBarSwiftUIView: NSView {
         popover.behavior = .transient
         popover.appearance = themeStateProvider.currentAppearance.nsAppearance
         popover.contentViewController = controller
-        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+        popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
+        guard popover.isShown else { return }
         arrangeTipPopover = popover
+        arrangeTipAnchor = anchor
+        tip.markShown()
+        arrangeTipKeyObserver = nil
+        AppLogInfo("[SidebarBottomBar] Show the arrange tip")
     }
     
+    private func currentArrangeTipAnchor() -> NSRect? {
+        guard let hostingView, !hostingView.isHiddenOrHasHiddenAncestor,
+              let frame = state.arrangeTipAnchor(in: hostingView.visibleRect) else { return nil }
+        // The frames are in the hosting view's coordinate space, as in drag hit testing.
+        return convert(frame, from: hostingView)
+    }
+
+    private func arrangeTipLayoutDidChange() {
+        if arrangeTipPopover?.isShown == true {
+            if currentArrangeTipAnchor() != arrangeTipAnchor { dismissArrangeTip() }
+        } else {
+            scheduleArrangeTip()
+        }
+    }
+
+    private func dismissArrangeTip() {
+        arrangeTipPopover?.close()
+        arrangeTipPopover = nil
+        arrangeTipAnchor = nil
+    }
+
     private func setupObservers() {
         // Propagate compact-mode height changes to the container.
         state.$isCompact
@@ -733,7 +786,9 @@ class SidebarBottomBarSwiftUIView: NSView {
     /// unchanged, while SwiftUI hover and native help tracking are deactivated.
     func setCreateSpaceOverlayInteractionSuppressed(_ suppressed: Bool) {
         hostingView?.isHidden = suppressed
-        if !suppressed {
+        if suppressed {
+            dismissArrangeTip()
+        } else {
             scheduleArrangeTip()
         }
     }

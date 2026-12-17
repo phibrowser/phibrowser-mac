@@ -76,7 +76,7 @@ final class PageScreenshotService {
         let operation: (@MainActor (String, TimeInterval) async throws -> String?)?
         if area {
             operation = { target, timeout in
-                try await Self.capturePage(targetId: target, timeout: timeout, selectRegion: { viewport, scroll, hitTest in
+                try await Self.capturePage(targetId: target, timeout: timeout, cornerRadius: 12, selectRegion: { viewport, scroll, hitTest in
                     guard let pageView, isValid() else { throw CancellationError() }
                     guard let region = await PageScreenshotRegionSelector.select(over: pageView, viewport: viewport, scroll: scroll,
                                                                                  hitTest: hitTest, isValid: isValid),
@@ -237,6 +237,7 @@ final class PageScreenshotService {
 
     static func capturePage(
         targetId: String, timeout: TimeInterval,
+        cornerRadius: Double = 0,
         selectRegion: SelectRegion? = nil,
         openSession: (String, TimeInterval) async throws -> CaptureSession = { targetId, timeout in
             let session = try await AppDevToolsPageSession.open(
@@ -396,12 +397,20 @@ final class PageScreenshotService {
             "clip": ["x": clipRect.minX * zoom, "y": clipRect.minY * zoom, "width": width * zoom, "height": height * zoom,
                      "scale": scale],
         ])
-        guard let base64 = shot["data"] as? String,
+        guard var base64 = shot["data"] as? String,
               base64.hasPrefix("iVBORw0KGgo"), base64.utf8.count <= maxBase64Bytes else {
             AppLogWarn("[Screenshot] image.reject reason=invalidPNGPrefixOrPayloadSize")
             throw AppDevToolsPageSession.SessionError.commandFailed("Invalid or oversized screenshot image")
         }
         AppLogDebug("[Screenshot] image.received base64Bytes=\(base64.utf8.count) elapsed=\(ProcessInfo.processInfo.systemUptime - started)s")
+        if cornerRadius > 0 {
+            // `cornerRadius` is in points; dpr / zoom is the screen's backing scale.
+            if let rounded = roundingCorners(ofPNG: base64, radius: cornerRadius * dpr / zoom * scale) {
+                base64 = rounded
+            } else {
+                AppLogWarn("[Screenshot] image.round failed; keeping square corners")
+            }
+        }
         if let selectionViewport {
             let finalMetrics = try await send("Page.getLayoutMetrics")
             let finalRatio = try await send("Runtime.evaluate", params: [
@@ -418,6 +427,26 @@ final class PageScreenshotService {
             throw AppDevToolsPageSession.SessionError.commandFailed("Page navigated while taking the screenshot")
         }
         return base64
+    }
+
+    static func roundingCorners(ofPNG base64: String, radius: Double) -> String? {
+        guard let data = Data(base64Encoded: base64),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let radius = min(radius, rect.width / 2, rect.height / 2)
+        context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.clip()
+        context.draw(image, in: rect)
+        let output = NSMutableData()
+        guard let rounded = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, rounded, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return (output as Data).base64EncodedString()
     }
 
     private static func viewportSnapshot(_ reply: [String: Any], info: [String: Any]) throws -> PageScreenshotViewport {

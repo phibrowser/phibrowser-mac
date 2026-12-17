@@ -1,6 +1,29 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "agent.controlPill.sendToAthena" : {
+      "comment" : "Agent control pill - Present this browser tab in the Athena sidebar",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send to Athena"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 Athena"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送到 Athena"
+          }
+        }
+      }
+    },
     "" : {
 
     },
@@ -76757,6 +76780,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Open Athena when Phi starts or you sign in"
+          }
+        }
+      }
+    },
+    "settings.athena.newerIncompatible" : {
+      "comment" : "Athena settings - Never overwrite a newer incompatible companion",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena."
           }
         }
       }

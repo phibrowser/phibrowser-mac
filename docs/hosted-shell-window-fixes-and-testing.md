@@ -155,6 +155,27 @@ The feature is on by default. Run the content-surface row as is, then once
 with `--disable-features=PhiContentSurface` as a smoke test: no crash, and no
 blank frame on a switch to a recent tab.
 
+### Single-page remote presentation
+
+On 2026-12-14 the paired client gained a single-page lease in
+`WebContentHostView`. Only the sole visible direct page in a host with
+automatic frame synchronization can begin a lease. The shared content
+surface stays with its window. The marker travels with the individual
+page and prevents a second lease if that page moves. The surface skips
+the leased page during placement and full-screen masking. A return
+invalidates cached placement even when layout has not changed.
+
+The caller must validate the profile and live tab, use a matching
+framework that can detach one page from the shared surface, and execute
+the framework detach inside `finish(restore:detach:)`. An unrelated
+unmount invalidates the lease. A stale return cannot put the old view over
+a new tab or reset DevTools layout. Do not substitute the whole shared
+surface or a sibling view for the selected page.
+
+Run `ContentSurfaceHostingTests` and check repeated attach and return,
+a switch or close during preview, and an adjacent page that must never
+appear in the remote view. Verify both window and page size after return.
+
 ## Verification boundary
 
 Framework UI routing changes require the matching framework artifact. Rebuilding

@@ -17,6 +17,22 @@ import WebKit
 import Settings
 import PostHog
 
+extension ApplicationState {
+    @MainActor
+    static var isAthenaBackgroundHidden: Bool {
+        launchRole.startsHidden && (NSApp as? PhiBackgroundApplication)?.promoted != true
+    }
+
+    @MainActor
+    static func promoteAthenaBrowser() -> Bool {
+        guard !launchRole.isDocument else { return false }
+        guard isAthenaBackgroundHidden else { return true }
+        guard let app = NSApp as? PhiBackgroundApplication, app.promoteBrowser() else { return false }
+        AppController.shared?.didPromoteAthenaBrowser()
+        return true
+    }
+}
+
 @objc class AppController: NSObject, NSApplicationDelegate {
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
@@ -120,10 +136,24 @@ import PostHog
         // window-state restoration is redundant here; turning it off makes
         // restored windows come back as normal windows. Set in `init` (before
         // `applicationWillFinishLaunching`) so it lands before AppKit reads it.
-        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+        ApplicationState.launchRole.disableWindowRestoration()
     }
     
+    @MainActor
+    fileprivate func didPromoteAthenaBrowser() {
+        #if !PHI_OSS_BUILD && !DEBUG
+        // A URL may arrive before applicationDidFinishLaunching sets up updates.
+        if hasFinishedLaunching && !ApplicationState.launchRole.isDisposable && updater == nil { setupSparkle() }
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ApplicationState.launchRole.isDisposable {
+            // No login, token recovery, telemetry, updates or Agent listener.
+            ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
+            hasFinishedLaunching = true
+            return
+        }
         // Resolve the synchronous browser-access gate before Chromium asks
         // whether its windows may be shown. The async refresh below can still
         // recover a fresher shared credential snapshot afterwards.
@@ -183,7 +213,7 @@ import PostHog
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
         #if !PHI_OSS_BUILD && !DEBUG
-        setupSparkle()
+        if !ApplicationState.isAthenaBackgroundHidden { setupSparkle() }
         #endif
         setupKinfisherCache()
         
@@ -304,9 +334,13 @@ import PostHog
 
     @MainActor
     private func reconcileTrialAthenaSession(onlyIfChanged: Bool = false) {
+        guard !ApplicationState.launchRole.isDisposable else { return }
         let change = ApplicationState.shared.reconcileTrialIdentity(subject: AccountController.shared.account?.userID)
         if onlyIfChanged && change == .unchanged { return }
         applyTrialAthenaExtensionPolicy(change)
+        // Keep Sidecar's login generation current even before promotion.
+        // The hidden browser's parent already owns the companion lifecycle.
+        guard !ApplicationState.isAthenaBackgroundHidden else { return }
         guard PhiPreferences.AthenaSettings.mode == .full else { return }
         switch change {
         case .unchanged, .switched:
@@ -403,6 +437,12 @@ import PostHog
             } catch {
                 guard generation == trialAthenaSessionGeneration, PhiPreferences.AthenaSettings.athenaActive else { return }
                 AppLogError("Athena preparation or launch failed: \(error)")
+                if case AthenaCanaryInstaller.Failure.newerIncompatibleCompanion = error {
+                    reportTrialAthenaError(NSLocalizedString("settings.athena.newerIncompatible",
+                        value: "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena.",
+                        comment: "Athena settings - Never overwrite a newer incompatible companion"))
+                    return
+                }
                 reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
             }
         }
@@ -465,7 +505,7 @@ import PostHog
                 throw CocoaError(.fileReadNoPermission)
             }
             if let build {
-                if try AthenaCanaryInstaller.buildNumber(at: url) >= build { continue }
+                if try AthenaCanaryInstaller.Build(at: url).reusable(for: build) { continue }
             } else if !candidates.contains(url.resolvingSymlinksInPath()) && !url.pathComponents.contains("AppTranslocation") {
                 continue
             }
@@ -498,6 +538,12 @@ import PostHog
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
+        if ApplicationState.launchRole.isDisposable {
+            UserDefaultsRegistration.registerDefaults()
+            MainActor.assumeIsolated { _ = SpaceManager.shared }
+            chromiumBridge?.applicationWillFinishLaunching(notification)
+            return
+        }
 
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.publishBrowserAI(false)
@@ -682,6 +728,11 @@ import PostHog
             AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
             return false
         }
+        if ApplicationState.isAthenaBackgroundHidden {
+            // A temporary Space is only exposed through explicit handback.
+            guard ApplicationState.launchRole.promotesOnReopen, hasFinishedLaunching,
+                  ApplicationState.promoteAthenaBrowser() else { return false }
+        }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
         if !canUseBrowser {
@@ -760,6 +811,20 @@ import PostHog
                                     source: ExternalOpenSource,
                                     returnApplication: NSRunningApplication? = nil) {
         let steps = source.steps
+        if PhiBuildCapabilities.supportsAuthentication,
+           steps.resumesBrowserAuthentication {
+            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
+                return
+            }
+        }
+
+        // Launch Services can deliver an ordinary URL or file without a
+        // reopen. Lift the hidden shell gate before login or window routing,
+        // while leaving background opens under macOS activation policy.
+        if ApplicationState.isAthenaBackgroundHidden,
+           ApplicationState.launchRole.promotesForExternalOpen(urls),
+           !ApplicationState.promoteAthenaBrowser() { return }
+
         // Before the login gate, as macOS does for another application's
         // link unless that link was opened in the background
         // (`ExternalOpenSource.Steps.activatesPhi`). Only the legacy call
@@ -767,12 +832,6 @@ import PostHog
         if steps.activatesPhi, !NSApp.isActive {
             AppLogDebug("[coldopen] activating Phi for a Phi Chat open")
             NSApp.activate(ignoringOtherApps: true)
-        }
-        if PhiBuildCapabilities.supportsAuthentication,
-           steps.resumesBrowserAuthentication {
-            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
-                return
-            }
         }
 
         // AppKit delivers launch URLs between `applicationWillFinishLaunching`
@@ -1521,9 +1580,10 @@ import PostHog
     }
     
     func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        if PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue(),
-           userActivity.activityType == NSUserActivityTypeBrowsingWeb,
-           let url = userActivity.webpageURL {
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let url = userActivity.webpageURL,
+           PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue() ||
+            (ApplicationState.isAthenaBackgroundHidden && ApplicationState.launchRole.promotesForExternalOpen([url])) {
             // Handoff is not an Apple event open, so it has no sender.
             handleExternalOpen(application, urls: [url], sourceAppBundleId: nil,
                                source: .system)

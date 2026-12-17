@@ -866,6 +866,13 @@ class WebContentViewController: NSViewController {
 
         // The task publisher never fires for a user Space (there is no task),
         // so the pill over a browser-reported drive follows this instead.
+        NotificationCenter.default.publisher(for: .athenaSidebarAvailabilityChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateAgentAnimationOverlay()
+                self?.updateAgentSpaceOverlay()
+            }
+            .store(in: &cancellables)
         AgentUserSpaceDriveRegistry.shared.driveStateChanged
             .receive(on: DispatchQueue.main)
             .sink { [weak self] tabId in
@@ -2935,6 +2942,7 @@ class WebContentViewController: NSViewController {
     }
 
     private func addWebContentView(_ contentView: NSView, tabId: Int) {
+        guard !AthenaTabCarrier.contains(contentView) else { return }
         // A page waiting, where a drop left it, for a split whose other pane
         // is not ready yet stays there; the split's arrival or the hold's
         // timeout moves it. Any other creation preview ends here, its page
@@ -4202,6 +4210,7 @@ class WebContentViewController: NSViewController {
             updateUserSpaceDriveOverlay()
             return
         }
+        agentSpaceOverlay.onSendToAthena = nil
         showAgentSpaceOverlay()
         var display = task
         // Live cursor state streams through `cursorMoved`; the side store
@@ -4229,6 +4238,13 @@ class WebContentViewController: NSViewController {
               AgentUserSpaceDriveRegistry.shared.record(forTabId: tabId) != nil else {
             hideAgentSpaceOverlay()
             return
+        }
+        agentSpaceOverlay.onSendToAthena = nil
+        if let tab = associatedTab, AgentDirectChannelRegistry.shared.embeddedBrowser.canOfferToAthena(tab) {
+            agentSpaceOverlay.onSendToAthena = { [weak self, weak tab] in
+                guard let tab, self?.associatedTab === tab else { return }
+                AgentDirectChannelRegistry.shared.embeddedBrowser.offerToAthena(tab)
+            }
         }
         showAgentSpaceOverlay()
         agentSpaceOverlay.update(with: userSpaceDriveDisplayTask(tabId: tabId))
@@ -4432,6 +4448,173 @@ extension NSView {
 /// once we write `nil` the observer fires again with `nil`, fails the
 /// PlusL match, and exits without further work.
 class WebContentHostView: NSView {
+    /// Only a direct page may lend its native view. The surface and sibling
+    /// pages remain in their original window. Keep DevTools' layout pause
+    /// separate so a late return cannot undo a new docking arrangement.
+    @MainActor
+    final class RemotePresentation {
+        private weak var host: WebContentHostView?
+        private weak var page: NSView?
+        private weak var window: NSWindow?
+        private enum State { case active, detaching, invalid, finished }
+        private var state = State.active
+        private var observation: CALayer?
+        fileprivate weak var inspector: NSPanel?
+        private var viewport = CGSize.zero
+
+        // Chromium supplies only the top-level page's compositor output.
+        // The hidden carrier remains the sole NSView child. A plain layer
+        // cannot become a responder or deliver a second set of input events.
+        fileprivate func observe(_ view: NSView, viewport size: CGSize) -> CALayer? {
+            guard matches(view), let host, let window, window.isVisible,
+                  size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+                  size.width <= 4096, size.height <= 4096 else { return nil }
+            if observation == nil {
+                host.wantsLayer = true
+                guard let parent = host.layer else { return nil }
+                let root = CALayer()
+                root.masksToBounds = true
+                parent.addSublayer(root)
+                observation = root
+            }
+            if size != viewport {
+                viewport = size
+                resizeObservation()
+            }
+            return observation
+        }
+
+        fileprivate func resizeObservation() {
+            guard let root = observation, let host, viewport.width > 0, viewport.height > 0 else { return }
+            let frame = host.bounds
+            let scale = min(frame.width / viewport.width, frame.height / viewport.height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            root.bounds = CGRect(origin: .zero, size: viewport)
+            root.position = CGPoint(x: frame.midX, y: frame.midY)
+            root.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+            CATransaction.commit()
+            #if ATHENA_LIVE_QA
+            if CommandLine.arguments.dropFirst().first == "--athena-live-check" {
+                NSLog("Handoff QA observation %d x %d in Phi window %d",
+                      Int(viewport.width), Int(viewport.height), host.window?.windowNumber ?? 0)
+            }
+            #endif
+        }
+
+        private func discardObservation() {
+            observation?.removeFromSuperlayer()
+            observation = nil
+        }
+
+        fileprivate init(host: WebContentHostView, page: NSView, window: NSWindow) {
+            self.host = host
+            self.page = page
+            self.window = window
+        }
+
+        func matches(_ view: NSView) -> Bool {
+            guard state == .active, let host, let window else { return false }
+            return page === view && host.remotePresentation === self && view.superview === host &&
+                host.subviews.count == 1 && view.window === window && host.window === window && !host.isFrameSyncPaused &&
+                !host.isHiddenOrHasHiddenAncestor && view.translatesAutoresizingMaskIntoConstraints
+        }
+
+        fileprivate func invalidate() {
+            discardObservation()
+            if state == .active { state = .invalid }
+        }
+
+        /// Chromium removes the local carrier during detach. Only this
+        /// synchronous removal may be followed by reinsertion. No callback
+        /// may reuse the lease or make the previous page current again.
+        @discardableResult
+        func finish(restore: Bool, detach: () -> Bool = { true }) -> Bool {
+            guard state == .active || state == .invalid else { return false }
+            let eligible = restore && page.map { matches($0) } == true
+            state = .detaching
+            discardObservation()
+            let detached = detach()
+            state = .finished
+            // Closing can synchronously deliver Chromium's detach callback.
+            // Release the lease first, even on a failed return or a park.
+            defer {
+                inspector?.close()
+                inspector = nil
+            }
+            if let page, WebContentHostView.presentation(of: page) === self {
+                // Admission requires a visible page. Undo the loan's hide
+                // independently of whether this host may mount it again.
+                // A replacement, a new parent or a DevTools layout owns its
+                // own visibility and must never be changed by a late return.
+                if page.superview == nil ||
+                    (page.superview === host && host?.remotePresentation === self &&
+                     host?.subviews.count == 1 && host?.isFrameSyncPaused == false) {
+                    page.isHidden = false
+                }
+                objc_setAssociatedObject(page, &WebContentHostView.presentationKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+            }
+            guard let host, host.remotePresentation === self else { return false }
+            host.remotePresentation = nil
+            host.presentationGeneration &+= 1
+            host.needsLayout = true
+            guard detached, eligible, let window, let page, host.window === window,
+                  !host.isFrameSyncPaused, !host.isHiddenOrHasHiddenAncestor,
+                  page.translatesAutoresizingMaskIntoConstraints else { return false }
+            if page.superview == nil {
+                guard host.subviews.isEmpty else { return false }
+                page.frame = host.contentFrame
+                host.addSubview(page)
+            }
+            guard page.superview === host, page.window === window,
+                  host.subviews.count == 1, host.remotePresentation == nil else { return false }
+            page.frame = host.contentFrame
+            page.isHidden = false
+            return true
+        }
+    }
+
+    // The marker travels with the page if AppKit reparents it before the
+    // owner observes revocation. No other host may lend or place that page.
+    private static var presentationKey: UInt8 = 0
+    private static func presentation(of view: NSView) -> RemotePresentation? {
+        objc_getAssociatedObject(view, &presentationKey) as? RemotePresentation
+    }
+    private var remotePresentation: RemotePresentation?
+    /// Even a round trip within the same AppKit pass recreates a surface item.
+    private(set) var presentationGeneration: UInt64 = 0
+
+    func beginRemotePresentation(of page: NSView) -> RemotePresentation? {
+        guard remotePresentation == nil, Self.presentation(of: page) == nil, !isFrameSyncPaused,
+              let window, page.window === window, page.superview === self,
+              subviews.count == 1, page.translatesAutoresizingMaskIntoConstraints,
+              !page.isHiddenOrHasHiddenAncestor else { return nil }
+        let lease = RemotePresentation(host: self, page: page, window: window)
+        remotePresentation = lease
+        objc_setAssociatedObject(page, &Self.presentationKey, lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return lease
+    }
+
+    @objc(phiObservationLayerForPage:viewport:)
+    func observationLayer(for page: NSView, viewport: NSSize) -> CALayer? {
+        remotePresentation?.observe(page, viewport: viewport)
+    }
+
+    static func trackRemoteInspector(_ panel: NSPanel, for page: NSView) -> Bool {
+        guard let lease = presentation(of: page), lease.matches(page) else { return false }
+        lease.inspector = panel
+        return true
+    }
+
+    static func isRemotelyPresented(_ page: NSView) -> Bool {
+        presentation(of: page) != nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { remotePresentation?.invalidate() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     var isFrameSyncPaused = false
     var enclosesFractionalBounds = false {
         didSet {
@@ -4464,6 +4647,7 @@ class WebContentHostView: NSView {
     }
 
     override func willRemoveSubview(_ subview: NSView) {
+        Self.presentation(of: subview)?.invalidate()
         removeFilterObserver(from: subview)
         super.willRemoveSubview(subview)
     }
@@ -4523,8 +4707,9 @@ class WebContentHostView: NSView {
     override func layout() {
         super.layout()
         guard !isFrameSyncPaused else { return }
+        remotePresentation?.resizeObservation()
         let target = contentFrame
-        for subview in subviews where subview.translatesAutoresizingMaskIntoConstraints {
+        for subview in subviews where subview.translatesAutoresizingMaskIntoConstraints && !Self.isRemotelyPresented(subview) {
             if subview.frame != target {
                 subview.frame = target
             }
@@ -4555,5 +4740,52 @@ final class PageCardPaneView: NSView {
             }
         }
         super.layout()
+    }
+}
+
+// Keep a borrowed page mounted while its browser window presents another
+// tab. The private carrier is never ordered onscreen and has no Chromium
+// window ID. Moving WebContents between browsers would drop its driver.
+@MainActor
+final class AthenaTabCarrier {
+    private final class Host: WebContentHostView {}
+    private let host: Host
+    private let panel: NSWindow
+    private weak var source: WebContentHostView?
+    private weak var page: NSView?
+    weak var sourceWindow: NSWindow?
+
+    static func contains(_ page: NSView) -> Bool { page.superview is Host }
+
+    init?(page: NSView) {
+        guard let source = page.superview as? WebContentHostView,
+              let window = source.window, source.subviews.count == 1,
+              !source.isFrameSyncPaused, !page.isHiddenOrHasHiddenAncestor,
+              !WebContentHostView.isRemotelyPresented(page) else { return nil }
+        self.source = source
+        self.sourceWindow = window
+        self.page = page
+        let frame = NSRect(origin: .zero, size: page.frame.size)
+        host = Host(frame: frame)
+        panel = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isExcludedFromWindowsMenu = true
+        panel.contentView = host
+        page.removeFromSuperview()
+        host.addSubview(page)
+        page.frame = host.bounds
+    }
+
+    func releasePage(restoreHere: Bool) {
+        if let page, page.superview === host {
+            page.removeFromSuperview()
+            if restoreHere, let source, let sourceWindow,
+               source.window === sourceWindow, source.subviews.isEmpty {
+                page.frame = source.contentFrame
+                source.addSubview(page)
+                page.isHidden = false
+            }
+        }
+        panel.close()
     }
 }

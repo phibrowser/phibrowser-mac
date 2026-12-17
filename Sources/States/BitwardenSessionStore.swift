@@ -94,7 +94,10 @@ enum BitwardenSessionStore {
         ]
         base.merge(useDataProtection) { current, _ in current }
         let update = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return }
+        if update == errSecSuccess {
+            AppLogInfo("[BitwardenSessionStore] updated")
+            return
+        }
         if update != errSecItemNotFound {
             AppLogError("[BitwardenSessionStore] SecItemUpdate failed: \(describe(update))")
             return
@@ -105,7 +108,9 @@ enum BitwardenSessionStore {
         // iCloud. Honored because this is the data-protection keychain.
         create[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let add = SecItemAdd(create as CFDictionary, nil)
-        if add != errSecSuccess {
+        if add == errSecSuccess {
+            AppLogInfo("[BitwardenSessionStore] saved")
+        } else {
             AppLogError("[BitwardenSessionStore] SecItemAdd failed: \(describe(add))")
         }
     }
@@ -123,16 +128,23 @@ enum BitwardenSessionStore {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let data = item as? Data else {
-            if status != errSecItemNotFound {
+            if status == errSecItemNotFound {
+                AppLogInfo("[BitwardenSessionStore] missing")
+            } else {
                 AppLogError("[BitwardenSessionStore] read failed: \(describe(status))")
             }
             return nil
         }
-        return try? JSONDecoder().decode(BitwardenPersistedSession.self, from: data)
+        guard let session = try? JSONDecoder().decode(BitwardenPersistedSession.self, from: data) else {
+            AppLogWarn("[BitwardenSessionStore] malformed")
+            return nil
+        }
+        AppLogInfo("[BitwardenSessionStore] loaded")
+        return session
     }
 
-    /// Removes the persisted session (logout, or when a restore reveals it is
-    /// stale). Idempotent — a missing item is not an error.
+    /// Removes the persisted session after logout or account cleanup.
+    /// Idempotent — a missing item is not an error.
     static func clear() {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

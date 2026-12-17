@@ -242,7 +242,8 @@ class BrowserWindowController {
         profileId = profile
         browserType = type
     }
-    func closeChromiumWindow() { tabs.removeAll() }
+    var hostCloseCount = 0
+    func closeChromiumWindow() { hostCloseCount += 1; tabs.removeAll() }
 }
 final class BrowserWindowControllersManager {
     static let shared = BrowserWindowControllersManager()

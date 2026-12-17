@@ -2893,6 +2893,8 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// persistence, once, on explicit handback to the user.
 - (nullable NSDictionary<NSString *, id> *)createAthenaSidebarWithProfileId:(NSString *)profileId
     NS_SWIFT_NAME(createAthenaSidebar(profileId:));
+- (nullable NSDictionary<NSString *, id> *)createIncognitoAthenaSidebar
+    NS_SWIFT_NAME(createIncognitoAthenaSidebar());
 - (BOOL)promoteAthenaSidebarWindow:(int64_t)windowId
     NS_SWIFT_NAME(promoteAthenaSidebar(windowId:));
 

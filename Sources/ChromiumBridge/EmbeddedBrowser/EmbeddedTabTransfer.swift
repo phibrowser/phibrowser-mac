@@ -116,6 +116,33 @@ extension EmbeddedBrowserSession {
         AppLogInfo("[AthenaSidebar] offer=\(token) tab=\(tab.guid) window=\(tab.windowId)")
     }
 
+    /// A foreground insertion with no Athena owner must not unmount a
+    /// live surface. A real child parks its opener before this callback.
+    /// Leave the tab-strip mutation before moving the unrelated tab using
+    /// Chromium's existing same-profile window move.
+    func divertUnexpectedFocus(_ tab: Tab, in controller: BrowserWindowController) -> Bool {
+        guard let slot = controller.slot, slot.isAthenaSidebarHidden,
+              let page = sidebarTabs.values.first(where: {
+                  $0.controller === controller && !$0.borrowed && $0.hosted != nil
+              }), let original = page.original, original !== tab,
+              controller.browserState.focusingTab === original,
+              !sidebarTabs.values.contains(where: { $0.original === tab }) else { return false }
+        DispatchQueue.main.async { [weak self, weak controller, weak tab, weak page] in
+            guard let self, let controller, let tab, let page,
+                  self.sidebarTabs[page.owner] === page, page.hosted != nil,
+                  controller.slot === slot, slot.isAthenaSidebarHidden, !slot.isTearingDown,
+                  page.original === original, page.permitted(),
+                  controller.browserState.tabs.contains(where: { $0 === original }),
+                  controller.browserState.tabs.contains(where: { $0 === tab }),
+                  !self.sidebarTabs.values.contains(where: { $0.original === tab }),
+                  let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+            original.webContentWrapper?.setAsActiveTab()
+            bridge.moveTabsToNewWindow(withWindowId: Int64(controller.windowId),
+                                       tabIds: [NSNumber(value: tab.guid)])
+        }
+        return true
+    }
+
     // Called before the foreground-tab notification can unmount its
     // opener. A browser-created child must carry a real opener identity.
     func sidebarChildCreated(_ child: Tab, openerID: Int, foreground: Bool) {

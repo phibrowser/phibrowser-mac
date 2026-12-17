@@ -68,6 +68,24 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
         return constructed
     }
 
+    func testGroupDropUsesVisibleGapWhileLoanKeepsItsPosition() throws {
+        let state = try makeBrowserState()
+        let tabs = seed(state: state, tabs: [
+            (0, "https://loan.example", nil),
+            (1, "https://one.example", "A"),
+            (2, "https://two.example", "A"),
+            (3, "https://three.example", nil),
+            (4, "https://four.example", nil),
+        ])
+        tabs[0].isLentToAthena = true
+        state.updateNormalTabs()
+        state.moveNormalTabSlice(memberIds: [1, 2], to: 4)
+        XCTAssertEqual(state.normalTabs.map(\.guid), [3, 4, 1, 2])
+        tabs[0].isLentToAthena = false
+        state.updateNormalTabs()
+        XCTAssertEqual(state.normalTabs.map(\.guid), [0, 3, 4, 1, 2])
+    }
+
     // MARK: - moveNormalTabSlice
 
     func testMoveNormalTabSlice_movesContiguousMembersToTail_preservingMemberOrder() throws {

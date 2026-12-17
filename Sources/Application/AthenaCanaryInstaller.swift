@@ -74,6 +74,16 @@ enum AthenaCanaryInstaller {
         }
     }
 
+    // Only discovery may skip unreadable or non-numeric versions. An
+    // installation being replaced or stopped must pass the strict parser.
+    static func reusableCandidate(in verifiedURLs: some Sequence<URL>, minimum: UInt64) -> (URL, UInt64)? {
+        for url in verifiedURLs {
+            guard let build = try? Build(at: url), build.paired, build.number >= minimum else { continue }
+            return (url, build.number)
+        }
+        return nil
+    }
+
     private static func bundledBuild(in archive: URL) throws -> UInt64 {
         let unzip = Process()
         unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
@@ -109,12 +119,9 @@ enum AthenaCanaryInstaller {
         // never replace it with an embedded release.
         guard !isLocalTrial(bundle), let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
         let build = try bundledBuild(in: archive)
-        for url in candidates where verified(url) {
-            let installed = try Build(at: url)
-            if installed.paired && installed.number >= build {
-                let stopped = try await stopOlderInstances(installed.number)
-                return Prepared(url: url, stoppedOlderInstance: stopped)
-            }
+        if let (url, number) = reusableCandidate(in: candidates.lazy.filter(verified), minimum: build) {
+            let stopped = try await stopOlderInstances(number)
+            return Prepared(url: url, stoppedOlderInstance: stopped)
         }
         try Task.checkCancellation()
         guard try FileSystemUtils.sha256Hex(for: archive) == digest else { throw CocoaError(.fileReadCorruptFile) }

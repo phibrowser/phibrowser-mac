@@ -142,6 +142,7 @@ final class SpaceManager {
     func reclaimMintedSlot(_ slot: SpaceWindowSlot, mintedForThisAttempt: Bool) {}
 }
 final class SpaceWindowSlot {
+    var isTearingDown = false
     var returned: String?
     var isAthenaSidebarHidden = false
     weak var visibleController: SpaceSessionWindowController?
@@ -221,7 +222,12 @@ class BrowserWindowController {
     var isIncognito: Bool { browserType == .incognitoSpace }
     var isAgentSpace = false, isKioskWindow = false
     var contentSurfaceView: Int?
-    var tabs = [Tab]()
+    var athenaNewTabPending = false
+    var tabs = [Tab]() {
+        didSet {
+            if tabs.contains(where: { !$0.isLentToAthena }) { athenaNewTabPending = false }
+        }
+    }
     private weak var selected: Tab?
     var focusingTab: Tab? { selected ?? tabs.first }
     var normalTabs = [Tab]()
@@ -261,7 +267,11 @@ final class ChromiumLauncher {
     }
     func createNewTabStrictly(withUrl url: String, windowId: Int64, focusAfterCreate: Bool) -> Bool {
         guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return false }
-        window.tabs.append(Tab(Int(windowId), window.profileId, url))
+        let guid: Int? = url == "chrome://newtab/" ? 7000 + window.tabs.count : nil
+        let tab = Tab(Int(windowId), window.profileId, url, guid: guid)
+        window.tabs.append(tab)
+        window.updateNormalTabs()
+        if focusAfterCreate { window.focusTabWithTabId(tab.guid) }
         return true
     }
 }

@@ -244,7 +244,9 @@ for replacement. A newer incompatible destination is preserved and the UI
 asks for a browser update. Check again under the installer lock in case a
 second installer won the race during shutdown. A running newer incompatible
 companion also prevents the switch. Without a package, the developer
-workflow below keeps its previous behavior.
+workflow below keeps its previous behavior. Since 2026-12-17 candidate
+discovery skips unreadable or non-numeric versions. Replacement and
+termination still require verifiable version ordering.
 
 A browser built without the ZIP and its digest, such as a developer's Debug
 build with `ATHENA_CANARY_TRIAL`, has no build to require and installs
@@ -371,6 +373,12 @@ An acknowledgement is accepted only while the same tab, profile, driver,
 requester and reclaim still exist. Unsupported drivers and ambiguous
 owners cannot confirm a transfer. The existing reclaim can remain in
 effect after an unsuccessful transfer. Hand back using the browser UI.
+As of 2026-12-17, timeout, disconnect and return retire the preview
+claim. The matching driver receives one release on the end of the
+takeover. Its disconnect cancels that observation. Run
+`bash Tests/AthenaHandoff/check.sh` for the isolated timeout and release
+checks. Ending a lease releases its hidden page and floating inspector
+even when the host has switched to another page.
 
 Direct Sentinel agents retain the existing first-party predicate. For
 an Athena-owned driver, the connection also needs a live audit-token
@@ -583,8 +591,12 @@ socket remains the normal profile's `CDPAgentSocket` pointer.
 Document, temporary Space and background launches use an accessory app
 that cannot activate itself. A temporary Space can only become visible
 through explicit handback. Reopening a background daily browser or handing
-a page back restores the regular activation policy. Hidden daily browsers
-quit gracefully if the parent exits. Sparkle starts only after promotion.
+a page back restores the regular activation policy. Since 2026-12-17, ordinary external web and file opens also promote
+a hidden daily browser after handling authentication callbacks. Disposable
+roles keep their own store and skip shared account restore pointers,
+import markers and default Space changes. Chromium f37025ac7cc2 excludes
+private hosts from default tab restoration, URL and extension routing.
+Hidden daily browsers quit gracefully if the parent exits. Sparkle starts only after promotion.
 Each sidebar session keeps its own shell hidden even when the daily browser
 already has a foreground window. Only an explicit return releases that
 session's visibility restriction.
@@ -657,11 +669,17 @@ invalidate its remote attachment.
 
 The normal tab strip and sidebar omit lent tabs while preserving their
 place in the canonical order. The agent inventory still includes them.
-Phi focuses an available sibling, or orders out a window with no local
-tabs to show. Parking and resuming operate on the carrier independently
-of local selection. Explicit return activates the original tab. Losing
-the connection restores the row without replacing a selected sibling.
-A source window hidden for a single page returns without taking key.
+Since 2026-12-17, lending a tab keeps the source shell available to
+its other Spaces. Phi selects the next local tab, then the previous
+one. If all remaining tabs are lent, even after a sibling closes,
+it requests one foreground New Tab in the exact original window after
+Chromium finishes its current mutation. A private sidebar host never
+receives that fallback. Returning the loan preserves the New Tab because
+the user may already have navigated it. Group moves translate visible
+insertion positions back to the full order before splicing.
+Parking and resuming are independent of local selection. Explicit return
+activates the original tab. Disconnect restores the row without changing
+the current selection.
 All paths release the original page without closing it or navigating.
 
 The isolated sidebar suite covers single and multiple tab loans, a local

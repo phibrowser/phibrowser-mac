@@ -447,24 +447,17 @@ final class KeyEnvelopeAPIClient {
     }
 
     /// Whether the sync server this build talks to has the reset-request routes
-    /// (`/keys/v1/reset-requests`, PHI-2002) and the fresh sign-in claim they check. Staging
-    /// has them. Production does not yet: a request there answers 404 without a code, which
-    /// leaves an error page and a journal that cannot be cancelled. While this is false the
-    /// setup window does not offer **Start over without the old data**
-    /// (`KeyLayerViewModel.canStartOver`).
+    /// (`/keys/v1/reset-requests`, PHI-2002) and the fresh sign-in claim they check. Both
+    /// servers have them: staging since 2026-12-01, production since 2026-12-09 (sync-service
+    /// with the routes, the core-service reset notice and the Auth0 `auth_time` Action), so
+    /// every build offers **Start over without the old data**
+    /// (`KeyLayerViewModel.canStartOver`) and answers such a request
+    /// (`SyncResetApprovalCenter`, `DeviceApprovalService`).
     ///
-    /// Follows `syncBaseURL` branch for branch. Make the production branch true once
-    /// sync-service with the routes, the core-service reset notice and the Auth0 `auth_time`
-    /// Action are live in production.
-    static var resetRequestsAvailable: Bool {
-        #if DEBUG
-        return AuthManager.useStagingAuth0
-        #elseif NIGHTLY_BUILD
-        return true
-        #else
-        return false
-        #endif
-    }
+    /// Kept as the one switch for the whole feature. A server without the routes answers 404
+    /// without a code, which leaves an error page and a journal that cannot be cancelled, so
+    /// a build for such a server must make this false.
+    static var resetRequestsAvailable: Bool { true }
 
     private var baseURL: String { Self.syncBaseURL }
 

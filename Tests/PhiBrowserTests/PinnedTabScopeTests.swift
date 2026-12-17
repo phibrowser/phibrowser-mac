@@ -731,6 +731,49 @@ final class PinnedTabScopeTests: XCTestCase {
         XCTAssertTrue(store.getAllPinnedTabs(for: "Default", spaceId: "space-b").isEmpty)
     }
 
+    func testStoredFaviconUpdateSkipsSnapshotReload() async throws {
+        let store = try makeStore()
+        _ = try seedProfilesAndSpaces(in: store)
+        store.createPinnedTab(
+            guid: "pin",
+            url: "https://pin.example",
+            title: "Pin",
+            profileId: "Default",
+            spaceId: "space-a"
+        )
+        await flushWrites(store)
+        try drainMainQueue()
+
+        var snapshots: [[String]] = []
+        var faviconRows: [[Data?]] = []
+        store.pinnedTabsPublisher(
+            for: "Default",
+            spaceId: "space-a",
+            onFaviconChange: { faviconRows.append($0.map(\.favicon)) }
+        )
+        .sink { snapshots.append($0.map(\.guid)) }
+        .store(in: &cancellables)
+        XCTAssertEqual(snapshots, [["pin"]])
+
+        store.updatePinnedTabFavicon("pin", favicon: Data([1, 2, 3]), sourceURLString: "https://pin.example")
+        await flushWrites(store)
+        try waitUntil { faviconRows.count == 1 }
+        try drainMainQueue()
+        XCTAssertEqual(faviconRows, [[Data([1, 2, 3])]])
+        XCTAssertEqual(snapshots.count, 1)
+
+        store.updatePinnedTab(
+            resolving: "pin",
+            profileId: "Default",
+            spaceId: "space-a",
+            url: try XCTUnwrap(URL(string: "https://pin.example")),
+            title: "Renamed"
+        )
+        await flushWrites(store)
+        try waitUntil { snapshots.count == 2 }
+        XCTAssertEqual(faviconRows.count, 1)
+    }
+
     func testSpacePublisherIgnoresOtherSpaceWritesAndEmitsAfterScopeChange() async throws {
         let store = try makeStore()
         _ = try seedProfilesAndSpaces(in: store)

@@ -34,7 +34,9 @@ for instance in [false, true] {
     let target: AnyClass = instance ? Probe.self : object_getClass(Probe.self)!
     for method in UnsafeBufferPointer(start: list, count: Int(count)) {
         let selector = method.name!
-        markers.append(NSStringFromSelector(selector))
+        // Release preflight intentionally accepts a framework without developer support.
+        let name = NSStringFromSelector(selector)
+        if name != "openDevelopmentView:bootstrap:send:service:width:height:" { markers.append(name) }
         class_addMethod(target, selector, unused, method.types)
         let receiver: AnyObject = instance ? Probe() : Probe.self
         require(PhiGuestMethodMatches(receiver, selector), "Signature mismatch for \(selector)")

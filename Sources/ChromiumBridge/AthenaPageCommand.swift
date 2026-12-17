@@ -18,10 +18,12 @@ enum AthenaPageCommand {
     struct Document {
         let url: String
         let playerURL: String?
+        let developmentBootstrap: String?
         let reader: Bool
         var size: Size
     }
     case open(String, Document)
+    case refuseDevelopment(String)
     case resize(String, Size)
     case close(String)
     case reply(String, String, Data?)
@@ -48,6 +50,21 @@ enum AthenaPageCommand {
             self = .event(id, json)
             return
         }
+        if op == "open", fields["kind"] as? String == "developmentChat" {
+            // A bad local configuration must leave the other documents intact.
+            guard fields.count == 8, let address = fields["url"] as? String,
+                  Self.validDevelopmentURL(address),
+                  let reader = fields["reader"] as? NSNumber, CFGetTypeID(reader) == CFBooleanGetTypeID(),
+                  !reader.boolValue, let bootstrap = fields["bootstrap"] as? String,
+                  (1...1024 * 1024).contains(bootstrap.utf8.count), !bootstrap.utf8.contains(0),
+                  let width = Self.dimension(fields["width"]), let height = Self.dimension(fields["height"]) else {
+                self = .refuseDevelopment(id)
+                return
+            }
+            self = .open(id, Document(url: address, playerURL: nil, developmentBootstrap: bootstrap,
+                                      reader: false, size: Size(width: width, height: height)))
+            return
+        }
         guard line.count < 8192 else { return nil }
         if op == "close", fields.count == 2 {
             self = .close(id)
@@ -64,7 +81,8 @@ enum AthenaPageCommand {
               let reader = fields["reader"] as? NSNumber, CFGetTypeID(reader) == CFBooleanGetTypeID(),
               let url = fields["url"] as? String,
               Self.validDocument(url, reader: reader.boolValue, player: player) else { return nil }
-        self = .open(id, Document(url: url, playerURL: player, reader: reader.boolValue, size: size))
+        self = .open(id, Document(url: url, playerURL: player, developmentBootstrap: nil,
+                                  reader: reader.boolValue, size: size))
     }
 
     private static func identifier(_ value: Any?) -> String? {
@@ -76,6 +94,17 @@ enum AthenaPageCommand {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               let size = number as? Int32, (1...4096).contains(size) else { return nil }
         return size
+    }
+
+    private static func validDevelopmentURL(_ address: String) -> Bool {
+        // Check the literal authority before Foundation can normalize local aliases.
+        let syntax = #"\Ahttps?://(?:localhost|127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}(?:[/?].*)?\z"#
+        guard address.utf8.count < 8192,
+              address.utf8.allSatisfy({ (33...126).contains($0) && $0 != 92 && $0 != 35 }),
+              address.range(of: syntax, options: .regularExpression) != nil,
+              let url = URL(string: address, encodingInvalidCharacters: false),
+              let port = url.port else { return false }
+        return (1...65535).contains(port) && port != (url.scheme == "http" ? 80 : 443)
     }
 
     private static func validDocument(_ address: String, reader: Bool, player: String?) -> Bool {

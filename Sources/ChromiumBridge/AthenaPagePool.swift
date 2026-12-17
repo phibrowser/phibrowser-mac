@@ -99,8 +99,13 @@ final class AthenaPagePool: NSObject {
 
     private func receive(_ command: AthenaPageCommand) {
         switch command {
+        case let .refuseDevelopment(id):
+            guard pages[id] == nil else { finish(54) }
+            reply(id, .failed)
         case let .open(id, document):
-            guard pages[id] == nil, pages.count < 32 else { finish(54) }
+            guard pages[id] == nil else { finish(54) }
+            if document.developmentBootstrap != nil && pages.count >= 32 { return reply(id, .failed) }
+            guard pages.count < 32 else { finish(54) }
             pages[id] = .pending(document)
             if channel != nil { attach(id, document) }
         case let .resize(id, size):
@@ -127,11 +132,20 @@ final class AthenaPagePool: NSObject {
     }
 
     private func attach(_ id: String, _ doc: AthenaPageCommand.Document) {
-        guard let channel, let child = PhiOpenAthenaView(channel, doc.url, doc.playerURL,
-            { [weak self] method, data, reply in
-                guard let self else { reply(nil); return }
-                self.send(id, method: method, data: data, reply: reply)
-            }, "com.phibrowser.athena.view." + id, doc.reader, doc.size.width, doc.size.height) else {
+        guard let channel else { return end(id, .failed) }
+        let send: PhiDocumentSend = { [weak self] method, data, reply in
+            guard let self else { reply(nil); return }
+            self.send(id, method: method, data: data, reply: reply)
+        }
+        let service = "com.phibrowser.athena.view." + id
+        let child: Any?
+        if let bootstrap = doc.developmentBootstrap {
+            child = PhiOpenDevelopmentView(channel, doc.url, bootstrap, send, service, doc.size.width, doc.size.height)
+        } else {
+            child = PhiOpenAthenaView(channel, doc.url, doc.playerURL, send, service,
+                                       doc.reader, doc.size.width, doc.size.height)
+        }
+        guard let child else {
             end(id, .failed)
             return
         }

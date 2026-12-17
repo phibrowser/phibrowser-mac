@@ -35,6 +35,14 @@ func PhiConnectAthenaPool() -> Any? {
     trace("connected")
     return Pool()
 }
+typealias PhiDocumentSend = (String, Data, @escaping (Data?) -> Void) -> Void
+func PhiOpenDevelopmentView(_ pool: Any, _ address: String, _ bootstrap: String,
+                            _ send: @escaping PhiDocumentSend, _ service: String,
+                            _ width: Int32, _ height: Int32) -> Any? {
+    guard CommandLine.arguments.contains("--verified-debug-host") else { return nil }
+    trace("development \(bootstrap.utf8.count)")
+    return PhiOpenAthenaView(pool, address, nil, send, service, false, width, height)
+}
 func PhiOpenAthenaView(_ pool: Any, _ address: String, _ playerURL: String?,
                        _ send: @escaping (String, Data, @escaping (Data?) -> Void) -> Void, _ service: String,
                        _ reader: Bool, _ width: Int32, _ height: Int32) -> Any? {

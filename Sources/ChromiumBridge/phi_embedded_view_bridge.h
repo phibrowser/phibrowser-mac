@@ -14,6 +14,7 @@ typedef NS_OPTIONS(NSUInteger, PhiEmbeddedViewCapability) {
   PhiEmbeddedViewInheritedChannel = 1 << 0,
   PhiEmbeddedViewDocumentPool = 1 << 1,
   PhiEmbeddedViewPairedSurface = 1 << 2,
+  PhiEmbeddedViewDevelopmentChat = 1 << 3,
 };
 
 // Called on the main thread. Reply once on that thread with raw bytes, or
@@ -58,6 +59,12 @@ typedef void (^PhiEmbeddedViewSend)(NSString* method,
                                  reader:(BOOL)reader
                                   width:(int)width
                                  height:(int)height;
+- (nullable instancetype)openDevelopmentView:(NSString*)address
+                                   bootstrap:(NSString*)bootstrap
+                                        send:(PhiEmbeddedViewSend)send
+                                     service:(NSString*)service
+                                       width:(int)width
+                                      height:(int)height;
 - (BOOL)pushAthenaEvent:(NSString*)json;
 
 // Paired browser. The caller owns the borrowed view and restores its parent

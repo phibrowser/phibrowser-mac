@@ -24,6 +24,7 @@ enum {
     PhiGuestInheritedChannel = PhiEmbeddedViewInheritedChannel,
     PhiGuestDocumentPool = PhiEmbeddedViewDocumentPool,
     PhiGuestPairedSurface = PhiEmbeddedViewPairedSurface,
+    PhiGuestDevelopmentChat = PhiEmbeddedViewDevelopmentChat,
 };
 
 // Compare against this architecture's protocol encoding, including BOOL.
@@ -101,6 +102,24 @@ static inline id _Nullable PhiOpenAthenaView(id pool, NSString *address, NSStrin
     id child = [(id<PhiGuestViewProvider>)pool openAthenaView:address playerURL:playerURL
                                                         send:send service:service
                                                       reader:reader width:width height:height];
+    return PhiCheckGuest(child, YES);
+}
+
+// Only inspect metadata from the code-signing subsystem after validation.
+static inline BOOL PhiSignedHostEnablesDevelopmentChat(NSDictionary * _Nullable plist) {
+    return [plist[@"CFBundleIdentifier"] isEqual:@"com.phibrowser.canary.athena"] &&
+           plist[@"AthenaDevelopmentChat"] == (__bridge id)kCFBooleanTrue;
+}
+
+// Captured when the inherited channel's parent is verified at launch.
+extern BOOL PhiDevelopmentChatAllowed(void);
+
+static inline id _Nullable PhiOpenDevelopmentView(id pool, NSString *address, NSString *bootstrap,
+                                                  PhiDocumentSend send, NSString *service, int width, int height) {
+    if (!PhiDevelopmentChatAllowed() || !PhiEmbeddedViewProvider(PhiGuestDevelopmentChat) ||
+        !PhiGuestMethodMatches(pool, @selector(openDevelopmentView:bootstrap:send:service:width:height:))) return nil;
+    id child = [(id<PhiGuestViewProvider>)pool openDevelopmentView:address bootstrap:bootstrap
+                                                            send:send service:service width:width height:height];
     return PhiCheckGuest(child, YES);
 }
 

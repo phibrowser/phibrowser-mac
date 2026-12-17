@@ -8,6 +8,9 @@ static NSUInteger capabilities = 7;
 static int consumed;
 static NSString *expectedPeer;
 static BOOL allowPeer = YES;
+static BOOL developmentAllowed;
+static int developmentCalls;
+BOOL PhiDevelopmentChatAllowed(void) { return developmentAllowed; }
 mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 
 @interface Page : NSObject
@@ -31,6 +34,13 @@ mach_port_t PhiTakeGuestPort(void) { ++consumed; return 10; }
 @interface Pool : NSObject
 @end
 @implementation Pool
+- (id)openDevelopmentView:(NSString *)address bootstrap:(NSString *)bootstrap
+                     send:(PhiDocumentSend)send service:(NSString *)service width:(int)width height:(int)height {
+    assert([bootstrap isEqualToString:@"probe"] && width == 42 && height == 63);
+    ++developmentCalls;
+    if (incompatible) return [IncompatiblePage new];
+    return [Page new];
+}
 - (id)openAthenaView:(NSString *)address playerURL:(NSString *)playerURL
                 send:(PhiDocumentSend)send service:(NSString *)service
               reader:(BOOL)reader width:(int)width height:(int)height {
@@ -90,5 +100,36 @@ int main(int argc, const char *argv[]) {
         incompatible = YES;
         assert(!PhiOpenAthenaView(pool, @"", nil, send, @"", YES, 1, 2));
         assert(detached == 2);
+
+        NSDictionary *canary = @{@"CFBundleIdentifier": @"com.phibrowser.canary.athena",
+                                 @"AthenaDevelopmentChat": @YES};
+        assert(PhiSignedHostEnablesDevelopmentChat(canary));
+        assert(!PhiSignedHostEnablesDevelopmentChat(nil));
+        NSMutableDictionary *other = [canary mutableCopy];
+        other[@"CFBundleIdentifier"] = @"com.phibrowser.athena";
+        assert(!PhiSignedHostEnablesDevelopmentChat(other));
+        other = [canary mutableCopy];
+        for (id flag in @[@NO, @1, @"true"]) {
+            other[@"AthenaDevelopmentChat"] = flag;
+            assert(!PhiSignedHostEnablesDevelopmentChat(other));
+        }
+        [other removeObjectForKey:@"AthenaDevelopmentChat"];
+        assert(!PhiSignedHostEnablesDevelopmentChat(other));
+
+        incompatible = NO;
+        NSString *url = @"http://localhost:18941/";
+        developmentAllowed = YES;
+        assert(!PhiOpenDevelopmentView(pool, url, @"probe", send, @"", 42, 63));
+        capabilities |= PhiGuestDevelopmentChat;
+        developmentAllowed = NO;
+        assert(!PhiOpenDevelopmentView(pool, url, @"probe", send, @"", 42, 63));
+        developmentAllowed = YES;
+        assert(!PhiOpenDevelopmentView([NSObject new], url, @"probe", send, @"", 42, 63));
+        assert(developmentCalls == 0);
+        child = PhiOpenDevelopmentView(pool, url, @"probe", send, @"", 42, 63);
+        assert(child && developmentCalls == 1 && PhiDetachGuest(child) && detached == 3);
+        incompatible = YES;
+        assert(!PhiOpenDevelopmentView(pool, url, @"probe", send, @"", 42, 63));
+        assert(developmentCalls == 2 && detached == 4);
     }
 }

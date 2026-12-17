@@ -266,6 +266,13 @@ final class ChromiumLauncher {
         return ["windowId": NSNumber(value: id), "window": manager.windows[id]!.lifecycleWindow!,
                 "profileId": profileId, "windowType": NSNumber(value: type.rawValue)]
     }
+    var relocated = [Int]()
+    func moveTabsToNewWindow(withWindowId windowId: Int64, tabIds: [NSNumber]) {
+        guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return }
+        let ids = tabIds.map(\.intValue)
+        relocated.append(contentsOf: ids)
+        window.tabs.removeAll { ids.contains($0.guid) }
+    }
     func createNewTabStrictly(withUrl url: String, windowId: Int64, focusAfterCreate: Bool) -> Bool {
         guard let window = BrowserWindowControllersManager.shared.controller(for: Int(windowId)) else { return false }
         let guid: Int? = url == "chrome://newtab/" ? 7000 + window.tabs.count : nil

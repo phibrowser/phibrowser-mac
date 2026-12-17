@@ -26,7 +26,7 @@ parts={'PRODUCTION_TYPES':block(authority, 'enum OmniboxNativeQueryError:')+'\n'
        'PRODUCTION_METHODS':'\n'.join(methods)}
 parts['PRODUCTION_BOOKMARK_EVIDENCE'] = bookmark[bookmark.index('private final class BookmarkSaveEvidence'):] if 'private final class BookmarkSaveEvidence' in bookmark else ''
 manager=(root/'Sources/UserInterface/Sidebar/TabList/BookmarkModel.swift').read_text()
-parts['PRODUCTION_VISIT_PROJECTION'] = block(manager, '    private func applyLastSeenUpdates(')
+parts['PRODUCTION_VISIT_PROJECTION'] = block(manager, '    private func applyRowMetadataUpdates(')
 text=(root/'Tests/BookmarkNotifications/main.swift').read_text()
 for key,value in parts.items():text=text.replace('/* '+key+' */',value)
 text += '\n' + (root/'Tests/BookmarkNotifications/Background.swift').read_text()

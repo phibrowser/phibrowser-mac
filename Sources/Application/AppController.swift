@@ -372,6 +372,7 @@ import PostHog
             captureApplicationOpened()
             observeApplicationActivationForAnalytics()
             captureUserDefaultsSnapshot()
+            SaveForLaterService.captureLibrarySnapshot()
         } else {
             AppLogInfo("PostHog: project token or host not set in PostHogConfig.generated.swift; skipping init")
         }

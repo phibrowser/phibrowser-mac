@@ -244,6 +244,151 @@ final class PhiScriptingServiceTests: XCTestCase {
         ])
     }
 
+    func testActivateWindowRequiresAListedSystemWindow() {
+        let recorder = Recorder()
+        let service = makeService(recorder: recorder)
+
+        let stale = service.activateWindow(systemWindowId: 999)
+        let valid = service.activateWindow(systemWindowId: 503)
+
+        XCTAssertEqual(errorCode(in: stale), "window_not_found")
+        XCTAssertEqual(valid["ok"] as? Bool, true)
+        XCTAssertEqual(recorder.calls, ["activate-window:503"])
+    }
+
+    func testAddSplitViewRefusesAFullSplitWithAKnownCodeAndReason() throws {
+        let recorder = Recorder()
+        var dependencies = makeDependencies(recorder: recorder)
+        dependencies.snapshot = {
+            let snapshot = self.makeSnapshot()
+            let fullPane = PhiScriptingTabSnapshot(
+                id: "33",
+                windowId: "100",
+                spaceId: "space-a",
+                title: "Pane",
+                url: "https://pane.example",
+                isActive: false,
+                isPinned: false,
+                split: PhiScriptingTabSplitSnapshot(id: "split", title: nil, paneIndex: 3, paneCount: 4)
+            )
+            let joinablePane = PhiScriptingTabSnapshot(
+                id: "44",
+                windowId: "100",
+                spaceId: "space-a",
+                title: "Pane",
+                url: "https://pane.example",
+                isActive: false,
+                isPinned: false,
+                split: PhiScriptingTabSplitSnapshot(id: "other", title: nil, paneIndex: 0, paneCount: 3)
+            )
+            return PhiScriptingSnapshot(
+                spaces: snapshot.spaces,
+                windows: [
+                    PhiScriptingWindowSnapshot(id: "100", spaceId: "space-a", tabs: [fullPane, joinablePane]),
+                ],
+                activeWindowId: "100"
+            )
+        }
+        let service = PhiScriptingService(dependencies: dependencies)
+
+        let full = service.addSplitView(windowId: "100", tabId: "33")
+        let joinable = service.addSplitView(windowId: "100", tabId: "44")
+
+        let error = try XCTUnwrap(full["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "operation_failed")
+        XCTAssertEqual(error["reason"] as? String, "split_full")
+        XCTAssertEqual(joinable["ok"] as? Bool, true)
+        XCTAssertEqual(recorder.calls, ["add-split:100:44"])
+    }
+
+    func testTabJSONCarriesSplitAndGroupOrNull() {
+        let plain = PhiScriptingTabSnapshot(
+            id: "1",
+            windowId: "2",
+            spaceId: "space",
+            title: "Plain",
+            url: nil,
+            isActive: false,
+            isPinned: false
+        )
+        let pane = PhiScriptingTabSnapshot(
+            id: "3",
+            windowId: "2",
+            spaceId: "space",
+            title: "Pane",
+            url: nil,
+            isActive: true,
+            isPinned: false,
+            split: PhiScriptingTabSplitSnapshot(id: "split", title: "Research", paneIndex: 2, paneCount: 3),
+            group: PhiScriptingTabGroupSnapshot(id: "group", title: nil)
+        )
+
+        XCTAssertTrue(plain.jsonObject["split"] is NSNull)
+        XCTAssertTrue(plain.jsonObject["group"] is NSNull)
+        let split = pane.jsonObject["split"] as? [String: Any]
+        XCTAssertEqual(split?["id"] as? String, "split")
+        XCTAssertEqual(split?["title"] as? String, "Research")
+        XCTAssertEqual(split?["paneIndex"] as? Int, 2)
+        XCTAssertEqual(split?["paneCount"] as? Int, 3)
+        let group = pane.jsonObject["group"] as? [String: Any]
+        XCTAssertEqual(group?["id"] as? String, "group")
+        XCTAssertTrue(group?["title"] is NSNull)
+    }
+
+    func testSavedItemPanesListEveryPaneAndKeepSecondary() {
+        let pane = { (id: String) in
+            PhiScriptingSavedPaneSnapshot(id: id, title: id, url: "https://\(id).example")
+        }
+        let solo = PhiScriptingPinnedTabSnapshot(
+            id: "pin",
+            scope: .space,
+            ownerSpaceId: "space",
+            spaceIds: ["space"],
+            title: "Pin",
+            url: "https://pin.example",
+            secondary: nil
+        )
+        let wide = PhiScriptingBookmarkSnapshot(
+            id: "bookmark",
+            spaceId: "space",
+            title: "Bookmark",
+            url: "https://bookmark.example",
+            secondary: pane("second"),
+            extraPanes: [pane("third"), pane("fourth")],
+            folderPath: ["Work", "Docs"]
+        )
+
+        let soloPanes = solo.jsonObject["panes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(soloPanes.compactMap { $0["id"] as? String }, ["pin"])
+        let widePanes = wide.jsonObject["panes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(widePanes.compactMap { $0["id"] as? String }, ["bookmark", "second", "third", "fourth"])
+        XCTAssertEqual((wide.jsonObject["secondary"] as? [String: Any])?["id"] as? String, "second")
+        XCTAssertEqual(wide.jsonObject["folderPath"] as? [String], ["Work", "Docs"])
+    }
+
+    func testPinnedSplitGroupingFollowsPaneListsAndPartnerLinks() {
+        typealias Row = PhiScriptingPinnedSplitGrouping.Row
+        let rows = [
+            Row(guid: "solo", partnerGuid: nil, paneGuids: []),
+            Row(guid: "a", partnerGuid: nil, paneGuids: ["a", "b", "c"]),
+            // A member whose own list was never written still joins.
+            Row(guid: "b", partnerGuid: nil, paneGuids: []),
+            Row(guid: "c", partnerGuid: nil, paneGuids: ["a", "b", "c"]),
+            Row(guid: "pair-1", partnerGuid: "pair-2", paneGuids: []),
+            Row(guid: "pair-2", partnerGuid: "pair-1", paneGuids: []),
+            // Only the second half of this pair kept its link.
+            Row(guid: "half-1", partnerGuid: nil, paneGuids: []),
+            Row(guid: "half-2", partnerGuid: "half-1", paneGuids: []),
+            // A link to a row that is not here leaves the pin on its own.
+            Row(guid: "dangling", partnerGuid: "missing", paneGuids: []),
+        ]
+
+        XCTAssertEqual(
+            PhiScriptingPinnedSplitGrouping.items(rows),
+            [[0], [1, 2, 3], [4, 5], [6, 7], [8]]
+        )
+    }
+
     func testSavedItemActionsRequireMatchingSpaceAndOpaqueIdentifier() {
         let recorder = Recorder()
         let service = makeService(recorder: recorder)
@@ -447,6 +592,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         let recorder = Recorder()
         var dependencies = makeDependencies(recorder: recorder)
         dependencies.activateSpace = { _ in .failed }
+        dependencies.activateWindow = { _ in .failed }
         dependencies.activateTab = { _, _ in .failed }
         dependencies.closeTab = { _, _ in .failed }
         dependencies.reloadTab = { _, _ in .failed }
@@ -462,6 +608,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         let service = PhiScriptingService(dependencies: dependencies)
         let responses = [
             service.activateSpace(spaceId: "space-a"),
+            service.activateWindow(systemWindowId: 501),
             service.activateTab(windowId: "100", tabId: "11"),
             service.closeTab(windowId: "100", tabId: "11"),
             service.reloadTab(windowId: "100", tabId: "11"),
@@ -779,7 +926,7 @@ final class PhiScriptingServiceTests: XCTestCase {
     }
 
     func testRaycastCreationCommandsAreAcceptedClientContextValues() throws {
-        for command in ["new-kiosk-window", "new-incognito-space"] {
+        for command in ["new-kiosk-window", "new-incognito-space", "search-windows"] {
             let rawContext = """
             {
               "schemaVersion": 1,
@@ -859,6 +1006,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         XCTAssertTrue(definition.contains("<command name=\"get chromium data directory\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi window\""))
         XCTAssertTrue(definition.contains("<command name=\"list windows\""))
+        XCTAssertTrue(definition.contains("<command name=\"activate phi window\""))
         XCTAssertTrue(definition.contains("<parameter name=\"system window id\" code=\"SWID\" type=\"integer\" optional=\"yes\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi incognito window\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi kiosk window\""))
@@ -1162,6 +1310,10 @@ final class PhiScriptingServiceTests: XCTestCase {
             },
             activateSpace: {
                 recorder.calls.append("space:\($0)")
+                return .completed
+            },
+            activateWindow: {
+                recorder.calls.append("activate-window:\($0)")
                 return .completed
             },
             activateTab: {

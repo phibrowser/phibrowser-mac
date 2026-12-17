@@ -530,6 +530,8 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
     /// mode changes (or dropped for fullscreen), never per session.
     private var trafficLightPositioner: TrafficLightPositioner?
     private var trafficLightLayout: WebContentLayout?
+    /// Balanced centers the lights on the page header, whose height follows the text size.
+    private var trafficLightTextSize: InterfaceTextSize?
 
     /// Whether the shell's key group (`ShellWindow.groupOwnsKey`) owned key
     /// at the last reconcile — the state Chromium was last told.
@@ -611,11 +613,15 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
             window.setTitlebarLayoutDirection(layout.titlebarLayoutDirection)
             return
         }
-        guard trafficLightLayout != layout || trafficLightPositioner == nil else { return }
+        let textSize = InterfaceTextSize.current
+        guard trafficLightLayout != layout
+                || trafficLightTextSize != textSize
+                || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)
         let positioner = TrafficLightPositioner(window: window, layout: layout)
         trafficLightPositioner = positioner
         trafficLightLayout = layout
+        trafficLightTextSize = textSize
         positioner.start()
     }
 

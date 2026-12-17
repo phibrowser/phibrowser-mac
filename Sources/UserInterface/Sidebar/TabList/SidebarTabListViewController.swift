@@ -624,6 +624,10 @@ class SidebarTabListViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.noteAllRowHeightsChanged() }
+            .store(in: &cancellables)
+
         browserState.$normalTabs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateSeparatorButtonVisibility() }
@@ -877,6 +881,16 @@ class SidebarTabListViewController: NSViewController {
             else { return true }
         }
         return false
+    }
+
+    private func noteAllRowHeightsChanged() {
+        guard outlineView.numberOfRows > 0 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            outlineView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outlineView.numberOfRows))
+        }
+        updateFloatingNewTabVisibility()
     }
 
     private func reconcileTabGroupRowHeightsWithoutAnimation() {
@@ -4244,18 +4258,19 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let sidebarItem = item as? SidebarItem else { return 32.0 }
         
+        let rowHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
         switch sidebarItem.itemType {
         case .separator:
             return 28.0
         case .tabGroup:
-            guard let groupItem = sidebarItem as? TabGroupSidebarItem else { return 36.0 }
+            guard let groupItem = sidebarItem as? TabGroupSidebarItem else { return rowHeight }
             if temporarilyCollapsedGroupTokenForDrag == groupItem.group.token {
                 return TabGroupCellView.collapsedRowHeight
             }
             return TabGroupCellView.desiredHeight(
                 for: groupItem, browserState: browserState)
         default:
-            return 36.0
+            return rowHeight
         }
     }
     
@@ -5749,24 +5764,27 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
 
     /// A tab-row shaped drag image: the pane has no row in the list yet.
     private static func paneTabDragImage(for tab: Tab) -> NSImage {
-        let size = NSSize(width: 220, height: 36)
+        let textSize = InterfaceTextSize.current
+        let size = NSSize(width: 220, height: textSize.rowHeight(InterfaceTextSize.Base.Height.sidebarRow))
+        let font = textSize.font(InterfaceTextSize.Base.Font.title)
         let favicon = (tab.liveFaviconData ?? tab.cachedFaviconData).flatMap { NSImage(data: $0) }
         let title = tab.title
+        let iconSize = textSize.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        let titleX = 10 + iconSize + 8
         return NSImage(size: size, flipped: false) { rect in
             NSColor.windowBackgroundColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            let iconSize: CGFloat = 16
             favicon?.draw(in: NSRect(x: 10, y: (rect.height - iconSize) / 2, width: iconSize, height: iconSize))
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13),
+                .font: font,
                 .foregroundColor: NSColor.labelColor,
                 .paragraphStyle: style,
             ]
-            let textHeight = ceil(NSFont.systemFont(ofSize: 13).boundingRectForFont.height)
-            (title as NSString).draw(in: NSRect(x: 34, y: (rect.height - textHeight) / 2,
-                                                width: rect.width - 44, height: textHeight),
+            let textHeight = ceil(font.boundingRectForFont.height)
+            (title as NSString).draw(in: NSRect(x: titleX, y: (rect.height - textHeight) / 2,
+                                                width: rect.width - titleX - 10, height: textHeight),
                                      withAttributes: attributes)
             return true
         }

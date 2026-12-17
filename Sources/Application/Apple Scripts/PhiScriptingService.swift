@@ -44,6 +44,9 @@ enum PhiScriptingError: Error, Equatable {
     case tabNotFound
     case windowNotFound
     case operationFailed
+    /// Reported as `operation_failed` with a `split_full` reason, so clients
+    /// that predate the reason still read a known code.
+    case splitFull
 
     var code: String {
         switch self {
@@ -53,7 +56,14 @@ enum PhiScriptingError: Error, Equatable {
         case .spaceNotFound: "space_not_found"
         case .tabNotFound: "tab_not_found"
         case .windowNotFound: "window_not_found"
-        case .operationFailed: "operation_failed"
+        case .operationFailed, .splitFull: "operation_failed"
+        }
+    }
+
+    var reason: String? {
+        switch self {
+        case .splitFull: "split_full"
+        default: nil
         }
     }
 
@@ -73,6 +83,8 @@ enum PhiScriptingError: Error, Equatable {
             "The selected window is no longer available."
         case .operationFailed:
             "Phi could not complete the requested operation."
+        case .splitFull:
+            "The split already has the most panes it can hold."
         }
     }
 }
@@ -105,6 +117,38 @@ struct PhiScriptingSpaceSnapshot: Equatable {
     }
 }
 
+/// The live split a tab is a pane of.
+struct PhiScriptingTabSplitSnapshot: Equatable {
+    let id: String
+    /// The name the user gave the split; nil when it has none.
+    let title: String?
+    /// Zero-based slot of the tab in the split.
+    let paneIndex: Int
+    let paneCount: Int
+
+    var jsonObject: [String: Any] {
+        [
+            "id": id,
+            "title": title ?? NSNull(),
+            "paneIndex": paneIndex,
+            "paneCount": paneCount,
+        ]
+    }
+}
+
+struct PhiScriptingTabGroupSnapshot: Equatable {
+    let id: String
+    /// The name the user gave the group; nil when it has none.
+    let title: String?
+
+    var jsonObject: [String: Any] {
+        [
+            "id": id,
+            "title": title ?? NSNull(),
+        ]
+    }
+}
+
 struct PhiScriptingTabSnapshot: Equatable {
     let id: String
     let windowId: String
@@ -114,6 +158,8 @@ struct PhiScriptingTabSnapshot: Equatable {
     let isActive: Bool
     let isPinned: Bool
     var systemWindowId: Int? = nil
+    var split: PhiScriptingTabSplitSnapshot? = nil
+    var group: PhiScriptingTabGroupSnapshot? = nil
 
     var jsonObject: [String: Any] {
         var object: [String: Any] = [
@@ -124,6 +170,8 @@ struct PhiScriptingTabSnapshot: Equatable {
             "title": title,
             "isActive": isActive,
             "isPinned": isPinned,
+            "split": split?.jsonObject ?? NSNull(),
+            "group": group?.jsonObject ?? NSNull(),
         ]
         object["url"] = phiScriptingURLJSONObject(url)
         return object
@@ -144,6 +192,20 @@ struct PhiScriptingSavedPaneSnapshot: Equatable {
     }
 }
 
+/// Every pane of a saved item in slot order: the item itself, then
+/// `secondary`, then the panes of a split of three or four.
+private func phiScriptingPanesJSONObject(
+    id: String,
+    title: String,
+    url: String?,
+    secondary: PhiScriptingSavedPaneSnapshot?,
+    extraPanes: [PhiScriptingSavedPaneSnapshot]
+) -> [[String: Any]] {
+    let primary = PhiScriptingSavedPaneSnapshot(id: id, title: title, url: url)
+    guard let secondary else { return [primary.jsonObject] }
+    return ([primary, secondary] + extraPanes).map(\.jsonObject)
+}
+
 struct PhiScriptingPinnedTabSnapshot: Equatable {
     let id: String
     let scope: PinnedTabScope
@@ -151,7 +213,9 @@ struct PhiScriptingPinnedTabSnapshot: Equatable {
     let spaceIds: [String]
     let title: String
     let url: String?
+    /// Kept beside `panes` for clients that read only a pair.
     let secondary: PhiScriptingSavedPaneSnapshot?
+    var extraPanes: [PhiScriptingSavedPaneSnapshot] = []
 
     var jsonObject: [String: Any] {
         [
@@ -162,6 +226,13 @@ struct PhiScriptingPinnedTabSnapshot: Equatable {
             "title": title,
             "url": phiScriptingURLJSONObject(url),
             "secondary": secondary?.jsonObject ?? NSNull(),
+            "panes": phiScriptingPanesJSONObject(
+                id: id,
+                title: title,
+                url: url,
+                secondary: secondary,
+                extraPanes: extraPanes
+            ),
         ]
     }
 }
@@ -171,7 +242,11 @@ struct PhiScriptingBookmarkSnapshot: Equatable {
     let spaceId: String
     let title: String
     let url: String?
+    /// Kept beside `panes` for clients that read only a pair.
     let secondary: PhiScriptingSavedPaneSnapshot?
+    var extraPanes: [PhiScriptingSavedPaneSnapshot] = []
+    /// Titles of the folders holding the bookmark, outermost first.
+    var folderPath: [String] = []
 
     var jsonObject: [String: Any] {
         [
@@ -180,7 +255,64 @@ struct PhiScriptingBookmarkSnapshot: Equatable {
             "title": title,
             "url": phiScriptingURLJSONObject(url),
             "secondary": secondary?.jsonObject ?? NSNull(),
+            "panes": phiScriptingPanesJSONObject(
+                id: id,
+                title: title,
+                url: url,
+                secondary: secondary,
+                extraPanes: extraPanes
+            ),
+            "folderPath": folderPath,
         ]
+    }
+}
+
+/// Groups saved pinned rows into the items the sidebar shows: a solo pin, or
+/// a split of two to `SplitGroup.maxPaneCount` pins. Membership follows
+/// `BrowserState.pinnedSplitDBGuids`, reading persisted links only.
+enum PhiScriptingPinnedSplitGrouping {
+    struct Row: Equatable {
+        let guid: String
+        let partnerGuid: String?
+        let paneGuids: [String]
+    }
+
+    /// Row indices of each item in row order; an item's first index is the
+    /// row that names it.
+    static func items(_ rows: [Row]) -> [[Int]] {
+        var consumed = Set<Int>()
+        var items: [[Int]] = []
+        for (index, row) in rows.enumerated() where !consumed.contains(index) {
+            let members = Set(memberGuids(of: row, in: rows))
+            var memberIndices = rows.indices.filter {
+                !consumed.contains($0) && members.contains(rows[$0].guid)
+            }
+            if !(2...SplitGroup.maxPaneCount).contains(memberIndices.count)
+                || memberIndices.first != index {
+                memberIndices = [index]
+            }
+            consumed.formUnion(memberIndices)
+            items.append(memberIndices)
+        }
+        return items
+    }
+
+    private static func memberGuids(of row: Row, in rows: [Row]) -> [String] {
+        // A half-written list may be missing from this row, so any row that
+        // names this one counts.
+        let listed = row.paneGuids.isEmpty
+            ? rows.first(where: { $0.paneGuids.contains(row.guid) })?.paneGuids ?? []
+            : row.paneGuids
+        if !listed.isEmpty {
+            return listed
+        }
+        if let partner = row.partnerGuid, !partner.isEmpty {
+            return [row.guid, partner]
+        }
+        if let reverse = rows.first(where: { $0.partnerGuid == row.guid }) {
+            return [row.guid, reverse.guid]
+        }
+        return []
     }
 }
 
@@ -288,6 +420,7 @@ struct PhiScriptingDependencies {
     var snapshot: () -> PhiScriptingSnapshot
     var savedItems: (_ targetSpaceId: String?) -> PhiScriptingSavedItemsSnapshot
     var activateSpace: (String) -> PhiScriptingOperationResult
+    var activateWindow: (_ systemWindowId: Int) -> PhiScriptingOperationResult
     var activateTab: (String, String) -> PhiScriptingOperationResult
     var closeTab: (String, String) -> PhiScriptingOperationResult
     var reloadTab: (String, String) -> PhiScriptingOperationResult
@@ -411,6 +544,15 @@ final class PhiScriptingService {
         return response(for: dependencies.activateSpace(spaceId))
     }
 
+    func activateWindow(systemWindowId: Int) -> [String: Any] {
+        guard dependencies.snapshot().systemWindows.contains(where: {
+            $0.systemWindowId == systemWindowId
+        }) else {
+            return failure(.windowNotFound)
+        }
+        return response(for: dependencies.activateWindow(systemWindowId))
+    }
+
     func activateTab(windowId: String?, tabId: String?) -> [String: Any] {
         performTabAction(windowId: windowId, tabId: tabId, action: dependencies.activateTab)
     }
@@ -427,8 +569,15 @@ final class PhiScriptingService {
         performTabAction(windowId: windowId, tabId: tabId, action: dependencies.forceReloadTab)
     }
 
+    /// Pairs a plain tab with a new tab, or adds a new pane after the tab when
+    /// it is already in a split.
     func addSplitView(windowId: String?, tabId: String?) -> [String: Any] {
-        performTabAction(windowId: windowId, tabId: tabId, action: dependencies.addSplitView)
+        performTabAction(windowId: windowId, tabId: tabId) { windowId, tabId, tab in
+            if let split = tab.split, split.paneCount >= SplitGroup.maxPaneCount {
+                return failure(.splitFull)
+            }
+            return response(for: dependencies.addSplitView(windowId, tabId))
+        }
     }
 
     func openPinnedTab(spaceId: String?, pinnedTabId: String?) -> [String: Any] {
@@ -563,16 +712,26 @@ final class PhiScriptingService {
         tabId: String?,
         action: (String, String) -> PhiScriptingOperationResult
     ) -> [String: Any] {
+        performTabAction(windowId: windowId, tabId: tabId) { windowId, tabId, _ in
+            response(for: action(windowId, tabId))
+        }
+    }
+
+    private func performTabAction(
+        windowId: String?,
+        tabId: String?,
+        action: (String, String, PhiScriptingTabSnapshot) -> [String: Any]
+    ) -> [String: Any] {
         guard let windowId = nonEmpty(windowId),
               let tabId = nonEmpty(tabId) else {
             return failure(.invalidArgument)
         }
         let snapshot = dependencies.snapshot()
         guard let window = snapshot.windows.first(where: { $0.id == windowId }),
-              window.tabs.contains(where: { $0.id == tabId }) else {
+              let tab = window.tabs.first(where: { $0.id == tabId }) else {
             return failure(.tabNotFound)
         }
-        return response(for: action(windowId, tabId))
+        return action(windowId, tabId, tab)
     }
 
     private func response(for result: PhiScriptingOperationResult) -> [String: Any] {
@@ -613,13 +772,15 @@ final class PhiScriptingService {
     }
 
     private func failure(_ error: PhiScriptingError) -> [String: Any] {
-        [
+        var details: [String: Any] = [
+            "code": error.code,
+            "message": error.message,
+        ]
+        details["reason"] = error.reason
+        return [
             "schemaVersion": Self.schemaVersion,
             "ok": false,
-            "error": [
-                "code": error.code,
-                "message": error.message,
-            ],
+            "error": details,
         ]
     }
 }
@@ -630,6 +791,7 @@ extension PhiScriptingDependencies {
             snapshot: makeLiveSnapshot,
             savedItems: makeLiveSavedItemsSnapshot,
             activateSpace: activateLiveSpace,
+            activateWindow: activateLiveWindow,
             activateTab: activateLiveTab,
             closeTab: closeLiveTab,
             reloadTab: reloadLiveTab,
@@ -695,7 +857,9 @@ extension PhiScriptingDependencies {
                         url: tab.url,
                         isActive: state.focusingTab?.guid == tab.guid,
                         isPinned: tab.isPinned,
-                        systemWindowId: systemWindowId
+                        systemWindowId: systemWindowId,
+                        split: liveSplit(of: tab, in: state),
+                        group: liveGroup(of: tab, in: state)
                     )
                 }
                 return PhiScriptingWindowSnapshot(
@@ -757,6 +921,29 @@ extension PhiScriptingDependencies {
                 sessionWindowIds: slotControllers.map { String($0.windowId) }
             )
         }
+    }
+
+    private static func liveSplit(of tab: Tab, in state: BrowserState) -> PhiScriptingTabSplitSnapshot? {
+        guard let split = state.splitGroup(forTabId: tab.guid),
+              let paneIndex = split.slot(of: tab.guid) else {
+            return nil
+        }
+        return PhiScriptingTabSplitSnapshot(
+            id: split.id,
+            title: split.title,
+            paneIndex: paneIndex,
+            paneCount: split.paneCount
+        )
+    }
+
+    private static func liveGroup(of tab: Tab, in state: BrowserState) -> PhiScriptingTabGroupSnapshot? {
+        guard let token = tab.groupToken, let group = state.groups[token] else {
+            return nil
+        }
+        return PhiScriptingTabGroupSnapshot(
+            id: token,
+            title: group.hasUserSetTitle ? group.title : nil
+        )
     }
 
     /// Slots whose shell window has a window server number, front to back.
@@ -882,38 +1069,33 @@ extension PhiScriptingDependencies {
         ownerSpaceId: String?,
         spaceIds: [String]
     ) -> [PhiScriptingPinnedTabSnapshot] {
-        var consumedIds = Set<String>()
-        var snapshots: [PhiScriptingPinnedTabSnapshot] = []
-
-        for row in rows {
-            guard consumedIds.insert(row.guid).inserted else { continue }
-
-            let secondary: PhiScriptingSavedPaneSnapshot?
-            if let partnerId = row.splitPartnerGuid,
-               let partner = rows.first(where: { $0.guid == partnerId }) {
-                consumedIds.insert(partner.guid)
-                secondary = PhiScriptingSavedPaneSnapshot(
-                    id: partner.guid,
-                    title: partner.title,
-                    url: partner.url.absoluteString
-                )
-            } else {
-                secondary = nil
-            }
-
-            snapshots.append(
-                PhiScriptingPinnedTabSnapshot(
-                    id: row.guid,
-                    scope: scope,
-                    ownerSpaceId: ownerSpaceId,
-                    spaceIds: spaceIds,
-                    title: row.title,
-                    url: row.url.absoluteString,
-                    secondary: secondary
-                )
+        let groupingRows = rows.map {
+            PhiScriptingPinnedSplitGrouping.Row(
+                guid: $0.guid,
+                partnerGuid: $0.splitPartnerGuid,
+                paneGuids: $0.decodedSplitPaneGuids
             )
         }
-        return snapshots
+        return PhiScriptingPinnedSplitGrouping.items(groupingRows).map { indices in
+            let row = rows[indices[0]]
+            let panes = indices.dropFirst().map { index in
+                PhiScriptingSavedPaneSnapshot(
+                    id: rows[index].guid,
+                    title: rows[index].title,
+                    url: rows[index].url.absoluteString
+                )
+            }
+            return PhiScriptingPinnedTabSnapshot(
+                id: row.guid,
+                scope: scope,
+                ownerSpaceId: ownerSpaceId,
+                spaceIds: spaceIds,
+                title: row.title,
+                url: row.url.absoluteString,
+                secondary: panes.first,
+                extraPanes: Array(panes.dropFirst())
+            )
+        }
     }
 
     private static func makeLiveBookmarkSnapshots(
@@ -930,14 +1112,36 @@ extension PhiScriptingDependencies {
                     url: $0
                 )
             }
+            let extraPanes = secondary == nil ? [] : bookmark.decodedSplitExtraPanes
+                .enumerated()
+                .map { offset, pane in
+                    PhiScriptingSavedPaneSnapshot(
+                        id: "\(bookmark.guid):pane\(offset + 2)",
+                        title: pane.title.flatMap { $0.isEmpty ? nil : $0 } ?? pane.url,
+                        url: pane.url
+                    )
+                }
             return PhiScriptingBookmarkSnapshot(
                 id: bookmark.guid,
                 spaceId: spaceId,
                 title: bookmark.title,
                 url: bookmark.url.absoluteString,
-                secondary: secondary
+                secondary: secondary,
+                extraPanes: extraPanes,
+                folderPath: bookmarkFolderPath(of: bookmark)
             )
         }
+    }
+
+    /// The Space's bookmark root is the folder without a parent; it is left out.
+    private static func bookmarkFolderPath(of bookmark: TabDataModel) -> [String] {
+        var path: [String] = []
+        var folder = bookmark.parent
+        while let current = folder, current.parent != nil {
+            path.append(current.title)
+            folder = current.parent
+        }
+        return path.reversed()
     }
 
     private static func eligibleControllers(
@@ -956,6 +1160,18 @@ extension PhiScriptingDependencies {
         }
         manager.activateInFocusedWindow(spaceId: spaceId)
         return .accepted
+    }
+
+    private static func activateLiveWindow(_ systemWindowId: Int) -> PhiScriptingOperationResult {
+        guard let window = liveSlot(forSystemWindowId: systemWindowId)?.shell?.window else {
+            return .failed
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+        return .completed
     }
 
     private static func activateLiveTab(
@@ -1027,11 +1243,17 @@ extension PhiScriptingDependencies {
         windowId: String,
         tabId: String
     ) -> PhiScriptingOperationResult {
-        guard let target = liveTab(windowId: windowId, tabId: tabId),
-              target.controller.browserState.splitGroup(forTabId: target.tab.guid) == nil else {
+        guard let target = liveTab(windowId: windowId, tabId: tabId) else {
             return .failed
         }
-        target.controller.browserState.openNewTabAsSplit(partnerTabId: target.tab.guid)
+        let state = target.controller.browserState
+        guard let split = state.splitGroup(forTabId: target.tab.guid) else {
+            return state.openNewTabAsSplit(partnerTabId: target.tab.guid) ? .completed : .failed
+        }
+        guard let slot = split.slot(of: target.tab.guid),
+              state.openNewTabIntoSplit(splitId: split.id, slot: slot + 1, navigateURL: nil) else {
+            return .failed
+        }
         return .completed
     }
 
@@ -1386,6 +1608,8 @@ extension PhiScriptingDependencies {
                 return false
             }
             didFinish = true
+            NSApp.activate(ignoringOtherApps: true)
+            controller.window?.makeKeyAndOrderFront(nil)
             if let processedAddress, !createLiveTabStrictly(processedAddress, windowId: controller.windowId) {
                 completion(.failed)
                 return true

@@ -918,7 +918,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         // layout, or the column's offset in docked metrics (see
         // SidebarHeaderView.controlRowTopOffset); both bases leave 3pt under
         // the last header row, as the docked one does.
-        let base = headerView.controlRowTopOffset + (showInSidebar ? 71 : 27)
+        let base = headerView.controlRowTopOffset + 27 + (showInSidebar ? SidebarHeaderView.addressRowHeight : 0)
         let spacesBandHeight = SidebarHeaderView.spaceSwitchBandHeight(addressInSidebar: showInSidebar)
         // A row moved up into the control row adds no height of its own.
         let reservesSpacesBand = spacesEnabled

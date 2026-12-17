@@ -286,6 +286,8 @@ class BrowserState {
     /// four panes that is reopening. Drained one pane at a time as Chromium
     /// reports the split created or grown.
     var pendingSplitAdditionalPaneURLsById: [String: [String]] = [:]
+    /// splitId → icons of those panes, in the same order; nil shows the favicon.
+    var pendingSplitAdditionalPaneIconsById: [String: [String?]] = [:]
 
     /// splitId → the bookmarks bound to a split, its panes and the tab
     /// taking one pane's place, noted just before the pane is replaced. See
@@ -9527,14 +9529,18 @@ class BrowserState {
             let newPinnedGuid = UUID().uuidString
             MainActor.assumeIsolated { recordPinnedAddition(guid: newPinnedGuid, after: afterGuid) }
 
+            let openTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
+
             // Use a temporary tab model to drive the local-store move helper.
             let tempTab = Tab(guid: -1, url: url, isActive: false, index: 0, title: bookmark.title, customGuid: nil)
+            // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
+            tempTab.customIcon = openTab?.customIcon
 
             // Create the new pinned-tab entry in local storage.
             localStore.moveOrCreatePinnedTab(tempTab, after: afterGuid, profileId: profileId, spaceId: spaceId, newGuid: newPinnedGuid)
 
             // If the bookmark is already open, retarget the live Chromium tab as well.
-            if realBookmark.isOpened, let chromiumTab = tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) {
+            if let chromiumTab = openTab {
                 MainActor.assumeIsolated {
                     recordTabBinding(chromiumTab, from: .bookmark(guid: bookmark.guid), to: .pinned(guid: newPinnedGuid))
                 }
@@ -9803,7 +9809,8 @@ class BrowserState {
             openURLsAsSplit(urls,
                             groupToken: tokenHex,
                             insertionIndex: normalTabsIndex,
-                            layout: layout)
+                            layout: layout,
+                            paneIcons: records.map(\.customIcon))
             return true
         }
 
@@ -9915,11 +9922,17 @@ class BrowserState {
             ?? bookmark.layout
             ?? .vertical
 
+        // Bookmarks keep no icon of their own; each pin takes the one its open pane shows.
+        let livePaneIds = splitBookmarkBindings[bookmarkGuid]
+            .flatMap { splitId in splits.first(where: { $0.id == splitId })?.tabIds } ?? []
         var dbGuids: [String] = []
         var anchor = afterGuid
-        for pane in paneFields {
+        for (index, pane) in paneFields.enumerated() {
             let newGuid = UUID().uuidString
             let tempTab = Tab(guid: -1, url: pane.url, isActive: false, index: 0, title: pane.title, customGuid: nil)
+            if index < livePaneIds.count {
+                tempTab.customIcon = tabs.first(where: { $0.guid == livePaneIds[index] })?.customIcon
+            }
             localStore.moveOrCreatePinnedTab(tempTab, after: anchor, profileId: profileId, spaceId: spaceId, newGuid: newGuid)
             dbGuids.append(newGuid)
             anchor = newGuid

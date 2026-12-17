@@ -636,7 +636,9 @@ class SidebarBottomBarSwiftUIView: NSView {
     private func showArrangeTip() {
         let tip = PhiPreferences.OneTimePopover.sidebarBottomBarArrange
         guard !tip.hasShown, let window, window.isVisible, window.isKeyWindow,
-              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty, hostingView?.isHidden == false else { return }
+              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty, hostingView?.isHidden == false,
+              // A reserved chat slot keeps the bar up with no button in it.
+              state.itemFrames.keys.contains(where: { $0 != .spacer }) else { return }
         guard state.draggedItem == nil, NSEvent.pressedMouseButtons == 0 else {
             scheduleArrangeTip()
             return
@@ -705,6 +707,9 @@ class SidebarBottomBarSwiftUIView: NSView {
     func setChatHidden(_ hidden: Bool) {
         guard state.isChatHidden != hidden else { return }
         state.isChatHidden = hidden
+        if !hidden {
+            scheduleArrangeTip()
+        }
     }
 
     func setChatSlotReserved(_ reserved: Bool) {

@@ -103,8 +103,8 @@ struct SidebarBottomBarSpacerHandle: View {
 struct SidebarBottomBarArrangeTip: View {
     var body: some View {
         Text(NSLocalizedString("sidebar.bottomBar.arrangeTip",
-                               value: "Drag buttons to rearrange them, or drag them out of the window to remove them.",
-                               comment: "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged out of the window to remove them"))
+                               value: "Drag buttons to rearrange them, or drag them off the bar to remove them.",
+                               comment: "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged off the bar to remove them"))
             .font(.system(size: 12))
             .themedForeground(.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +114,7 @@ struct SidebarBottomBarArrangeTip: View {
 }
 
 /// Drags bottom bar items like Finder toolbar items: a drop on the bar
-/// moves the item there, and a drop outside the window hides it.
+/// moves the item there, and a drop off the bar hides it.
 @MainActor
 final class SidebarBottomBarItemDrag {
     private enum Drop: Equatable {
@@ -235,7 +235,7 @@ final class SidebarBottomBarItemDrag {
 
         switch drop {
         case .remove(let setting):
-            AppLogInfo("[SidebarBottomBar] Hide \(item) by dragging it out of the window")
+            AppLogInfo("[SidebarBottomBar] Hide \(item) by dragging it off the bar")
             defaults.set(false, forKey: setting.rawValue)
             state.previewOrder = nil
             state.draggedItem = nil
@@ -267,12 +267,10 @@ final class SidebarBottomBarItemDrag {
     }
 
     private func drop(of item: SidebarBottomBarItem, at location: NSPoint, in window: NSWindow) -> Drop {
-        guard window.frame.contains(location) else {
-            return item.visibilitySetting.map(Drop.remove) ?? .cancel
-        }
         guard let hostingView else { return .cancel }
         let barFrame = screenFrame(of: hostingView.bounds, in: window).insetBy(dx: 0, dy: -Self.arrangeSlop)
-        return barFrame.contains(location) ? .arrange : .cancel
+        guard !barFrame.contains(location) else { return .arrange }
+        return item.visibilitySetting.map(Drop.remove) ?? .cancel
     }
 
     /// Places the item before the first shown item whose center lies past

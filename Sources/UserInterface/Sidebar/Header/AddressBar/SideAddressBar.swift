@@ -131,6 +131,7 @@ class SideAddressBar: NSView {
     private let isFloating: Bool
     
     private var cancellables = Set<AnyCancellable>()
+    private var textSizeCancellable: AnyCancellable?
     // The last (unfiltered) pinned set handed to updateExtensionIcons, so a
     // dynamic-icon or visibility change can rebuild and re-apply the visibility
     // filter without re-deriving the display gating.
@@ -220,6 +221,10 @@ class SideAddressBar: NSView {
         setupTextField()
         setupRightStackView()
         setupLayout()
+
+        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyTextSize() }
     }
 
     override func layout() {
@@ -679,15 +684,8 @@ class SideAddressBar: NSView {
         textField.layer?.zPosition = 0
         textField.isBordered = false
         textField.backgroundColor = NSColor.clear
-        textField.font = NSFont.systemFont(ofSize: 13)
-        
-        let placeholder = NSMutableAttributedString(string: NSLocalizedString("sidebar.addressBar.placeholder", value: "Search or Enter URL", comment: "Sidebar address bar - Placeholder text prompting user to enter URL or search query"))
-        placeholder.addAttributes([
-            .foregroundColor: NSColor.placeholderTextColor,
-            .font: NSFont.systemFont(ofSize: 13)
-        ], range: NSRange(location: 0, length: placeholder.length))
-        textField.placeholderAttributedString = placeholder
-        
+        applyTextSize()
+
         textField.cell?.usesSingleLineMode = true
         textField.cell?.wraps = false
         textField.cell?.isScrollable = true
@@ -701,6 +699,18 @@ class SideAddressBar: NSView {
         containerView.addSubview(textField)
     }
     
+    private func applyTextSize() {
+        let font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        textField.font = font
+        textField.placeholderAttributedString = NSAttributedString(
+            string: NSLocalizedString("sidebar.addressBar.placeholder", value: "Search or Enter URL", comment: "Sidebar address bar - Placeholder text prompting user to enter URL or search query"),
+            attributes: [
+                .foregroundColor: NSColor.placeholderTextColor,
+                .font: font
+            ]
+        )
+    }
+
     private func setupRightStackView() {
         rightStackView = CustomStackView()
         rightStackView.wantsLayer = true

@@ -77,7 +77,9 @@ enum TabFaviconPresentation {
 /// Keeps the favicon slot stable while scaling only its image and rounded corners.
 final class TabFaviconImageView: NSView {
     private let imageView = NSImageView()
-    private let cornerRadius: CGFloat
+    var cornerRadius: CGFloat {
+        didSet { needsLayout = true }
+    }
     private var imageScale: CGFloat = 1
     private var scaleSubscription: AnyCancellable?
 
@@ -298,9 +300,22 @@ private struct TabCornerBadgeVisual: View {
 struct TabDiscardedFaviconOutline: View {
     @AppStorage(PhiPreferences.GeneralSettings.showUnloadedTabIndicators.rawValue)
     private var showUnloadedTabIndicators = PhiPreferences.GeneralSettings.showUnloadedTabIndicators.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
     @ObservedObject var model: TabStatusModel
     let faviconSize: CGFloat
     let faviconCornerRadius: CGFloat
+    /// Treats `faviconSize` and `faviconCornerRadius` as base values that
+    /// scale with the interface text size.
+    var scalesWithTextSize = false
+
+    private var outlineSize: CGFloat {
+        let scale = scalesWithTextSize ? textSize.faviconSize(faviconSize) / faviconSize : 1
+        return TabCornerBadgeMetrics.discardedOutlineSize(
+            for: faviconSize * scale,
+            cornerRadius: faviconCornerRadius * scale
+        )
+    }
 
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
@@ -327,16 +342,7 @@ struct TabDiscardedFaviconOutline: View {
                         dash: [3, 3]
                     )
                 )
-                .frame(
-                    width: TabCornerBadgeMetrics.discardedOutlineSize(
-                        for: faviconSize,
-                        cornerRadius: faviconCornerRadius
-                    ),
-                    height: TabCornerBadgeMetrics.discardedOutlineSize(
-                        for: faviconSize,
-                        cornerRadius: faviconCornerRadius
-                    )
-                )
+                .frame(width: outlineSize, height: outlineSize)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -379,14 +385,14 @@ struct UnifiedTabTitleTextView: View {
     let isShimmering: Bool
     let isPressed: Bool
 
-    private static let titleFontSize: CGFloat = 13
-    private static let titleFont = NSFont.systemFont(ofSize: titleFontSize)
-    private static let titleHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+    @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
+    private var textSize: InterfaceTextSize = .standard
+
     private static let fadeWidth: CGFloat = 24
 
     var body: some View {
         titleContent
-            .frame(height: Self.titleHeight)
+            .frame(height: textSize.lineHeight(InterfaceTextSize.Base.Font.title))
             .frame(maxWidth: .infinity, alignment: .leading)
             .tabTitleShimmer(
                 active: isShimmering,
@@ -418,7 +424,7 @@ struct UnifiedTabTitleTextView: View {
 
     private var titleText: some View {
         Text(displayTitle)
-            .font(.system(size: Self.titleFontSize))
+            .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title)))
             .lineLimit(1)
             .transaction { transaction in
                 transaction.animation = nil
@@ -520,6 +526,11 @@ private struct TabTitleShimmerMask: View {
     }
 }
 
+/// Size of the favicon image a tab strip cell shows in each favicon slot.
+final class TabFaviconSlot: ObservableObject {
+    @Published var imageSize = TabStripMetrics.Content.baseFaviconImageSize
+}
+
 struct UnifiedTabFaviconView: View {
     let viewModel: TabViewModel
     @AppStorage(PhiPreferences.GeneralSettings.showUnloadedTabIndicators.rawValue)
@@ -527,19 +538,27 @@ struct UnifiedTabFaviconView: View {
     @ObservedObject private var statusModel: TabStatusModel
     @Environment(\.phiAppearance) private var phiAppearance
 
-    private static let faviconSize: CGFloat = 14
-    private static let faviconCornerRadius: CGFloat = 3
+    @ObservedObject private var slot: TabFaviconSlot
 
-    init(viewModel: TabViewModel) {
+    private static let cornerRadiusToSizeRatio: CGFloat = 3 / 14
+
+    init(viewModel: TabViewModel, slot: TabFaviconSlot = TabFaviconSlot()) {
         self.viewModel = viewModel
         _statusModel = ObservedObject(wrappedValue: viewModel.status)
+        _slot = ObservedObject(wrappedValue: slot)
     }
 
     var body: some View {
-        Group {
+        favicon(size: slot.imageSize)
+            .ignoresSafeArea()
+    }
+
+    private func favicon(size: CGFloat) -> some View {
+        let cornerRadius = size * Self.cornerRadiusToSizeRatio
+        return Group {
             if let icon = viewModel.customIcon,
                let selection = IconPickerSelection.fromStorageValue(icon) {
-                IconPickerSelectionView(selection: selection, size: Self.faviconSize)
+                IconPickerSelectionView(selection: selection, size: size)
             } else if let liveFaviconImage = viewModel.liveFaviconImage {
                 Image(nsImage: liveFaviconImage)
                     .resizable()
@@ -549,12 +568,12 @@ struct UnifiedTabFaviconView: View {
                     .resizable()
                     .scaledToFit()
             } else {
-                Image.favicon(for: viewModel.faviconLoadURL ?? viewModel.url, configuration: .init(cornerRadius: Self.faviconCornerRadius))
+                Image.favicon(for: viewModel.faviconLoadURL ?? viewModel.url, configuration: .init(cornerRadius: cornerRadius))
                     .id(viewModel.faviconRevision)
             }
         }
-        .frame(width: Self.faviconSize, height: Self.faviconSize)
-        .clipShape(RoundedRectangle(cornerRadius: Self.faviconCornerRadius, style: .continuous))
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .scaleEffect(TabFaviconPresentation.scale(
             isDiscarded: statusModel.isDiscarded,
             isUnloaded: statusModel.isUnloaded,
@@ -563,8 +582,8 @@ struct UnifiedTabFaviconView: View {
         .overlay {
             TabDiscardedFaviconOutline(
                 model: viewModel.status,
-                faviconSize: Self.faviconSize,
-                faviconCornerRadius: Self.faviconCornerRadius
+                faviconSize: size,
+                faviconCornerRadius: cornerRadius
             )
         }
         .overlay(alignment: .topTrailing) {
@@ -578,7 +597,6 @@ struct UnifiedTabFaviconView: View {
         }
         .scaleEffect(viewModel.isPressed ? 0.985 : 1.0)
         .animation(.easeOut(duration: 0.1), value: viewModel.isPressed)
-        .ignoresSafeArea()
     }
 }
 

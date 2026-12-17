@@ -18,14 +18,17 @@ struct PhiScriptingClientContext: Decodable, Equatable {
         "search-current-space-tabs",
         "search-spaces",
         "search-tabs",
+        "search-windows",
     ]
     private static let knownActions: Set<String> = [
         "activate-space",
         "activate-tab",
+        "activate-window",
         "add-split-view",
         "close-tab",
         "force-refresh-page",
         "manage-extensions",
+        "new-tab-in-window",
         "open-bookmark",
         "open-pinned-tab",
         "refresh-page",
@@ -215,6 +218,19 @@ final class PhiListWindowsScriptCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
         runPhiCommand("list_windows") {
             PhiScriptingService.shared.listWindows()
+        }
+    }
+}
+
+@objc(PhiActivateWindowScriptCommand)
+final class PhiActivateWindowScriptCommand: NSScriptCommand {
+    override func performDefaultImplementation() -> Any? {
+        let systemWindowId = positiveIntegerArgument("systemWindowId")
+        return runPhiCommand("activate_window") {
+            guard case .value(let systemWindowId) = systemWindowId else {
+                return PhiScriptingService.shared.invalidArgumentResponse()
+            }
+            return PhiScriptingService.shared.activateWindow(systemWindowId: systemWindowId)
         }
     }
 }

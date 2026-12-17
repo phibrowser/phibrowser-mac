@@ -159,7 +159,7 @@
             </parameter>
             <result type="text" description="A JSON response containing windows."/>
         </command>
-        <command name="list tabs" code="PhisLTbs" description="Return live tabs including pin and bookmark as versioned JSON.">
+        <command name="list tabs" code="PhisLTbs" description="Return live tabs with their split and tab group, pinned tabs and bookmarks with every split pane, as versioned JSON.">
             <cocoa class="PhiListTabsScriptCommand"/>
             <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
                 <cocoa key="clientContext"/>
@@ -186,6 +186,16 @@
             </parameter>
             <parameter name="space id" code="SpID" type="text" description="The opaque Space identifier.">
                 <cocoa key="spaceId"/>
+            </parameter>
+            <result type="text" description="A versioned JSON acknowledgement or error."/>
+        </command>
+        <command name="activate phi window" code="PhisAWin" description="Bring a Phi window to the front, restoring it when minimized.">
+            <cocoa class="PhiActivateWindowScriptCommand"/>
+            <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
+                <cocoa key="clientContext"/>
+            </parameter>
+            <parameter name="system window id" code="SWID" type="integer" description="The system window number from list windows.">
+                <cocoa key="systemWindowId"/>
             </parameter>
             <result type="text" description="A versioned JSON acknowledgement or error."/>
         </command>
@@ -243,7 +253,7 @@
             </parameter>
             <result type="text" description="A versioned JSON acknowledgement or error."/>
         </command>
-        <command name="add split view" code="PhisASpl" description="Open a new tab as a split beside a live tab.">
+        <command name="add split view" code="PhisASpl" description="Open a new tab as a split pane after a live tab, joining its split when it has one. A split holds up to four panes.">
             <cocoa class="PhiAddSplitViewScriptCommand"/>
             <parameter name="client context" code="ClCt" type="text" optional="yes" description="Optional versioned client attribution context.">
                 <cocoa key="clientContext"/>

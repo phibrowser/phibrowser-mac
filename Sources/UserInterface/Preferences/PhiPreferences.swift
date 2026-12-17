@@ -388,6 +388,18 @@ extension PhiPreferences {
             defaults.set(collapsed, forKey: sidebarCollapsedKey)
         }
 
+        static let interfaceTextSizeKey = "interfaceTitleFontSize"
+
+        static func loadInterfaceTextSize(from defaults: UserDefaults = .standard) -> InterfaceTextSize {
+            (defaults.object(forKey: interfaceTextSizeKey) as? Int).flatMap(InterfaceTextSize.init(rawValue:)) ?? .standard
+        }
+
+        static func saveInterfaceTextSize(_ size: InterfaceTextSize, to defaults: UserDefaults = .standard) {
+            guard loadInterfaceTextSize(from: defaults) != size else { return }
+            defaults.set(size.rawValue, forKey: interfaceTextSizeKey)
+            NotificationCenter.default.post(name: InterfaceTextSize.didChangeNotification, object: nil)
+        }
+
         static let layoutModeKey = "layoutMode"
 
         static func loadLayoutMode() -> LayoutMode {
@@ -887,6 +899,7 @@ extension PhiPreferences {
         private static let globalFolderKey = "PhiSaveForLaterFolder"
         private static let profileFolderOverridesKey = "PhiSaveForLaterProfileFolders"
         private static let autoSaveOnSiteActionsKey = "PhiSaveForLaterAutoSaveOnSiteActions"
+        private static let listedFolderPathsKey = "PhiSaveForLaterListedFolders"
 
         /// The user's opt-in for site-action auto-save (liking/bookmarking on
         /// supported sites triggers a save). Default off: auto-writing files
@@ -955,6 +968,26 @@ extension PhiPreferences {
         /// The folder a save from this profile writes into.
         static func effectiveFolderPath(forProfile profileId: String) -> String {
             folderOverride(forProfile: profileId) ?? globalFolderPath
+        }
+
+        /// The global folder and every per-profile override, possibly with
+        /// duplicates.
+        static var allFolderPaths: [String] {
+            let overrides = UserDefaults.standard
+                .dictionary(forKey: profileFolderOverridesKey) as? [String: String]
+            return [globalFolderPath] + (overrides?.values.filter { !$0.isEmpty } ?? [])
+        }
+
+        /// Folders this app has listed on a user's request, so a launch-time
+        /// read of them cannot be the first access macOS asks permission for.
+        static var listedFolderPaths: Set<String> {
+            Set(UserDefaults.standard.stringArray(forKey: listedFolderPathsKey) ?? [])
+        }
+
+        static func noteFolderListed(_ path: String) {
+            var paths = listedFolderPaths
+            guard paths.insert(path).inserted else { return }
+            UserDefaults.standard.set(Array(paths), forKey: listedFolderPathsKey)
         }
     }
 

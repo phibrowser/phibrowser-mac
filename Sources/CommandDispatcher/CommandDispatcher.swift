@@ -328,6 +328,7 @@ struct CommandDispatcher {
                 return false
             }
             SaveForLaterService.save(tab: tab, in: state)
+            SaveForLaterService.captureSaveRequested(from: .shortcut)
             return true
         case .PHI_SPLIT_WITH_NEW_TAB:
             return windowController.browserState.splitFocusedTabWithNewTab()

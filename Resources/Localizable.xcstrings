@@ -84343,6 +84343,306 @@
         }
       }
     },
+    "settings.general.appearance.textSize" : {
+      "comment" : "General settings - Row title for choosing the text size of tabs, bookmarks, the address bar and the Omnibox",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Textgröße"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text size"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño del texto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taille du texte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストサイズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 크기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekstgrootte"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文本大小"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字大小"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.description" : {
+      "comment" : "General settings - Description below the text size slider: which parts of the browser it changes, and that web pages keep their own size",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändert die Textgröße in Tabs, Lesezeichen, der Adressleiste und der Omnibox. Webseiten sind nicht betroffen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes text in tabs, bookmarks, the address bar and the Omnibox. Web pages aren't affected."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia el tamaño del texto de las pestañas, los marcadores, la barra de direcciones y el Omnibox. No afecta a las páginas web."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifie la taille du texte des onglets, des favoris, de la barre d'adresse et de l'Omnibox. Les pages web ne sont pas concernées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブ、ブックマーク、アドレスバー、オムニボックスのテキストサイズを変更します。Webページには影響しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭, 북마크, 주소 표시줄, 옴니박스의 텍스트 크기를 바꿔요. 웹 페이지에는 영향을 주지 않아요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Past de tekstgrootte aan in tabbladen, bladwijzers, de adresbalk en de Omnibox. Webpagina’s blijven ongewijzigd."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改标签页、书签、地址栏和多功能框中的文本大小。网页不受影响。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "變更分頁、書籤、網址列和 Omnibox 的文字大小。網頁不受影響。"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.large" : {
+      "comment" : "General settings - Text size option one step larger than default",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groß"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grande"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grande"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크게"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groot"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.larger" : {
+      "comment" : "General settings - Text size option two steps larger than default",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sehr groß"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Larger"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muy grande"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Très grande"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "極大"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아주 크게"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeer groot"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特大"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特大"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.standard" : {
+      "comment" : "General settings - Text size option keeping the default size",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Predeterminado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Par défaut"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standaard"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設"
+          }
+        }
+      }
+    },
     "settings.general.appearance.title" : {
       "comment" : "General settings - Color appearance row title",
       "extractionState" : "extracted_with_value",
@@ -118540,61 +118840,61 @@
       }
     },
     "sidebar.bottomBar.arrangeTip" : {
-      "comment" : "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged out of the window to remove them",
+      "comment" : "Sidebar bottom bar - One-time popover explaining that its buttons can be dragged to change their order or dragged off the bar to remove them",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ziehe Schaltflächen, um sie neu anzuordnen, oder ziehe sie aus dem Fenster, um sie zu entfernen."
+            "value" : "Ziehe Schaltflächen, um sie neu anzuordnen, oder ziehe sie aus der Leiste, um sie zu entfernen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Drag buttons to rearrange them, or drag them out of the window to remove them."
+            "value" : "Drag buttons to rearrange them, or drag them off the bar to remove them."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrastra los botones para reorganizarlos o arrástralos fuera de la ventana para quitarlos."
+            "value" : "Arrastra los botones para reorganizarlos o arrástralos fuera de la barra para quitarlos."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Faites glisser les boutons pour les réorganiser, ou faites-les glisser hors de la fenêtre pour les retirer."
+            "value" : "Faites glisser les boutons pour les réorganiser, ou faites-les glisser hors de la barre pour les retirer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ボタンをドラッグして並べ替えたり、ウインドウの外にドラッグして削除したりできます。"
+            "value" : "ボタンをドラッグして並べ替えたり、バーの外にドラッグして削除したりできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "버튼을 드래그하여 순서를 바꾸거나 윈도우 밖으로 드래그하여 제거하세요."
+            "value" : "버튼을 드래그하여 순서를 바꾸거나 바 밖으로 드래그하여 제거하세요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sleep knoppen om de volgorde te wijzigen, of sleep ze uit het venster om ze te verwijderen."
+            "value" : "Sleep knoppen om de volgorde te wijzigen, of sleep ze uit de balk om ze te verwijderen."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖移按钮以重新排列，或将其拖出窗口以移除。"
+            "value" : "拖移按钮以重新排列，或将其拖出栏外以移除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖曳按鈕來重新排列，或將按鈕拖出視窗來移除。"
+            "value" : "拖曳按鈕來重新排列，或將按鈕拖出這一列來移除。"
           }
         }
       }
@@ -130937,7 +131237,6 @@
     },
     "spaceUndo.action.inSpace" : {
       "comment" : "Edit menu - Undo/Redo action name for an action made in another Space; %1$@ is the action name, such as Close Tab, %2$@ is the Space name",
-      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {

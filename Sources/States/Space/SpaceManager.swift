@@ -4609,7 +4609,7 @@ final class SpaceManager: ObservableObject {
             return preferred
         }
         var orderedSlots: [SpaceWindowSlot] = []
-        if let keySlot { orderedSlots.append(keySlot) }
+        if let keySlot, !keySlot.isAthenaSidebarHidden { orderedSlots.append(keySlot) }
         orderedSlots.append(contentsOf: userSlots.filter { $0 !== keySlot })
         let slotMatch = orderedSlots
             .compactMap { $0.activeSpaceId }
@@ -7241,7 +7241,9 @@ final class SpaceManager: ObservableObject {
     func closeSpaceWindows(spaceId: String, animated: Bool = true, retreatTargetSpaceId: String? = nil,
                            proceed: (() -> Bool)? = nil,
                            completion: ((Bool) -> Void)? = nil) {
-        let closingSlots = slots
+        // A sidebar host has no other Space to retreat to. Keep it alive
+        // until deletion succeeds, then evict it with the other sessions.
+        let closingSlots = userSlots
         let deletionStoreIdentifier = storeIdentifier
         // Visible can lag active during a cold/failed switch. Both must leave
         // before teardown is safe, including deletion during another switch.
@@ -7256,7 +7258,7 @@ final class SpaceManager: ObservableObject {
                 return
             }
             guard !retreatFailed,
-                  !self.slots.contains(where: {
+                  !self.userSlots.contains(where: {
                       $0.activeSpaceId == spaceId || $0.visibleController?.spaceId == spaceId
                   }) else {
                 completion?(false)
@@ -7498,7 +7500,7 @@ final class SpaceManager: ObservableObject {
         var reopenURLs: [String] = []
         var respawnSlot: SpaceWindowSlot?
         var orderedSlots: [SpaceWindowSlot] = []
-        if let keySlot { orderedSlots.append(keySlot) }
+        if let keySlot, !keySlot.isAthenaSidebarHidden { orderedSlots.append(keySlot) }
         orderedSlots.append(contentsOf: userSlots.filter { $0 !== keySlot })
         for slot in orderedSlots {
             if respawnSlot == nil, slot.activeSpaceId == spaceId {
@@ -7531,6 +7533,12 @@ final class SpaceManager: ObservableObject {
         // and could leave the slot on that other Space.
         for slot in slots where slot !== respawnSlot {
             guard slot.windowController(for: spaceId) != nil else { continue }
+            if slot.isAthenaSidebarHidden {
+                // This window belongs to the previous profile. Its owner
+                // must never be rebound to a different identity.
+                if let old = slot.evictWindow(for: spaceId) { slot.closeRetiredWindow(old) }
+                continue
+            }
             let closeOldWindow = { [weak slot] in
                 guard let slot,
                       let controller = slot.windowController(for: spaceId) else { return }
@@ -8215,6 +8223,11 @@ final class SpaceManager: ObservableObject {
     /// than reopening in an unrelated profile or re-entering the routing rule.
     @MainActor
     func routeAskedURL(_ urlString: String, toSpaceId spaceId: String?, sourceWindowId: Int64, sourceIsNewTab: Bool, ordinaryNewTab: Bool = false) {
+        // Ignore delayed routing decisions from a private host, including
+        // same-Space choices which would otherwise create an unrelated tab.
+        if slots.contains(where: { $0.isAthenaSidebarHidden && $0.contains(windowId: Int(sourceWindowId)) }) {
+            return
+        }
         guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
         // Bypass space routing for the re-open: the URL matched an ask-rule,
         // so a plain new tab would be caught by the same rule and prompt
@@ -10210,6 +10223,10 @@ final class SpaceWindowSlot: ObservableObject {
         onSwapSettled settled: (() -> Void)? = nil,
         timing suppliedTiming: SpaceSwitchTiming? = nil
     ) {
+        guard !isAthenaSidebarHidden else {
+            failure?()
+            return
+        }
         let timing = suppliedTiming ?? SpaceSwitchTiming(operation: "switch",
             event: userInitiated ? NSApp.currentEvent : nil)
         timing.sidebar = timingSidebarMode
@@ -11134,7 +11151,7 @@ final class SpaceWindowSlot: ObservableObject {
         // Regular hidden windows used by ordinary Spaces are restorable.
         // Only this dedicated creation path may opt out of session tracking.
         let result = incognito
-            ? bridge.createBrowser(withWindowType: .incognitoSpace, profileId: nil, hidden: true)
+            ? bridge.createIncognitoAthenaSidebar?()
             : bridge.createAthenaSidebar?(profileId: space.profileId)
         guard let result,
               let id = result["windowId"] as? NSNumber else { return nil }
@@ -11658,10 +11675,10 @@ final class SpaceWindowSlot: ObservableObject {
     @MainActor
     func returnSidebarSession(_ controller: SpaceSessionWindowController) -> Bool {
         guard EmbeddedTabReturn.permits(self, controller) else { return false }
-        if !SpaceManager.isIncognitoSpaceId(controller.spaceId) {
-            guard ChromiumLauncher.sharedInstance().bridge?.promoteAthenaSidebar?(
-                windowId: Int64(controller.windowId)) == true else { return false }
-        }
+        // Both roles clear the private-host marker. Chromium alone decides
+        // whether the promoted window may participate in session restore.
+        guard ChromiumLauncher.sharedInstance().bridge?.promoteAthenaSidebar?(
+            windowId: Int64(controller.windowId)) == true else { return false }
         isAthenaSidebarHidden = false
         manager?.hasEverHostedSlotWindow = true
         presentRequestedSession(controller)

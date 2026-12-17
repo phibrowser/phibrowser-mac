@@ -3531,6 +3531,11 @@ class BrowserState {
 
     @MainActor
     func handleChromiumActiveTabChanged(_ tabId: Int) {
+        if let controller = windowController, controller.slot?.isAthenaSidebarHidden == true,
+           let tab = tabs.first(where: { $0.guid == tabId }),
+           AgentDirectChannelRegistry.shared.embeddedBrowser.divertUnexpectedFocus(tab, in: controller) {
+            return
+        }
         if let lent = tabs.first(where: { $0.guid == tabId && $0.isLentToAthena }) {
             if let owner = BrowserWindowControllersManager.shared.controller(for: windowId),
                owner.browserState === self {

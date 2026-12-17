@@ -30,8 +30,14 @@ enum ScreenshotImageExport {
               isSizeSupported(width: width, height: height) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
-    static func composite(_ snapshot: ScreenshotSnapshot) throws -> CGImage {
-        guard let context = ScreenshotSceneRenderer.bitmapContext(width: snapshot.width, height: snapshot.height) else { throw ExportError.unsupportedSize }
+    /// A `maxDimension` renders a downscaled copy, such as a Media thumbnail.
+    static func composite(_ snapshot: ScreenshotSnapshot, maxDimension: Int? = nil) throws -> CGImage {
+        let scale = maxDimension.map { min(1, CGFloat($0) / CGFloat(max(snapshot.width, snapshot.height))) } ?? 1
+        let width = max(1, Int((CGFloat(snapshot.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(snapshot.height) * scale).rounded()))
+        guard let context = ScreenshotSceneRenderer.bitmapContext(width: width, height: height) else { throw ExportError.unsupportedSize }
+        context.interpolationQuality = .high
+        context.scaleBy(x: CGFloat(width) / CGFloat(snapshot.width), y: CGFloat(height) / CGFloat(snapshot.height))
         // White is the export backdrop for transparent source images and annotations.
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))

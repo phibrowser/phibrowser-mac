@@ -58092,6 +58092,162 @@
         }
       }
     },
+    "library.media.copied" : {
+      "comment" : "Library Media - Toast after copying a saved screenshot to the clipboard",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screenshot copied"
+          }
+        }
+      }
+    },
+    "library.media.copyFailed" : {
+      "comment" : "Library Media - Toast when a saved screenshot could not be copied to the clipboard",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not copy the screenshot"
+          }
+        }
+      }
+    },
+    "library.media.copyImage" : {
+      "comment" : "Library Media - Context menu item to copy a screenshot with its annotations",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Image"
+          }
+        }
+      }
+    },
+    "library.media.delete" : {
+      "comment" : "Library Media - Deletes a saved screenshot and its annotations",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        }
+      }
+    },
+    "library.media.deleteMessage" : {
+      "comment" : "Library Media - Explanation in the delete confirmation",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The screenshot and its annotations will be removed from Media."
+          }
+        }
+      }
+    },
+    "library.media.deleteTitle" : {
+      "comment" : "Library Media - Confirmation title before deleting a saved screenshot",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this screenshot?"
+          }
+        }
+      }
+    },
+    "library.media.edit" : {
+      "comment" : "Library Media - Context menu item to reopen a screenshot in the editor",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit"
+          }
+        }
+      }
+    },
+    "library.media.empty" : {
+      "comment" : "Library Media - Empty state title when no screenshots are kept",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Screenshots"
+          }
+        }
+      }
+    },
+    "library.media.emptyDetail" : {
+      "comment" : "Library Media - Empty state explanation of where screenshots come from",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screenshots you take of a page are kept here, ready to edit again."
+          }
+        }
+      }
+    },
+    "library.media.loading" : {
+      "comment" : "Library Media - Shown while saved screenshots are read from disk",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading Screenshots…"
+          }
+        }
+      }
+    },
+    "library.media.openFailed" : {
+      "comment" : "Library Media - Toast when a saved screenshot's image cannot be read",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This screenshot could not be opened."
+          }
+        }
+      }
+    },
+    "library.media.openPage" : {
+      "comment" : "Library Media - Context menu item to open the page a screenshot was taken from",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Page"
+          }
+        }
+      }
+    },
+    "library.media.untitled" : {
+      "comment" : "Library Media - Title of a screenshot whose page had no title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled"
+          }
+        }
+      }
+    },
     "library.navigation.close" : {
       "comment" : "Library - Close button label",
       "extractionState" : "manual",
@@ -58328,6 +58484,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隱藏側邊欄"
+          }
+        }
+      }
+    },
+    "library.navigation.media" : {
+      "comment" : "Library - Saved screenshots category",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Media"
           }
         }
       }

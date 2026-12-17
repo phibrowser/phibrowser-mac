@@ -275,6 +275,7 @@
 		5C1B0C110000000000000E17 /* ContentBlockingRuleSetSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1B0C100000000000000E16 /* ContentBlockingRuleSetSheet.swift */; };
 		5C1E0A7B3D9F4E21A6B8C0D1 /* SyncHelpLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1E0A7B3D9F4E21A6B8C0D2 /* SyncHelpLinks.swift */; };
 		5C4EE0000000000000000002 /* PageScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EE0000000000000000001 /* PageScreenshotService.swift */; };
+		7A3D4E5F0000000000000001 /* ScreenshotMediaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */; };
 		5C4EE0000000000000000004 /* PageScreenshotPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EE0000000000000000003 /* PageScreenshotPresenter.swift */; };
 		5C4EF1000000000000000001 /* PageScreenshotGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */; };
 		5C4EF1000000000000000002 /* PageScreenshotRegionSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EF0000000000000000002 /* PageScreenshotRegionSelector.swift */; };
@@ -779,6 +780,7 @@
 		E6286B95132C8EB3B8FCBE49 /* PhiDefaultSpaceMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686180214AA06E31EB555BEC /* PhiDefaultSpaceMirror.swift */; };
 		EA9211000000000000000001 /* LibraryOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibraryOverlayController.swift */; };
 		EA9211180000000000000001 /* LibrarySpacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000002 /* LibrarySpacesView.swift */; };
+		7A3D4E5F0000000000000003 /* LibraryMediaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3D4E5F0000000000000004 /* LibraryMediaView.swift */; };
 		EA9211180000000000000003 /* LibrarySpaceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000004 /* LibrarySpaceCard.swift */; };
 		EA9211180000000000000005 /* LibrarySpaceContents.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000006 /* LibrarySpaceContents.swift */; };
 		EA9211180000000000000007 /* LibrarySpaceDragHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000008 /* LibrarySpaceDragHandle.swift */; };
@@ -1218,6 +1220,7 @@
 		5C1B0C100000000000000E16 /* ContentBlockingRuleSetSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentBlockingRuleSetSheet.swift; sourceTree = "<group>"; };
 		5C1E0A7B3D9F4E21A6B8C0D2 /* SyncHelpLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncHelpLinks.swift; path = UI/SyncHelpLinks.swift; sourceTree = "<group>"; };
 		5C4EE0000000000000000001 /* PageScreenshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotService.swift; sourceTree = "<group>"; };
+		7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotMediaStore.swift; sourceTree = "<group>"; };
 		5C4EE0000000000000000003 /* PageScreenshotPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotPresenter.swift; sourceTree = "<group>"; };
 		5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotGeometry.swift; sourceTree = "<group>"; };
 		5C4EF0000000000000000002 /* PageScreenshotRegionSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotRegionSelector.swift; sourceTree = "<group>"; };
@@ -1725,6 +1728,7 @@
 		E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryView.swift; sourceTree = "<group>"; };
 		EA9211000000000000000002 /* LibraryOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryOverlayController.swift; sourceTree = "<group>"; };
 		EA9211180000000000000002 /* LibrarySpacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpacesView.swift; sourceTree = "<group>"; };
+		7A3D4E5F0000000000000004 /* LibraryMediaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryMediaView.swift; sourceTree = "<group>"; };
 		EA9211180000000000000004 /* LibrarySpaceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpaceCard.swift; sourceTree = "<group>"; };
 		EA9211180000000000000006 /* LibrarySpaceContents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpaceContents.swift; sourceTree = "<group>"; };
 		EA9211180000000000000008 /* LibrarySpaceDragHandle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpaceDragHandle.swift; sourceTree = "<group>"; };
@@ -1927,6 +1931,7 @@
 				3751E246305D18AE004D82C7 /* LibraryViewModule.swift */,
 				EA9211210000000000000002 /* LibraryWindowController.swift */,
 				EA9211000000000000000002 /* LibraryOverlayController.swift */,
+				7A3D4E5F0000000000000004 /* LibraryMediaView.swift */,
 				3751E6B5305D39B8004D82C7 /* Space */,
 			);
 			path = Library;
@@ -3497,6 +3502,7 @@
 				EAD000000000000000000013 /* BrowserState+Reader.swift */,
 				EAD000000000000000000031 /* ReaderExtensionBridge.swift */,
 				5C4EE0000000000000000001 /* PageScreenshotService.swift */,
+				7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */,
 				5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */,
 				A10A10000000000000000001 /* SidecarAIOutputStateStore.swift */,
 				EAD000000000000000000033 /* ReaderViewAnalytics.swift */,
@@ -4456,6 +4462,7 @@
 				EAD000000000000000000014 /* BrowserState+Reader.swift in Sources */,
 				EAD000000000000000000032 /* ReaderExtensionBridge.swift in Sources */,
 				5C4EE0000000000000000002 /* PageScreenshotService.swift in Sources */,
+				7A3D4E5F0000000000000001 /* ScreenshotMediaStore.swift in Sources */,
 				5C4EF100000000000000000E /* ScreenshotImageExport.swift in Sources */,
 				5C4EF100000000000000000D /* ScreenshotEditorWindowController.swift in Sources */,
 				5C4EF3000000000000000003 /* ScreenshotEditorViewport.swift in Sources */,
@@ -4617,6 +4624,7 @@
 				EA9211180000000000000005 /* LibrarySpaceContents.swift in Sources */,
 				EA9211180000000000000003 /* LibrarySpaceCard.swift in Sources */,
 				EA9211180000000000000001 /* LibrarySpacesView.swift in Sources */,
+				7A3D4E5F0000000000000003 /* LibraryMediaView.swift in Sources */,
 				EA9211000000000000000001 /* LibraryOverlayController.swift in Sources */,
 				5B0000010000000000000003 /* ServiceBrokerClient.swift in Sources */,
 				AB7090710000000000000002 /* SiteMemoryService.swift in Sources */,

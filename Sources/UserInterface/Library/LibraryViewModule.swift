@@ -18,13 +18,14 @@ final class LibraryViewModule: NSViewController {
         /// Mirage's Folio library page, hosted in the pane as the window's
         /// off-strip pane tab (`BrowserState.libraryPaneTab`).
         case folio
-        case spaces, downloads
+        case spaces, downloads, media
 
         var analyticsName: String {
             switch self {
             case .folio: return "folio"
             case .spaces: return "spaces"
             case .downloads: return "downloads"
+            case .media: return "media"
             }
         }
 
@@ -36,6 +37,8 @@ final class LibraryViewModule: NSViewController {
                 return NSLocalizedString("library.navigation.spaces", value: "Spaces", comment: "Library - Spaces category")
             case .folio:
                 return NSLocalizedString("library.navigation.folio", value: "Folio", comment: "Library - Saved content category")
+            case .media:
+                return NSLocalizedString("library.navigation.media", value: "Media", comment: "Library - Saved screenshots category")
             }
         }
 
@@ -44,6 +47,7 @@ final class LibraryViewModule: NSViewController {
             case .downloads: return "arrow.down.circle"
             case .spaces: return "square.stack.3d.up"
             case .folio: return "book"
+            case .media: return "photo.on.rectangle"
             }
         }
     }
@@ -95,7 +99,9 @@ final class LibraryViewModule: NSViewController {
                 as? SpaceSessionWindowController
             owner?.openLibraryInNewWindow(section: self.navigationState.selection)
         }, browserState: browserState, presentation: presentation,
-                                         downloadsManager: downloadsManager) { [weak self] in
+                                         downloadsManager: downloadsManager,
+                                         openMedia: { [weak self] id in self?.openMedia(id) },
+                                         openMediaPage: { [weak self] url in self?.openMediaPage(url) }) { [weak self] in
             self?.onDismiss?()
         }
         let host = ThemedHostingController(rootView: content, themeSource: browserState.themeContext)
@@ -111,6 +117,24 @@ final class LibraryViewModule: NSViewController {
             return nil
         }
     }
+
+    /// The editor covers the browser window under the attached Library, or the standalone Library window.
+    private func openMedia(_ id: UUID) {
+        let parent: NSWindow?
+        switch presentation {
+        case .embedded:
+            parent = BrowserWindowControllersManager.shared.controller(for: browserState.windowId)?.window
+            onDismiss?()
+        case .standalone:
+            parent = view.window
+        }
+        PageScreenshotPresenter.openMedia(id: id, parent: parent)
+    }
+
+    private func openMediaPage(_ url: String) {
+        browserState.createTab(url, customGuid: nil, focusAfterCreate: true)
+        onDismiss?()
+    }
 }
 
 private struct LibraryContentView: View {
@@ -119,6 +143,8 @@ private struct LibraryContentView: View {
     let browserState: BrowserState
     let presentation: LibraryViewModule.Presentation
     let downloadsManager: DownloadsManager
+    let openMedia: (UUID) -> Void
+    let openMediaPage: (String) -> Void
     let dismiss: () -> Void
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
@@ -224,6 +250,10 @@ private struct LibraryContentView: View {
             if selection == .downloads {
                 AllDownloadsListView(downloadsManager: downloadsManager)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if selection == .media {
+                LibraryMediaView(store: .shared, open: openMedia, openPage: openMediaPage)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
             } else if selection == .folio {
                 LibraryFolioPane(browserState: browserState,
                                  staysOpen: presentation == .standalone,

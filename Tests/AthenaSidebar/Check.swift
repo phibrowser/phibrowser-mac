@@ -554,8 +554,29 @@ import Foundation
         registry.disconnect(parent)
         precondition(parentTab.operations.last == "close" && popup.operations.isEmpty)
         precondition(!shell.tabs.isEmpty)
+        // Chromium already completed the parent close. Losing the last
+        // offered child before disconnect must still retire its empty host.
+        shell.tabs = []
         registry.disconnect(owner)
-        precondition(shell.tabs.isEmpty)
+        precondition(shell.hostCloseCount == 1)
+
+        let survivor = AgentDirectConnection()
+        var single = freshOpen("https://example.test/preserve")
+        single["parked"] = false
+        registry.send(survivor, 1, "open", single)
+        await awaitResult(survivor, 1)
+        let extraHost = manager.slots.last!.visibleController!
+        let original = extraHost.focusingTab!
+        let extra = Tab(extraHost.windowId, "Default", childURL, guid: 9991)
+        extraHost.tabs.append(extra)
+        extraHost.focusTabWithTabId(extra.guid)
+        registry.send(survivor, 2, "info", ["attachmentId": single["attachmentId"]!])
+        precondition(survivor.results[2] != "error", "Focus change must preserve the attached target")
+        precondition(payload(survivor.results[2])["tabId"] as? Int == original.guid)
+        registry.disconnect(survivor)
+        precondition(extraHost.hostCloseCount == 0 && extra.operations.isEmpty)
+        precondition(original.operations == ["close"])
+        precondition(extraHost.slot?.isAthenaSidebarHidden == false)
         print("Sidebar command and ownership checks passed")
     }
 }

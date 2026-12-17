@@ -199,6 +199,7 @@ final class LibraryOverlayController {
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
             self.panel.contentView = nil
+            self.module.navigationState.mediaPreview = nil
             self.isClosing = false
             if let eventMonitor = self.eventMonitor { NSEvent.removeMonitor(eventMonitor) }
             self.eventMonitor = nil
@@ -290,6 +291,9 @@ final class LibraryOverlayController {
             if event.keyCode == 53, modifiers.isEmpty,
                let editor = self.panel.firstResponder as? NSTextView, editor.isFieldEditor {
                 return event
+            }
+            if event.keyCode == 53, modifiers.isEmpty, self.module.closeMediaPreview() {
+                return nil
             }
             if (event.keyCode == 53 && modifiers.isEmpty)
                 || (event.charactersIgnoringModifiers == "w" && modifiers == .command) {

@@ -60,13 +60,24 @@ final class LibraryViewModule: NSViewController {
     final class NavigationState {
         var selection: Section = .downloads
         var sidebarCollapsed = false
+        var mediaPreview: UUID?
+
+        /// Moves the preview through Media in grid order; false when there is no preview.
+        @discardableResult
+        func stepMediaPreview(by offset: Int, in items: [ScreenshotMediaStore.Item]) -> Bool {
+            guard let mediaPreview else { return false }
+            if let index = items.firstIndex(where: { $0.id == mediaPreview }), items.indices.contains(index + offset) {
+                self.mediaPreview = items[index + offset].id
+            }
+            return true
+        }
     }
 
     let navigationState = NavigationState()
     private let browserState: BrowserState
     private let presentation: Presentation
     private let downloadsManager = DownloadsManager(profileIds: [])
-    private var findShortcutMonitor: Any?
+    private var keyMonitor: Any?
     var onDismiss: (() -> Void)?
 
     init(browserState: BrowserState, presentation: Presentation = .embedded) {
@@ -78,7 +89,7 @@ final class LibraryViewModule: NSViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
-        if let findShortcutMonitor { NSEvent.removeMonitor(findShortcutMonitor) }
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
     override var acceptsFirstResponder: Bool { presentation == .standalone }
@@ -107,15 +118,31 @@ final class LibraryViewModule: NSViewController {
         let host = ThemedHostingController(rootView: content, themeSource: browserState.themeContext)
         addChild(host)
         view = host.view
-        findShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.navigationState.selection == .spaces,
-                  let window = self.viewIfLoaded?.window, window.isVisible,
-                  event.window === window,
-                  event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window = self.viewIfLoaded?.window, window.isVisible,
+                  event.window === window else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if event.keyCode == 53, modifiers.isEmpty, self.closeMediaPreview() {
+                return nil
+            }
+            if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty,
+               self.navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
+                                                     in: ScreenshotMediaStore.shared.items) {
+                return nil
+            }
+            guard self.navigationState.selection == .spaces, modifiers == .command,
                   event.charactersIgnoringModifiers?.lowercased() == "f" else { return event }
             // Spaces has no search; keep Find from reaching the browser behind Library.
             return nil
         }
+    }
+
+    /// Escape and dismissal close the screenshot preview before the Library itself.
+    @discardableResult
+    func closeMediaPreview() -> Bool {
+        guard navigationState.mediaPreview != nil else { return false }
+        withAnimation(.easeIn(duration: 0.12)) { navigationState.mediaPreview = nil }
+        return true
     }
 
     /// The editor covers the browser window under the attached Library, or the standalone Library window.
@@ -203,6 +230,7 @@ private struct LibraryContentView: View {
                     }
                 }
                 .background(color(.windowBackground.withAlphaComponent(1)))
+                .overlay { mediaPreview }
             } else {
                 HStack(spacing: 0) {
                     navigation(compact: false)
@@ -213,6 +241,7 @@ private struct LibraryContentView: View {
                     content
                 }
                 .background(color(.windowBackground.withAlphaComponent(1)))
+                .overlay { mediaPreview }
                 .clipShape(.rect(cornerRadius: 14))
                 .overlay {
                     RoundedRectangle(cornerRadius: 14)
@@ -251,7 +280,11 @@ private struct LibraryContentView: View {
                 AllDownloadsListView(downloadsManager: downloadsManager)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selection == .media {
-                LibraryMediaView(store: .shared, open: openMedia, openPage: openMediaPage)
+                LibraryMediaView(store: .shared, open: openMedia, openPage: openMediaPage) { id in
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
+                        navigationState.mediaPreview = id
+                    }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
             } else if selection == .folio {
@@ -272,6 +305,23 @@ private struct LibraryContentView: View {
             color(.contentOverlayBackground)
         }
         .clipped()
+    }
+
+    @ViewBuilder
+    private var mediaPreview: some View {
+        if selection == .media, let id = navigationState.mediaPreview {
+            LibraryMediaPreview(store: .shared, id: id,
+                                topInset: presentation == .standalone ? Self.titlebarClearance : 0,
+                                close: {
+                                    withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12)) {
+                                        navigationState.mediaPreview = nil
+                                    }
+                                },
+                                step: { navigationState.stepMediaPreview(by: $0, in: ScreenshotMediaStore.shared.items) },
+                                edit: openMedia,
+                                openPage: openMediaPage)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+        }
     }
 
     private var floatingSidebar: some View {

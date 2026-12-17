@@ -11,18 +11,13 @@ struct LibraryMediaView: View {
     let store: ScreenshotMediaStore
     let open: (UUID) -> Void
     let openPage: (String) -> Void
+    let preview: (UUID) -> Void
 
     @State private var pendingDeletion: UUID?
-    @State private var previewing: UUID?
 
     var body: some View {
         Group {
-            if let item = previewing.flatMap(store.item(for:)) {
-                LibraryMediaPreview(item: item, store: store,
-                                    close: { previewing = nil },
-                                    edit: { open(item.id) },
-                                    copy: { copyImage(item.id) })
-            } else if store.items.isEmpty {
+            if store.items.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "photo.on.rectangle")
                         .font(.system(size: 36))
@@ -40,19 +35,21 @@ struct LibraryMediaView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 16)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
                         ForEach(store.items) { item in
                             LibraryMediaCard(item: item, previewURL: store.previewURL(for: item.id))
-                                .onTapGesture { previewing = item.id }
+                                .onTapGesture { preview(item.id) }
                                 .draggable(LibraryMediaFile(item: item, store: store))
                                 .contextMenu { menu(for: item) }
                         }
                     }
-                    .padding(24)
+                    .padding(20)
                 }
             }
         }
         .onAppear { store.loadIfNeeded() }
+        // Media's buttons and menus stay system-styled, not in the Library's theme tint.
+        .tint(nil)
         .confirmationDialog(
             NSLocalizedString("library.media.deleteTitle", value: "Delete this screenshot?", comment: "Library Media - Confirmation title before deleting a saved screenshot"),
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } })
@@ -77,7 +74,7 @@ struct LibraryMediaView: View {
             }
         }
         Button(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations")) {
-            copyImage(item.id)
+            Self.copyImage(item.id, store: store)
         }
         LibraryMediaShareLink(item: item, store: store)
         Divider()
@@ -88,7 +85,7 @@ struct LibraryMediaView: View {
 
     /// The clipboard is claimed at once, so nothing copied earlier, such as the unredacted
     /// capture, can be pasted while the flattened image is still being rendered.
-    private func copyImage(_ id: UUID) {
+    static func copyImage(_ id: UUID, store: ScreenshotMediaStore) {
         let pasteboard = NSPasteboard.general
         let changeCount = pasteboard.clearContents()
         Task {
@@ -159,73 +156,255 @@ private struct LibraryMediaShareLink: View {
     }
 }
 
-/// The flattened screenshot inside the Library, so browsing Media keeps the Library open.
-private struct LibraryMediaPreview: View {
-    let item: ScreenshotMediaStore.Item
+/// A screenshot raised above the whole Library; the scrim or Escape returns to Media.
+struct LibraryMediaPreview: View {
     let store: ScreenshotMediaStore
+    let id: UUID
+    let topInset: CGFloat
     let close: () -> Void
-    let edit: () -> Void
-    let copy: () -> Void
+    let step: (Int) -> Void
+    let edit: (UUID) -> Void
+    let openPage: (String) -> Void
 
-    @State private var image: NSImage?
-    @State private var failed = false
+    private struct Loaded {
+        let id: UUID
+        let image: NSImage
+        let pixelSize: CGSize
+    }
+
+    private struct LoadKey: Hashable {
+        let id: UUID
+        let revision: Int?
+    }
+
+    struct Layout: Equatable {
+        var imageSize: CGSize
+        var scrolls: Bool
+    }
+
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
+    @Environment(\.displayScale) private var displayScale
+    @State private var loaded: Loaded?
+    @State private var failedID: UUID?
+
+    private static let stageInset = CGSize(width: 40, height: 24)
+    /// Narrower than this, a fitted long page is unreadable, so it scrolls instead.
+    static let minimumFitWidth: CGFloat = 320
+    static let scrollingWidth: CGFloat = 900
+
+    private func color(_ value: ThemedColor) -> Color {
+        value.swiftUIColor(theme: theme, appearance: appearance)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button(action: close) {
-                    Label(NSLocalizedString("library.media.back", value: "Back", comment: "Library Media - Returns from a screenshot preview to the Media grid"),
-                          systemImage: "chevron.left")
-                }
-                Text(verbatim: LibraryMediaCard.title(of: item))
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                Button(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
-                       action: edit)
-                LibraryMediaShareLink(item: item, store: store)
-                Button(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
-                       action: copy)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            Divider()
-            GeometryReader { proxy in
-                if let image {
-                    ScrollView(.vertical) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: max(1, min(proxy.size.width - 48, image.size.width)))
-                            .draggable(LibraryMediaFile(item: item, store: store))
-                            .padding(24)
-                            .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                    }
-                } else {
-                    Group {
-                        if failed {
-                            Text(NSLocalizedString("library.media.openFailed", value: "This screenshot could not be opened.", comment: "Library Media - Toast when a saved screenshot's image cannot be read"))
-                                .themedForeground(.textSecondary)
-                        } else {
-                            ProgressView().controlSize(.small)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+        ZStack {
+            Color.black.opacity(appearance.isDark ? 0.4 : 0.22)
+                .contentShape(.rect)
+                .onTapGesture(perform: close)
+            if let item = store.item(for: id) {
+                panel(item)
+                    .padding(.top, topInset)
+                    .padding(16)
             }
         }
         // The preview revision moves with every saved edit, so the preview follows the editor.
-        .task(id: item.previewRevision) {
-            guard let png = await store.flattenedPNG(id: item.id), let loaded = NSImage(data: png) else {
-                failed = image == nil
+        .task(id: LoadKey(id: id, revision: store.item(for: id)?.previewRevision)) {
+            let id = id
+            guard store.item(for: id) != nil else { return }
+            guard let png = await store.flattenedPNG(id: id), let image = NSImage(data: png) else {
+                if loaded?.id != id { failedID = id }
                 return
             }
-            image = loaded
+            let rep = image.representations.first
+            let pixelSize = rep.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
+            loaded = Loaded(id: id, image: image, pixelSize: pixelSize)
         }
+        .tint(nil)
+    }
+
+    private func panel(_ item: ScreenshotMediaStore.Item) -> some View {
+        VStack(spacing: 0) {
+            toolbar(item)
+            GeometryReader { proxy in
+                stage(item, in: proxy.size)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            if let url = item.document.sourceURL, !url.isEmpty {
+                LibraryMediaSourceLink(url: url) { openPage(url) }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+            }
+        }
+        .background {
+            ZStack {
+                Rectangle().fill(.thickMaterial)
+                color(.windowBackground).opacity(0.6)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(color(.border), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 30, x: 0, y: 12)
+    }
+
+    private func toolbar(_ item: ScreenshotMediaStore.Item) -> some View {
+        let index = store.items.firstIndex { $0.id == item.id }
+        return HStack(spacing: 2) {
+            toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the screenshot preview and returns to the Media grid"),
+                          symbol: "xmark", action: close)
+            toolbarButton(NSLocalizedString("library.media.previous", value: "Previous Screenshot", comment: "Library Media - Shows the newer screenshot in the preview"),
+                          symbol: "chevron.left") { step(-1) }
+                .disabled(index.map { $0 == 0 } ?? true)
+            toolbarButton(NSLocalizedString("library.media.next", value: "Next Screenshot", comment: "Library Media - Shows the older screenshot in the preview"),
+                          symbol: "chevron.right") { step(1) }
+                .disabled(index.map { $0 == store.items.count - 1 } ?? true)
+            heading(item)
+                .padding(.leading, 8)
+            Spacer(minLength: 16)
+            LibraryMediaShareLink(item: item, store: store)
+                .labelStyle(.iconOnly)
+                .help(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"))
+            toolbarButton(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
+                          symbol: "doc.on.doc") {
+                LibraryMediaView.copyImage(item.id, store: store)
+            }
+            Button {
+                edit(item.id)
+            } label: {
+                Label(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
+                      systemImage: "pencil")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .padding(.leading, 6)
+        }
+        .buttonStyle(.accessoryBar)
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+    }
+
+    /// Area captures are named by their time alone; their page title rarely describes them.
+    private func heading(_ item: ScreenshotMediaStore.Item) -> some View {
+        let showsTitle = item.document.captureKind == .fullPage && !item.document.title.isEmpty
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if showsTitle {
+                Text(verbatim: item.document.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+            }
+            Text(item.document.createdAt, format: .relative(presentation: .named))
+                .font(.system(size: showsTitle ? 13 : 14, weight: showsTitle ? .regular : .semibold))
+                .themedForeground(showsTitle ? .textSecondary : .textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+                .help(item.document.createdAt.formatted(date: .abbreviated, time: .shortened))
+        }
+    }
+
+    private func toolbarButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .frame(width: 20, height: 20)
+        }
+        .help(title)
+    }
+
+    @ViewBuilder
+    private func stage(_ item: ScreenshotMediaStore.Item, in size: CGSize) -> some View {
+        let well = CGSize(width: max(1, size.width - Self.stageInset.width * 2),
+                          height: max(1, size.height - Self.stageInset.height * 2))
+        if let loaded, loaded.id == item.id {
+            let layout = Self.layout(natural: CGSize(width: loaded.pixelSize.width / displayScale,
+                                                     height: loaded.pixelSize.height / displayScale),
+                                     in: well)
+            let image = Image(nsImage: loaded.image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: layout.imageSize.width, height: layout.imageSize.height)
+                // Area captures carry their own rounded corners.
+                .clipShape(.rect(cornerRadius: item.document.captureKind == .fullPage ? 8 : 0))
+                .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 6)
+                .draggable(LibraryMediaFile(item: item, store: store))
+            if layout.scrolls {
+                ScrollView(.vertical) {
+                    image
+                        .padding(.vertical, Self.stageInset.height)
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                image
+            }
+        } else if failedID == item.id {
+            Text(NSLocalizedString("library.media.openFailed", value: "This screenshot could not be opened.", comment: "Library Media - Toast when a saved screenshot's image cannot be read"))
+                .themedForeground(.textSecondary)
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    /// Fits the whole image unless that leaves a long page too narrow to read; then it scrolls.
+    static func layout(natural: CGSize, in well: CGSize) -> Layout {
+        guard natural.width > 0, natural.height > 0 else { return Layout(imageSize: .zero, scrolls: false) }
+        let scale = min(1, well.width / natural.width, well.height / natural.height)
+        let fitted = CGSize(width: natural.width * scale, height: natural.height * scale)
+        if fitted.width >= min(natural.width, minimumFitWidth) {
+            return Layout(imageSize: fitted, scrolls: false)
+        }
+        let width = min(natural.width, well.width, scrollingWidth)
+        return Layout(imageSize: CGSize(width: width, height: natural.height * width / natural.width), scrolls: true)
     }
 }
 
+/// The page a screenshot came from; clicking opens it in a new tab.
+private struct LibraryMediaSourceLink: View {
+    let url: String
+    let open: () -> Void
+
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                Image(systemName: "link")
+                Text(verbatim: Self.display(url))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(.system(size: 12))
+            .themedForeground(hovering ? .textPrimary : .textSecondary)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background {
+                Capsule()
+                    .fill(ThemedColor.textPrimary.swiftUIColor(theme: theme, appearance: appearance)
+                        .opacity(hovering ? 0.1 : 0.06))
+            }
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 560)
+        .onHover { hovering = $0 }
+        .help(url)
+    }
+
+    static func display(_ url: String) -> String {
+        guard let components = URLComponents(string: url), let host = components.host else { return url }
+        let bareHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let path = components.percentEncodedPath == "/" ? "" : components.percentEncodedPath
+        let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
+        return (bareHost + path + query).removingPercentEncoding ?? bareHost + path + query
+    }
+}
+
+/// A Media tile: the screenshot alone; its page and time appear in the preview.
 private struct LibraryMediaCard: View {
     let item: ScreenshotMediaStore.Item
     let previewURL: URL
@@ -235,64 +414,38 @@ private struct LibraryMediaCard: View {
     @State private var preview: NSImage?
     @State private var hovering = false
 
-    private func color(_ value: ThemedColor) -> Color {
-        value.swiftUIColor(theme: theme, appearance: appearance)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Color.clear
-                .aspectRatio(16 / 10, contentMode: .fit)
-                .overlay(alignment: .top) {
-                    if let preview {
-                        Image(nsImage: preview)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    }
+        RoundedRectangle(cornerRadius: 12)
+            .fill(ThemedColor.textPrimary.swiftUIColor(theme: theme, appearance: appearance)
+                .opacity(hovering ? 0.09 : 0.045))
+            .aspectRatio(5 / 4, contentMode: .fit)
+            .overlay {
+                if let preview {
+                    Image(nsImage: preview)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .clipShape(.rect(cornerRadius: item.document.captureKind == .fullPage ? 4 : 0))
+                        .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
+                        .padding(18)
                 }
-                .clipShape(.rect(cornerRadius: 10))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(color(.border), lineWidth: 1)
-                }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: Self.title(of: item))
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                Text(verbatim: subtitle)
-                    .font(.system(size: 11))
-                    .themedForeground(.textSecondary)
-                    .lineLimit(1)
             }
-            .padding(.horizontal, 2)
-        }
-        .padding(8)
-        .background {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(color(.hover).opacity(hovering ? 1 : 0))
-        }
-        .contentShape(.rect)
-        .onHover { hovering = $0 }
-        .help(item.document.sourceURL ?? "")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .task(id: item.previewRevision) {
-            let url = previewURL
-            let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
-            if let data, let image = NSImage(data: data) { preview = image }
-        }
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .accessibilityElement()
+            .accessibilityLabel(Self.title(of: item))
+            .accessibilityAddTraits(.isButton)
+            .task(id: item.previewRevision) {
+                let url = previewURL
+                let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+                if let data, let image = NSImage(data: data) { preview = image }
+            }
     }
 
     static func title(of item: ScreenshotMediaStore.Item) -> String {
         item.document.title.isEmpty
             ? NSLocalizedString("library.media.untitled", value: "Untitled", comment: "Library Media - Title of a screenshot whose page had no title")
             : item.document.title
-    }
-
-    private var subtitle: String {
-        let date = item.document.createdAt.formatted(date: .abbreviated, time: .shortened)
-        guard let host = item.document.sourceURL.flatMap({ URL(string: $0)?.host() }) else { return date }
-        return "\(host) · \(date)"
     }
 }

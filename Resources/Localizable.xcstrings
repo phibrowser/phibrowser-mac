@@ -58104,14 +58104,14 @@
         }
       }
     },
-    "library.media.back" : {
-      "comment" : "Library Media - Returns from a screenshot preview to the Media grid",
+    "library.media.closePreview" : {
+      "comment" : "Library Media - Closes the screenshot preview and returns to the Media grid",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Back"
+            "value" : "Close"
           }
         }
       }
@@ -58236,6 +58236,18 @@
         }
       }
     },
+    "library.media.next" : {
+      "comment" : "Library Media - Shows the older screenshot in the preview",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Screenshot"
+          }
+        }
+      }
+    },
     "library.media.openFailed" : {
       "comment" : "Library Media - Toast when a saved screenshot's image cannot be read",
       "extractionState" : "manual",
@@ -58256,6 +58268,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open Page"
+          }
+        }
+      }
+    },
+    "library.media.previous" : {
+      "comment" : "Library Media - Shows the newer screenshot in the preview",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Screenshot"
           }
         }
       }

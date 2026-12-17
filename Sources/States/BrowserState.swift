@@ -109,9 +109,16 @@ class BrowserState {
         let originalURL: String
     }
 
+    var athenaNewTabPending = false
+
     /// Tabs mirrored from Chromium, including their order.
     @Published var tabs: [Tab] = [] {
-        didSet { syncSplitBookmarkPaneMarks() }
+        didSet {
+            if athenaNewTabPending && (tabs.isEmpty || tabs.contains(where: { !$0.isLentToAthena })) {
+                athenaNewTabPending = false
+            }
+            syncSplitBookmarkPaneMarks()
+        }
     }
     /// Non-pinned tabs shown in the sidebar list.
     @Published var normalTabs: [Tab] = []
@@ -3524,13 +3531,10 @@ class BrowserState {
 
     @MainActor
     func handleChromiumActiveTabChanged(_ tabId: Int) {
-        if tabs.contains(where: { $0.guid == tabId && $0.isLentToAthena }) {
-            // Closing a sibling may make Chromium select the loaned tab.
-            // Keep the local browser on a visible sibling when possible.
-            if let next = tabs.first(where: { !$0.isLentToAthena }) {
-                next.webContentWrapper?.setAsActiveTab()
-            } else {
-                BrowserWindowControllersManager.shared.controller(for: windowId)?.window?.orderOut(nil)
+        if let lent = tabs.first(where: { $0.guid == tabId && $0.isLentToAthena }) {
+            if let owner = BrowserWindowControllersManager.shared.controller(for: windowId),
+               owner.browserState === self {
+                SidebarTab.selectLocalTab(in: owner, replacing: lent)
             }
             return
         }
@@ -7118,6 +7122,7 @@ class BrowserState {
     ///     convention; same semantics as `moveNormalTabLocally`'s `toIndex`).
     @MainActor
     func moveGroupBlock(token: String, to toIndex: Int) {
+        let toIndex = normalOrderInsertionIndex(toIndex)
         // Members carry their order through their position in normalTabOrder;
         // the resolver guarantees membership is contiguous, but we don't rely
         // on that here — gather positions and splice the block as-is.
@@ -7338,6 +7343,7 @@ class BrowserState {
     ///     method double-checks.
     @MainActor
     func moveNormalTabSlice(memberIds: [Int], to: Int) {
+        let to = normalOrderInsertionIndex(to)
         guard !memberIds.isEmpty,
               let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
             AppLogWarn("[TabGroupDrag] moveNormalTabSlice: empty or unknown members=\(memberIds)")
@@ -8371,6 +8377,7 @@ class BrowserState {
     /// member tabs arrive, landing them at the requested base index.
     /// See `PendingGroupInsertion` doc for details.
     func scheduleGroupInsertion(memberGuids: [Int], atIndex: Int) {
+        let atIndex = normalOrderInsertionIndex(atIndex)
         pendingGroupInsertion = PendingGroupInsertion(
             memberGuids: Set(memberGuids),
             atIndex: atIndex,

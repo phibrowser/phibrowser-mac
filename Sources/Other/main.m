@@ -39,18 +39,28 @@ static mach_port_t inheritGuestPort(void) {
     return send;
 }
 
+// Initialized only at page-guest launch, before any command can arrive.
+static BOOL developmentChatAllowed;
+BOOL PhiDevelopmentChatAllowed(void) { return developmentChatAllowed; }
+
 // Resolve the parent before entering the isolated browser role. Only a
 // private, previously unused profile under the launcher's temp root is valid.
-static BOOL matchesDocumentHost(void) {
-#if PHI_OSS_BUILD
+static BOOL matchesDocumentHost(BOOL pageGuest) {
+#if PHI_OSS_BUILD && !DEBUG
     return YES;
 #else
     pid_t parent = getppid();
     if (parent <= 1) return NO;
+#if PHI_OSS_BUILD
+    if (!pageGuest) return YES;
+    NSString *host = @"com.phibrowser.canary.athena";
+    NSString *policy = [NSString stringWithFormat:@"identifier \"%@\"", host];
+#else
     NSString *host = PhiDocumentHostIdentifier();
     if (!host) return NO;
     NSString *policy = [NSString stringWithFormat:
         @"anchor apple generic and identifier \"%@\" and certificate leaf[subject.OU] = \"87DQ3HMK5G\"", host];
+#endif
     SecCodeRef code = NULL;
     SecRequirementRef requirement = NULL;
     NSDictionary *attributes = @{(__bridge NSString *)kSecGuestAttributePid: @(parent)};
@@ -60,9 +70,24 @@ static BOOL matchesDocumentHost(void) {
                         kSecCSDefaultFlags, &requirement) == errSecSuccess &&
                     SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess &&
                     parent == getppid();
+    // Only the verified Canary host can opt in. Read its sealed plist from
+    // the same code object, never a path or caller-supplied launch argument.
+    if (pageGuest && accepted && [host isEqualToString:@"com.phibrowser.canary.athena"]) {
+        CFDictionaryRef info = NULL;
+        if (SecCodeCopySigningInformation(code, kSecCSDefaultFlags, &info) == errSecSuccess) {
+            NSDictionary *plist = ((__bridge NSDictionary *)info)[(__bridge NSString *)kSecCodeInfoPList];
+            developmentChatAllowed = PhiSignedHostEnablesDevelopmentChat(plist);
+            CFRelease(info);
+        }
+    }
     if (code) CFRelease(code);
     if (requirement) CFRelease(requirement);
+#if PHI_OSS_BUILD
+    // Keep existing local WebUI launch behavior independent of dev access.
+    return YES;
+#else
     return accepted;
+#endif
 #endif
 }
 
@@ -114,7 +139,7 @@ int main(int argc, const char * argv[]) {
 #else
         if (argc != 2 && !fixture) return 31;
         pid_t launcher = getppid();
-        if (!matchesDocumentHost() || launcher != getppid()) return 47;
+        if (!matchesDocumentHost(NO) || launcher != getppid()) return 47;
         if (!fixture && !observeDocumentHost(launcher, YES)) return 48;
 #endif
     }
@@ -136,7 +161,7 @@ int main(int argc, const char * argv[]) {
             pid_t launcher = getppid();
             NSString *path = FileSystemUtils.launchUserDataDirectory;
             NSString *parent = path.stringByDeletingLastPathComponent;
-            if (!matchesDocumentHost() || ![path.lastPathComponent isEqualToString:@"profile"] ||
+            if (!matchesDocumentHost(pageGuest) || ![path.lastPathComponent isEqualToString:@"profile"] ||
                 ![parent.lastPathComponent hasPrefix:@"AthenaPage-"] ||
                 ![parent.stringByResolvingSymlinksInPath isEqualToString:
                     NSFileManager.defaultManager.currentDirectoryPath.stringByResolvingSymlinksInPath] ||

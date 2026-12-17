@@ -145,13 +145,14 @@ extension ApplicationState {
         // window-state restoration is redundant here; turning it off makes
         // restored windows come back as normal windows. Set in `init` (before
         // `applicationWillFinishLaunching`) so it lands before AppKit reads it.
-        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+        ApplicationState.launchRole.disableWindowRestoration()
     }
     
     @MainActor
     fileprivate func didPromoteAthenaBrowser() {
         #if !PHI_OSS_BUILD && !DEBUG
-        if !ApplicationState.launchRole.isDisposable && updater == nil { setupSparkle() }
+        // A URL may arrive before applicationDidFinishLaunching sets up updates.
+        if hasFinishedLaunching && !ApplicationState.launchRole.isDisposable && updater == nil { setupSparkle() }
         #endif
     }
 
@@ -732,17 +733,17 @@ extension ApplicationState {
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if ApplicationState.isAthenaBackgroundHidden {
-            // A temporary Space is only exposed through explicit handback.
-            guard ApplicationState.launchRole.promotesOnReopen, hasFinishedLaunching,
-                  ApplicationState.promoteAthenaBrowser() else { return false }
-        }
         // Phi's own Launch Services activation after a sign-in callback
         // (`CallbackForegroundReturn`) arrives as a reopen: it must not show the
         // login window, open a browser window or renew credentials.
         if CallbackForegroundReturn.consumeReopenSuppression() {
             AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
             return false
+        }
+        if ApplicationState.isAthenaBackgroundHidden {
+            // A temporary Space is only exposed through explicit handback.
+            guard ApplicationState.launchRole.promotesOnReopen, hasFinishedLaunching,
+                  ApplicationState.promoteAthenaBrowser() else { return false }
         }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
@@ -822,6 +823,20 @@ extension ApplicationState {
                                     source: ExternalOpenSource,
                                     returnApplication: NSRunningApplication? = nil) {
         let steps = source.steps
+        if PhiBuildCapabilities.supportsAuthentication,
+           steps.resumesBrowserAuthentication {
+            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
+                return
+            }
+        }
+
+        // Launch Services can deliver an ordinary URL or file without a
+        // reopen. Lift the hidden shell gate before login or window routing,
+        // while leaving background opens under macOS activation policy.
+        if ApplicationState.isAthenaBackgroundHidden,
+           ApplicationState.launchRole.promotesForExternalOpen(urls),
+           !ApplicationState.promoteAthenaBrowser() { return }
+
         // Before the login gate, as macOS does for another application's
         // link unless that link was opened in the background
         // (`ExternalOpenSource.Steps.activatesPhi`). Only the legacy call
@@ -829,12 +844,6 @@ extension ApplicationState {
         if steps.activatesPhi, !NSApp.isActive {
             AppLogDebug("[coldopen] activating Phi for a Phi Chat open")
             NSApp.activate(ignoringOtherApps: true)
-        }
-        if PhiBuildCapabilities.supportsAuthentication,
-           steps.resumesBrowserAuthentication {
-            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
-                return
-            }
         }
 
         // AppKit delivers launch URLs between `applicationWillFinishLaunching`
@@ -1583,9 +1592,10 @@ extension ApplicationState {
     }
     
     func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        if PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue(),
-           userActivity.activityType == NSUserActivityTypeBrowsingWeb,
-           let url = userActivity.webpageURL {
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let url = userActivity.webpageURL,
+           PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue() ||
+            (ApplicationState.isAthenaBackgroundHidden && ApplicationState.launchRole.promotesForExternalOpen([url])) {
             // Handoff is not an Apple event open, so it has no sender.
             handleExternalOpen(application, urls: [url], sourceAppBundleId: nil,
                                source: .system)

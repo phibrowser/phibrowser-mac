@@ -28772,6 +28772,18 @@
         }
       }
     },
+    "browser.screenshot.areaHintElement" : {
+      "comment" : "Screenshot - Instructions above the page while an element under the pointer is highlighted during area selection",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click to capture the highlighted element · Drag to select · Escape to cancel"
+          }
+        }
+      }
+    },
     "browser.screenshot.arrow" : {
       "comment" : "Screenshot editor - Arrow drawing tool",
       "extractionState" : "manual",

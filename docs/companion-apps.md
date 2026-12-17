@@ -814,6 +814,21 @@ A successful explicit return promotes the same Browser once, starts
 session tracking and rebuilds the navigation record. Incognito hosts use
 their off-the-record profile throughout.
 
+Since 2026-12-17, incognito sidebar windows require the companion
+`createIncognitoAthenaSidebar()` bridge. Both creation paths mark a
+private browser. Both clear that marker on return. Incognito never
+enrolls in session restore. A private slot cannot activate another
+Space. Deletion and profile changes retire its old window after normal
+user slots settle, without persisting a fallback Space for the host.
+
+An attachment pins the original tab across focus changes. A foreground
+insertion outside the child-offer flow must leave the active surface
+mounted. After Chromium finishes the insertion, the client requests a
+same-profile move for the unclaimed tab. If disconnect wins the race,
+preserve the remaining tabs by returning the host before closing only the
+owned tab. A child that has already closed can still leave an empty host,
+so even a missing tab takes part in the last-release decision.
+
 Retire the hidden Browser on last release. Closing only the last tab can
 seed a new blank tab in the same shell. If two live attachments share
 a shell, close only the owned tab and refuse whole-window promotion

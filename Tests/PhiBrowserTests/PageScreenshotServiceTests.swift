@@ -303,6 +303,20 @@ final class PageScreenshotServiceTests: XCTestCase {
         XCTAssertEqual(clip, ["x": 0, "y": 0, "width": 900, "height": 1800, "scale": 1])
     }
 
+    func testRoundingCornersClearsCornersAndKeepsTheRest() throws {
+        let rounded = try XCTUnwrap(PageScreenshotService.roundingCorners(ofPNG: try png(size: 100).base64EncodedString(), radius: 24))
+        let data = try XCTUnwrap(PageScreenshotService.validatedPNG(rounded))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+        XCTAssertEqual(bitmap.pixelsWide, 100)
+        XCTAssertEqual(bitmap.pixelsHigh, 100)
+        for (x, y) in [(0, 0), (99, 0), (0, 99), (99, 99)] {
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 0, accuracy: 0.01)
+        }
+        for (x, y) in [(50, 0), (0, 50), (50, 50), (30, 30)] {
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 1, accuracy: 0.01)
+        }
+    }
+
     func testCDPCaptureFitsRetinaLongPagesInBothOrientations() async throws {
         for (width, height) in [(1719, 8718), (8718, 1719)] {
             let fixture = CDPFixture(data: try png().base64EncodedString())

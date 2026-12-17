@@ -30,17 +30,19 @@ enum ScreenshotImageExport {
               isSizeSupported(width: width, height: height) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
-    /// A `maxDimension` renders a downscaled copy, such as a Media thumbnail.
-    static func composite(_ snapshot: ScreenshotSnapshot, maxDimension: Int? = nil) throws -> CGImage {
+    /// A `maxDimension` renders a downscaled copy, such as a Media thumbnail. `opaque` puts a white
+    /// backdrop under transparent pixels, such as an area capture's rounded corners.
+    static func composite(_ snapshot: ScreenshotSnapshot, maxDimension: Int? = nil, opaque: Bool = false) throws -> CGImage {
         let scale = maxDimension.map { min(1, CGFloat($0) / CGFloat(max(snapshot.width, snapshot.height))) } ?? 1
         let width = max(1, Int((CGFloat(snapshot.width) * scale).rounded()))
         let height = max(1, Int((CGFloat(snapshot.height) * scale).rounded()))
         guard let context = ScreenshotSceneRenderer.bitmapContext(width: width, height: height) else { throw ExportError.unsupportedSize }
         context.interpolationQuality = .high
         context.scaleBy(x: CGFloat(width) / CGFloat(snapshot.width), y: CGFloat(height) / CGFloat(snapshot.height))
-        // White is the export backdrop for transparent source images and annotations.
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))
+        if opaque {
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))
+        }
         context.draw(snapshot.source, in: CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))
         context.translateBy(x: 0, y: CGFloat(snapshot.height)); context.scaleBy(x: 1, y: -1)
         for annotation in snapshot.annotations { ScreenshotSceneRenderer.draw(annotation, in: context, source: snapshot.source) }
@@ -54,7 +56,7 @@ enum ScreenshotImageExport {
         case .png, .jpg:
             guard let destination = CGImageDestinationCreateWithData(data, format.contentType.identifier as CFString, 1, nil) else { throw ExportError.encodingFailed }
             let properties: [CFString: Any] = format == .jpg ? [kCGImageDestinationLossyCompressionQuality: 0.9] : [:]
-            CGImageDestinationAddImage(destination, try composite(snapshot), properties as CFDictionary)
+            CGImageDestinationAddImage(destination, try composite(snapshot, opaque: format == .jpg), properties as CFDictionary)
             guard CGImageDestinationFinalize(destination) else { throw ExportError.encodingFailed }
         case .pdf:
             var box = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)

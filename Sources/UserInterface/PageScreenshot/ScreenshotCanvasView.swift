@@ -54,7 +54,6 @@ final class ScreenshotCanvasView: NSView, NSTextViewDelegate, NSMenuDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
         scene.anchorPoint = .zero
         scene.masksToBounds = true
         layer?.addSublayer(scene)

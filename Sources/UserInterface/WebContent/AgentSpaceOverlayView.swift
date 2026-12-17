@@ -15,6 +15,9 @@ final class AgentSpaceOverlayView: NSView {
     var onTakeControl: (() -> Void)?
     var onHandBack: (() -> Void)?
     var onFinish: (() -> Void)?
+    var onSendToAthena: (() -> Void)? {
+        didSet { sendToAthenaButton.isHidden = onSendToAthena == nil }
+    }
 
     private var ownership: AgentTaskOwnership = .agent
 
@@ -42,6 +45,7 @@ final class AgentSpaceOverlayView: NSView {
     private let captionLabel = NSTextField(labelWithString: "")
     private let primaryButton = NSButton()
     private let secondaryButton = NSButton()
+    private let sendToAthenaButton = NSButton()
     /// Folds the pill down to its ownership buttons and parks it in the
     /// bottom-right corner, for a user who wants the page back.
     private let collapseButton = NSButton()
@@ -245,6 +249,10 @@ final class AgentSpaceOverlayView: NSView {
 
         configureButton(primaryButton, action: #selector(primaryTapped))
         configureButton(secondaryButton, action: #selector(secondaryTapped))
+        configureButton(sendToAthenaButton, action: #selector(sendToAthenaTapped))
+        sendToAthenaButton.isHidden = true
+        sendToAthenaButton.title = NSLocalizedString("agent.controlPill.sendToAthena",
+            value: "Send to Athena", comment: "Agent control pill - Present this browser tab in the Athena sidebar")
         setupCollapseButton()
 
         // The badge and caption live in their own box, and the box's width is
@@ -283,7 +291,7 @@ final class AgentSpaceOverlayView: NSView {
         detailWidth = detailBox.widthAnchor.constraint(equalToConstant: 0)
 
         let stack = NSStackView(views: [
-            detailBox, primaryButton, secondaryButton, collapseButton])
+            detailBox, sendToAthenaButton, primaryButton, secondaryButton, collapseButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .centerY
@@ -850,6 +858,8 @@ final class AgentSpaceOverlayView: NSView {
     }
 
     // MARK: - Actions
+
+    @objc private func sendToAthenaTapped() { onSendToAthena?() }
 
     @objc private func primaryTapped() {
         switch ownership {

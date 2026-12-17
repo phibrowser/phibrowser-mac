@@ -880,7 +880,7 @@ extension BrowserState {
     /// previously-focused tab's pane then renders blank).
     @discardableResult
     func createSplit(tabIds: [Int], layout: SplitLayout, anchorTabId: Int? = nil) -> String? {
-        guard tabIds.count >= 2, tabIds.count <= SplitGroup.maxPaneCount,
+        guard permitsUserTabOperation(tabIds), tabIds.count >= 2, tabIds.count <= SplitGroup.maxPaneCount,
               Set(tabIds).count == tabIds.count,
               let anchor = anchorTabId ?? tabIds.first,
               tabIds.contains(anchor) else { return nil }
@@ -1115,7 +1115,7 @@ extension BrowserState {
     /// pinned or bookmark-bound split moves to the normal tab list first.
     @discardableResult
     func addTabToSplit(_ splitId: String, tabId: Int, slot: Int) -> Bool {
-        guard let group = splitGroup(forId: splitId), group.canAddPane,
+        guard permitsUserTabOperation([tabId]), let group = splitGroup(forId: splitId), group.canAddPane,
               !group.contains(tabId: tabId),
               splitGroup(forTabId: tabId) == nil,
               tabs.contains(where: { $0.guid == tabId }),

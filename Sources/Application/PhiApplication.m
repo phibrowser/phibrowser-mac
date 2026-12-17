@@ -186,3 +186,36 @@
 }
 
 @end
+
+@implementation PhiBackgroundApplication
+
+// Chromium still needs an offscreen bootstrap NSWindow. Accessory permits
+// that window while keeping the guest out of the Dock and menu bar.
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
+    if (!_promoted && policy != NSApplicationActivationPolicyAccessory) return NO;
+    return [super setActivationPolicy:policy];
+}
+
+- (BOOL)promoteBrowser {
+    if (_promoted) return YES;
+    _promoted = [super setActivationPolicy:NSApplicationActivationPolicyRegular];
+    return _promoted;
+}
+
+// Allow the paired chooser to accept keyboard input without promoting
+// an accessory process to a regular browser.
+- (void)activateFilePanel:(NSSavePanel *)panel {
+    if (!panel || panel.sheetParent) return;
+    [super activateIgnoringOtherApps:YES];
+    [panel makeKeyAndOrderFront:nil];
+}
+
+- (void)activate {
+    if (_promoted) [super activate];
+}
+
+- (void)activateIgnoringOtherApps:(BOOL)ignoreOtherApps {
+    if (_promoted) [super activateIgnoringOtherApps:ignoreOtherApps];
+}
+
+@end

@@ -106,18 +106,15 @@ enum AthenaCanaryInstaller {
         let files = FileManager.default
         let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip")
         let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String
-        if archive == nil && digest == nil {
-            // Only the trial's builder embeds the package. A browser built without it,
-            // such as a developer's Debug build, has no build to require and nothing to
-            // install: it takes the Athena that runs, else the first verified installation.
+        if isLocalTrial(bundle) || (archive == nil && digest == nil) {
+            // Developers manage local pairs separately. A leftover release ZIP
+            // must neither replace their companion nor block its launch.
             guard let url = await runningInstance() ?? candidates.first(where: verified) else {
                 throw CocoaError(.fileNoSuchFile)
             }
             return Prepared(url: url, stoppedOlderInstance: false)
         }
-        // A local trial may use a separately signed QA sibling but must
-        // never replace it with an embedded release.
-        guard !isLocalTrial(bundle), let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
+        guard let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
         let build = try bundledBuild(in: archive)
         if let (url, number) = reusableCandidate(in: candidates.lazy.filter(verified), minimum: build) {
             let stopped = try await stopOlderInstances(number)

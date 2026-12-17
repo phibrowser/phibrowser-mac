@@ -253,8 +253,10 @@ build with `ATHENA_CANARY_TRIAL`, has no build to require and installs
 nothing. It uses a running Athena Canary that passes the signing requirement,
 wherever that runs from (Athena's own `./dev run` build, for one), else the
 first verified installation, and reports a failure only when there is
-neither. A bundle that carries only one of the two is still refused as
-corrupt.
+neither. Since 2026-12-17 a signed browser marked `AthenaLocalPairedTrial`
+always uses this discovery path. It ignores any bundled ZIP or digest so
+a leftover release package cannot block launch or replace a developer's
+local companion. Unmarked browsers still reject incomplete packages.
 
 Before switching builds, Phi asks any running, signed older Athena Canary
 (including a translocated copy) to quit and waits for it to exit. A refused

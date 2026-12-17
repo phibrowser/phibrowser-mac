@@ -28,8 +28,10 @@ enum Check {
 
     static func exercise() async throws {
         try checkMetadata()
-        try await checkLocalTrial()
-        if CommandLine.arguments.count == 1 { return }
+        if CommandLine.arguments.count == 1 {
+            try await checkLocalTrial()
+            return
+        }
         let browser = URL(fileURLWithPath: CommandLine.arguments[1])
         guard let bundle = Bundle(url: browser),
               bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") != nil else {
@@ -57,34 +59,64 @@ enum Check {
         guard reused == installed, before.fileResourceIdentifier?.isEqual(after.fileResourceIdentifier) == true
             else { throw CocoaError(.fileReadCorruptFile) }
         print("Verified paired installation and reuse in an isolated directory")
+        try await checkLocalTrial(installed: installed)
     }
 
-    static func checkLocalTrial() async throws {
+    static func checkLocalTrial(installed: URL? = nil) async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: folder) }
-        for local in [false, true] {
-            let app = folder.appendingPathComponent("Browser-\(local).app")
-            let contents = app.appendingPathComponent("Contents")
-            try files.createDirectory(at: contents, withIntermediateDirectories: true)
-            var info: [String: Any] = ["CFBundleIdentifier": "test.phi.browser", "SUFeedURL": "test"]
-            if local { info["AthenaLocalPairedTrial"] = true }
-            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-                .write(to: contents.appendingPathComponent("Info.plist"))
-            guard let bundle = Bundle(url: app), AthenaCanaryInstaller.isLocalTrial(bundle) == local else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            if local {
-                let result = try await AthenaCanaryInstaller.prepare(bundle: bundle, candidates: [],
-                    destination: folder.appendingPathComponent("unused"), runningInstance: { app },
-                    stopOlderInstances: { _ in throw CancellationError() })
-                guard result.url == app, !result.stoppedOlderInstance else {
+        let destination = folder.appendingPathComponent("unused")
+        let running = folder.appendingPathComponent("Running.app")
+        for (hasZip, hasDigest) in [(false, false), (true, true), (true, false), (false, true)] {
+            for local in [true, false] {
+                let app = folder.appendingPathComponent("Browser-\(local)-\(hasZip)-\(hasDigest).app")
+                let contents = app.appendingPathComponent("Contents")
+                let resources = contents.appendingPathComponent("Resources")
+                try files.createDirectory(at: resources, withIntermediateDirectories: true)
+                var info: [String: Any] = ["CFBundleIdentifier": "test.phi.browser", "SUFeedURL": "test"]
+                if local { info["AthenaLocalPairedTrial"] = true }
+                if hasDigest { info["PhiAthenaPackageSHA256"] = "unused" }
+                if hasZip { try Data().write(to: resources.appendingPathComponent("Athena Canary.zip")) }
+                try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                    .write(to: contents.appendingPathComponent("Info.plist"))
+                guard let bundle = Bundle(url: app), AthenaCanaryInstaller.isLocalTrial(bundle) == local,
+                      (bundle.url(forResource: "Athena Canary", withExtension: "zip") != nil) == hasZip else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
+                func prepare(_ instance: URL?) async throws -> AthenaCanaryInstaller.Prepared {
+                    try await AthenaCanaryInstaller.prepare(bundle: bundle, candidates: [], destination: destination,
+                        runningInstance: { instance }, stopOlderInstances: { _ in throw CancellationError() })
+                }
+                if !local && hasZip && hasDigest {
+                    // The signed installation check above covers a complete release package.
+                    continue
+                }
+                if !local && (hasZip || hasDigest) {
+                    // A broken release package must never fall back to a running app.
+                    do {
+                        _ = try await prepare(running)
+                        throw CancellationError()
+                    } catch CocoaError.fileReadCorruptFile {}
+                } else {
+                    if local, let installed {
+                        let existing = try await AthenaCanaryInstaller.prepare(
+                            bundle: bundle, candidates: [installed], destination: destination,
+                            runningInstance: { nil }, stopOlderInstances: { _ in throw CancellationError() })
+                        guard existing.url == installed, !existing.stoppedOlderInstance else { throw CancellationError() }
+                    }
+                    let result = try await prepare(running)
+                    guard result.url == running, !result.stoppedOlderInstance else { throw CancellationError() }
+                    do {
+                        _ = try await prepare(nil)
+                        throw CancellationError()
+                    } catch CocoaError.fileNoSuchFile {}
+                }
+                guard !files.fileExists(atPath: destination.path) else { throw CancellationError() }
             }
         }
-        print("Verified local trial isolation with a configured update feed")
+        print("Verified local discovery for all package combinations and refusal of incomplete release packages")
     }
 
     static func checkMetadata() throws {

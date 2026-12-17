@@ -33,7 +33,9 @@ final class WindowDragNotchView: NSView, TitlebarAwareHitTestable {
     private var touchObserver: TouchTapObserver?
     private var pointerAfterTouch: PointerMotionObserver?
     var supportsTouch: (NSScreen?) -> Bool = { screen in
+        #if compiler(>=6.4)
         if #available(macOS 27, *) { return screen?.touchCapabilities.contains(.multiTouch) == true }
+        #endif
         return false
     }
     private let notchLayer = CAShapeLayer()

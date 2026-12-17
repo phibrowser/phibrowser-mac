@@ -10,6 +10,12 @@ enum AthenaCanaryInstaller {
     static let identifier = "com.phibrowser.canary.athena"
     private static let appName = "Athena Canary.app"
 
+    // Only signed bundle metadata selects a local pair. Canary preferences
+    // are shared with regular builds and cannot opt a release out of updates.
+    static func isLocalTrial(_ bundle: Bundle) -> Bool {
+        bundle.infoDictionary?["AthenaLocalPairedTrial"] as? Bool == true
+    }
+
     static var installURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
             .appendingPathComponent(appName, isDirectory: true)
@@ -34,17 +40,48 @@ enum AthenaCanaryInstaller {
 
     // Athena Canary uses numeric timestamp builds. Read the file directly so that
     // Foundation's bundle cache cannot return the version from before a swap.
-    static func buildNumber(at url: URL) throws -> UInt64 {
-        try buildNumber(in: Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")))
+    enum Failure: Error { case newerIncompatibleCompanion }
+
+    struct Build: Equatable {
+        let number: UInt64
+        let paired: Bool
+
+        init(at url: URL) throws {
+            try self.init(data: Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")))
+        }
+
+        init(data: Data) throws {
+            let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+            guard let info = plist as? [String: Any], info["CFBundleIdentifier"] as? String == identifier,
+                  let value = info["CFBundleVersion"] as? String, let build = UInt64(value), build > 0 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            number = build
+            paired = info["CFBundleExecutable"] as? String == "Athena" &&
+                info["AthenaChannel"] as? String == "canary" &&
+                info["AthenaLocalPairedTrial"] == nil &&
+                info["AthenaPhiRuntime"] as? String == "paired" &&
+                info["AthenaPhiQASibling"] == nil && info["AthenaPhiDebugApp"] == nil &&
+                info["AthenaPhiDebugDigest"] == nil && info["SUFeedURL"] == nil &&
+                info["SUPublicEDKey"] == nil
+        }
+
+        // A matching timestamp alone cannot distinguish a CEF build or a
+        // QA sibling. Do not replace a newer app with an older one.
+        func reusable(for minimum: UInt64) throws -> Bool {
+            if !paired && number > minimum { throw Failure.newerIncompatibleCompanion }
+            return paired && number >= minimum
+        }
     }
 
-    private static func buildNumber(in data: Data) throws -> UInt64 {
-        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
-        guard let info = plist as? [String: Any], info["CFBundleIdentifier"] as? String == identifier,
-              let value = info["CFBundleVersion"] as? String, let build = UInt64(value), build > 0 else {
-            throw CocoaError(.fileReadCorruptFile)
+    // Only discovery may skip unreadable or non-numeric versions. An
+    // installation being replaced or stopped must pass the strict parser.
+    static func reusableCandidate(in verifiedURLs: some Sequence<URL>, minimum: UInt64) -> (URL, UInt64)? {
+        for url in verifiedURLs {
+            guard let build = try? Build(at: url), build.paired, build.number >= minimum else { continue }
+            return (url, build.number)
         }
-        return build
+        return nil
     }
 
     private static func bundledBuild(in archive: URL) throws -> UInt64 {
@@ -57,7 +94,9 @@ enum AthenaCanaryInstaller {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         unzip.waitUntilExit()
         guard unzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
-        return try buildNumber(in: data)
+        let build = try Build(data: data)
+        guard build.paired else { throw CocoaError(.fileReadCorruptFile) }
+        return build.number
     }
 
     static func prepare(bundle: Bundle = .main, candidates: [URL] = candidateURLs,
@@ -67,10 +106,9 @@ enum AthenaCanaryInstaller {
         let files = FileManager.default
         let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip")
         let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String
-        if archive == nil && digest == nil {
-            // Only the trial's builder embeds the package. A browser built without it,
-            // such as a developer's Debug build, has no build to require and nothing to
-            // install: it takes the Athena that runs, else the first verified installation.
+        if isLocalTrial(bundle) || (archive == nil && digest == nil) {
+            // Developers manage local pairs separately. A leftover release ZIP
+            // must neither replace their companion nor block its launch.
             guard let url = await runningInstance() ?? candidates.first(where: verified) else {
                 throw CocoaError(.fileNoSuchFile)
             }
@@ -78,11 +116,9 @@ enum AthenaCanaryInstaller {
         }
         guard let archive, let digest else { throw CocoaError(.fileReadCorruptFile) }
         let build = try bundledBuild(in: archive)
-        for url in candidates where verified(url) {
-            if try buildNumber(at: url) >= build {
-                let stopped = try await stopOlderInstances(build)
-                return Prepared(url: url, stoppedOlderInstance: stopped)
-            }
+        if let (url, number) = reusableCandidate(in: candidates.lazy.filter(verified), minimum: build) {
+            let stopped = try await stopOlderInstances(number)
+            return Prepared(url: url, stoppedOlderInstance: stopped)
         }
         try Task.checkCancellation()
         guard try FileSystemUtils.sha256Hex(for: archive) == digest else { throw CocoaError(.fileReadCorruptFile) }
@@ -98,9 +134,13 @@ enum AthenaCanaryInstaller {
         extract.waitUntilExit()
         let staged = stage.appendingPathComponent(appName, isDirectory: true)
         guard extract.terminationStatus == 0, verified(staged) else { throw CocoaError(.fileReadCorruptFile) }
-        guard try buildNumber(at: staged) == build else { throw CocoaError(.fileReadCorruptFile) }
+        let extracted = try Build(at: staged)
+        guard extracted.paired, extracted.number == build else { throw CocoaError(.fileReadCorruptFile) }
         try Task.checkCancellation()
         try validateDestination(destination)
+        if files.fileExists(atPath: destination.path) {
+            _ = try Build(at: destination).reusable(for: build)
+        }
         let stopped = try await stopOlderInstances(build)
         try publish(staged, at: destination, build: build)
         return Prepared(url: destination, stoppedOlderInstance: stopped)
@@ -125,7 +165,7 @@ enum AthenaCanaryInstaller {
         let exists = FileManager.default.fileExists(atPath: destination.path)
         if exists {
             try validateDestination(destination)
-            if try buildNumber(at: destination) >= build { return }
+            if try Build(at: destination).reusable(for: build) { return }
         }
         try Task.checkCancellation()
         let flags = UInt32(exists ? RENAME_SWAP : RENAME_EXCL)

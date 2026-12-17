@@ -3,6 +3,8 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import AppKit
+import Combine
 import CryptoKit
 import Darwin
 import Foundation
@@ -190,6 +192,17 @@ final class AgentDirectChannelRegistry {
 
     private let lock = NSLock()
     private var connections: [String: AgentDirectConnection] = [:]
+    @MainActor private var discoveries: [String: Discovery] = [:]
+    @MainActor private var selections: [String: [Selection]] = [:]
+    @MainActor private var previews: [String: EmbeddedTabHost] = [:]
+    @MainActor lazy var embeddedBrowser = EmbeddedBrowserSession(channel: self)
+    @MainActor static var returnedTemporarySpace: Bool { shared.embeddedBrowser.returnedTemporarySpace }
+    @MainActor func hasPreview(target: String) -> Bool { previews[target] != nil }
+    @MainActor func hasPreview(service: UUID) -> Bool {
+        previews.values.contains { $0.request.attachmentId == service }
+    }
+    @MainActor private var claims: [String: TabClaim] = [:]
+    @MainActor private var releases: [String: (driver: String, observer: AnyCancellable)] = [:]
     private var pending: [String: Pending] = [:]
 
     private init() {}
@@ -229,7 +242,14 @@ final class AgentDirectChannelRegistry {
         // as it detaches, including on hidden Chat tabs that do not emit the
         // user-Space operating callbacks. Reconcile app-owned page state after
         // the connection teardown has returned to the main queue.
-        DispatchQueue.main.async {
+        let closedID = connection.id
+        DispatchQueue.main.async { [weak self] in
+            if let self {
+                self.discoveries[closedID] = nil
+                self.embeddedBrowser.disconnect(closedID)
+                self.selections[closedID] = nil
+                self.disconnectPreviews(closedID)
+            }
             NotificationCenter.default.post(name: .agentCDPPeerDidDisconnect, object: nil)
         }
     }
@@ -256,6 +276,11 @@ final class AgentDirectChannelRegistry {
     }
 
     /// Whether the channel `connectionId` is still open.
+    func sidebarPeer(_ id: String) -> pid_t? {
+        lock.lock(); defer { lock.unlock() }
+        return connections[id]?.agentPid
+    }
+
     func isLive(connectionId: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return connections[connectionId] != nil
@@ -353,6 +378,26 @@ final class AgentDirectConnection {
     /// session's identity; nil for agents. A companion may send only its
     /// entry's allowlisted types here (see `dispatchMessage`).
     let companion: AgentCompanion?
+    @MainActor var usedPreview = false
+    let handoffRole: HandoffRole
+    let athenaDriver: AgentPeerIdentity.AthenaDriver?
+
+    // This channel alone owns the protocol. A delegated session, a
+    // companion helper and a consented third-party agent cannot use it.
+    enum HandoffRole {
+        case none, athena, nikai
+
+        init(peer: AgentIdentity) {
+            if peer.firstParty {
+                self = .nikai
+            } else if peer.companion == .folio, let identifier = peer.signingId,
+                      ["com.phibrowser.athena", "com.phibrowser.canary.athena"].contains(identifier) {
+                self = .athena
+            } else {
+                self = .none
+            }
+        }
+    }
 
     private let fd: Int32
     /// The authenticated identity of the connecting code agent, forwarded to
@@ -366,7 +411,7 @@ final class AgentDirectConnection {
     /// round that cannot walk its own (Codex's seatbelt denies the sysctls
     /// `ps` needs). The skill records it for its detached daemon and
     /// watchers to claim on later connections.
-    private let agentPid: pid_t?
+    let agentPid: pid_t?
     private let queue: DispatchQueue
     private var readSource: DispatchSourceRead?
     private var buffer = Data()
@@ -386,13 +431,16 @@ final class AgentDirectConnection {
 
     init(fd: Int32, agentName: String = "", agentPid: pid_t? = nil,
          driverPrincipalId: String, agentCapability: String,
-         companion: AgentCompanion? = nil) {
+         companion: AgentCompanion? = nil, handoffRole: HandoffRole = .none,
+         athenaDriver: AgentPeerIdentity.AthenaDriver? = nil) {
         self.fd = fd
         self.agentName = agentName
         self.agentPid = agentPid
         self.driverPrincipalId = driverPrincipalId
         self.agentCapability = agentCapability
         self.companion = companion
+        self.handoffRole = handoffRole
+        self.athenaDriver = athenaDriver
         self.queue = DispatchQueue(label: "com.phibrowser.cdp.direct.\(fd)")
     }
 
@@ -533,6 +581,20 @@ final class AgentDirectConnection {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let clientId = obj["id"] as? Int,
               let type = obj["type"] as? String else { return }
+        // Intercept before extension routing. Only this direct socket can
+        // originate a request or acknowledge its own drain challenge.
+        if type.hasPrefix("agentSpace.athena.") {
+            let limit = type.hasPrefix("agentSpace.athena.browser.") ? 16_384 : 2048
+            guard let payload = obj["payloadJson"] as? String, payload.utf8.count <= limit else {
+                sendError(clientId: clientId, error: Self.typeNotAllowedError)
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                AgentDirectChannelRegistry.shared.handoff(self, clientId: clientId, type: type, payload: payload)
+            }
+            return
+        }
         // A companion app is held to its allowlist. Anything else is refused
         // here, at once, rather than reaching a handler or being left for the
         // transport's timeout to fail a minute later.
@@ -694,4 +756,326 @@ extension Notification.Name {
     /// takes over while it is connected (Folio's, see
     /// `SaveForLaterService.featureEnabled`) re-reads its state on it.
     static let agentCompanionsDidChange = Notification.Name("agentCompanionsDidChange")
+}
+
+// Experimental. Only one authenticated driver may hold the target. A
+// challenge correlates a reply on that exact connection, never authorizes it.
+extension AgentDirectChannelRegistry {
+    private struct TabClaim {
+        let target: String
+        let profile: String
+        let attachment: UUID
+        let tabID: Int
+        let clientID: Int
+        let requester: String
+        let driver: String
+        let challenge = UUID().uuidString
+        let deadline = ContinuousClock.now + .seconds(7)
+        var acknowledged = false
+
+        var event: String {
+            Self.encode(["targetId": target, "challenge": challenge])
+        }
+
+        static func encode(_ fields: [String: Any]) -> String {
+            guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return "{}" }
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    private func soleHandoffDriver() -> AgentDirectConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        let agents = connections.values.filter { $0.companion == nil }
+        guard agents.count == 1, let driver = agents.first,
+              driver.handoffRole == .nikai || driver.athenaDriver?.isLive == true else { return nil }
+        return driver
+    }
+
+    // Per-socket, short-lived native menu choices. The nonce only indexes
+    // this connection's record. It cannot be used to access another socket.
+    private struct Selection {
+        let selectionID = UUID().uuidString.lowercased()
+        let target: String
+        let profile: String
+        let host: String
+        let driver: String
+        weak var tab: Tab?
+        let expires = ContinuousClock.now + .seconds(30)
+
+        var row: [String: String] {
+            ["selectionId": selectionID, "targetId": target, "profileId": profile, "host": host]
+        }
+    }
+
+    private struct Discovery {
+        let challenge = UUID().uuidString
+        let driver: String
+        let clientID: Int
+        weak var requester: AgentDirectConnection?
+    }
+
+    @MainActor
+    private func discover(_ client: AgentDirectConnection, id: Int, fields: [String: Any]) {
+        guard !client.usedPreview, discoveries[client.id] == nil else {
+            client.sendError(clientId: id, error: "handoff_unavailable")
+            return
+        }
+        selections[client.id] = nil
+        guard let driver = soleHandoffDriver(),
+              driver.athenaDriver?.matches(requester: client.agentPid, fields: fields)
+                ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil) else {
+            client.sendResult(clientId: id, responseJson: "{\"tabs\":[]}")
+            return
+        }
+        let query = Discovery(driver: driver.id, clientID: id, requester: client)
+        discoveries[client.id] = query
+        driver.sendEvent(type: "agentSpace.athena.identify",
+                         payloadJson: TabClaim.encode(["challenge": query.challenge]))
+        let requester = client.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.discoveries[requester]?.challenge == query.challenge else { return }
+            self.discoveries[requester] = nil
+            query.requester?.sendError(clientId: id, error: "handoff_unavailable")
+        }
+    }
+
+    @MainActor
+    private func identified(_ driver: AgentDirectConnection, id: Int, fields: [String: Any]) {
+        guard let challenge = fields["challenge"] as? String,
+              let targets = fields["targetIds"] as? [String], targets.count <= 32,
+              let query = discoveries.values.first(where: { $0.challenge == challenge && $0.driver == driver.id }),
+              let client = query.requester, isLive(connectionId: client.id),
+              soleHandoffDriver()?.id == driver.id else {
+            driver.sendError(clientId: id, error: "handoff_unavailable")
+            return
+        }
+        discoveries[client.id] = nil
+        let drives = AgentUserSpaceDriveRegistry.shared
+        var choices = [Selection]()
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
+            let state = window.browserState
+            guard let tab = state.focusingTab, drives.isDriven(tabId: tab.guid), !drives.isReclaimed(tabId: tab.guid),
+                  let target = tab.webContentWrapper?.devToolsTargetId, targets.contains(target),
+                  previews[target] == nil, claims[target] == nil,
+                  !embeddedBrowser.owns(target: target),
+                  liveTab(target: target, profile: state.profileId) === tab,
+                  let host = displayHost(tab), let view = tab.webContentView,
+                  let container = view.superview as? WebContentHostView,
+                  !container.isFrameSyncPaused, !view.isHidden, view.window != nil,
+                  view.translatesAutoresizingMaskIntoConstraints else { continue }
+            choices.append(Selection(target: target, profile: state.profileId, host: host, driver: driver.id, tab: tab))
+        }
+        selections[client.id] = choices
+        client.sendResult(clientId: query.clientID, responseJson: TabClaim.encode(["tabs": choices.map(\.row)]))
+        driver.sendResult(clientId: id, responseJson: "{}")
+    }
+
+    @MainActor
+    private func displayHost(_ tab: Tab) -> String? {
+        guard let address = tab.url, let host = URL(string: address)?.host?.lowercased(),
+              !host.isEmpty, host.utf8.count <= 255 else { return nil }
+        return host
+    }
+
+    @MainActor
+    private func liveTab(target: String, profile: String) -> Tab? {
+        guard !target.isEmpty, !profile.isEmpty, ChromiumLauncher.sharedInstance().bridge != nil,
+              let profiles = ProfileManager.readProfiles(),
+              ProfileManager.userAssignableProfiles(in: profiles).contains(where: {
+                  $0.profileId.utf8.elementsEqual(profile.utf8)
+              })
+        else { return nil }
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
+            let state = window.browserState
+            guard !state.isIncognito, !state.isAgentSpace, !state.isKioskWindow,
+                  state.profileId.utf8.elementsEqual(profile.utf8),
+                  (state.contentSurfaceView == nil || PhiSupportsPairedSurface()),
+                  let tab = state.focusingTab, tab.guid >= 0, !tab.devToolsAttached, !tab.isInContentFullscreen,
+                  tab.webContentWrapper?.devToolsTargetId == target,
+                  // A live bridge tab carries its Chromium window ID. Its
+                  // optional profile field can be absent on fresh tabs.
+                  window.windowId != 0, tab.windowId == window.windowId,
+                  state.tabs.contains(where: { $0 === tab }),
+                  tab.profileId.map({ $0.utf8.elementsEqual(profile.utf8) }) ?? true,
+                  !state.splits.contains(where: { $0.tabIds.contains(tab.guid) }),
+                  let address = tab.url, let scheme = URL(string: address)?.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else { continue }
+            return tab
+        }
+        return nil
+    }
+
+    @MainActor
+    private func disconnectPreviews(_ id: String) {
+        releases = releases.filter { $0.value.driver != id }
+        for page in Array(previews.values) where page.requester == id || page.driver == id {
+            _ = endPreview(page, activate: false)
+        }
+    }
+
+    private func requester(for claim: TabClaim) -> AgentDirectConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return connections[claim.requester]
+    }
+
+    @MainActor
+    private func endPreview(_ page: EmbeddedTabHost, activate: Bool) -> Bool {
+        let request = page.request
+        guard previews[request.targetId] === page else { return false }
+        previews[request.targetId] = nil
+        if let claim = claims.removeValue(forKey: request.targetId), !claim.acknowledged {
+            requester(for: claim)?.sendError(clientId: claim.clientID, error: "handoff_unavailable")
+        }
+        let tab = liveTab(target: request.targetId, profile: request.profileId)
+        let restored = page.restore(sameTab: tab != nil && tab === page.tab, activate: activate)
+        if !activate || !restored {
+            _ = send(type: "agentSpace.athena.revoked", payloadJson: TabClaim.encode(request.identity),
+                     connectionId: page.requester)
+        }
+        return restored
+    }
+
+    @MainActor
+    private func observePreview(_ page: EmbeddedTabHost) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak page] in
+            guard let self, let page else { return }
+            let request = page.request
+            guard self.previews[request.targetId] === page else { return }
+            let tab = self.liveTab(target: request.targetId, profile: request.profileId)
+            let registry = AgentUserSpaceDriveRegistry.shared
+            guard let tab, page.matches(tab), self.isLive(connectionId: page.requester),
+                  self.soleHandoffDriver()?.id == page.driver,
+                  self.claims[request.targetId].map({ claim in
+                      claim.tabID == tab.guid && registry.isReclaimed(tabId: tab.guid)
+                          && (claim.acknowledged || ContinuousClock.now < claim.deadline)
+                  }) ?? (registry.isDriven(tabId: tab.guid) && !registry.isReclaimed(tabId: tab.guid)) else {
+                _ = self.endPreview(page, activate: false)
+                return
+            }
+            self.observePreview(page)
+        }
+    }
+
+    @MainActor
+    fileprivate func handoff(_ connection: AgentDirectConnection, clientId: Int, type: String, payload: String) {
+        func reject() { connection.sendError(clientId: clientId, error: "handoff_unavailable") }
+        guard isLive(connectionId: connection.id),
+              let fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        else { return reject() }
+        if type == SidebarCommand.prefix + "openRelated" {
+            guard connection.handoffRole == .nikai || connection.athenaDriver?.isLive == true else { return reject() }
+            return embeddedBrowser.openRelated(connection, clientID: clientId, fields: fields)
+        }
+        if type.hasPrefix(SidebarCommand.prefix) {
+            guard connection.handoffRole == .athena,
+                  let command = SidebarCommand(type: type, fields: fields) else { return reject() }
+            return embeddedBrowser.receive(connection, clientID: clientId, command: command)
+        }
+        if type == "agentSpace.athena.list", connection.handoffRole == .athena {
+            return discover(connection, id: clientId, fields: fields)
+        }
+        if type == "agentSpace.athena.identified", connection.handoffRole == .nikai || connection.athenaDriver != nil {
+            return identified(connection, id: clientId, fields: fields)
+        }
+        guard let target = fields["targetId"] as? String else { return reject() }
+        let registry = AgentUserSpaceDriveRegistry.shared
+        switch (connection.handoffRole, type) {
+        case (.athena, "agentSpace.athena.preview"):
+            guard let request = try? JSONDecoder().decode(EmbeddedViewRequest.self, from: Data(payload.utf8)),
+                  let selection = selections.removeValue(forKey: connection.id)?.first(where: {
+                      $0.selectionID == request.selectionId && $0.target == target &&
+                      $0.profile.utf8.elementsEqual(request.profileId.utf8)
+                  }), ContinuousClock.now < selection.expires,
+                  request.serviceName == request.expectedService, request.size != nil,
+                  !connection.usedPreview, claims[target] == nil, previews[target] == nil,
+                  !previews.values.contains(where: { $0.request.attachmentId == request.attachmentId }),
+                  !embeddedBrowser.owns(target: target, service: request.attachmentId),
+                  let driver = soleHandoffDriver(),
+                  driver.athenaDriver?.matches(requester: connection.agentPid, fields: fields)
+                    ?? (fields["runnerPid"] == nil && fields["driverPid"] == nil),
+                  driver.id == selection.driver,
+                  let tab = liveTab(target: target, profile: request.profileId),
+                  tab === selection.tab, displayHost(tab) == selection.host,
+                  registry.isDriven(tabId: tab.guid), !registry.isReclaimed(tabId: tab.guid),
+                  let page = EmbeddedTabHost(request: request, requester: connection.id, driver: driver.id, tab: tab)
+            else { return reject() }
+            connection.usedPreview = true
+            previews[target] = page
+            guard page.matches(tab) else {
+                _ = endPreview(page, activate: false)
+                return reject()
+            }
+            observePreview(page)
+            connection.sendResult(clientId: clientId, responseJson: request.result("preview"))
+        case (.athena, "agentSpace.athena.resize"), (.athena, "agentSpace.athena.return"):
+            guard let request = try? JSONDecoder().decode(EmbeddedViewRequest.self, from: Data(payload.utf8)),
+                  request.serviceName == nil, let page = previews[target], page.requester == connection.id,
+                  page.request.matches(request), let claim = claims[target], claim.acknowledged,
+                  claim.attachment == request.attachmentId, claim.requester == connection.id,
+                  claim.driver == page.driver, soleHandoffDriver()?.id == page.driver,
+                  page.matches(liveTab(target: target, profile: request.profileId)),
+                  registry.isReclaimed(tabId: claim.tabID) else { return reject() }
+            if type == "agentSpace.athena.resize" {
+                guard let size = request.size, PhiResizeGuest(page.session, size.0, size.1) else { return reject() }
+                connection.sendResult(clientId: clientId, responseJson: request.result("interactive"))
+            } else {
+                guard endPreview(page, activate: true) else { return reject() }
+                connection.sendResult(clientId: clientId, responseJson: request.result("returned"))
+            }
+        case (.athena, "agentSpace.athena.pauseAndDrain"):
+            guard let request = try? JSONDecoder().decode(EmbeddedViewRequest.self, from: Data(payload.utf8)),
+                  let page = previews[target], page.requester == connection.id, page.request.matches(request),
+                  request.runnerPid == page.request.runnerPid, request.driverPid == page.request.driverPid,
+                  request.serviceName == nil, claims[target] == nil,
+                  let driver = soleHandoffDriver(), driver.id == page.driver,
+                  let tab = liveTab(target: target, profile: request.profileId), page.matches(tab),
+                  registry.isDriven(tabId: tab.guid), !registry.isReclaimed(tabId: tab.guid)
+            else { return reject() }
+            let claim = TabClaim(target: target, profile: request.profileId, attachment: request.attachmentId,
+                                 tabID: tab.guid, clientID: clientId, requester: connection.id, driver: driver.id)
+            claims[target] = claim
+            registry.takeControl(tabId: tab.guid)
+            driver.sendEvent(type: "agentSpace.athena.drain", payloadJson: claim.event)
+            observeRelease(claim)
+        case (.nikai, "agentSpace.athena.drained"),
+             (.none, "agentSpace.athena.drained") where connection.athenaDriver != nil:
+            guard var claim = claims[target], !claim.acknowledged, claim.driver == connection.id,
+                  fields["challenge"] as? String == claim.challenge,
+                  ContinuousClock.now < claim.deadline, soleHandoffDriver()?.id == claim.driver,
+                  let page = previews[target], page.request.attachmentId == claim.attachment,
+                  page.matches(liveTab(target: target, profile: claim.profile)),
+                  registry.isReclaimed(tabId: claim.tabID), isLive(connectionId: claim.requester)
+            else { return reject() }
+            claim.acknowledged = true
+            claims[target] = claim
+            var result = page.request.identity
+            result["drained"] = true
+            result["runnerPid"] = page.request.runnerPid
+            result["driverPid"] = page.request.driverPid
+            requester(for: claim)?.sendResult(clientId: claim.clientID, responseJson: TabClaim.encode(result))
+            connection.sendResult(clientId: clientId, responseJson: "{}")
+        default: reject()
+        }
+    }
+
+    // Returning the view to Phi or losing the requester ends the preview.
+    // The user still owns the tab. Nikai needs the original challenge when
+    // that takeover actually ends, even after a drain timeout.
+    @MainActor
+    private func observeRelease(_ claim: TabClaim) {
+        let registry = AgentUserSpaceDriveRegistry.shared
+        let observer = registry.driveStateChanged.first { tabID in
+            tabID == claim.tabID && !registry.isReclaimed(tabId: tabID)
+        }.sink { [weak self] _ in
+            guard let self else { return }
+            self.releases[claim.challenge] = nil
+            if self.claims[claim.target]?.challenge == claim.challenge, let page = self.previews[claim.target] {
+                _ = self.endPreview(page, activate: false)
+            }
+            self.send(type: "agentSpace.athena.release", payloadJson: claim.event, connectionId: claim.driver)
+        }
+        releases[claim.challenge] = (claim.driver, observer)
+    }
 }

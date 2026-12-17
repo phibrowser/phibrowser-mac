@@ -938,6 +938,10 @@ extension AgentSpaceRouter {
                 guard let target = spaceWindow(spaceId: spaceId, windowId: windowId) else {
                     return failure(windowId == nil ? "space_not_open" : "window_not_open")
                 }
+                guard let state = target.state,
+                      state.permitsUserTabOperation(intArray(obj["tabIds"]) ?? []) else {
+                    return failure("window_unavailable")
+                }
                 return body(target)
             }
         }

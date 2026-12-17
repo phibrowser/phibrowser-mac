@@ -58092,6 +58092,18 @@
         }
       }
     },
+    "library.media.back" : {
+      "comment" : "Library Media - Returns from a screenshot preview to the Media grid",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        }
+      }
+    },
     "library.media.copied" : {
       "comment" : "Library Media - Toast after copying a saved screenshot to the clipboard",
       "extractionState" : "manual",
@@ -58232,6 +58244,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open Page"
+          }
+        }
+      }
+    },
+    "library.media.share" : {
+      "comment" : "Library Media - Shares a saved screenshot with its annotations through the system share menu",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share"
           }
         }
       }

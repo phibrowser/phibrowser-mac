@@ -202,6 +202,7 @@ final class AgentDirectChannelRegistry {
         previews.values.contains { $0.request.attachmentId == service }
     }
     @MainActor private var claims: [String: TabClaim] = [:]
+    @MainActor private var releases: [String: (driver: String, observer: AnyCancellable)] = [:]
     private var pending: [String: Pending] = [:]
 
     private init() {}
@@ -247,9 +248,7 @@ final class AgentDirectChannelRegistry {
                 self.discoveries[closedID] = nil
                 self.embeddedBrowser.disconnect(closedID)
                 self.selections[closedID] = nil
-                for page in Array(self.previews.values) where page.requester == closedID || page.driver == closedID {
-                    _ = self.endPreview(page, activate: false)
-                }
+                self.disconnectPreviews(closedID)
             }
             NotificationCenter.default.post(name: .agentCDPPeerDidDisconnect, object: nil)
         }
@@ -908,10 +907,27 @@ extension AgentDirectChannelRegistry {
     }
 
     @MainActor
+    private func disconnectPreviews(_ id: String) {
+        releases = releases.filter { $0.value.driver != id }
+        for page in Array(previews.values) where page.requester == id || page.driver == id {
+            _ = endPreview(page, activate: false)
+        }
+    }
+
+    private func requester(for claim: TabClaim) -> AgentDirectConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return connections[claim.requester]
+    }
+
+    @MainActor
     private func endPreview(_ page: EmbeddedTabHost, activate: Bool) -> Bool {
         let request = page.request
         guard previews[request.targetId] === page else { return false }
         previews[request.targetId] = nil
+        if let claim = claims.removeValue(forKey: request.targetId), !claim.acknowledged {
+            requester(for: claim)?.sendError(clientId: claim.clientID, error: "handoff_unavailable")
+        }
         let tab = liveTab(target: request.targetId, profile: request.profileId)
         let restored = page.restore(sameTab: tab != nil && tab === page.tab, activate: activate)
         if !activate || !restored {
@@ -931,9 +947,10 @@ extension AgentDirectChannelRegistry {
             let registry = AgentUserSpaceDriveRegistry.shared
             guard let tab, page.matches(tab), self.isLive(connectionId: page.requester),
                   self.soleHandoffDriver()?.id == page.driver,
-                  self.claims[request.targetId] == nil
-                    ? registry.isDriven(tabId: tab.guid) && !registry.isReclaimed(tabId: tab.guid)
-                    : registry.isReclaimed(tabId: tab.guid) else {
+                  self.claims[request.targetId].map({ claim in
+                      claim.tabID == tab.guid && registry.isReclaimed(tabId: tab.guid)
+                          && (claim.acknowledged || ContinuousClock.now < claim.deadline)
+                  }) ?? (registry.isDriven(tabId: tab.guid) && !registry.isReclaimed(tabId: tab.guid)) else {
                 _ = self.endPreview(page, activate: false)
                 return
             }
@@ -1021,7 +1038,7 @@ extension AgentDirectChannelRegistry {
             claims[target] = claim
             registry.takeControl(tabId: tab.guid)
             driver.sendEvent(type: "agentSpace.athena.drain", payloadJson: claim.event)
-            observe(claim)
+            observeRelease(claim)
         case (.nikai, "agentSpace.athena.drained"),
              (.none, "agentSpace.athena.drained") where connection.athenaDriver != nil:
             guard var claim = claims[target], !claim.acknowledged, claim.driver == connection.id,
@@ -1033,51 +1050,32 @@ extension AgentDirectChannelRegistry {
             else { return reject() }
             claim.acknowledged = true
             claims[target] = claim
-            deliverHandoffResult(claim, success: true)
+            var result = page.request.identity
+            result["drained"] = true
+            result["runnerPid"] = page.request.runnerPid
+            result["driverPid"] = page.request.driverPid
+            requester(for: claim)?.sendResult(clientId: claim.clientID, responseJson: TabClaim.encode(result))
             connection.sendResult(clientId: clientId, responseJson: "{}")
         default: reject()
         }
     }
 
+    // Returning the view to Phi or losing the requester ends the preview.
+    // The user still owns the tab. Nikai needs the original challenge when
+    // that takeover actually ends, even after a drain timeout.
     @MainActor
-    private func deliverHandoffResult(_ claim: TabClaim, success: Bool) {
-        lock.lock()
-        let requester = connections[claim.requester]
-        lock.unlock()
-        if success {
-            guard let page = previews[claim.target] else { return }
-            var fields = page.request.identity
-            fields["drained"] = true
-            fields["runnerPid"] = page.request.runnerPid
-            fields["driverPid"] = page.request.driverPid
-            requester?.sendResult(clientId: claim.clientID, responseJson: TabClaim.encode(fields))
-        } else if claim.acknowledged {
-            if let page = previews[claim.target] {
-                requester?.sendEvent(type: "agentSpace.athena.revoked", payloadJson: TabClaim.encode(page.request.identity))
+    private func observeRelease(_ claim: TabClaim) {
+        let registry = AgentUserSpaceDriveRegistry.shared
+        let observer = registry.driveStateChanged.first { tabID in
+            tabID == claim.tabID && !registry.isReclaimed(tabId: tabID)
+        }.sink { [weak self] _ in
+            guard let self else { return }
+            self.releases[claim.challenge] = nil
+            if self.claims[claim.target]?.challenge == claim.challenge, let page = self.previews[claim.target] {
+                _ = self.endPreview(page, activate: false)
             }
-        } else {
-            requester?.sendError(clientId: claim.clientID, error: "handoff_unavailable")
+            self.send(type: "agentSpace.athena.release", payloadJson: claim.event, connectionId: claim.driver)
         }
-    }
-
-    @MainActor
-    private func observe(_ original: TabClaim) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, let claim = self.claims[original.target],
-                  claim.challenge == original.challenge else { return }
-            let reclaimed = AgentUserSpaceDriveRegistry.shared.isReclaimed(tabId: claim.tabID)
-            let attached = self.liveTab(target: claim.target, profile: claim.profile)?.guid == claim.tabID
-            let driver = self.soleHandoffDriver()?.id == claim.driver
-            if !reclaimed || !attached || !driver || !claim.acknowledged && ContinuousClock.now >= claim.deadline {
-                self.deliverHandoffResult(claim, success: false)
-                if let page = self.previews[claim.target] { _ = self.endPreview(page, activate: false) }
-                self.claims.removeValue(forKey: claim.target)
-                if !reclaimed {
-                    _ = self.send(type: "agentSpace.athena.release", payloadJson: claim.event, connectionId: claim.driver)
-                }
-                return
-            }
-            self.observe(claim)
-        }
+        releases[claim.challenge] = (claim.driver, observer)
     }
 }

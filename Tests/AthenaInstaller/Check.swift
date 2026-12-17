@@ -97,6 +97,23 @@ enum Check {
             return try AthenaCanaryInstaller.Build(data: PropertyListSerialization.data(
                 fromPropertyList: info, format: .binary, options: 0))
         }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let candidates = try ["1.2.3", "123"].map { version -> URL in
+            let url = root.appendingPathComponent(version)
+            let contents = url.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: valid.merging(["CFBundleVersion": version]) { _, v in v }, format: .binary, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+            return url
+        }
+        let chosen = AthenaCanaryInstaller.reusableCandidate(in: candidates, minimum: 122)
+        guard chosen?.0 == candidates[1], chosen?.1 == 123,
+              (try? AthenaCanaryInstaller.Build(at: candidates[0])) == nil,
+              AthenaCanaryInstaller.reusableCandidate(in: candidates, minimum: 124) == nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         guard try build([:]).reusable(for: 123) else { throw CocoaError(.fileReadCorruptFile) }
         for changes: [String: Any] in [["CFBundleExecutable": "Other"], ["AthenaChannel": "release"],
                                        ["AthenaLocalPairedTrial": true], ["AthenaPhiRuntime": "standalone"],

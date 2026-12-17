@@ -3672,7 +3672,7 @@ final class SpaceManager: ObservableObject {
             // With no store to resolve owners from, the answer is read off the
             // last bound account's snapshot on disk, which carries each Space's
             // owner (`snapshotSpaceProfileIdsKey`).
-            let userID = UserDefaults.standard.string(
+            let userID = Self.dailyBrowserDefaults?.string(
                 forKey: Self.lastBoundAccountUserIDKey)
             let snapshot = userID.flatMap {
                 AccountUserDefaults.storedObject(
@@ -3719,6 +3719,12 @@ final class SpaceManager: ObservableObject {
     /// and leaves a map that still resolves the promoted sibling.
     static let snapshotSpaceProfileIdsKey = "spaceProfileIds"
 
+    // Guest snapshots still load and save under their own launch directory.
+    // Only the daily browser can follow or change the shared restore pointers.
+    private static var dailyBrowserDefaults: UserDefaults? {
+        ApplicationState.launchRole.dailyBrowserDefaults()
+    }
+
     /// App-domain pointer to the account bound last (`bind(to:)`), so that
     /// pull can find the snapshot on disk before the account itself exists.
     /// Cleared on sign-out (`unbind`). Only a userID: the answer stays in the
@@ -3734,13 +3740,13 @@ final class SpaceManager: ObservableObject {
 
     /// Marks the next launch as the first after a user-data import.
     static func markChromiumSessionPredatesImport() {
-        UserDefaults.standard.set(true, forKey: chromiumSessionPredatesImportKey)
+        dailyBrowserDefaults?.set(true, forKey: chromiumSessionPredatesImportKey)
     }
 
     /// Reads and clears the import flag, so exactly one launch acts on it.
     private static func consumeChromiumSessionPredatesImport() -> Bool {
-        let defaults = UserDefaults.standard
-        guard defaults.bool(forKey: chromiumSessionPredatesImportKey) else { return false }
+        guard let defaults = dailyBrowserDefaults,
+              defaults.bool(forKey: chromiumSessionPredatesImportKey) else { return false }
         defaults.removeObject(forKey: chromiumSessionPredatesImportKey)
         AppLogInfo("[SpaceManager] first launch after a user-data import — this cold start retires parked windows no imported Space maps to")
         return true
@@ -8707,7 +8713,7 @@ final class SpaceManager: ObservableObject {
         let generation = storeBindingGeneration
         // The pointer the next launch's cold-start pull follows to this
         // account's snapshot before anything binds (`coldStartPreferredProfiles`).
-        UserDefaults.standard.set(account.userID, forKey: Self.lastBoundAccountUserIDKey)
+        Self.dailyBrowserDefaults?.set(account.userID, forKey: Self.lastBoundAccountUserIDKey)
         // Load before the first Chromium window arrives so
         // `claimRestoredWindow` can answer for session-restore callbacks
         // that race the SwiftData publishers below.
@@ -8983,7 +8989,7 @@ final class SpaceManager: ObservableObject {
             )
             guard result.response == .alertFirstButtonReturn else { return false }
             if result.suppressed {
-                UserDefaults.standard.set(
+                Self.dailyBrowserDefaults?.set(
                     true,
                     forKey: PhiPreferences.GeneralSettings.suppressCloseIncognitoSpaceWarning.rawValue
                 )
@@ -9063,7 +9069,7 @@ final class SpaceManager: ObservableObject {
             // the cold-start pull from. The launch call with nothing bound yet
             // must not take this, or it would drop the pointer the pull is
             // about to follow.
-            UserDefaults.standard.removeObject(forKey: Self.lastBoundAccountUserIDKey)
+            Self.dailyBrowserDefaults?.removeObject(forKey: Self.lastBoundAccountUserIDKey)
         }
         spacesCancellable?.cancel()
         spacesCancellable = nil

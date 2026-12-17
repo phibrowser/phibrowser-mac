@@ -70,7 +70,6 @@ final class SidebarTab {
     private weak var originalContainer: NSView?
     private weak var originalWindow: NSWindow?
     private var carrier: AthenaTabCarrier?
-    private var concealedWindow = false
     var hosted: EmbeddedTabHost? {
         if case .attached(let page) = presentation { return page }
         return nil
@@ -253,15 +252,41 @@ final class SidebarTab {
             tab.isLentToAthena = true
             let state = current.browserState
             state.updateNormalTabs()
-            if let next = state.tabs.first(where: { !$0.isLentToAthena }) {
-                next.webContentWrapper?.setAsActiveTab()
-                state.focusTabWithTabId(next.guid)
-            } else {
-                concealedWindow = current.window?.isVisible == true
-                current.window?.orderOut(nil)
-            }
+            Self.selectLocalTab(in: current, replacing: tab)
         }
         return true
+    }
+
+    // A loan changes the tab strip, never the visibility of a shared shell.
+    // A later Cmd-W can also leave Chromium selecting the borrowed tab.
+    static func selectLocalTab(in controller: BrowserWindowController, replacing lent: Tab) {
+        let state = controller.browserState
+        guard lent.isLentToAthena, let index = state.tabs.firstIndex(where: { $0 === lent }) else { return }
+        let right = state.tabs[(index + 1)...].first { !$0.isLentToAthena }
+        let left = state.tabs[..<index].last { !$0.isLentToAthena }
+        if let next = right ?? left {
+            next.webContentWrapper?.setAsActiveTab()
+            state.focusTabWithTabId(next.guid)
+            return
+        }
+        guard let slot = controller.slot, !slot.isAthenaSidebarHidden, !slot.isTearingDown,
+              !state.athenaNewTabPending else { return }
+        state.athenaNewTabPending = true
+        // Leave Chromium's active-tab callback before mutating its tab strip.
+        DispatchQueue.main.async { [weak controller, weak slot] in
+            guard let controller else { return }
+            let state = controller.browserState
+            guard let slot, controller.slot === slot, !slot.isAthenaSidebarHidden, !slot.isTearingDown,
+                  BrowserWindowControllersManager.shared.controller(for: controller.windowId) === controller,
+                  state.athenaNewTabPending, !state.tabs.isEmpty, state.tabs.allSatisfy(\.isLentToAthena),
+                  ChromiumLauncher.sharedInstance().bridge?.createNewTabStrictly(
+                    withUrl: "chrome://newtab/", windowId: Int64(controller.windowId), focusAfterCreate: true
+                  ) == true else {
+                state.athenaNewTabPending = false
+                return
+            }
+            // Keep the request pending until the new tab enters the local model.
+        }
     }
 
     func current() -> Tab? {
@@ -385,17 +410,20 @@ final class SidebarTab {
                 }
                 return restored
             }
-            if activate || concealedWindow {
+            if activate {
+                guard ApplicationState.promoteAthenaBrowser() else { return false }
+                if let session = window as? SpaceSessionWindowController, !session.isPresentedOrLegacy {
+                    slot?.presentRequestedSession(session)
+                }
                 if !stillFocused {
                     tab.webContentWrapper?.setAsActiveTab()
                     window.browserState.focusTabWithTabId(tab.guid)
                 }
-                if activate {
-                    guard ApplicationState.promoteAthenaBrowser() else { return false }
-                    window.window?.makeKeyAndOrderFront(nil)
-                    NSApp.activate(ignoringOtherApps: true)
-                } else {
-                    window.window?.orderFront(nil)
+                window.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                if !AgentUserSpaceDriveRegistry.shared.isDriven(tabId: tab.guid),
+                   let view = tab.webContentView, view.window === window.window {
+                    window.window?.makeFirstResponder(view)
                 }
             }
             return restored

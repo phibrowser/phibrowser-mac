@@ -395,7 +395,7 @@ final class ApplicationState {
     /// removal drops the whole preferences domain.
     func clearPersistedGuestChoice() {
         stateLock.lock()
-        defaults.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
+        Self.launchRole.dailyBrowserDefaults(defaults)?.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
         stateLock.unlock()
     }
 

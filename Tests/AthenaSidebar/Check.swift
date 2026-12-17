@@ -456,12 +456,20 @@ import Foundation
         await awaitResult(borrowed, 1)
         verify(borrowed.results[1], sibling, true)
         precondition(!registry.canOfferToAthena(sibling))
-        precondition(source.normalTabs.isEmpty && sibling.isLentToAthena)
-        precondition(source.window?.isVisible == false && source.tabs.first === sibling)
+        precondition(sibling.isLentToAthena && source.window?.isVisible == true)
+        for _ in 0..<5 { SidebarTab.selectLocalTab(in: source, replacing: sibling) }
+        await Task.yield()
+        precondition(source.normalTabs.count == 1 && source.tabs.count == 2)
+        let replacementTab = source.normalTabs[0]
+        precondition(replacementTab.url == "chrome://newtab/" && source.focusingTab === replacementTab)
+        replacementTab.navigate(toURL: "https://example.test/keep")
+        precondition(source.tabs.first === sibling)
         registry.send(borrowed, 2, "close", ["attachmentId": acceptID])
         precondition(payload(borrowed.results[2])["state"] as? String == "closed")
         precondition(sibling.webContentView?.remote == false && sibling.operations.isEmpty)
         precondition(source.window?.isVisible == true && source.normalTabs.first === sibling)
+        precondition(source.focusingTab === replacementTab && source.normalTabs.count == 2)
+        precondition(replacementTab.url == "https://example.test/keep")
         precondition(drives.driver == sibling.guid)
         registry.send(replay, 2, "accept", accept)
         precondition(replay.results[2] == "error")
@@ -473,6 +481,7 @@ import Foundation
         let popup = Tab(parentTab.windowId, "Default", childURL, guid: 9001)
         popup.webContentView?.window = shell.window
         shell.tabs.insert(popup, at: 0)
+        shell.focusTabWithTabId(popup.guid)
         registry.sidebarChildCreated(popup, openerID: parentTab.guid, foreground: true)
         for _ in 0..<50 where watcher.events.count < 3 { try? await Task.sleep(for: .milliseconds(10)) }
         let popupOffer = payload(watcher.events.last?.1)
@@ -512,7 +521,7 @@ import Foundation
             await awaitResult(replacement, 1)
             verify(replacement.results[1], sibling, true)
             precondition(source.normalTabs.map(\.guid) == [before.guid, after.guid])
-            precondition(source.window?.isVisible == true && source.focusingTab === before)
+            precondition(source.window?.isVisible == true && source.focusingTab === after)
             source.focusTabWithTabId(after.guid)
             try? await Task.sleep(for: .milliseconds(350))
             registry.send(replacement, 2, "park", ["attachmentId": acceptID])
@@ -527,10 +536,18 @@ import Foundation
                 verify(replacement.results[4], sibling, true, "returned")
                 precondition(source.focusingTab === sibling)
             } else {
+                source.tabs = [sibling]
+                source.updateNormalTabs()
+                SidebarTab.selectLocalTab(in: source, replacing: sibling)
+                SidebarTab.selectLocalTab(in: source, replacing: sibling)
+                await Task.yield()
+                precondition(source.normalTabs.count == 1 && source.window?.isVisible == true)
+                let active = source.normalTabs[0]
                 registry.disconnect(replacement)
-                precondition(source.focusingTab === after)
+                precondition(source.focusingTab === active && source.window?.isVisible == true)
+                precondition(source.normalTabs.count == 2 && source.normalTabs.first === sibling)
             }
-            precondition(source.tabs.map(\.guid) == order && source.normalTabs.map(\.guid) == order)
+            if handBack { precondition(source.tabs.map(\.guid) == order && source.normalTabs.map(\.guid) == order) }
             precondition(drives.driver == sibling.guid && sibling.operations.isEmpty)
             precondition(!sibling.isLentToAthena && sibling.webContentView?.remote == false)
         }

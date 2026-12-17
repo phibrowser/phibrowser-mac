@@ -3,6 +3,8 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import Foundation
+
 /// Native startup verifies the signed parent, profile and inherited port
 /// before entering a guest. This role determines the admitted process's
 /// runtime behavior. Only the first switch can select a different role.
@@ -50,6 +52,31 @@ enum AthenaLaunchRole: Equatable {
 
     // A temporary Space requires explicit handback. Documents stay hidden.
     var promotesOnReopen: Bool { self == .backgroundBrowser || self == .backgroundFixture }
+
+    // An external open can arrive without a Dock reopen. The disposable
+    // browser never takes over the daily browser's URL or file association.
+    func promotesForExternalOpen(_ urls: [URL]) -> Bool {
+        self == .backgroundBrowser && urls.contains { url in
+            url.isFileURL || ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+        }
+    }
+
+    // --user-data-dir redirects account files, but not the app preferences
+    // domain shared by every launch of the same signed bundle.
+    func dailyBrowserDefaults(_ defaults: UserDefaults = .standard) -> UserDefaults? {
+        isDisposable ? nil : defaults
+    }
+
+    func disableWindowRestoration(in defaults: UserDefaults = .standard) {
+        let key = "NSQuitAlwaysKeepsWindows"
+        if isDisposable {
+            var domain = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            domain[key] = false
+            defaults.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+        } else {
+            defaults.set(false, forKey: key)
+        }
+    }
 
     var requiresParentOrDriver: Bool { self == .temporarySpace || self == .backgroundFixture }
 }

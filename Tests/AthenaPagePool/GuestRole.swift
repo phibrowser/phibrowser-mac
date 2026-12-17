@@ -20,6 +20,15 @@ enum GuestRole {
             precondition(role.promotesOnReopen == reopen)
             precondition(role.requiresParentOrDriver == parentOrDriver)
             precondition(role.isDocument == (switches.first == page))
+            let dailyBackground = expected == .backgroundBrowser
+            let callback = URL(string: "phi://login/callback")!
+            precondition(!role.promotesForExternalOpen([]))
+            precondition(!role.promotesForExternalOpen([callback]))
+            for url in [URL(string: "https://example.org")!, URL(string: "HTTP://example.org")!,
+                        URL(fileURLWithPath: "/example.pdf")] {
+                precondition(role.promotesForExternalOpen([url]) == dailyBackground)
+                precondition(role.promotesForExternalOpen([callback, url]) == dailyBackground)
+            }
         }
         check([], .browser)
         check(["--no-first-run", page, profile, multi], .browser)
@@ -45,7 +54,30 @@ enum GuestRole {
         state.resolveInitialAccess(isAuthenticationBlocked: false, hasRecoverableLoginSession: true,
                                    isAuthenticated: true)
         precondition(state.isGuest)
-        let expectedChoice: Bool? = ApplicationState.launchRole.isDisposable ? nil : true
+        let role = ApplicationState.launchRole
+        let expectedChoice: Bool? = role.isDisposable ? nil : true
         precondition(defaults.object(forKey: "guestModeEnabled") as? Bool == expectedChoice)
+        defaults.set(false, forKey: "guestModeEnabled")
+        state.clearPersistedGuestChoice()
+        precondition(defaults.bool(forKey: "guestModeEnabled") == !role.isDisposable)
+
+        let pointer = "PhiLastBoundAccountUserID"
+        let pending = "PhiChromiumSessionPredatesUserDataImport"
+        defaults.set("daily-account", forKey: pointer)
+        defaults.set(true, forKey: pending)
+        let daily = role.dailyBrowserDefaults(defaults)
+        precondition(daily?.string(forKey: pointer) == (role.isDisposable ? nil : "daily-account"))
+        daily?.set("guest", forKey: pointer)
+        precondition(defaults.string(forKey: pointer) == (role.isDisposable ? "daily-account" : "guest"))
+        daily?.removeObject(forKey: pointer)
+        daily?.removeObject(forKey: pending)
+        precondition(defaults.string(forKey: pointer) == (role.isDisposable ? "daily-account" : nil))
+        precondition(defaults.bool(forKey: pending) == role.isDisposable)
+
+        let restoration = "NSQuitAlwaysKeepsWindows"
+        defaults.set(true, forKey: restoration)
+        role.disableWindowRestoration(in: defaults)
+        precondition(!defaults.bool(forKey: restoration))
+        precondition(defaults.persistentDomain(forName: suite)?[restoration] as? Bool == role.isDisposable)
     }
 }

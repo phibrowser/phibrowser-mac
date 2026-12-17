@@ -131237,7 +131237,6 @@
     },
     "spaceUndo.action.inSpace" : {
       "comment" : "Edit menu - Undo/Redo action name for an action made in another Space; %1$@ is the action name, such as Close Tab, %2$@ is the Space name",
-      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {

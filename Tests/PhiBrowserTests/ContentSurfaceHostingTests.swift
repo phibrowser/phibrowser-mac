@@ -451,6 +451,45 @@ final class ContentSurfaceHostingTests: XCTestCase {
         XCTAssertFalse(fixture.toldPage(since: count).isEmpty)
     }
 
+    func testRevocationClearsOnlyTheLentPagesHide() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+        page.isHidden = true
+        page.removeFromSuperview()
+        let native = NSView()
+        native.isHidden = true
+        host.addSubview(native)
+        XCTAssertFalse(lease.finish(restore: false))
+        XCTAssertNil(page.superview)
+        XCTAssertTrue(native.superview === host && native.isHidden)
+        native.removeFromSuperview()
+        host.addSubview(page)
+        XCTAssertFalse(page.isHidden)
+    }
+
+    func testInspectorClosesOnParkAndDisconnectAfterReleasingThePage() throws {
+        let fixture = try makeFixture()
+        let page = fixture.webView
+        let host = try XCTUnwrap(page.superview as? WebContentHostView)
+        for connected in [true, false] {
+            let lease = try XCTUnwrap(host.beginRemotePresentation(of: page))
+            page.isHidden = true
+            let inspector = InspectionTestPanel()
+            inspector.isReleasedWhenClosed = false
+            inspector.onClose = {
+                XCTAssertFalse(WebContentHostView.isRemotelyPresented(page))
+                XCTAssertFalse(page.isHidden)
+            }
+            XCTAssertTrue(WebContentHostView.trackRemoteInspector(inspector, for: page))
+            XCTAssertEqual(lease.finish(restore: connected) { connected }, connected)
+            XCTAssertFalse(lease.finish(restore: true))
+            XCTAssertEqual(inspector.closeCount, 1)
+            XCTAssertFalse(WebContentHostView.trackRemoteInspector(inspector, for: page))
+        }
+    }
+
     func testStaleReturnCannotReplaceANewlyMountedPage() throws {
         let fixture = try makeFixture()
         let page = fixture.webView
@@ -478,11 +517,13 @@ final class ContentSurfaceHostingTests: XCTestCase {
         let replacement = WebContentHostView(frame: original.bounds)
         original.addSubview(replacement)
         replacement.addSubview(page)
+        page.isHidden = true
         XCTAssertFalse(lease.matches(page))
         XCTAssertTrue(WebContentHostView.isRemotelyPresented(page))
         XCTAssertNil(replacement.beginRemotePresentation(of: page))
         XCTAssertFalse(lease.finish(restore: true))
         XCTAssertTrue(page.superview === replacement)
+        XCTAssertTrue(page.isHidden)
         XCTAssertFalse(WebContentHostView.isRemotelyPresented(page))
     }
 
@@ -1250,5 +1291,17 @@ final class ContentSurfaceHostingTests: XCTestCase {
         hosting.takesPlacement = true
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         return fixture
+    }
+}
+
+@MainActor
+private final class InspectionTestPanel: NSPanel {
+    var onClose: (() -> Void)?
+    private(set) var closeCount = 0
+
+    override func close() {
+        closeCount += 1
+        onClose?()
+        super.close()
     }
 }

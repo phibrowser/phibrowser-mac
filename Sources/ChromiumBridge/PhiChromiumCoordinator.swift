@@ -3890,7 +3890,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 windowID: window, url: url, openerID: openerID),
               original.guid != id, original.webContentView !== view else { return false }
         sidebarSources[id] = SidebarInspectionPanel(windowID: window, tabID: id,
-            title: url, view: view) { [weak self, source] in
+            title: url, view: view) { [weak self, source] _ in
             self?.sidebarSources[id] = nil
             source.webContentWrapper?.close()
         }
@@ -3899,23 +3899,35 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     @MainActor
     private func showSidebarInspector(_ view: NSView, tabID: Int, windowID: Int) -> Bool {
-        if let panel = sidebarInspectors[tabID], panel.windowID == windowID {
+        guard let tab = AgentDirectChannelRegistry.shared.embeddedBrowser.sidebarInspectionTab(
+            windowID: windowID, tabID: tabID), let page = tab.webContentView, page !== view else { return false }
+        if let panel = sidebarInspectors[tabID], panel.windowID == windowID,
+           WebContentHostView.trackRemoteInspector(panel, for: page) {
             panel.present(view)
             return true
         }
-        guard let tab = AgentDirectChannelRegistry.shared.embeddedBrowser.sidebarInspectionTab(
-            windowID: windowID, tabID: tabID), tab.webContentView !== view else { return false }
-        sidebarInspectors[tabID] = SidebarInspectionPanel(windowID: windowID, tabID: tabID,
-            title: "DevTools", view: view) { [weak self, weak tab] in
-            self?.sidebarInspectors[tabID] = nil
+        let panel = SidebarInspectionPanel(windowID: windowID, tabID: tabID,
+            title: "DevTools", view: view) { [weak self, weak tab, weak page] closing in
+            guard let self, sidebarInspectors[tabID] === closing else { return }
+            // Keep the entry until a synchronous detach is consumed here.
+            // Otherwise the ordinary dock handler could resize a new page.
+            defer {
+                if sidebarInspectors[tabID] === closing { sidebarInspectors[tabID] = nil }
+            }
             // Chromium delivers detach synchronously when toggled. Never
             // target a different tab if local focus changed in the meantime.
-            guard let tab, tab.guid == tabID, tab.webContentWrapper?.isDevToolsOpen == true,
+            guard let tab, let page, tab.guid == tabID, tab.windowId == windowID,
+                  tab.webContentView === page, tab.webContentWrapper?.isDevToolsOpen == true,
                   BrowserWindowControllersManager.shared.controller(for: windowID)?.browserState.focusingTab === tab
             else { return }
             ChromiumLauncher.sharedInstance().bridge?.executeCommand(
                 Int32(CommandWrapper.IDC_DEV_TOOLS.rawValue), windowId: Int64(windowID))
         }
+        guard WebContentHostView.trackRemoteInspector(panel, for: page) else {
+            panel.invalidate()
+            return false
+        }
+        sidebarInspectors[tabID] = panel
         return true
     }
 
@@ -4580,9 +4592,9 @@ private enum RemoteLayerProbe {
 private final class SidebarInspectionPanel: NSPanel, NSWindowDelegate {
     let windowID: Int
     let tabID: Int
-    private var dismiss: (() -> Void)?
+    private var dismiss: ((SidebarInspectionPanel) -> Void)?
 
-    init(windowID: Int, tabID: Int, title: String, view: NSView, dismiss: @escaping () -> Void) {
+    init(windowID: Int, tabID: Int, title: String, view: NSView, dismiss: @escaping (SidebarInspectionPanel) -> Void) {
         self.windowID = windowID
         self.tabID = tabID
         self.dismiss = dismiss
@@ -4617,6 +4629,7 @@ private final class SidebarInspectionPanel: NSPanel, NSWindowDelegate {
     }
 
     func invalidate() {
+        guard dismiss != nil else { return } // Already closing during a synchronous detach.
         dismiss = nil
         close()
     }
@@ -4625,6 +4638,6 @@ private final class SidebarInspectionPanel: NSPanel, NSWindowDelegate {
         contentView?.subviews.forEach { $0.removeFromSuperview() }
         let action = dismiss
         dismiss = nil
-        action?()
+        action?(self)
     }
 }

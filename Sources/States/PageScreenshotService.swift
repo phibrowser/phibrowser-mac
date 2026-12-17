@@ -76,9 +76,10 @@ final class PageScreenshotService {
         let operation: (@MainActor (String, TimeInterval) async throws -> String?)?
         if area {
             operation = { target, timeout in
-                try await Self.capturePage(targetId: target, timeout: timeout, selectRegion: { viewport, scroll in
+                try await Self.capturePage(targetId: target, timeout: timeout, selectRegion: { viewport, scroll, hitTest in
                     guard let pageView, isValid() else { throw CancellationError() }
-                    guard let region = await PageScreenshotRegionSelector.select(over: pageView, viewport: viewport, scroll: scroll, isValid: isValid),
+                    guard let region = await PageScreenshotRegionSelector.select(over: pageView, viewport: viewport, scroll: scroll,
+                                                                                 hitTest: hitTest, isValid: isValid),
                           isValid() else { throw CancellationError() }
                     return region
                 })
@@ -159,7 +160,80 @@ final class PageScreenshotService {
     }
 
     typealias SelectionScroll = (CGSize) async throws -> PageScreenshotViewport
-    typealias SelectRegion = (PageScreenshotViewport, @escaping SelectionScroll) async throws -> PageScreenshotRegion
+    /// Maps a document point to the document rect of the element worth capturing there.
+    typealias SelectionHitTest = (CGPoint) async throws -> CGRect?
+    typealias SelectRegion = (PageScreenshotViewport, @escaping SelectionScroll, @escaping SelectionHitTest) async throws -> PageScreenshotRegion
+
+    /// Scores elements under a document point, after Arc's area capture: the largest block that is
+    /// smaller than the viewport wins, media is preferred, inline text boxes are skipped. Size terms use
+    /// the on-screen part so a page-long container cannot outscore its blocks. Returns the winner's
+    /// rect, clipped by overflow ancestors, in document CSS px.
+    static let hitTestScript = """
+    (x, y) => {
+      const sx = window.scrollX, sy = window.scrollY, cx = x - sx, cy = y - sy;
+      const iw = window.innerWidth, ih = window.innerHeight, screen = {left: 0, top: 0, width: iw, height: ih};
+      const isMedia = el => ['IMG', 'PICTURE', 'OBJECT', 'EMBED', 'VIDEO', 'CANVAS', 'IFRAME', 'FIGURE'].includes(el.tagName)
+        || (el instanceof SVGSVGElement && !el.ownerSVGElement);
+      const parentOf = el => el.parentElement || (el.parentNode && el.parentNode.host) || null;
+      const intersect = (a, b) => {
+        const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
+        return {left, top, width: Math.max(0, Math.min(a.left + a.width, b.left + b.width) - left),
+                height: Math.max(0, Math.min(a.top + a.height, b.top + b.height) - top)};
+      };
+      const clips = new Map();
+      const clipOf = el => {
+        if (!el || el === document.documentElement || el === document.body) return null;
+        if (clips.has(el)) return clips.get(el);
+        let clip = clipOf(parentOf(el));
+        const style = getComputedStyle(el);
+        // Overflow does not clip inline or display: contents boxes.
+        if (style.display !== 'inline' && style.display !== 'contents'
+            && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
+          const r = el.getBoundingClientRect();
+          clip = clip ? intersect(clip, r) : {left: r.left, top: r.top, width: r.width, height: r.height};
+        }
+        clips.set(el, clip);
+        return clip;
+      };
+      const seen = new Set(), elements = [];
+      const collect = root => {
+        for (const el of root.elementsFromPoint(cx, cy)) {
+          if (seen.has(el)) continue;
+          seen.add(el);
+          elements.push(el);
+          if (el.shadowRoot) collect(el.shadowRoot);
+        }
+      };
+      collect(document);
+      const candidates = [];
+      for (const el of elements) {
+        const style = getComputedStyle(el), media = isMedia(el);
+        if (style.display === 'contents' || (style.display === 'inline' && !media)
+            || !el.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+        const r = el.getBoundingClientRect(), clip = clipOf(parentOf(el));
+        const rect = clip ? intersect(clip, r) : {left: r.left, top: r.top, width: r.width, height: r.height};
+        const shown = intersect(rect, screen);
+        if (shown.width < 1 || shown.height < 1) continue;
+        const minDim = Math.min(shown.width, shown.height);
+        let score = (shown.width + shown.height) / 2 / 500;
+        if (minDim < 100) score -= media || minDim < 32 ? 5 : 0.5;
+        if (rect.width >= iw) score -= 5;
+        if (rect.height >= ih) score -= 5;
+        if (shown.width * shown.height > iw * ih * 0.7) score -= 5;
+        if (media) score += 5;
+        if (score >= 0) candidates.push({rect, media, score});
+      }
+      candidates.sort((a, b) => b.score - a.score);
+      let best = candidates[0];
+      if (!best) return null;
+      const near = (a, b) => Math.abs(a.left - b.left) <= 4 && Math.abs(a.top - b.top) <= 4
+        && Math.abs(a.width - b.width) <= 8 && Math.abs(a.height - b.height) <= 8;
+      if (!best.media) best = candidates.find(c => c.media && near(c.rect, best.rect)) || best;
+      const vv = window.visualViewport;
+      return {x: best.rect.left + sx, y: best.rect.top + sy, width: best.rect.width, height: best.rect.height,
+              pageX: vv ? vv.pageLeft : sx, pageY: vv ? vv.pageTop : sy};
+    }
+    """
 
     static func capturePage(
         targetId: String, timeout: TimeInterval,
@@ -255,6 +329,22 @@ final class PageScreenshotService {
                       finiteNumber(result["value"]) == dpr else { throw CancellationError() }
                 currentViewport = updatedViewport
                 return updatedViewport
+            }, { point in
+                guard point.x.isFinite, point.y.isFinite else { return nil }
+                let response = try await send("Runtime.evaluate", params: [
+                    "expression": "(\(hitTestScript))(\(point.x), \(point.y))",
+                    "contextId": contextId, "returnByValue": true,
+                ])
+                // A page-driven scroll would misplace the highlight; drop the hit until the next one.
+                guard response["exceptionDetails"] == nil,
+                      let result = response["result"] as? [String: Any],
+                      let value = result["value"] as? [String: Any],
+                      let pageX = finiteNumber(value["pageX"]), let pageY = finiteNumber(value["pageY"]),
+                      abs(pageX - currentViewport.rect.minX) < 1, abs(pageY - currentViewport.rect.minY) < 1,
+                      let x = finiteNumber(value["x"]), let y = finiteNumber(value["y"]),
+                      let width = finiteNumber(value["width"]), let height = finiteNumber(value["height"]),
+                      width > 0, height > 0 else { return nil }
+                return CGRect(x: x, y: y, width: width, height: height)
             })
             // The accepted rectangle is already in document coordinates. Only selection-time
             // scrolling is allowed; a later scroll, zoom, resize or navigation still cancels.

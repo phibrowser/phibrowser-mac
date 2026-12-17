@@ -62,6 +62,7 @@ final class PageScreenshotService {
         let frame = pageView?.frame
         let bounds = pageView?.bounds
         let url = tab.url
+        let keepsInMedia = !state.isIncognito && !state.isIncognitoSpace
         let selectionDeadline = uptime() + timeoutInterval
         let isValid: () -> Bool = { [weak state, weak tab, weak pageView, weak host, weak window] in
             guard area else { return true }
@@ -87,8 +88,12 @@ final class PageScreenshotService {
         }
         if start(targetId: targetId, windowId: windowId, operation: operation, isValid: isValid, completion: { outcome in
             if case .copied(let png) = outcome {
+                let media = keepsInMedia
+                    ? ScreenshotMediaStore.shared.add(pngData: png, sourceURL: url, title: title,
+                                                      captureKind: area ? .area : .fullPage)
+                    : nil
                 PageScreenshotPresenter.showCopied(pngData: png, title: title, windowId: windowId, area: area)
-                PageScreenshotPresenter.edit(pngData: png, title: title, windowId: windowId)
+                PageScreenshotPresenter.edit(pngData: png, title: title, windowId: windowId, mediaID: media)
                 return
             }
             guard outcome != .cancelled else { return }

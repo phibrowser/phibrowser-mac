@@ -10,6 +10,10 @@ import UniformTypeIdentifiers
 final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelegate {
     let model: ScreenshotEditorModel
     var onExported: ((ScreenshotSnapshot) -> Void)?
+    /// The Media item this document saves into as it changes; nil keeps the export-only flow.
+    let mediaID: UUID?
+    private let mediaStore: ScreenshotMediaStore
+    private var lastMediaSaveAttempt: Int?
     private let fileName: String
     private var retainedWhileOpen: ScreenshotEditorWindowController?
     private var savedGeneration = 0
@@ -23,8 +27,11 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     private var appearanceObservation: NSKeyValueObservation?
     private let host: NSHostingController<ScreenshotCanvasScrollView>
 
-    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil) {
-        model = ScreenshotEditorModel(canvas: canvas)
+    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil, media: ScreenshotMediaDocument? = nil,
+         mediaStore: ScreenshotMediaStore? = nil) {
+        model = ScreenshotEditorModel(canvas: canvas, crop: media?.crop, annotations: media?.annotations ?? [])
+        mediaID = media?.id
+        self.mediaStore = mediaStore ?? .shared
         self.fileName = fileName
         self.parent = parent
         host = NSHostingController(rootView: ScreenshotCanvasScrollView(model: model))
@@ -46,6 +53,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         host.sizingOptions = []
         model.onChange = { [weak self] in
             guard let self else { return }
+            self.saveToMedia()
             self.window?.isDocumentEdited = self.model.generation != self.savedGeneration
         }
         if let parent {
@@ -76,6 +84,14 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         if let canvas = (window as? ScreenshotEditorWindow)?.canvasResponder {
             window.makeFirstResponder(canvas)
         }
+    }
+
+    /// Shows an editor that is already open, restoring its browser window if it was minimized.
+    func bringToFront() {
+        if let parent, parent.isMiniaturized {
+            parent.deminiaturize(nil)
+        }
+        showWindow(nil)
     }
 
     private func configureOverlay(in parent: NSWindow, window: ScreenshotEditorWindow) {
@@ -154,7 +170,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     }
 
     private func parentWillClose() {
-        _ = model.snapshot()
+        commitEdits()
         guard requiresTerminationReview, let window = window as? ScreenshotEditorWindow else {
             detachOverlay(restoreFocus: false)
             close()
@@ -196,7 +212,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !isExporting, !isReviewingTermination, sender.attachedSheet == nil else { return false }
-        _ = model.snapshot()
+        commitEdits()
         guard !allowsDiscard, model.generation != savedGeneration else { return true }
         isReviewingTermination = true
         Task { @MainActor [self] in
@@ -213,7 +229,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     func prepareForTermination(confirmDiscard: () async -> Bool) async -> Bool {
         await waitForConfirmedExport()
         guard let window, window.attachedSheet == nil else { return false }
-        _ = model.snapshot()
+        commitEdits()
         if model.generation == savedGeneration { return true }
         return await confirmDiscard()
     }
@@ -242,6 +258,25 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             }
         }
     }
+    /// Ends text entry, then saves to Media; a failed save is retried here before asking to discard.
+    func commitEdits() {
+        _ = model.snapshot()
+        saveToMedia(retry: true)
+        window?.isDocumentEdited = model.generation != savedGeneration
+    }
+
+    /// Saves each committed change once; a gesture in progress is not committed and stays untouched.
+    private func saveToMedia(retry: Bool = false) {
+        guard let mediaID, model.generation != savedGeneration,
+              retry || lastMediaSaveAttempt != model.generation else { return }
+        let generation = model.generation
+        lastMediaSaveAttempt = generation
+        if mediaStore.save(id: mediaID, crop: model.crop,
+                           snapshot: ScreenshotSnapshot(source: model.source, annotations: model.annotations)) {
+            savedGeneration = generation
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         detachOverlay(restoreFocus: !isReviewingTermination)
         model.prepareForCommand = nil
@@ -337,7 +372,7 @@ extension NSApplication {
     func reviewScreenshotEditorsForTermination(completion: @escaping (Bool) -> Void) -> Bool {
         let editors = windows.compactMap { $0.windowController as? ScreenshotEditorWindowController }
         guard !editors.contains(where: { $0.isReviewingTermination }) else { return true }
-        editors.forEach { _ = $0.model.snapshot() }
+        editors.forEach { $0.commitEdits() }
         guard editors.contains(where: { $0.requiresTerminationReview }) else {
             editors.forEach { _ = $0.closeAfterApprovedTermination(generation: $0.model.generation) }
             return false
@@ -355,7 +390,7 @@ extension NSApplication {
             }
             // A different editor can change or open while another window's sheet is up.
             let current = self.windows.compactMap { $0.windowController as? ScreenshotEditorWindowController }
-            current.forEach { _ = $0.model.snapshot() }
+            current.forEach { $0.commitEdits() }
             let approved = current.allSatisfy { editor in
                 !editor.requiresTerminationReview || approvedGenerations[ObjectIdentifier(editor)] == editor.model.generation
             }

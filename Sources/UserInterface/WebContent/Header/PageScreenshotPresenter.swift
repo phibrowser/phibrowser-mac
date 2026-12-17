@@ -36,12 +36,18 @@ enum PageScreenshotPresenter {
             duration: 6, in: .windowId(windowId), action: action)
     }
 
-    static func edit(pngData: Data, title: String, windowId: Int) {
+    static func edit(pngData: Data, title: String, windowId: Int, mediaID: UUID? = nil) {
         guard let owner = BrowserWindowControllersManager.shared.controller(for: windowId),
               owner.isPresentedOrLegacy, let parent = owner.window,
-              parent.isVisible, !parent.isMiniaturized else { return }
+              parent.isVisible, !parent.isMiniaturized else {
+            if let mediaID { ScreenshotMediaStore.shared.renderMissingPreview(id: mediaID) }
+            return
+        }
+        if let mediaID { openingMediaIDs.insert(mediaID) }
         Task { @MainActor [weak owner, weak parent] in
+            defer { if let mediaID { openingMediaIDs.remove(mediaID) } }
             let bitmap = await Task.detached(priority: .userInitiated) { ScreenshotImageExport.decode(data: pngData) }.value
+            if let mediaID, let bitmap { ScreenshotMediaStore.shared.scheduleInitialPreview(id: mediaID, source: bitmap) }
             // Decoding can outlive a browser close or a Space leaving the shared shell.
             guard let owner, let parent, owner.window === parent, owner.isPresentedOrLegacy,
                   parent.isVisible, !parent.isMiniaturized else { return }
@@ -56,14 +62,46 @@ enum PageScreenshotPresenter {
                         handler: { savePNG(pngData, suggestedFileName(title: title), windowId) }))
                 return
             }
-            let editor = ScreenshotEditorWindowController(canvas: bitmap, fileName: suggestedFileName(title: title), parent: parent)
-            editor.onExported = { [width = bitmap.width, height = bitmap.height] snapshot in
-                if !snapshot.annotations.isEmpty || snapshot.width != width || snapshot.height != height {
-                    PostHogSDK.shared.capture("edited_screenshot_saved")
-                }
-            }
-            editor.showWindow(nil)
+            let media = mediaID.flatMap { ScreenshotMediaStore.shared.item(for: $0)?.document }
+            showEditor(canvas: bitmap, title: title, parent: parent, media: media)
         }
+    }
+
+    /// Media items being decoded for an editor; one document never gets two editors.
+    private static var openingMediaIDs: Set<UUID> = []
+
+    /// Reopens a Media screenshot over `parent`, or in its own window without one.
+    static func openMedia(id: UUID, parent: NSWindow?) {
+        if let open = NSApp.windows.lazy.compactMap({ $0.windowController as? ScreenshotEditorWindowController })
+            .first(where: { $0.mediaID == id }) {
+            open.bringToFront()
+            return
+        }
+        guard openingMediaIDs.insert(id).inserted else { return }
+        Task { @MainActor [weak parent] in
+            defer { openingMediaIDs.remove(id) }
+            guard let loaded = await ScreenshotMediaStore.shared.loadEditableImage(id: id) else {
+                OverlayToastCenter.shared.show(
+                    title: NSLocalizedString("library.media.openFailed", value: "This screenshot could not be opened.",
+                                             comment: "Library Media - Toast when a saved screenshot's image cannot be read"),
+                    in: .activeWindow)
+                return
+            }
+            let host = parent.flatMap { $0.isVisible && !$0.isMiniaturized ? $0 : nil }
+            showEditor(canvas: loaded.canvas, title: loaded.document.title, parent: host, media: loaded.document)
+        }
+    }
+
+    private static func showEditor(canvas: CGImage, title: String, parent: NSWindow?, media: ScreenshotMediaDocument?) {
+        let editor = ScreenshotEditorWindowController(canvas: canvas, fileName: suggestedFileName(title: title),
+                                                      parent: parent, media: media)
+        editor.onExported = { [width = editor.model.width, height = editor.model.height,
+                               count = editor.model.annotations.count] snapshot in
+            if snapshot.annotations.count != count || snapshot.width != width || snapshot.height != height {
+                PostHogSDK.shared.capture("edited_screenshot_saved")
+            }
+        }
+        editor.showWindow(nil)
     }
 
     private static func savePNG(_ pngData: Data, _ fileName: String, _ windowId: Int) {

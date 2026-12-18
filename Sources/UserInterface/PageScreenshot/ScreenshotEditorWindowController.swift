@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelegate {
     let model: ScreenshotEditorModel
     var onExported: ((ScreenshotSnapshot) -> Void)?
+    var onSavedMediaClose: ((ScreenshotSnapshot) -> Void)?
     /// The Media item this document saves into as it changes; nil keeps the export-only flow.
     let mediaID: UUID?
     private let mediaStore: ScreenshotMediaStore
@@ -278,6 +279,13 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     }
 
     func windowWillClose(_ notification: Notification) {
+        // Only a normal dismissal reveals the browser. Parent teardown detaches first.
+        if let onSavedMediaClose, parent != nil, !isReviewingTermination, let mediaID,
+           let document = mediaStore.item(for: mediaID)?.document,
+           document.crop == model.crop, document.annotations == model.annotations {
+            onSavedMediaClose(ScreenshotSnapshot(source: model.source, annotations: document.annotations))
+        }
+        onSavedMediaClose = nil
         detachOverlay(restoreFocus: !isReviewingTermination)
         model.prepareForCommand = nil
         model.onChange = nil

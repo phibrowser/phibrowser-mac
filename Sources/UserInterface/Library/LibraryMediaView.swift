@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 /// Screenshots kept in Media, newest first. Clicking one previews it; Edit resumes its annotations.
 struct LibraryMediaView: View {
     let store: ScreenshotMediaStore
+    @Binding var query: String
+    let isPreviewing: Bool
     let open: (UUID) -> Void
     let openPage: (String) -> Void
     let preview: (UUID) -> Void
@@ -34,16 +36,15 @@ struct LibraryMediaView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
-                        ForEach(store.items) { item in
-                            LibraryMediaCard(item: item, previewURL: store.previewURL(for: item.id))
-                                .onTapGesture { preview(item.id) }
-                                .draggable(LibraryMediaFile(item: item, store: store))
-                                .contextMenu { menu(for: item) }
-                        }
-                    }
-                    .padding(20)
+                VStack(spacing: 0) {
+                    DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Screenshots", comment: "Library Media - Placeholder for searching screenshots by page title or URL"))
+                        .frame(maxWidth: 480)
+                        .frame(height: 32)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        // Find must not focus the field under the preview.
+                        .disabled(isPreviewing)
+                    grid(store.items(matching: query))
                 }
             }
         }
@@ -60,6 +61,32 @@ struct LibraryMediaView: View {
             }
         } message: {
             Text(NSLocalizedString("library.media.deleteMessage", value: "The screenshot and its annotations will be removed from Media.", comment: "Library Media - Explanation in the delete confirmation"))
+        }
+    }
+
+    @ViewBuilder
+    private func grid(_ items: [ScreenshotMediaStore.Item]) -> some View {
+        if items.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 36))
+                Text(NSLocalizedString("library.media.noSearchResults", value: "No Matching Screenshots", comment: "Library Media - Shown when no screenshot's page title or URL matches the search"))
+            }
+            .themedForeground(.textSecondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
+                    ForEach(items) { item in
+                        LibraryMediaCard(item: item, previewURL: store.previewURL(for: item.id))
+                            .onTapGesture { preview(item.id) }
+                            .draggable(LibraryMediaFile(item: item, store: store))
+                            .contextMenu { menu(for: item) }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+            }
         }
     }
 
@@ -159,6 +186,8 @@ private struct LibraryMediaShareLink: View {
 /// A screenshot raised above the whole Library; the scrim or Escape returns to Media.
 struct LibraryMediaPreview: View {
     let store: ScreenshotMediaStore
+    /// What previous and next move through: the grid as currently searched.
+    let items: [ScreenshotMediaStore.Item]
     let id: UUID
     let topInset: CGFloat
     let close: () -> Void
@@ -252,7 +281,7 @@ struct LibraryMediaPreview: View {
     }
 
     private func toolbar(_ item: ScreenshotMediaStore.Item) -> some View {
-        let index = store.items.firstIndex { $0.id == item.id }
+        let index = items.firstIndex { $0.id == item.id }
         return HStack(spacing: 2) {
             toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the screenshot preview and returns to the Media grid"),
                           symbol: "xmark", action: close)
@@ -261,7 +290,7 @@ struct LibraryMediaPreview: View {
                 .disabled(index.map { $0 == 0 } ?? true)
             toolbarButton(NSLocalizedString("library.media.next", value: "Next Screenshot", comment: "Library Media - Shows the older screenshot in the preview"),
                           symbol: "chevron.right") { step(1) }
-                .disabled(index.map { $0 == store.items.count - 1 } ?? true)
+                .disabled(index.map { $0 == items.count - 1 } ?? true)
             heading(item)
                 .padding(.leading, 8)
             Spacer(minLength: 16)

@@ -28,7 +28,7 @@ struct ScreenshotMediaDocument: Codable, Equatable, Sendable {
 ///
 ///     <id>/original.png    the capture as taken, never rewritten
 ///     <id>/document.json   source page, crop and annotations
-///     <id>/preview.png     a flattened thumbnail for the Library grid
+///     <id>/thumbnail.png   the whole flattened image, scaled down for the Library grid
 ///
 /// The original never leaves Phi: copying or exporting always flattens it, so a
 /// mosaic cannot be undone by whoever receives the image.
@@ -40,9 +40,15 @@ final class ScreenshotMediaStore {
 
     struct Item: Identifiable, Equatable {
         var document: ScreenshotMediaDocument
-        /// Bumped whenever preview.png is rewritten, so the grid reloads it.
+        /// Bumped whenever thumbnail.png is rewritten, so the grid reloads it.
         var previewRevision = 0
         var id: UUID { document.id }
+
+        /// Also matches the decoded URL, which is the form the preview shows.
+        func matches(_ query: String) -> Bool {
+            [document.title, document.sourceURL, document.sourceURL?.removingPercentEncoding]
+                .contains { $0?.localizedStandardContains(query) == true }
+        }
     }
 
     /// Newest first.
@@ -63,9 +69,14 @@ final class ScreenshotMediaStore {
     nonisolated func folderURL(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     nonisolated func originalURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("original.png") }
     nonisolated func documentURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("document.json") }
-    nonisolated func previewURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("preview.png") }
+    nonisolated func previewURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("thumbnail.png") }
 
     func item(for id: UUID) -> Item? { items.first { $0.id == id } }
+
+    func items(matching query: String) -> [Item] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? items : items.filter { $0.matches(query) }
+    }
 
     func loadIfNeeded() {
         guard loadTask == nil else { return }
@@ -207,16 +218,10 @@ final class ScreenshotMediaStore {
         }
     }
 
-    /// The thumbnail shows the top of the page at the card's 16:10, so a tall full-page
-    /// capture keeps its resolution. Its modification date records the document it shows.
+    /// The thumbnail's modification date records the document it shows.
     nonisolated private static func writePreview(_ snapshot: ScreenshotSnapshot, documentDate: Date, to url: URL) -> Bool {
         do {
-            let topHeight = Int((Double(snapshot.width) * 10 / 16).rounded(.up))
-            let source = snapshot.height > topHeight
-                ? snapshot.source.cropping(to: CGRect(x: 0, y: 0, width: snapshot.width, height: topHeight)) ?? snapshot.source
-                : snapshot.source
-            let image = try ScreenshotImageExport.composite(ScreenshotSnapshot(source: source, annotations: snapshot.annotations),
-                                                            maxDimension: previewMaxDimension)
+            let image = try ScreenshotImageExport.composite(snapshot, maxDimension: previewMaxDimension)
             try ScreenshotImageExport.encode(ScreenshotSnapshot(source: image, annotations: []), format: .png)
                 .write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.modificationDate: documentDate], ofItemAtPath: url.path)
@@ -275,7 +280,7 @@ final class ScreenshotMediaStore {
                 AppLogWarn("[ScreenshotMedia] Skipping unreadable \(folder.lastPathComponent): \(error)")
                 return nil
             }
-            let previewURL = folder.appendingPathComponent("preview.png")
+            let previewURL = folder.appendingPathComponent("thumbnail.png")
             let isCurrent = modificationDate(previewURL).map { abs($0.timeIntervalSince(document.modifiedAt)) < 0.002 } ?? false
             // A stale preview may still show content a later mosaic covers.
             if !isCurrent { try? fileManager.removeItem(at: previewURL) }

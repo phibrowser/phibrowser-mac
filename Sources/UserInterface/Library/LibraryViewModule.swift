@@ -65,6 +65,7 @@ final class LibraryViewModule: NSViewController {
         var selection: Section = .downloads
         var sidebarCollapsed = false
         var mediaPreview: UUID?
+        var mediaQuery = ""
 
         /// Moves the preview through Media in grid order; false when there is no preview.
         @discardableResult
@@ -131,7 +132,7 @@ final class LibraryViewModule: NSViewController {
             }
             if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty,
                self.navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
-                                                     in: ScreenshotMediaStore.shared.items) {
+                                                     in: ScreenshotMediaStore.shared.items(matching: self.navigationState.mediaQuery)) {
                 return nil
             }
             guard self.navigationState.selection == .spaces, modifiers == .command,
@@ -293,7 +294,9 @@ private struct LibraryContentView: View {
                 AllDownloadsListView(downloadsManager: downloadsManager)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selection == .media {
-                LibraryMediaView(store: .shared, open: openMedia, openPage: openMediaPage) { id in
+                LibraryMediaView(store: .shared, query: Bindable(navigationState).mediaQuery,
+                                 isPreviewing: navigationState.mediaPreview != nil,
+                                 open: openMedia, openPage: openMediaPage) { id in
                     withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                         navigationState.mediaPreview = id
                     }
@@ -327,14 +330,15 @@ private struct LibraryContentView: View {
     @ViewBuilder
     private var mediaPreview: some View {
         if selection == .media, let id = navigationState.mediaPreview {
-            LibraryMediaPreview(store: .shared, id: id,
+            let items = ScreenshotMediaStore.shared.items(matching: navigationState.mediaQuery)
+            LibraryMediaPreview(store: .shared, items: items, id: id,
                                 topInset: presentation == .standalone ? Self.titlebarClearance : 0,
                                 close: {
                                     withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12)) {
                                         navigationState.mediaPreview = nil
                                     }
                                 },
-                                step: { navigationState.stepMediaPreview(by: $0, in: ScreenshotMediaStore.shared.items) },
+                                step: { navigationState.stepMediaPreview(by: $0, in: items) },
                                 edit: openMedia,
                                 openPage: openMediaPage)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))

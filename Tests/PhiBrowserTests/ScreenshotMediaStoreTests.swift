@@ -36,6 +36,29 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         model.selectTool(tool); model.beginInteraction(at: a, tolerance: 6); model.continueInteraction(at: b); model.endInteraction()
     }
 
+    func testSearchMatchesTitleAndURLAndLimitsPreviewSteps() throws {
+        let store = ScreenshotMediaStore(root: root)
+        let data = try png(image(width: 10, height: 10))
+        let swift = try XCTUnwrap(store.add(pngData: data, sourceURL: "https://example.com/a", title: "Swift Guide", captureKind: .area))
+        let other = try XCTUnwrap(store.add(pngData: data, sourceURL: "https://news.test/b", title: "Weather", captureKind: .area))
+        let encoded = try XCTUnwrap(store.add(pngData: data, sourceURL: "https://example.com/%E6%9C%88%E5%AD%A3", title: "", captureKind: .fullPage))
+
+        XCTAssertEqual(store.items(matching: " swift ").map(\.id), [swift])
+        XCTAssertEqual(store.items(matching: "NEWS.test").map(\.id), [other])
+        XCTAssertEqual(store.items(matching: "月季").map(\.id), [encoded])
+        XCTAssertEqual(store.items(matching: "  ").count, 3)
+        XCTAssertTrue(store.items(matching: "missing").isEmpty)
+
+        let results = store.items(matching: "example.com")
+        XCTAssertEqual(Set(results.map(\.id)), [swift, encoded])
+        let navigation = LibraryViewModule.NavigationState()
+        navigation.mediaPreview = results[0].id
+        navigation.stepMediaPreview(by: 1, in: results)
+        XCTAssertEqual(navigation.mediaPreview, results[1].id)
+        navigation.stepMediaPreview(by: 1, in: results)
+        XCTAssertEqual(navigation.mediaPreview, results[1].id)
+    }
+
     func testAddWritesSourceDocumentAndOriginal() async throws {
         let store = ScreenshotMediaStore(root: root)
         let data = try png(image())
@@ -53,20 +76,19 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         store.scheduleInitialPreview(id: id, source: image())
         await waitUntil { store.item(for: id)?.previewRevision == 1 }
         let preview = try XCTUnwrap(ScreenshotImageExport.decode(data: Data(contentsOf: store.previewURL(for: id))))
-        // The thumbnail keeps the top 16:10 of the capture.
         XCTAssertEqual(preview.width, ScreenshotMediaStore.previewMaxDimension)
-        XCTAssertEqual(preview.height, 500)
+        XCTAssertEqual(preview.height, 640)
     }
 
-    func testTallCaptureThumbnailKeepsTheTopAtFullWidth() async throws {
+    func testTallCaptureThumbnailKeepsItsAspectRatio() async throws {
         let store = ScreenshotMediaStore(root: root)
         let tall = image(width: 1000, height: 6000)
         let id = try XCTUnwrap(store.add(pngData: try png(tall), sourceURL: nil, title: "", captureKind: .fullPage))
         store.scheduleInitialPreview(id: id, source: tall)
         await waitUntil { store.item(for: id)?.previewRevision == 1 }
         let preview = try XCTUnwrap(ScreenshotImageExport.decode(data: Data(contentsOf: store.previewURL(for: id))))
-        XCTAssertEqual(preview.width, 800)
-        XCTAssertEqual(preview.height, 500)
+        XCTAssertEqual(preview.width, 133)
+        XCTAssertEqual(preview.height, 800)
     }
 
     func testCaptureWhoseEditorDidNotOpenStillGetsAPreview() async throws {

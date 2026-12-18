@@ -58548,6 +58548,18 @@
         }
       }
     },
+    "library.navigation.history" : {
+      "comment" : "Library - Browsing history category",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
     "library.navigation.media" : {
       "comment" : "Library - Saved screenshots category",
       "extractionState" : "manual",

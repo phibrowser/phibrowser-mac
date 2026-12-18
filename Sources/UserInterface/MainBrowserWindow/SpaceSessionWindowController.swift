@@ -106,6 +106,16 @@ class SpaceSessionWindowController: BrowserWindowController {
         libraryOverlayController?.show(from: source, section: section)
     }
 
+    func showLibraryCapture(_ thumbnail: CGImage) {
+        guard isPresentedOrLegacy, window?.isVisible == true, window?.isMiniaturized == false,
+              !browserState.layoutMode.isTraditional else { return }
+        let split = mainSplitViewController
+        let bar = split.isSidebarCollapsed
+            ? split.webContentContainerViewController.floatingSidebarViewController?.bottomBarSwiftUI
+            : split.sidebarViewController?.bottomBarSwiftUI
+        bar?.showLibraryCapture(thumbnail)
+    }
+
     @discardableResult
     func dismissLibraryIfVisible() -> Bool {
         guard libraryOverlayController?.isVisible == true else { return false }
@@ -1049,6 +1059,8 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// switch's first frame.
     func concealFromShell(removingView: Bool = true, deferringChromium: Bool = false) {
         guard isHosted, isPresented else { return }
+        shellSplit?.sidebar?.bottomBarSwiftUI.clearLibraryCapture()
+        shellSplit?.floatingSidebarHost.floatingSidebarViewController?.bottomBarSwiftUI.clearLibraryCapture()
         browserState.omniboxNativeSearchAdapter?.beginContextTransition(reason: "surface_hidden")
         presentedInShell = false
         if removingView {

@@ -238,9 +238,12 @@ final class TabAreaContextMenuHelper: NSObject {
         var entries: [(Setting, String)] = [
             (isHorizontalLayout ? Setting.topBarShowsProfile : .sidebarBottomBarShowsProfile,
              NSLocalizedString("common.tabAreaContextMenu.bottomButtons.profile", value: "Profile", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the profile button")),
-            (isHorizontalLayout ? Setting.topBarShowsDownloads : .sidebarBottomBarShowsDownloads,
-             NSLocalizedString("common.tabAreaContextMenu.bottomButtons.downloads", value: "Downloads", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the downloads button")),
         ]
+        if !isHorizontalLayout {
+            entries.append((.sidebarBottomBarShowsLibrary, LibraryViewModule.title))
+        }
+        entries.append((isHorizontalLayout ? Setting.topBarShowsDownloads : .sidebarBottomBarShowsDownloads,
+                        NSLocalizedString("common.tabAreaContextMenu.bottomButtons.downloads", value: "Downloads", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the downloads button")))
         let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
         if phiAIEnabled, browserState?.isIncognito != true {
             entries.append((isHorizontalLayout ? Setting.topBarShowsMemory : .sidebarBottomBarShowsMemory,

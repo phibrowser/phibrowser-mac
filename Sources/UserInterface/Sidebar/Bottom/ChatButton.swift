@@ -14,12 +14,20 @@ struct ChatButton: View {
     /// Minimum width for contexts that reserve a fixed toolbar slot.
     var contentWidth: CGFloat? = nil
     var contentHeight: CGFloat? = nil
+    var showsIcon = true
+
+    private static var titleWidth: CGFloat {
+        ceil((localizedTitle as NSString).size(
+            withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
+        ).width)
+    }
 
     static var preferredContentWidth: CGFloat {
-        let titleWidth = (localizedTitle as NSString).size(
-            withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
-        ).width
-        return ceil(titleWidth) + Constants.iconSize + Constants.spacing + Constants.trailingPadding
+        titleWidth + Constants.iconSize + Constants.spacing + Constants.trailingPadding
+    }
+
+    static var titleOnlyContentWidth: CGFloat {
+        titleWidth + 2 * Constants.trailingPadding
     }
 
     @State private var isHovering = false
@@ -42,8 +50,6 @@ struct ChatButton: View {
         static let verticalPadding: CGFloat = 0
         /// Trailing padding.
         static let trailingPadding: CGFloat = 8
-        /// Leading padding.
-        static let leadingPadding: CGFloat = 0
         /// Spacing between the icon and label.
         static let spacing: CGFloat = 2
         /// Icon size.
@@ -61,12 +67,14 @@ struct ChatButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Constants.spacing) {
-                Image(.sidebarChat)
-                    .resizable()
-                    .renderingMode(.template)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: Constants.iconSize, height: Constants.iconSize)
-                    .foregroundColor(.white)
+                if showsIcon {
+                    Image(.sidebarChat)
+                        .resizable()
+                        .renderingMode(.template)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: Constants.iconSize, height: Constants.iconSize)
+                        .foregroundColor(.white)
+                }
                 
                 Text(Self.localizedTitle)
                     .font(.system(size: 11, weight: .medium))
@@ -74,12 +82,12 @@ struct ChatButton: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.leading, Constants.leadingPadding)
+            .padding(.leading, showsIcon ? 0 : Constants.trailingPadding)
             .padding(.trailing, Constants.trailingPadding)
             .padding(.vertical, Constants.verticalPadding)
             .frame(
                 minWidth: contentWidth,
-                minHeight: contentHeight,
+                minHeight: contentHeight ?? Constants.iconSize,
                 maxHeight: contentHeight
             )
             .themedBackground(isHovering ? Constants.hoveredBackgroundColor : Constants.backgroundColor)

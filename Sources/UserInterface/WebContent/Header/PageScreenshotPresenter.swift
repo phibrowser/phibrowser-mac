@@ -63,7 +63,16 @@ enum PageScreenshotPresenter {
                 return
             }
             let media = mediaID.flatMap { ScreenshotMediaStore.shared.item(for: $0)?.document }
-            showEditor(canvas: bitmap, title: title, parent: parent, media: media)
+            // Reopening an existing item must not announce it as a new capture.
+            showEditor(canvas: bitmap, title: title, parent: parent, media: media) { [weak owner] snapshot in
+                guard let owner = owner as? SpaceSessionWindowController else { return }
+                Task { [weak owner] in
+                    let thumbnail = await Task.detached(priority: .userInitiated) {
+                        try? ScreenshotImageExport.composite(snapshot, maxDimension: 192)
+                    }.value
+                    if let thumbnail { owner?.showLibraryCapture(thumbnail) }
+                }
+            }
         }
     }
 
@@ -92,9 +101,11 @@ enum PageScreenshotPresenter {
         }
     }
 
-    private static func showEditor(canvas: CGImage, title: String, parent: NSWindow?, media: ScreenshotMediaDocument?) {
+    private static func showEditor(canvas: CGImage, title: String, parent: NSWindow?, media: ScreenshotMediaDocument?,
+                                   onSavedMediaClose: ((ScreenshotSnapshot) -> Void)? = nil) {
         let editor = ScreenshotEditorWindowController(canvas: canvas, fileName: suggestedFileName(title: title),
                                                       parent: parent, media: media)
+        editor.onSavedMediaClose = onSavedMediaClose
         editor.onExported = { [width = editor.model.width, height = editor.model.height,
                                count = editor.model.annotations.count] snapshot in
             if snapshot.annotations.count != count || snapshot.width != width || snapshot.height != height {

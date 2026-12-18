@@ -26,20 +26,34 @@ struct FooterTests {
         state.itemFrames = [:]
         precondition(state.arrangeTipAnchor(in: visibleBounds) == nil, "A removed anchor is no longer valid")
         let cards = NotificationCardManager()
+        let suite = "SidebarFooterTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let libraryKey = PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.rawValue
         let root = SidebarBottomBarSwiftUI(state: state, downloadViewModel: DownloadButtonViewModel(),
             cardManager: cards, onFeedbackTap: {}, onBookmarkTap: {},
-            onChatTap: {}, onCardEntryTap: {}, onMemoryTap: {}, onDownloadTap: {})
+            onChatTap: {}, onCardEntryTap: {}, onMemoryTap: {}, onDownloadTap: {}, onLibraryTap: { _ in })
+            .defaultAppStorage(defaults)
+        let oldOrder = "memory,downloads,profile,cardEntry,spacer,feedback,chat"
+        precondition(SidebarBottomBarItem.order(from: oldOrder) ==
+            [.memory, .downloads, .profile, .library, .cardEntry, .spacer, .feedback, .chat])
+        precondition(SidebarBottomBarItem.library.visibilitySetting?.rawValue == libraryKey)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 193, height: 24),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Phi Sidebar Footer Fixture"
         var cases = 0
-        let threshold = ChatButton.preferredContentWidth + 160
-        for width: CGFloat in [193, 217, 218, 260, 500, threshold - 1, threshold, threshold + 1] {
-            for mask in 0..<16 {
+        let threshold = ChatButton.preferredContentWidth + 6 * 24 + 7 * 4 + 16
+        let chatIconThreshold = ChatButton.preferredContentWidth + 5 * 24 + 16
+        for width: CGFloat in [193, 217, 218, 260, 500, threshold - 1, threshold, threshold + 1,
+                               chatIconThreshold - 1, chatIconThreshold] {
+            for mask in 0..<32 {
                 state.isMemoryHidden = mask & 1 != 0
                 state.isFeedbackHidden = mask & 2 != 0
                 state.isChatHidden = mask & 4 != 0
                 cards.latestCard = mask & 8 != 0 ? nil : 1
+                let showsLibrary = mask & 16 == 0
+                if showsLibrary { defaults.removeObject(forKey: libraryKey) }
+                else { defaults.set(false, forKey: libraryKey) }
                 Probe.frames = [:]
                 let host = NSHostingView(rootView: root)
                 host.sizingOptions = []
@@ -48,20 +62,27 @@ struct FooterTests {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
                 let frames = Probe.frames
-                let iconCount = 2 + (state.isMemoryHidden ? 0 : 1) + (cards.latestCard == nil ? 0 : 1)
+                let iconCount = 2 + (showsLibrary ? 1 : 0) + (state.isMemoryHidden ? 0 : 1)
+                    + (cards.latestCard == nil ? 0 : 1)
                 let chatWidth = state.isChatHidden ? 0 : ChatButton.preferredContentWidth
                 let allWidth = CGFloat(iconCount + 1) * 24 + chatWidth + 16
                     + CGFloat(iconCount + 1 + (state.isChatHidden ? 0 : 1)) * 4
                 let feedbackVisible = !state.isFeedbackHidden && width >= allWidth
                 precondition((frames["feedback"] != nil) == feedbackVisible, "Feedback must hide only when the full row does not fit: width \(width), mask \(mask), threshold \(allWidth)")
-                let expectedCount = 2 + (state.isMemoryHidden ? 0 : 1) + (feedbackVisible ? 1 : 0)
-                    + (state.isChatHidden ? 0 : 1) + (cards.latestCard == nil ? 0 : 1)
+                let expectedCount = iconCount + (feedbackVisible ? 1 : 0) + (state.isChatHidden ? 0 : 1)
                 precondition(frames.count == expectedCount, "Missing controls: \(frames)")
+                precondition((frames["library"] != nil) == showsLibrary)
+                if let library = frames["library"] {
+                    precondition(library.minX >= frames["profile"]!.maxX && library.maxX <= frames["download"]!.minX)
+                }
                 for (name, frame) in frames {
                     if name == "chat" {
-                        precondition(abs(frame.width - ChatButton.preferredContentWidth) <= 1, "Chat title must remain complete")
+                        let fitsIcon = CGFloat(iconCount) * 24 + chatWidth + 16 <= width
+                        let expectedWidth = fitsIcon ? chatWidth : ChatButton.titleOnlyContentWidth
+                        precondition(abs(frame.width - expectedWidth) <= 1 && frame.height == 22, "Chat title must remain complete")
                     } else {
-                        precondition(frame.width == 24 && frame.height == 24, "Icon frame must stay 24 points")
+                        precondition(abs(frame.width - 24) < 0.01 && abs(frame.height - 24) < 0.01,
+                                     "\(name) must stay 24 points at \(width), mask \(mask): \(frame)")
                     }
                     precondition(frame.minX >= 8 - 0.01 && frame.maxX <= width - 8 + 0.01,
                                  "\(name) overflows at \(width), mask \(mask): \(frame)")
@@ -70,7 +91,6 @@ struct FooterTests {
                     }
                 }
                 if mask == 0, width == 193 {
-                    precondition(abs(frames["chat"]!.width - ChatButton.preferredContentWidth) <= 1, "Narrow footer must retain the full Chat title")
                     print("193pt all controls: \(frames)")
                 }
                 if mask == 0, width >= 260 {
@@ -79,6 +99,7 @@ struct FooterTests {
                 cases += 1
             }
         }
+        defaults.removeObject(forKey: libraryKey)
         state.isMemoryHidden = false
         state.isFeedbackHidden = false
         state.isChatHidden = false
@@ -86,19 +107,20 @@ struct FooterTests {
         let liveHost = NSHostingView(rootView: root)
         liveHost.sizingOptions = []
         window.contentView = liveHost
-        for width: CGFloat in [193, 260, threshold - 1, threshold, threshold + 1, 193] {
+        for width: CGFloat in [193, chatIconThreshold, 260, threshold - 1, threshold, threshold + 1, 193] {
             window.setContentSize(NSSize(width: width, height: 24))
             liveHost.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
             for frame in Probe.frames.values {
                 precondition(frame.minX >= 7.99 && frame.maxX <= width - 7.99, "Live resize must retain margins")
             }
-            precondition(abs(Probe.frames["chat"]!.width - ChatButton.preferredContentWidth) <= 1,
+            let expectedWidth = width >= chatIconThreshold ? ChatButton.preferredContentWidth : ChatButton.titleOnlyContentWidth
+            precondition(abs(Probe.frames["chat"]!.width - expectedWidth) <= 1,
                          "Chat title must survive live resizing")
             precondition((Probe.frames["feedback"] != nil) == (width >= threshold), "Feedback must adapt during live resizing")
         }
-        let fiveEntryWidth = ChatButton.preferredContentWidth + 132
-        window.setContentSize(NSSize(width: fiveEntryWidth, height: 24))
+        let sixEntryWidth = threshold - 24 - 4
+        window.setContentSize(NSSize(width: sixEntryWidth, height: 24))
         for hasCard in [false, true, false] {
             cards.latestCard = hasCard ? 1 : nil
             liveHost.layoutSubtreeIfNeeded()
@@ -106,6 +128,12 @@ struct FooterTests {
             precondition(Probe.frames["chat"]!.width > 24, "Chat title must survive notification changes")
             precondition((Probe.frames["feedback"] != nil) == !hasCard, "Feedback must adapt to notification entry changes")
         }
+        state.isMirrored = true
+        liveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        precondition(Probe.frames["library"]!.maxX <= Probe.frames["profile"]!.minX)
+        precondition(Probe.frames["library"]!.minX >= Probe.frames["download"]!.maxX)
+        state.isMirrored = false
         print("PASS: \(cases) rendered layouts plus live resize/card updates; title \(NSLocalizedString("sidebar.chatButton.title", comment: "")); language \(Locale.preferredLanguages.first ?? "unknown")")
         if CommandLine.arguments.contains("--preview") {
             state.isMemoryHidden = false
@@ -113,7 +141,7 @@ struct FooterTests {
             state.isChatHidden = false
             cards.latestCard = 1
             window.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 20) {
-                Text("Sidebar footer · all six entries").font(.headline)
+                Text("Sidebar footer · all seven entries").font(.headline)
                 Text("193 pt · Feedback hidden")
                 root.frame(width: 193, height: 24).border(Color.gray.opacity(0.4))
                 Text("260 pt · full Chat title")

@@ -10,6 +10,7 @@ import SwiftUI
 /// buttons kept at the window's edge from those beside the page.
 enum SidebarBottomBarItem: String, CaseIterable {
     case profile
+    case library
     case downloads
     case memory
     case cardEntry
@@ -21,6 +22,7 @@ enum SidebarBottomBarItem: String, CaseIterable {
     var visibilitySetting: PhiPreferences.GeneralSettings? {
         switch self {
         case .profile: return .sidebarBottomBarShowsProfile
+        case .library: return .sidebarBottomBarShowsLibrary
         case .downloads: return .sidebarBottomBarShowsDownloads
         case .memory: return .sidebarBottomBarShowsMemory
         case .feedback: return .sidebarBottomBarShowsFeedback

@@ -16,6 +16,9 @@ struct NavigationsSettingsView: View {
     @AppStorage(PhiPreferences.GeneralSettings.openKioskWithGlobalShortcut.rawValue)
     private var openKioskWithGlobalShortcut: Bool = PhiPreferences.GeneralSettings.openKioskWithGlobalShortcut.defaultValue
 
+    @AppStorage(PhiPreferences.GeneralSettings.openAddressBarWithGlobalShortcut.rawValue)
+    private var openAddressBarWithGlobalShortcut: Bool = PhiPreferences.GeneralSettings.openAddressBarWithGlobalShortcut.defaultValue
+
     @AppStorage(PhiPreferences.GeneralSettings.peekViewEnabled.rawValue)
     private var peekViewEnabled: Bool = PhiPreferences.GeneralSettings.peekViewEnabled.defaultValue
 
@@ -34,6 +37,9 @@ struct NavigationsSettingsView: View {
     @State private var kioskShortcutDescription =
         NavigationsSettingsView.currentKioskShortcutDescription
     @State private var kioskShortcutStatus = AppController.shared?.kioskGlobalShortcutStatus ?? .disabled
+    @State private var addressBarShortcutDescription =
+        NavigationsSettingsView.currentAddressBarShortcutDescription
+    @State private var addressBarShortcutStatus = AppController.shared?.addressBarGlobalShortcutStatus ?? .disabled
 
     var body: some View {
         ScrollView(.vertical) {
@@ -95,6 +101,29 @@ struct NavigationsSettingsView: View {
                         }
                         .padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                NavigationsSettingsSection(
+                    title: NSLocalizedString("settings.navigations.addressBar.sectionTitle", value: "Address Bar", comment: "Navigations settings - Address Bar section title"),
+                    description: NSLocalizedString("settings.navigations.addressBar.sectionDescription", value: "Search or open a site while another app is in front.", comment: "Navigations settings - Description of the Address Bar section, which holds the system-wide address bar shortcut")
+                ) {
+                    SettingsDetailCard {
+                        NavigationsSettingsToggleRow(
+                            title: Self.addressBarGlobalShortcutTitle(
+                                shortcutDescription: addressBarShortcutDescription
+                            ),
+                            description: Self.globalShortcutStatusDescription(
+                                addressBarShortcutStatus,
+                                registeredDescription: Self.addressBarGlobalShortcutRegisteredDescription,
+                                unassignedDescription: NSLocalizedString("settings.navigations.addressBar.globalShortcut.unassigned", value: "Assign an Open Address Bar from Any App shortcut in Shortcuts.", comment: "Navigations settings - Status shown when the system-wide address bar shortcut is enabled but has no key assigned")
+                            ),
+                            isOn: $openAddressBarWithGlobalShortcut,
+                            onChange: {
+                                AppController.shared?
+                                    .setOpenAddressBarWithGlobalShortcutEnabled($0)
+                            }
+                        )
                     }
                 }
 
@@ -202,13 +231,17 @@ struct NavigationsSettingsView: View {
             NotificationCenter.default.publisher(for: .shortcutsDidChange)
         ) { _ in
             kioskShortcutDescription = Self.currentKioskShortcutDescription
+            addressBarShortcutDescription = Self.currentAddressBarShortcutDescription
         }
         .onReceive(NotificationCenter.default.publisher(for: KioskGlobalShortcutRegistrar.statusDidChangeNotification)) { _ in
             kioskShortcutStatus = AppController.shared?.kioskGlobalShortcutStatus ?? .disabled
+            addressBarShortcutStatus = AppController.shared?.addressBarGlobalShortcutStatus ?? .disabled
         }
         .onAppear {
             kioskShortcutDescription = Self.currentKioskShortcutDescription
             kioskShortcutStatus = AppController.shared?.kioskGlobalShortcutStatus ?? .disabled
+            addressBarShortcutDescription = Self.currentAddressBarShortcutDescription
+            addressBarShortcutStatus = AppController.shared?.addressBarGlobalShortcutStatus ?? .disabled
         }
     }
 
@@ -234,11 +267,23 @@ struct NavigationsSettingsView: View {
     }
 
     static func globalShortcutStatusDescription(_ status: KioskGlobalShortcutRegistrar.Status) -> String? {
+        globalShortcutStatusDescription(status, registeredDescription: nil, unassignedDescription: nil)
+    }
+
+    /// `registeredDescription` and `unassignedDescription` replace Kiosk's
+    /// wording for those states; nil keeps it.
+    static func globalShortcutStatusDescription(
+        _ status: KioskGlobalShortcutRegistrar.Status,
+        registeredDescription: String?,
+        unassignedDescription: String?
+    ) -> String? {
         switch status {
         case .disabled: return nil
         case .registered:
+            if let registeredDescription { return registeredDescription }
             return NSLocalizedString("settings.navigations.kiosk.globalShortcut.registered", value: "This shortcut is available in other apps.", comment: "Navigations settings - Status shown after the global Kiosk shortcut is successfully registered")
         case .unassigned:
+            if let unassignedDescription { return unassignedDescription }
             return NSLocalizedString("settings.navigations.kiosk.globalShortcut.unassigned", value: "Assign a New Kiosk Window shortcut in Shortcuts.", comment: "Navigations settings - Status shown when global Kiosk activation is enabled but its shortcut is unassigned")
         case .unsupported:
             return NSLocalizedString("settings.navigations.kiosk.globalShortcut.unsupported", value: "Choose a different key combination for the global Kiosk shortcut.", comment: "Navigations settings - Status shown when the assigned shortcut cannot open Kiosk from other apps")
@@ -260,6 +305,30 @@ struct NavigationsSettingsView: View {
 
     private static var currentKioskShortcutDescription: String {
         Shortcuts.key(for: .PHI_NEW_KIOSK_WINDOW)?.displayString ?? "—"
+    }
+
+    static func addressBarGlobalShortcutTitle(shortcutDescription: String) -> String {
+        String(
+            format: NSLocalizedString(
+                "settings.navigations.addressBar.globalShortcut.title",
+                value: "Open the address bar when pressing %@ in any app",
+                comment: "Navigations settings - Toggle title for enabling the system-wide address bar shortcut; %@ is replaced by the current Open Address Bar from Any App shortcut"
+            ),
+            shortcutDescription
+        )
+    }
+
+    /// macOS doesn't report a key combination another app already holds:
+    /// `RegisterEventHotKey` succeeds in both processes, and the press may
+    /// then reach the other app. The default, Option-Space, is also the
+    /// default of some launchers, so the registered status says how to
+    /// recover instead of only that the shortcut works.
+    static var addressBarGlobalShortcutRegisteredDescription: String {
+        NSLocalizedString("settings.navigations.addressBar.globalShortcut.registered", value: "This shortcut is available in other apps. If another app, such as a launcher, uses the same keys, it may take the press instead: choose different keys in Shortcuts.", comment: "Navigations settings - Status shown after the system-wide address bar shortcut is registered. macOS cannot detect another app using the same keys, so it says how to change them")
+    }
+
+    private static var currentAddressBarShortcutDescription: String {
+        Shortcuts.key(for: .PHI_OPEN_ADDRESS_BAR_FROM_ANY_APP)?.displayString ?? "—"
     }
 }
 

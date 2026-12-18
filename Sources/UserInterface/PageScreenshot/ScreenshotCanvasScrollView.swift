@@ -57,29 +57,10 @@ struct ScreenshotCanvasScrollView: NSViewRepresentable {
         viewport.updatePresentation()
     }
 
-    /// Keep the whole artwork in the viewport until the user picks a zoom.
-    ///
     /// Recompute from the current viewport so fitting responds to both increases
     /// and decreases in available space after layout.
-    ///
-    /// Never magnifies past 100% — "fit" on a small sketch should not blow it
-    /// up — and stands down the moment the user chooses a zoom themselves.
     private func fitToViewport(_ scrollView: NSScrollView, canvas: ScreenshotCanvasView) {
-        guard !model.hasUserZoomed else { return }
-        let viewport = scrollView.contentView.bounds.size
-        // A viewport this small is a layout pass in progress, not a window.
-        guard viewport.width > 120, viewport.height > 120 else { return }
-
-        let scale = min(
-            viewport.width / Double(model.width),
-            viewport.height / Double(model.height)
-        )
-        // A hair under, so rounding never leaves a one-pixel overflow that
-        // brings a scroller back.
-        let fit = min(1, scale * 0.998)
-        guard abs(fit - model.zoom) > 0.002 else { return }
-
-        model.setZoomExact(fit)
+        guard model.fitZoom(in: scrollView.contentView.bounds.size) else { return }
         canvas.zoom = model.zoom
         canvas.invalidateCanvasSize()
     }

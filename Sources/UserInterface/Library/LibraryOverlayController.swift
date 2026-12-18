@@ -54,6 +54,7 @@ final class LibraryOverlayController {
     private var themeSubscription: AnyCancellable?
     private var focusedTabSubscription: AnyCancellable?
     private var generation = 0
+    static let cardInset: CGFloat = 36
     private var isClosing = false
     var isVisible: Bool { panel.isVisible }
 
@@ -195,6 +196,9 @@ final class LibraryOverlayController {
         }
         let finish = { [weak self] in
             guard let self, self.generation == closingGeneration else { return }
+            MainActor.assumeIsolated {
+                self.panel.childWindows?.forEach { ($0.windowController as? ScreenshotEditorWindowController)?.endOverlay() }
+            }
             let ownsFocus = self.panel.isKeyWindow
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
@@ -245,7 +249,7 @@ final class LibraryOverlayController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         scrim.frame = overlay.bounds
-        module.view.frame = overlay.bounds.insetBy(dx: 36, dy: 36)
+        module.view.frame = overlay.bounds.insetBy(dx: Self.cardInset, dy: Self.cardInset)
         CATransaction.commit()
     }
 

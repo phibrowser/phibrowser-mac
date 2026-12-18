@@ -419,6 +419,23 @@ final class ScreenshotEditorModel {
     func undo() { prepareForCommand?(); cancelInteraction(); cropRect = nil; if tool != .freehand { tool = .select }; undoManager.undo(); changed() }
     func redo() { prepareForCommand?(); cancelInteraction(); cropRect = nil; if tool != .freehand { tool = .select }; undoManager.redo(); changed() }
     func setZoomExact(_ value: Double) { if value.isFinite { zoom = max(0.02, min(32, value)) } }
+    /// Keep the whole artwork in the viewport until the user picks a zoom.
+    ///
+    /// Never magnifies past 100% — "fit" on a small sketch should not blow it
+    /// up — and stands down the moment the user chooses a zoom themselves.
+    @discardableResult
+    func fitZoom(in viewport: CGSize) -> Bool {
+        guard !hasUserZoomed else { return false }
+        // A viewport this small is a layout pass in progress, not a window.
+        guard viewport.width > 120, viewport.height > 120 else { return false }
+        let scale = min(viewport.width / Double(width), viewport.height / Double(height))
+        // A hair under, so rounding never leaves a one-pixel overflow that
+        // brings a scroller back.
+        let fit = min(1, scale * 0.998)
+        guard abs(fit - zoom) > 0.002 else { return false }
+        setZoomExact(fit)
+        return true
+    }
     func zoomBy(_ factor: Double) { prepareForCommand?(); cancelInteraction(); hasUserZoomed = true; setZoomExact(zoom * factor) }
     func fit() {
         prepareForCommand?(); cancelInteraction(); hasUserZoomed = false

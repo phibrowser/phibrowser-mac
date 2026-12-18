@@ -8,6 +8,11 @@ import UniformTypeIdentifiers
 /// Owns one image document, presented over its browser or in the standalone fixture.
 @MainActor
 final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelegate {
+    struct CardPlacement {
+        var insets: NSEdgeInsets
+        var cornerRadius: CGFloat
+    }
+
     let model: ScreenshotEditorModel
     var onExported: ((ScreenshotSnapshot) -> Void)?
     var onSavedMediaClose: ((ScreenshotSnapshot) -> Void)?
@@ -23,18 +28,21 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     fileprivate var isReviewingTermination = false
     private var allowsDiscard = false
     private weak var parent: NSWindow?
+    /// Where the card sits in a parent that dims its own background; nil brings a scrim along.
+    private let placement: CardPlacement?
     private weak var previousResponder: NSResponder?
     private var parentObservers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
     private let host: NSHostingController<ScreenshotCanvasScrollView>
 
-    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil, media: ScreenshotMediaDocument? = nil,
-         mediaStore: ScreenshotMediaStore? = nil) {
+    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil, placement: CardPlacement? = nil,
+         media: ScreenshotMediaDocument? = nil, mediaStore: ScreenshotMediaStore? = nil) {
         model = ScreenshotEditorModel(canvas: canvas, crop: media?.crop, annotations: media?.annotations ?? [])
         mediaID = media?.id
         self.mediaStore = mediaStore ?? .shared
         self.fileName = fileName
         self.parent = parent
+        self.placement = placement
         host = NSHostingController(rootView: ScreenshotCanvasScrollView(model: model))
         let window = ScreenshotEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                                             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -112,8 +120,12 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             MainActor.assumeIsolated { window?.appearance = parent.appearance }
         }
         let container = NSViewController()
-        let overlay = ScreenshotEditorOverlayView(card: host.view)
+        // Set explicitly, or clicks on the clear area around the card would reach the parent.
+        if placement != nil { window.ignoresMouseEvents = false }
+        let overlay = ScreenshotEditorOverlayView(card: host.view, placement: placement)
         overlay.dismiss = { [weak window] in window?.performClose(nil) }
+        // The viewport refits only after its first layout, too late to keep a full-size frame off screen.
+        if let content = parent.contentView { model.fitZoom(in: overlay.cardFrame(in: content.bounds).size) }
         container.view = overlay
         container.addChild(host)
         window.contentViewController = container
@@ -130,7 +142,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             })
         }
         parentObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.parentWillClose() }
+            MainActor.assumeIsolated { self?.endOverlay() }
         })
         layoutOverlay()
     }
@@ -170,14 +182,15 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         self.parent = nil
     }
 
-    private func parentWillClose() {
+    /// The parent is going away: closes a saved document, or keeps an unsaved one in its own window.
+    func endOverlay() {
         commitEdits()
         guard requiresTerminationReview, let window = window as? ScreenshotEditorWindow else {
             detachOverlay(restoreFocus: false)
             close()
             return
         }
-        // Browser teardown cannot be vetoed from willClose. Keep unsaved work and
+        // The parent's teardown cannot be vetoed. Keep unsaved work and
         // confirmed exports available using the existing standalone presentation.
         detachOverlay(restoreFocus: false)
         host.removeFromParent()
@@ -340,20 +353,22 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     }
 }
 
-/// The full-window scrim owns background input without filtering browser mouse events.
+/// Covers the parent and owns background input without filtering browser mouse events.
 @MainActor
 private final class ScreenshotEditorOverlayView: NSView {
     let card: NSView
+    private let cardInsets: NSEdgeInsets
     var dismiss: (() -> Void)?
 
-    init(card: NSView) {
+    init(card: NSView, placement: ScreenshotEditorWindowController.CardPlacement?) {
         self.card = card
+        cardInsets = placement?.insets ?? NSEdgeInsets(top: 36, left: 36, bottom: 36, right: 36)
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        if placement == nil { layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor }
         card.wantsLayer = true
-        card.layer?.cornerRadius = 12
+        card.layer?.cornerRadius = placement?.cornerRadius ?? 12
         card.layer?.masksToBounds = true
         addSubview(card)
     }
@@ -362,8 +377,14 @@ private final class ScreenshotEditorOverlayView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func layout() {
         super.layout()
-        guard bounds.width > 72, bounds.height > 72 else { return }
-        card.frame = bounds.insetBy(dx: 36, dy: 36)
+        let frame = cardFrame(in: bounds)
+        guard frame.width > 0, frame.height > 0 else { return }
+        card.frame = frame
+    }
+    func cardFrame(in bounds: NSRect) -> NSRect {
+        NSRect(x: cardInsets.left, y: cardInsets.bottom,
+               width: max(0, bounds.width - cardInsets.left - cardInsets.right),
+               height: max(0, bounds.height - cardInsets.top - cardInsets.bottom))
     }
     override func mouseDown(with event: NSEvent) {
         if !card.frame.contains(convert(event.locationInWindow, from: nil)) { dismiss?() }

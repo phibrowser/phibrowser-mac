@@ -150,17 +150,22 @@ final class LibraryViewModule: NSViewController {
         return true
     }
 
-    /// The editor covers the browser window under the attached Library, or the standalone Library window.
+    /// The editor takes the preview's place; closing it returns to the preview.
     private func openMedia(_ id: UUID) {
-        let parent: NSWindow?
+        guard let window = view.window else { return }
+        let insets: NSEdgeInsets
         switch presentation {
         case .embedded:
-            parent = BrowserWindowControllersManager.shared.controller(for: browserState.windowId)?.window
-            onDismiss?()
+            let inset = LibraryOverlayController.cardInset + LibraryMediaPreview.panelInset
+            insets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         case .standalone:
-            parent = view.window
+            let inset = LibraryMediaPreview.panelInset
+            insets = NSEdgeInsets(top: LibraryContentView.titlebarClearance + inset, left: inset, bottom: inset, right: inset)
         }
-        PageScreenshotPresenter.openMedia(id: id, parent: parent)
+        PageScreenshotPresenter.openMedia(id: id, parent: window,
+                                          placement: .init(insets: insets, cornerRadius: LibraryMediaPreview.cornerRadius)) { [weak self] in
+            self?.navigationState.mediaPreview = id
+        }
     }
 
     private func openMediaPage(_ url: String) {
@@ -200,7 +205,7 @@ private struct LibraryContentView: View {
     private static let minimumSidebarWidth: CGFloat = 80
     private static let maximumSidebarWidth: CGFloat = 240
     private static let compactSidebarThreshold: CGFloat = 108
-    private static let titlebarClearance: CGFloat = 32
+    static let titlebarClearance: CGFloat = 32
 
     private func color(_ value: ThemedColor) -> Color {
         value.swiftUIColor(theme: theme, appearance: appearance)
@@ -244,7 +249,7 @@ private struct LibraryContentView: View {
                     }
                 }
                 .background(color(.windowBackground.withAlphaComponent(1)))
-                .overlay { mediaPreview }
+                .overlay { mediaPreview.ignoresSafeArea(.container, edges: .top) }
             } else {
                 HStack(spacing: 0) {
                     navigation(compact: false)

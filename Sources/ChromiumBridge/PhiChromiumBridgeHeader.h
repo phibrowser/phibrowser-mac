@@ -776,6 +776,14 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// selector get the behaviour from before the switch existed (NO).
 - (BOOL)isPictureInPictureOnFullscreenDesktopsEnabled;
 
+/// Browser-window fullscreen only. The localized message contains the plain
+/// keycap text. Return YES when shown or opted out, NO for Chromium fallback.
+/// The existing dismissToast:windowId: callback ends this hint on early exit.
+- (BOOL)showBrowserFullscreenExitHint:(int64_t)windowId
+                              toastId:(NSString *)toastId
+                              message:(NSString *)message
+                               keycap:(NSString *)keycap;
+
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
 /// tab (0 for window-scoped notices); `shareURL` is empty unless sharing a link.

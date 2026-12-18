@@ -11,7 +11,10 @@ struct OverlayToastView: View {
     var toastCenter: OverlayToastCenter = .shared
 
     private let cornerRadius: CGFloat = 10
-    private let maxWidth: CGFloat = 360
+    // Keep the shortcut beside its instruction when the action also needs space.
+    private var maxWidth: CGFloat {
+        toast.messageKeycap != nil && toast.action != nil ? 640 : 360
+    }
     @State private var naturalContentWidth: CGFloat = 0
 
     var body: some View {
@@ -112,7 +115,7 @@ struct OverlayToastView: View {
     private func styledMessage(_ message: String) -> some View {
         if let keycap = toast.messageKeycap, !keycap.isEmpty,
            let range = message.range(of: keycap) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
+            let instruction = HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(message[..<range.lowerBound]))
                 Text(keycap)
                     .monospaced()
@@ -124,6 +127,17 @@ struct OverlayToastView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(message))
+
+            if toast.action != nil {
+                // Let very long translations wrap as a single sentence so
+                // the key stays in reading order.
+                ViewThatFits(in: .horizontal) {
+                    instruction.fixedSize(horizontal: true, vertical: false)
+                    Text(message)
+                }
+            } else {
+                instruction
+            }
         } else {
             Text(message)
         }

@@ -173,6 +173,7 @@ extension PhiPreferences {
         case keepPinnedTabsLoaded // Keep opened Pinned tabs in memory instead of letting them be unloaded; per-Mac, not synced
         case shortHighlightLinksEnabled // Use the sharing service for Copy Link to Highlight
         case spacesFeatureEnabled // Master gate for Spaces + profile management UI; defaults on, no user-facing toggle
+        case suppressBrowserFullscreenExitHint // Local to this Mac, shared across windows
         case suppressCloseIncognitoSpaceWarning // "Do not ask again" on the close-Incognito-Space confirmation
         case peekViewEnabled // Master gate for Peek View: the context-menu item and the automatic cross-site diversion
         case autoPeekViewEnabled // Sub-gate under peekViewEnabled: the automatic cross-site diversion from pinned/bookmark-bound tabs; explicit peeks are unaffected
@@ -241,7 +242,7 @@ extension PhiPreferences {
                 return true
             case .spacesFeatureEnabled:
                 return true
-            case .suppressCloseIncognitoSpaceWarning:
+            case .suppressBrowserFullscreenExitHint, .suppressCloseIncognitoSpaceWarning:
                 return false
             case .peekViewEnabled:
                 return true

@@ -80,7 +80,7 @@ struct LibraryMediaView: View {
                     ForEach(items) { item in
                         LibraryMediaCard(item: item, previewURL: store.previewURL(for: item.id))
                             .onTapGesture { preview(item.id) }
-                            .draggable(LibraryMediaFile(item: item, store: store))
+                            .draggable(LibraryMediaFile(document: item.document, store: store))
                             .contextMenu { menu(for: item) }
                     }
                 }
@@ -104,6 +104,13 @@ struct LibraryMediaView: View {
             Self.copyImage(item.id, store: store)
         }
         LibraryMediaShareLink(item: item, store: store)
+        #if DEBUG || NIGHTLY_BUILD
+        Button {
+            NSWorkspace.shared.activateFileViewerSelecting([store.originalURL(for: item.id)])
+        } label: {
+            Text(verbatim: "[Debug] Show in Finder")
+        }
+        #endif
         Divider()
         Button(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"), role: .destructive) {
             pendingDeletion = item.id
@@ -133,18 +140,11 @@ struct LibraryMediaView: View {
     }
 }
 
-/// The flattened screenshot as a PNG file named after its page, rendered only when
-/// a drop target or share service asks for it. The original never leaves Phi.
-private struct LibraryMediaFile: Transferable {
-    let id: UUID
-    let title: String
+/// The flattened screenshot as a PNG file named after its page, written only when
+/// a drop target or share service asks for it.
+struct LibraryMediaFile: Transferable {
+    let document: ScreenshotMediaDocument
     let store: ScreenshotMediaStore
-
-    init(item: ScreenshotMediaStore.Item, store: ScreenshotMediaStore) {
-        id = item.id
-        title = item.document.title
-        self.store = store
-    }
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .png) { file in
@@ -152,20 +152,21 @@ private struct LibraryMediaFile: Transferable {
         }
     }
 
-    @MainActor
+    /// The share sheet asks for the file several times, blocking the main thread for up to
+    /// two seconds each, so this stays off the main actor and writes each edit once.
     private func write() async throws -> URL {
-        guard let png = await store.flattenedPNG(id: id) else {
-            AppLogWarn("[ScreenshotMedia] Export failed for \(id)")
-            throw CocoaError(.fileReadUnknown)
-        }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("MediaExport", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
-        let url = folder.appendingPathComponent(PageScreenshotPresenter.suggestedFileName(title: title))
-        try await Task.detached(priority: .userInitiated) {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try png.write(to: url, options: .atomic)
-        }.value
+            .appendingPathComponent(document.id.uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(PageScreenshotPresenter.suggestedFileName(title: document.title))
+        if ScreenshotMediaStore.isFile(url, currentFor: document) { return url }
+        guard let data = await store.flattenedPNG(of: document) else {
+            AppLogWarn("[ScreenshotMedia] Export failed for \(document.id)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: document.modifiedAt], ofItemAtPath: url.path)
         return url
     }
 }
@@ -175,7 +176,7 @@ private struct LibraryMediaShareLink: View {
     let store: ScreenshotMediaStore
 
     var body: some View {
-        ShareLink(item: LibraryMediaFile(item: item, store: store),
+        ShareLink(item: LibraryMediaFile(document: item.document, store: store),
                   preview: SharePreview(LibraryMediaCard.title(of: item))) {
             Label(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"),
                   systemImage: "square.and.arrow.up")
@@ -221,6 +222,9 @@ struct LibraryMediaPreview: View {
     /// Narrower than this, a fitted long page is unreadable, so it scrolls instead.
     static let minimumFitWidth: CGFloat = 320
     static let scrollingWidth: CGFloat = 900
+    /// The editor takes the panel's place, so it shares the panel's geometry.
+    static let panelInset: CGFloat = 16
+    static let cornerRadius: CGFloat = 14
 
     private func color(_ value: ThemedColor) -> Color {
         value.swiftUIColor(theme: theme, appearance: appearance)
@@ -234,7 +238,7 @@ struct LibraryMediaPreview: View {
             if let item = store.item(for: id) {
                 panel(item)
                     .padding(.top, topInset)
-                    .padding(16)
+                    .padding(Self.panelInset)
             }
         }
         // The preview revision moves with every saved edit, so the preview follows the editor.
@@ -254,10 +258,13 @@ struct LibraryMediaPreview: View {
 
     private func panel(_ item: ScreenshotMediaStore.Item) -> some View {
         VStack(spacing: 0) {
-            toolbar(item)
-            GeometryReader { proxy in
-                stage(item, in: proxy.size)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+            if #available(macOS 26.0, *) {
+                // Long pages scroll under the glass.
+                stage(item)
+                    .safeAreaBar(edge: .top, spacing: 0) { glassToolbar(item) }
+            } else {
+                toolbar(item)
+                stage(item)
             }
             if let url = item.document.sourceURL, !url.isEmpty {
                 LibraryMediaSourceLink(url: url) { openPage(url) }
@@ -271,9 +278,9 @@ struct LibraryMediaPreview: View {
                 color(.windowBackground).opacity(0.6)
             }
         }
-        .clipShape(.rect(cornerRadius: 14))
+        .clipShape(.rect(cornerRadius: Self.cornerRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: Self.cornerRadius)
                 .strokeBorder(color(.border), lineWidth: 1)
                 .allowsHitTesting(false)
         }
@@ -281,40 +288,88 @@ struct LibraryMediaPreview: View {
     }
 
     private func toolbar(_ item: ScreenshotMediaStore.Item) -> some View {
-        let index = items.firstIndex { $0.id == item.id }
-        return HStack(spacing: 2) {
-            toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the screenshot preview and returns to the Media grid"),
-                          symbol: "xmark", action: close)
-            toolbarButton(NSLocalizedString("library.media.previous", value: "Previous Screenshot", comment: "Library Media - Shows the newer screenshot in the preview"),
-                          symbol: "chevron.left") { step(-1) }
-                .disabled(index.map { $0 == 0 } ?? true)
-            toolbarButton(NSLocalizedString("library.media.next", value: "Next Screenshot", comment: "Library Media - Shows the older screenshot in the preview"),
-                          symbol: "chevron.right") { step(1) }
-                .disabled(index.map { $0 == items.count - 1 } ?? true)
+        HStack(spacing: 2) {
+            closeButton
+            stepButtons(item)
             heading(item)
                 .padding(.leading, 8)
             Spacer(minLength: 16)
-            LibraryMediaShareLink(item: item, store: store)
-                .labelStyle(.iconOnly)
-                .help(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"))
-            toolbarButton(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
-                          symbol: "doc.on.doc") {
-                LibraryMediaView.copyImage(item.id, store: store)
-            }
-            Button {
-                edit(item.id)
-            } label: {
-                Label(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
-                      systemImage: "pencil")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .padding(.leading, 6)
+            exportButtons(item)
+            editButton(item)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .padding(.leading, 6)
         }
         .buttonStyle(.accessoryBar)
         .font(.system(size: 13, weight: .medium))
         .padding(.horizontal, 12)
         .frame(height: 52)
+    }
+
+    @available(macOS 26.0, *)
+    private func glassToolbar(_ item: ScreenshotMediaStore.Item) -> some View {
+        HStack(spacing: 8) {
+            glassGroup { closeButton }
+            glassGroup { stepButtons(item) }
+            heading(item)
+                .padding(.leading, 4)
+            Spacer(minLength: 16)
+            glassGroup { exportButtons(item) }
+            glassGroup {
+                editButton(item)
+                    .buttonStyle(LibraryMediaGlassButtonStyle(horizontalPadding: 10))
+            }
+        }
+        .buttonStyle(LibraryMediaGlassButtonStyle())
+        .font(.system(size: 14, weight: .medium))
+        .padding(.horizontal, 12)
+        .frame(height: 60)
+    }
+
+    @available(macOS 26.0, *)
+    private func glassGroup(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 2, content: content)
+            .padding(3)
+            .glassEffect(.regular, in: .capsule)
+            // Glass has no option to drop its shadow, so clip it. A GlassEffectContainer
+            // would draw the shadow outside this clip.
+            .clipShape(.capsule)
+    }
+
+    private var closeButton: some View {
+        toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the screenshot preview and returns to the Media grid"),
+                      symbol: "xmark", action: close)
+    }
+
+    @ViewBuilder
+    private func stepButtons(_ item: ScreenshotMediaStore.Item) -> some View {
+        let index = items.firstIndex { $0.id == item.id }
+        toolbarButton(NSLocalizedString("library.media.previous", value: "Previous Screenshot", comment: "Library Media - Shows the newer screenshot in the preview"),
+                      symbol: "chevron.left") { step(-1) }
+            .disabled(index.map { $0 == 0 } ?? true)
+        toolbarButton(NSLocalizedString("library.media.next", value: "Next Screenshot", comment: "Library Media - Shows the older screenshot in the preview"),
+                      symbol: "chevron.right") { step(1) }
+            .disabled(index.map { $0 == items.count - 1 } ?? true)
+    }
+
+    @ViewBuilder
+    private func exportButtons(_ item: ScreenshotMediaStore.Item) -> some View {
+        LibraryMediaShareLink(item: item, store: store)
+            .labelStyle(.iconOnly)
+            .help(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"))
+        toolbarButton(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
+                      symbol: "doc.on.doc") {
+            LibraryMediaView.copyImage(item.id, store: store)
+        }
+    }
+
+    private func editButton(_ item: ScreenshotMediaStore.Item) -> some View {
+        Button {
+            edit(item.id)
+        } label: {
+            Label(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
+                  systemImage: "pencil")
+        }
     }
 
     /// Area captures are named by their time alone; their page title rarely describes them.
@@ -344,6 +399,13 @@ struct LibraryMediaPreview: View {
         .help(title)
     }
 
+    private func stage(_ item: ScreenshotMediaStore.Item) -> some View {
+        GeometryReader { proxy in
+            stage(item, in: proxy.size)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
     @ViewBuilder
     private func stage(_ item: ScreenshotMediaStore.Item, in size: CGSize) -> some View {
         let well = CGSize(width: max(1, size.width - Self.stageInset.width * 2),
@@ -359,7 +421,7 @@ struct LibraryMediaPreview: View {
                 // Area captures carry their own rounded corners.
                 .clipShape(.rect(cornerRadius: item.document.captureKind == .fullPage ? 8 : 0))
                 .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 6)
-                .draggable(LibraryMediaFile(item: item, store: store))
+                .draggable(LibraryMediaFile(document: item.document, store: store))
             if layout.scrolls {
                 ScrollView(.vertical) {
                     image
@@ -387,6 +449,36 @@ struct LibraryMediaPreview: View {
         }
         let width = min(natural.width, well.width, scrollingWidth)
         return Layout(imageSize: CGSize(width: width, height: natural.height * width / natural.width), scrolls: true)
+    }
+}
+
+/// A button inside a glass capsule, highlighted on hover like Safari's toolbar.
+private struct LibraryMediaGlassButtonStyle: ButtonStyle {
+    var horizontalPadding: CGFloat = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        Highlight(configuration: configuration, horizontalPadding: horizontalPadding)
+    }
+
+    private struct Highlight: View {
+        let configuration: Configuration
+        let horizontalPadding: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, horizontalPadding)
+                .frame(minWidth: 30)
+                .frame(height: 30)
+                .opacity(isEnabled ? 1 : 0.3)
+                .background {
+                    Capsule()
+                        .fill(.primary.opacity(!isEnabled ? 0 : configuration.isPressed ? 0.14 : hovering ? 0.07 : 0))
+                }
+                .contentShape(.capsule)
+                .onHover { hovering = $0 }
+        }
     }
 }
 

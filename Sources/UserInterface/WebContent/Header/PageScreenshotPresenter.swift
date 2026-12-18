@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// Presents export UI for the exact image copied by the screenshot service.
 @MainActor
 enum PageScreenshotPresenter {
-    static func suggestedFileName(title: String) -> String {
+    nonisolated static func suggestedFileName(title: String) -> String {
         let fallback = NSLocalizedString("browser.screenshot.fileName", value: "Screenshot",
                                          comment: "Screenshot - Fallback PNG file name when the page title is empty or unusable")
         let base = ReaderExportService.sanitizedBaseName(title: title, fallbackName: fallback)
@@ -79,8 +79,9 @@ enum PageScreenshotPresenter {
     /// Media items being decoded for an editor; one document never gets two editors.
     private static var openingMediaIDs: Set<UUID> = []
 
-    /// Reopens a Media screenshot over `parent`, or in its own window without one.
-    static func openMedia(id: UUID, parent: NSWindow?) {
+    /// Reopens a Media screenshot over the Library in `parent`; `onShow` is skipped when it is already open elsewhere.
+    static func openMedia(id: UUID, parent: NSWindow, placement: ScreenshotEditorWindowController.CardPlacement,
+                          onShow: @escaping () -> Void) {
         if let open = NSApp.windows.lazy.compactMap({ $0.windowController as? ScreenshotEditorWindowController })
             .first(where: { $0.mediaID == id }) {
             open.bringToFront()
@@ -96,15 +97,19 @@ enum PageScreenshotPresenter {
                     in: .activeWindow)
                 return
             }
-            let host = parent.flatMap { $0.isVisible && !$0.isMiniaturized ? $0 : nil }
-            showEditor(canvas: loaded.canvas, title: loaded.document.title, parent: host, media: loaded.document)
+            // Decoding can outlive the Library.
+            guard let parent, parent.isVisible, !parent.isMiniaturized else { return }
+            showEditor(canvas: loaded.canvas, title: loaded.document.title, parent: parent, placement: placement,
+                       media: loaded.document)
+            onShow()
         }
     }
 
-    private static func showEditor(canvas: CGImage, title: String, parent: NSWindow?, media: ScreenshotMediaDocument?,
-                                   onSavedMediaClose: ((ScreenshotSnapshot) -> Void)? = nil) {
+    private static func showEditor(canvas: CGImage, title: String, parent: NSWindow,
+                                   placement: ScreenshotEditorWindowController.CardPlacement? = nil,
+                                   media: ScreenshotMediaDocument?, onSavedMediaClose: ((ScreenshotSnapshot) -> Void)? = nil) {
         let editor = ScreenshotEditorWindowController(canvas: canvas, fileName: suggestedFileName(title: title),
-                                                      parent: parent, media: media)
+                                                      parent: parent, placement: placement, media: media)
         editor.onSavedMediaClose = onSavedMediaClose
         editor.onExported = { [width = editor.model.width, height = editor.model.height,
                                count = editor.model.annotations.count] snapshot in

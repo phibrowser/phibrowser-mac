@@ -1,4 +1,6 @@
 import AppKit
+import CoreTransferable
+import UniformTypeIdentifiers
 import XCTest
 @testable import Phi
 
@@ -57,6 +59,26 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         XCTAssertEqual(navigation.mediaPreview, results[1].id)
         navigation.stepMediaPreview(by: 1, in: results)
         XCTAssertEqual(navigation.mediaPreview, results[1].id)
+    }
+
+    func testSharedFileLoadsWhileTheMainThreadIsBlocked() throws {
+        let store = ScreenshotMediaStore(root: root)
+        let id = try XCTUnwrap(store.add(pngData: try png(image()), sourceURL: nil, title: "Shared", captureKind: .area))
+        let document = try XCTUnwrap(store.item(for: id)?.document)
+        defer {
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory
+                .appendingPathComponent("MediaExport").appendingPathComponent(id.uuidString))
+        }
+        let provider = NSItemProvider()
+        provider.register(LibraryMediaFile(document: document, store: store))
+        // The share sheet waits for the file on the main thread and gives up after two seconds.
+        for _ in 0..<2 {
+            let loaded = DispatchSemaphore(value: 0)
+            _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.png.identifier) { url, _ in
+                if url != nil { loaded.signal() }
+            }
+            XCTAssertEqual(loaded.wait(timeout: .now() + 2), .success)
+        }
     }
 
     func testAddWritesSourceDocumentAndOriginal() async throws {
@@ -120,6 +142,62 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         stale.loadIfNeeded()
         await waitUntil { stale.item(for: id)?.previewRevision == 1 }
         XCTAssertEqual(stale.item(for: id)?.previewRevision, 1)
+    }
+
+    func testEachEditStoresTheFlattenedImage() async throws {
+        let store = ScreenshotMediaStore(root: root)
+        let original = image()
+        let data = try png(original)
+        let id = try XCTUnwrap(store.add(pngData: data, sourceURL: nil, title: "", captureKind: .area))
+        store.scheduleInitialPreview(id: id, source: original)
+        await waitUntil { store.item(for: id)?.previewRevision == 1 }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.flattenedURL(for: id).path))
+        let unedited = await store.flattenedPNG(id: id)
+        XCTAssertEqual(unedited, data)
+
+        let crop = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let snapshot = ScreenshotSnapshot(source: try XCTUnwrap(original.cropping(to: crop)), annotations: [
+            ScreenshotAnnotation(kind: .rectangle, frame: CGRect(x: 10, y: 10, width: 50, height: 50))])
+        XCTAssertTrue(store.save(id: id, crop: crop, snapshot: snapshot))
+        await waitUntil { store.item(for: id)?.previewRevision == 2 }
+        let stored = try Data(contentsOf: store.flattenedURL(for: id))
+        XCTAssertEqual(stored, try ScreenshotImageExport.encode(snapshot, format: .png))
+
+        // Sharing reads the stored file; with the original gone it could not have been rendered.
+        let originalURL = store.originalURL(for: id)
+        let aside = root.appendingPathComponent("aside.png")
+        try FileManager.default.moveItem(at: originalURL, to: aside)
+        let shared = await store.flattenedPNG(id: id)
+        XCTAssertEqual(shared, stored)
+        try FileManager.default.moveItem(at: aside, to: originalURL)
+
+        // Undoing every edit leaves only the original.
+        XCTAssertTrue(store.save(id: id, crop: nil, snapshot: ScreenshotSnapshot(source: original, annotations: [])))
+        await waitUntil { store.item(for: id)?.previewRevision == 3 }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.flattenedURL(for: id).path))
+    }
+
+    func testStaleFlattenedImageIsNeverSharedAndIsRenderedAgainOnLoad() async throws {
+        let store = ScreenshotMediaStore(root: root)
+        let original = image()
+        let id = try XCTUnwrap(store.add(pngData: try png(original), sourceURL: nil, title: "", captureKind: .area))
+        let snapshot = ScreenshotSnapshot(source: original, annotations: [
+            ScreenshotAnnotation(kind: .mosaic, frame: CGRect(x: 10, y: 10, width: 200, height: 200))])
+        XCTAssertTrue(store.save(id: id, crop: nil, snapshot: snapshot))
+        await waitUntil { store.item(for: id)?.previewRevision == 1 }
+        let expected = try Data(contentsOf: store.flattenedURL(for: id))
+
+        // An image left from before the mosaic, as after a quit during rendering.
+        let url = store.flattenedURL(for: id)
+        try png(original).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: url.path)
+        let shared = await store.flattenedPNG(id: id)
+        XCTAssertEqual(shared, expected)
+
+        let reloaded = ScreenshotMediaStore(root: root)
+        reloaded.loadIfNeeded()
+        await waitUntil { reloaded.item(for: id)?.previewRevision == 1 }
+        XCTAssertEqual(try Data(contentsOf: url), expected)
     }
 
     func testReopenedDocumentKeepsCropAndEditableAnnotations() async throws {

@@ -391,6 +391,49 @@ final class LibraryOverlayControllerTests: XCTestCase {
         XCTAssertTrue(parent.firstResponder === otherControl.currentEditor())
     }
 
+    func testScreenshotEditorClosesBackToLibraryAndLeavesWithIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.directory = directory
+        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        self.store = store
+        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        defer { parent.close() }
+        let source = NSButton(frame: NSRect(x: 20, y: 20, width: 24, height: 24))
+        parent.contentView?.addSubview(source)
+        parent.makeKeyAndOrderFront(nil)
+        let controller = LibraryOverlayController(parent: parent, browserState: state)
+        controller.show(from: source, animated: false)
+        let panel = try XCTUnwrap(parent.childWindows?.first)
+        let canvas = try XCTUnwrap(ScreenshotSceneRenderer.bitmapContext(width: 400, height: 320)?.makeImage())
+        func showEditor() throws -> NSWindow {
+            let editor = ScreenshotEditorWindowController(
+                canvas: canvas, fileName: "Test.png", parent: panel,
+                placement: .init(insets: NSEdgeInsets(top: 60, left: 52, bottom: 40, right: 52), cornerRadius: 14))
+            editor.showWindow(nil)
+            return try XCTUnwrap(editor.window)
+        }
+
+        let first = try showEditor()
+        XCTAssertTrue(first.parent === panel)
+        XCTAssertEqual(first.frame, panel.frame)
+        let content = try XCTUnwrap(first.contentView)
+        XCTAssertEqual(content.subviews.first?.frame,
+                       NSRect(x: 52, y: 40, width: content.bounds.width - 104, height: content.bounds.height - 100))
+        first.performClose(nil)
+        XCTAssertFalse(first.isVisible)
+        XCTAssertTrue(controller.isVisible, "Closing the editor must return to the Library")
+
+        let second = try showEditor()
+        controller.dismiss(animated: false)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(second.isVisible, "Dismissing the Library must not strand its editor")
+        XCTAssertNil(second.parent)
+    }
+
     func testReopeningDuringDismissalKeepsOverlayMounted() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

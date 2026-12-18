@@ -376,6 +376,24 @@ final class ScreenshotEditorTests: XCTestCase {
         XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
     }
 
+    func testOverlayFitsLargeCaptureBeforeItsFirstFrame() throws {
+        let parent = browserWindow()
+        defer { parent.close() }
+        let editor = ScreenshotEditorWindowController(canvas: image(width: 2400, height: 3600), fileName: "Fixture.png", parent: parent)
+        let window = try XCTUnwrap(editor.window as? ScreenshotEditorWindow)
+        defer { window.close() }
+        editor.showWindow(nil)
+        // No run loop turn: this is what the first commit can show.
+        let canvas = try XCTUnwrap(window.canvasResponder)
+        let clip = try XCTUnwrap(canvas.enclosingScrollView?.contentView)
+        let zoom = canvas.zoom
+        XCTAssertLessThan(zoom, 1)
+        XCTAssertLessThanOrEqual(canvas.frame.height, clip.bounds.height)
+        XCTAssertEqual(clip.bounds.midX, canvas.frame.midX, accuracy: 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(canvas.zoom, zoom, "Layout must not refit what the first frame showed")
+    }
+
     func testOverlayEscapeCancelsCropBeforeClosingAndCommandWClosesOnlyEditor() throws {
         let parent = browserWindow()
         defer { parent.close() }

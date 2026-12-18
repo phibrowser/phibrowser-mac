@@ -22,16 +22,20 @@ struct ScreenshotMediaDocument: Codable, Equatable, Sendable {
     /// The kept region of `original.png`, in its pixels; nil when uncropped.
     var crop: CGRect?
     var annotations: [ScreenshotAnnotation] = []
+
+    var isEdited: Bool { crop != nil || !annotations.isEmpty }
 }
 
 /// Media keeps each screenshot as a folder in Phi's data directory:
 ///
 ///     <id>/original.png    the capture as taken, never rewritten
 ///     <id>/document.json   source page, crop and annotations
+///     <id>/flattened.png   the edited image at full resolution; absent while there are no edits
 ///     <id>/thumbnail.png   the whole flattened image, scaled down for the Library grid
 ///
-/// The original never leaves Phi: copying or exporting always flattens it, so a
-/// mosaic cannot be undone by whoever receives the image.
+/// The last two are rendered in the background after each edit. Once edited, the original
+/// never leaves Phi: copying or exporting uses the flattened image, so a mosaic cannot be
+/// undone by whoever receives it.
 @MainActor @Observable
 final class ScreenshotMediaStore {
     static let shared = ScreenshotMediaStore(
@@ -56,8 +60,8 @@ final class ScreenshotMediaStore {
     private(set) var isLoaded = false
     let root: URL
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    /// The newest snapshot waiting per item, with the `modifiedAt` of the document it shows.
-    @ObservationIgnored private var pendingPreviews: [UUID: (snapshot: ScreenshotSnapshot, documentDate: Date)] = [:]
+    /// The newest snapshot waiting per item, with the document it shows.
+    @ObservationIgnored private var pendingPreviews: [UUID: (snapshot: ScreenshotSnapshot, document: ScreenshotMediaDocument)] = [:]
     @ObservationIgnored private var previewWorkers: Set<UUID> = []
 
     nonisolated static let previewMaxDimension = 800
@@ -69,6 +73,7 @@ final class ScreenshotMediaStore {
     nonisolated func folderURL(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     nonisolated func originalURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("original.png") }
     nonisolated func documentURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("document.json") }
+    nonisolated func flattenedURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("flattened.png") }
     nonisolated func previewURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("thumbnail.png") }
 
     func item(for id: UUID) -> Item? { items.first { $0.id == id } }
@@ -118,7 +123,7 @@ final class ScreenshotMediaStore {
     /// The first thumbnail, rendered from the bitmap the editor already decoded.
     func scheduleInitialPreview(id: UUID, source: CGImage) {
         guard let document = item(for: id)?.document, document.modifiedAt == document.createdAt else { return }
-        schedulePreview(for: id, snapshot: ScreenshotSnapshot(source: source, annotations: []), documentDate: document.modifiedAt)
+        schedulePreview(of: document, snapshot: ScreenshotSnapshot(source: source, annotations: []))
     }
 
     /// For a capture whose editor did not open, as when its window left the screen while capturing.
@@ -142,7 +147,7 @@ final class ScreenshotMediaStore {
             return false
         }
         items[index].document = document
-        schedulePreview(for: id, snapshot: snapshot, documentDate: date)
+        schedulePreview(of: document, snapshot: snapshot)
         return true
     }
 
@@ -178,23 +183,35 @@ final class ScreenshotMediaStore {
 
     /// The flattened image at full resolution, as copying or dragging out shares it.
     func flattenedPNG(id: UUID) async -> Data? {
-        guard let loaded = await loadEditableImage(id: id) else { return nil }
-        return await Task.detached(priority: .userInitiated) {
-            let source = loaded.document.crop.flatMap { loaded.canvas.cropping(to: $0) } ?? loaded.canvas
-            return try? ScreenshotImageExport.encode(ScreenshotSnapshot(source: source, annotations: loaded.document.annotations), format: .png)
-        }.value
+        guard let document = item(for: id)?.document else { return nil }
+        return await flattenedPNG(of: document)
+    }
+
+    /// Reads the stored image, rendering it only when the background has not caught up with the edit.
+    /// Never touches the main actor: the share sheet blocks the main thread while it waits for the file.
+    nonisolated func flattenedPNG(of document: ScreenshotMediaDocument) async -> Data? {
+        guard document.isEdited else { return try? Data(contentsOf: originalURL(for: document.id)) }
+        let stored = flattenedURL(for: document.id)
+        if Self.isFile(stored, currentFor: document), let png = try? Data(contentsOf: stored) { return png }
+        guard let data = try? Data(contentsOf: originalURL(for: document.id)),
+              let canvas = ScreenshotImageExport.decode(data: data) else {
+            AppLogError("[ScreenshotMedia] Failed to read original of \(document.id)")
+            return nil
+        }
+        let source = document.crop.flatMap { canvas.cropping(to: $0) } ?? canvas
+        return try? ScreenshotImageExport.encode(ScreenshotSnapshot(source: source, annotations: document.annotations), format: .png)
     }
 
     /// Renders the newest pending snapshot per item; older ones are skipped.
-    private func schedulePreview(for id: UUID, snapshot: ScreenshotSnapshot, documentDate: Date) {
-        pendingPreviews[id] = (snapshot, documentDate)
+    private func schedulePreview(of document: ScreenshotMediaDocument, snapshot: ScreenshotSnapshot) {
+        let id = document.id
+        pendingPreviews[id] = (snapshot, document)
         guard previewWorkers.insert(id).inserted else { return }
         Task { [weak self] in
             guard let self else { return }
             while let next = pendingPreviews.removeValue(forKey: id), item(for: id) != nil {
-                let url = previewURL(for: id)
                 let written = await Task.detached(priority: .utility) {
-                    Self.writePreview(next.snapshot, documentDate: next.documentDate, to: url)
+                    self.writeRenderings(next.snapshot, of: next.document)
                 }.value
                 if written, let index = items.firstIndex(where: { $0.id == id }) {
                     items[index].previewRevision += 1
@@ -214,22 +231,36 @@ final class ScreenshotMediaStore {
             }.value
             // An edit saved while decoding has already scheduled a newer preview.
             guard let self, let snapshot, self.item(for: document.id)?.document.modifiedAt == document.modifiedAt else { return }
-            self.schedulePreview(for: document.id, snapshot: snapshot, documentDate: document.modifiedAt)
+            self.schedulePreview(of: document, snapshot: snapshot)
         }
     }
 
-    /// The thumbnail's modification date records the document it shows.
-    nonisolated private static func writePreview(_ snapshot: ScreenshotSnapshot, documentDate: Date, to url: URL) -> Bool {
+    nonisolated private func writeRenderings(_ snapshot: ScreenshotSnapshot, of document: ScreenshotMediaDocument) -> Bool {
         do {
-            let image = try ScreenshotImageExport.composite(snapshot, maxDimension: previewMaxDimension)
-            try ScreenshotImageExport.encode(ScreenshotSnapshot(source: image, annotations: []), format: .png)
-                .write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.modificationDate: documentDate], ofItemAtPath: url.path)
+            if document.isEdited {
+                try Self.write(snapshot, to: flattenedURL(for: document.id), documentDate: document.modifiedAt)
+            } else {
+                try? FileManager.default.removeItem(at: flattenedURL(for: document.id))
+            }
+            let thumbnail = try ScreenshotImageExport.composite(snapshot, maxDimension: Self.previewMaxDimension)
+            try Self.write(ScreenshotSnapshot(source: thumbnail, annotations: []), to: previewURL(for: document.id),
+                           documentDate: document.modifiedAt)
             return true
         } catch {
-            AppLogError("[ScreenshotMedia] Failed to write preview: \(error)")
+            AppLogError("[ScreenshotMedia] Failed to render \(document.id): \(error)")
             return false
         }
+    }
+
+    /// The file's modification date records the document it shows.
+    nonisolated private static func write(_ snapshot: ScreenshotSnapshot, to url: URL, documentDate: Date) throws {
+        try ScreenshotImageExport.write(snapshot, format: .png, to: url)
+        try FileManager.default.setAttributes([.modificationDate: documentDate], ofItemAtPath: url.path)
+    }
+
+    nonisolated static func isFile(_ url: URL, currentFor document: ScreenshotMediaDocument) -> Bool {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return false }
+        return abs(date.timeIntervalSince(document.modifiedAt)) < 0.002
     }
 
     nonisolated private static let deletedSuffix = ".deleted"
@@ -280,15 +311,12 @@ final class ScreenshotMediaStore {
                 AppLogWarn("[ScreenshotMedia] Skipping unreadable \(folder.lastPathComponent): \(error)")
                 return nil
             }
-            let previewURL = folder.appendingPathComponent("thumbnail.png")
-            let isCurrent = modificationDate(previewURL).map { abs($0.timeIntervalSince(document.modifiedAt)) < 0.002 } ?? false
-            // A stale preview may still show content a later mosaic covers.
-            if !isCurrent { try? fileManager.removeItem(at: previewURL) }
-            return LoadedEntry(document: document, needsPreview: !isCurrent)
+            var renderings = [folder.appendingPathComponent("thumbnail.png")]
+            if document.isEdited { renderings.append(folder.appendingPathComponent("flattened.png")) }
+            let stale = renderings.filter { !isFile($0, currentFor: document) }
+            // A stale rendering may still show content a later mosaic covers.
+            for url in stale { try? fileManager.removeItem(at: url) }
+            return LoadedEntry(document: document, needsPreview: !stale.isEmpty)
         }
-    }
-
-    nonisolated private static func modificationDate(_ url: URL) -> Date? {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 }

@@ -18,12 +18,13 @@ final class LibraryViewModule: NSViewController {
         /// Mirage's Folio library page, hosted in the pane as the window's
         /// off-strip pane tab (`BrowserState.libraryPaneTab`).
         case folio
-        case spaces, downloads, media
+        case spaces, history, downloads, media
 
         var analyticsName: String {
             switch self {
             case .folio: return "folio"
             case .spaces: return "spaces"
+            case .history: return "history"
             case .downloads: return "downloads"
             case .media: return "media"
             }
@@ -35,6 +36,8 @@ final class LibraryViewModule: NSViewController {
                 return NSLocalizedString("library.navigation.downloads", value: "Downloads", comment: "Library - Downloads category")
             case .spaces:
                 return NSLocalizedString("library.navigation.spaces", value: "Spaces", comment: "Library - Spaces category")
+            case .history:
+                return NSLocalizedString("library.navigation.history", value: "History", comment: "Library - Browsing history category")
             case .folio:
                 return NSLocalizedString("library.navigation.folio", value: "Folio", comment: "Library - Saved content category")
             case .media:
@@ -46,6 +49,7 @@ final class LibraryViewModule: NSViewController {
             switch self {
             case .downloads: return "arrow.down.circle"
             case .spaces: return "square.stack.3d.up"
+            case .history: return "clock.arrow.circlepath"
             case .folio: return "book"
             case .media: return "photo.on.rectangle"
             }
@@ -201,6 +205,15 @@ private struct LibraryContentView: View {
         value.swiftUIColor(theme: theme, appearance: appearance)
     }
 
+    /// Private windows keep no history.
+    private func isAvailable(_ section: LibraryViewModule.Section) -> Bool {
+        switch section {
+        case .folio: return folioAvailable
+        case .history: return !browserState.isIncognito
+        case .spaces, .downloads, .media: return true
+        }
+    }
+
     var body: some View {
         Group {
             if presentation == .standalone {
@@ -287,6 +300,10 @@ private struct LibraryContentView: View {
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
+            } else if selection == .history {
+                LibraryHistoryPane(browserState: browserState, dismiss: dismiss)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
             } else if selection == .folio {
                 LibraryFolioPane(browserState: browserState,
                                  staysOpen: presentation == .standalone,
@@ -370,7 +387,7 @@ private struct LibraryContentView: View {
 
     private func navigation(compact: Bool, floating: Bool = false) -> some View {
         VStack(spacing: 12) {
-            ForEach(LibraryViewModule.Section.allCases.filter { $0 != .folio || folioAvailable }, id: \.self) { section in
+            ForEach(LibraryViewModule.Section.allCases.filter(isAvailable), id: \.self) { section in
                 Button {
                     selectionAnimationTriggers[section, default: 0] += 1
                     selection = section
@@ -457,6 +474,18 @@ private struct LibraryContentView: View {
         .accessibilityLabel(title)
         .accessibilityIdentifier(presentation == .embedded ? "library.openInNewWindow" : floating ? "library.showSidebar" : "library.hideSidebar")
     }
+}
+
+/// The native History page, opening pages in new tabs of the Library's browser window.
+private struct LibraryHistoryPane: NSViewControllerRepresentable {
+    let browserState: BrowserState
+    let dismiss: () -> Void
+
+    func makeNSViewController(context: Context) -> NativeHistoryViewController {
+        NativeHistoryViewController(browserState: browserState, initialTab: .visits, host: .library(dismiss: dismiss))
+    }
+
+    func updateNSViewController(_ controller: NativeHistoryViewController, context: Context) {}
 }
 
 /// The Folio pane: Mirage's library page, a Chromium tab of the Library's

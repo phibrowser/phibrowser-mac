@@ -191,11 +191,12 @@ struct AllDownloadsListView: View {
 
 struct DownloadsSearchField: NSViewRepresentable {
     @Binding var text: String
+    var placeholder = NSLocalizedString("downloads.all.search", value: "Search Downloads", comment: "All downloads window - Placeholder for searching by file name or source URL")
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.controlSize = .large
-        field.placeholderString = NSLocalizedString("downloads.all.search", value: "Search Downloads", comment: "All downloads window - Placeholder for searching by file name or source URL")
+        field.placeholderString = placeholder
         field.setAccessibilityLabel(field.placeholderString)
         field.sendsSearchStringImmediately = true
         field.sendsWholeSearchString = false
@@ -209,6 +210,7 @@ struct DownloadsSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: NSSearchField, context: Context) {
         context.coordinator.text = $text
+        field.isEnabled = context.environment.isEnabled
         if field.stringValue != text {
             field.stringValue = text
         }
@@ -257,7 +259,7 @@ struct DownloadsSearchField: NSViewRepresentable {
                       event.window === window,
                       event.modifierFlags.contains(.command),
                       event.charactersIgnoringModifiers?.lowercased() == "f" else { return event }
-                window.makeFirstResponder(field)
+                if field.isEnabled { window.makeFirstResponder(field) }
                 return nil
             }
         }

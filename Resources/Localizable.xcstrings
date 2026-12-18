@@ -58248,6 +58248,18 @@
         }
       }
     },
+    "library.media.noSearchResults" : {
+      "comment" : "Library Media - Shown when no screenshot's page title or URL matches the search",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Matching Screenshots"
+          }
+        }
+      }
+    },
     "library.media.openFailed" : {
       "comment" : "Library Media - Toast when a saved screenshot's image cannot be read",
       "extractionState" : "manual",
@@ -58280,6 +58292,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Previous Screenshot"
+          }
+        }
+      }
+    },
+    "library.media.search" : {
+      "comment" : "Library Media - Placeholder for searching screenshots by page title or URL",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search Screenshots"
           }
         }
       }

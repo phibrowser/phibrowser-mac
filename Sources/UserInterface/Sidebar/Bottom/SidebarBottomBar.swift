@@ -425,7 +425,7 @@ struct FeedbackButtonSwiftUI: View {
     var useCircularHoverShape: Bool = false
 
     var body: some View {
-        SidebarIconButton(image: Image(nsImage: NSImage(resource: .sidebarFeedback)),
+        SidebarIconButton(icon: Image(nsImage: NSImage(resource: .sidebarFeedback)).sidebarButtonIcon,
                           title: NSLocalizedString("sidebar.feedbackButton.tooltip", value: "Feedback", comment: "Feedback - Tooltip text for feedback button"),
                           useCircularHoverShape: useCircularHoverShape,
                           action: action)
@@ -452,18 +452,10 @@ private struct SidebarLibraryButton: View {
     }
 
     var body: some View {
-        // Keep the popover anchor attached while the animated button replaces the idle one.
-        ZStack {
-            if let capture, !reduceMotion {
-                arrival(capture)
-                    .id(ObjectIdentifier(capture))
-                    .onAppear { arrivalTrigger.toggle() }
-            } else {
-                button(Motion())
-                    .overlay {
-                        if let capture { thumbnail(capture).offset(x: side * 10, y: -12) }
-                    }
-            }
+        // Keep the same button tracking the press when a capture arrives or expires.
+        SidebarIconButton(icon: icon, title: LibraryViewModule.title) {
+            capture = nil
+            if let anchor { action(anchor) }
         }
         .background(HeaderControlAnchorView { anchor = $0 })
         .accessibilityIdentifier("sidebar.libraryButton")
@@ -478,11 +470,18 @@ private struct SidebarLibraryButton: View {
 
     private var side: CGFloat { state.isMirrored ? -1 : 1 }
 
-    private func button(_ motion: Motion) -> some View {
-        SidebarIconButton(image: Image(systemName: "gift"), title: LibraryViewModule.title,
-                          iconScale: motion.scale) {
-            capture = nil
-            if let anchor { action(anchor) }
+    private var gift: some View { Image(systemName: "gift").sidebarButtonIcon }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let capture, !reduceMotion {
+            arrival(capture)
+                .id(ObjectIdentifier(capture))
+                .onAppear { arrivalTrigger.toggle() }
+        } else {
+            gift.overlay {
+                if let capture { thumbnail(capture).offset(x: side * 10, y: -12) }
+            }
         }
     }
 
@@ -499,7 +498,7 @@ private struct SidebarLibraryButton: View {
 
     private func arrival(_ image: CGImage) -> some View {
         KeyframeAnimator(initialValue: Motion(), trigger: arrivalTrigger) { motion in
-            button(motion)
+            gift.scaleEffect(motion.scale)
                 .overlay {
                     let remaining = 1 - motion.progress
                     let height = 12 + 8 * (1 - motion.appearance)
@@ -527,11 +526,20 @@ private struct SidebarLibraryButton: View {
     }
 }
 
-private struct SidebarIconButton: View {
-    let image: Image
+private extension Image {
+    var sidebarButtonIcon: some View {
+        resizable()
+            .renderingMode(.template)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 16, height: 16)
+            .themedForeground(.textPrimary)
+    }
+}
+
+private struct SidebarIconButton<Icon: View>: View {
+    let icon: Icon
     let title: String
     var useCircularHoverShape = false
-    var iconScale: CGFloat = 1
     let action: () -> Void
 
     private let buttonSize: CGFloat = 24
@@ -541,13 +549,7 @@ private struct SidebarIconButton: View {
     
     var body: some View {
         Button(action: action) {
-            image
-                .resizable()
-                .renderingMode(.template)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
-                .themedForeground(.textPrimary)
-                .scaleEffect(iconScale)
+            icon
                 .frame(width: buttonSize, height: buttonSize)
                 .contentShape(Rectangle())
                 .background(

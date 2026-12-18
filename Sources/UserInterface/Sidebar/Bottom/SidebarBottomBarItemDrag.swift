@@ -156,7 +156,12 @@ final class SidebarBottomBarItemDrag {
         guard let hostingView, let window = hostingView.window, event.window === window,
               !event.modifierFlags.contains(.control),
               let item = item(at: event.locationInWindow, in: window),
-              let dragEvent = waitForDragStart(from: event, in: window) else { return event }
+              let frame = state.itemFrames[item] else { return event }
+        // A small slip inside a button is still a click. The spacer grip has no click action.
+        let buttonBounds = item == .spacer ? NSRect.zero : hostingView.convert(frame, to: nil)
+        guard let dragEvent = waitForDragStart(from: event, in: window, buttonBounds: buttonBounds) else {
+            return event
+        }
         drag(item, mouseDown: event, firstDrag: dragEvent, in: window)
         return nil
     }
@@ -183,14 +188,15 @@ final class SidebarBottomBarItemDrag {
 
     /// Holds the mouse-down until the pointer moves far enough to drag. A
     /// mouse-up stays queued, so the button still receives the whole click.
-    private func waitForDragStart(from mouseDown: NSEvent, in window: NSWindow) -> NSEvent? {
+    private func waitForDragStart(from mouseDown: NSEvent, in window: NSWindow, buttonBounds: NSRect) -> NSEvent? {
         let start = mouseDown.locationInWindow
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
                                           inMode: .eventTracking, dequeue: false),
               next.type == .leftMouseDragged {
             _ = window.nextEvent(matching: .leftMouseDragged)
             let location = next.locationInWindow
-            if hypot(location.x - start.x, location.y - start.y) >= Self.dragThreshold {
+            if !buttonBounds.contains(location),
+               hypot(location.x - start.x, location.y - start.y) >= Self.dragThreshold {
                 return next
             }
         }

@@ -653,6 +653,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// Give a paired Athena companion a chance to drain before Chromium closes
+/// any Browser. Return true when the completion decides whether quit
+/// continues.
+- (BOOL)holdForPairedUpdate:(void (^)(BOOL ready))completion;
+
 /// On the UI thread, resolve the starting URL once. A nil profile uses
 /// Chromium's normal profile selection. Incognito Space supplies its synthetic
 /// profile ID with incognito set. A declined request must not navigate.

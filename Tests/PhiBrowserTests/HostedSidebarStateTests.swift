@@ -230,6 +230,24 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertEqual(kiosk.sidebarWidth, 0)
     }
 
+    func testClosingShellWithAthenaLoanHidesWithoutDestroyingTheSlot() throws {
+        let slot = makeSlot()
+        let session = makeSession(in: slot, spaceId: "borrowed")
+        slot.registerWindow(session, for: session.spaceId)
+        slot.presentRequestedSession(session, activate: false)
+        let tab = mountPage(in: session)
+        tab.isLentToAthena = true
+        XCTAssertTrue(slot.hasAthenaLentTab)
+
+        XCTAssertFalse(slot.shellRequestedClose())
+        XCTAssertFalse(try XCTUnwrap(slot.shell?.window).isVisible)
+        XCTAssertTrue(slot.windowsBySpaceId[session.spaceId] === session)
+
+        XCTAssertTrue(slot.revealBorrowedWindowOnReopen())
+        XCTAssertTrue(try XCTUnwrap(slot.shell?.window).isVisible)
+        XCTAssertTrue(slot.windowsBySpaceId[session.spaceId] === session)
+    }
+
     func testFloatingPanelStaysOpenAcrossSpacesThatNeverOpenedIt() throws {
         let slot = makeSlot()
         let first = makeSession(in: slot, spaceId: "first")

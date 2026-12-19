@@ -54,6 +54,7 @@ static inline Class<PhiGuestViewProvider> _Nullable PhiEmbeddedViewProvider(NSUI
 // signed local product policy. A remote request cannot choose its identity.
 static inline NSString * _Nullable PhiDocumentHostIdentifier(void) {
     NSString *own = NSBundle.mainBundle.bundleIdentifier;
+    if ([own hasSuffix:@".page-guest"]) own = [own substringToIndex:own.length - @".page-guest".length];
     if ([own isEqualToString:@"com.phibrowser.canary.Mac"]) return @"com.phibrowser.canary.athena";
     if ([own isEqualToString:@"com.phibrowser.Mac"]) return @"com.phibrowser.athena";
     return nil;

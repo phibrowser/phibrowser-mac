@@ -12,7 +12,6 @@ enum AthenaLaunchRole: Equatable {
     case browser
     case backgroundBrowser
     case document(multiPage: Bool)
-    case temporarySpace
     case backgroundFixture
     case liveCheck
 
@@ -20,8 +19,6 @@ enum AthenaLaunchRole: Equatable {
         switch arguments.dropFirst().first {
         case "--athena-page-guest":
             self = .document(multiPage: arguments.dropFirst(3).contains("--athena-multi-page"))
-        case "--athena-temporary-space":
-            self = .temporarySpace
         case "--athena-background":
             #if ATHENA_LIVE_QA
             if arguments.count == 3, arguments[2].hasPrefix("--user-data-dir=/") {
@@ -50,7 +47,8 @@ enum AthenaLaunchRole: Equatable {
     // The live fixture starts with a visible tab for the handoff exercise.
     var startsHidden: Bool { self != .browser && self != .liveCheck }
 
-    // A temporary Space requires explicit handback. Documents stay hidden.
+    // Document guests stay hidden. The regular background browser can be
+    // promoted when Phi receives a user-facing reopen or external URL.
     var promotesOnReopen: Bool { self == .backgroundBrowser || self == .backgroundFixture }
 
     // An external open can arrive without a Dock reopen. The disposable
@@ -78,5 +76,5 @@ enum AthenaLaunchRole: Equatable {
         }
     }
 
-    var requiresParentOrDriver: Bool { self == .temporarySpace || self == .backgroundFixture }
+    var requiresParentOrDriver: Bool { self == .backgroundFixture }
 }

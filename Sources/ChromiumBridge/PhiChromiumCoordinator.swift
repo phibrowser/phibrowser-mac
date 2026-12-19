@@ -3289,10 +3289,6 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     @objc func windowRequestedPresentation(_ windowId: Int64, activate: Bool) {
         MainActor.assumeIsolated {
             guard !ApplicationState.isAthenaBackgroundHidden else { return }
-            // A temporary Space belongs to Athena until explicit handback.
-            // Chromium's startup Show must not activate its bootstrap shell.
-            // Handback presents the chosen session directly in AgentDirectChannel.
-            if ApplicationState.isTemporarySpace && !AgentDirectChannelRegistry.returnedTemporarySpace { return }
             SpaceManager.shared.presentHostedWindow(windowId: Int(windowId), activate: activate)
         }
     }

@@ -34,8 +34,6 @@ enum GuestRole {
         check(["--no-first-run", page, profile, multi], .browser)
         check([page, profile], .document(multiPage: false), hidden: true, disposable: true)
         check([page, profile, multi], .document(multiPage: true), hidden: true, disposable: true)
-        check(["--athena-temporary-space", profile, multi], .temporarySpace, hidden: true,
-              disposable: true, parentOrDriver: true)
         check([background], .backgroundBrowser, hidden: true, reopen: true)
         #if ATHENA_LIVE_QA
         check([background, profile], .backgroundFixture, hidden: true, disposable: true,

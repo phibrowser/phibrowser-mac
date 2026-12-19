@@ -322,7 +322,6 @@ extension EmbeddedBrowserSession {
 
 @MainActor
 enum ApplicationState {
-    static var isTemporarySpace = false
     static var mayPromote = true
     static var promotions = 0
     static func promoteAthenaBrowser() -> Bool {

@@ -15,6 +15,7 @@ typedef NS_OPTIONS(NSUInteger, PhiEmbeddedViewCapability) {
   PhiEmbeddedViewDocumentPool = 1 << 1,
   PhiEmbeddedViewPairedSurface = 1 << 2,
   PhiEmbeddedViewDevelopmentChat = 1 << 3,
+  PhiEmbeddedViewAnswerVisuals = 1 << 4,
 };
 
 // Called on the main thread. Reply once on that thread with raw bytes, or

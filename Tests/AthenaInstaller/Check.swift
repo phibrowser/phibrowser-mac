@@ -19,6 +19,17 @@ func AppLogWarn(_ value: String) {}
 @main
 enum Check {
     static func main() async {
+        let idle = PairedUpdateState.idle
+        precondition(idle.next(.terminate) == .idle)
+        let staged = idle.next(.stage)
+        precondition(staged.permitsLaunch && staged.next(.stage) == staged)
+        let draining = staged.next(.terminate)
+        precondition(!draining.permitsLaunch && draining.next(.terminate) == draining)
+        precondition(draining.next(.refused) == staged)
+        precondition(draining.next(.cancelled).next(.drained) == .idle)
+        let released = draining.next(.drained)
+        precondition(released == .released && !released.permitsLaunch)
+        precondition(released.next(.cancelled) == .idle)
         do { try await exercise() }
         catch {
             print("Installer test failed: \(error)")

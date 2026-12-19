@@ -453,11 +453,13 @@ struct AgentCompanion: Equatable {
     /// The channels this build accepts: the one paired with Phi's own bundle
     /// id. A DEBUG build accepts every channel, so a locally built Phi can
     /// pair with either flavor of the companion.
-    var acceptedChannels: [Channel] {
+    var acceptedChannels: [Channel] { acceptedChannels(for: FileSystemUtils.bundleId) }
+
+    func acceptedChannels(for bundleID: String) -> [Channel] {
         #if DEBUG
         return channels
         #else
-        return channels.filter { $0.phiBundleId == FileSystemUtils.bundleId }
+        return channels.filter { $0.phiBundleId == bundleID }
         #endif
     }
 

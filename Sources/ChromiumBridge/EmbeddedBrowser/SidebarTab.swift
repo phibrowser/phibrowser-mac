@@ -11,7 +11,7 @@ import Combine
 
 @MainActor
 final class SidebarTab {
-    enum Origin { case borrowed, created, temporary }
+    enum Origin { case borrowed, created }
     let origin: Origin
     let id: UUID
     let request: SidebarCommand
@@ -84,7 +84,7 @@ final class SidebarTab {
     init(id: UUID, request: SidebarCommand, owner: String, profile: String, space: Space, storeID: UUID) {
         self.id = id
         self.request = request
-        origin = request.operation == .accept ? .borrowed : (ApplicationState.isTemporarySpace ? .temporary : .created)
+        origin = request.operation == .accept ? .borrowed : .created
         self.owner = owner
         self.profile = profile
         self.space = space

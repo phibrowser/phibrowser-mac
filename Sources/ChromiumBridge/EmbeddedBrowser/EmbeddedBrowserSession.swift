@@ -13,11 +13,17 @@ import AppKit
 @MainActor
 final class EmbeddedBrowserSession {
     unowned let channel: AgentDirectChannelRegistry
-    private(set) var returnedTemporarySpace = false
     private(set) var sidebarTabs: [String: SidebarTab] = [:]
     let sidebarExchange = SidebarExchange()
     private var pendingSidebarSpaces: [String: (id: String, store: UUID)] = [:]
     private var presentation: EmbeddedPresentation?
+
+    /// Athena's ordinary web pages live in the hidden Phi window. Page Guest
+    /// documents are owned by a separate process and are deliberately absent
+    /// from this count.
+    var hasActiveAthenaPages: Bool {
+        !sidebarTabs.isEmpty || !pendingSidebarSpaces.isEmpty
+    }
 
     init(channel: AgentDirectChannelRegistry) {
         self.channel = channel
@@ -95,7 +101,7 @@ final class EmbeddedBrowserSession {
             }
             client.sendResult(clientId: clientID, responseJson: SidebarCommand.encode([
                 "spaces": choices.map(row), "incognito": choices.contains(where: { $0.incognito }),
-                "canCreateIncognito": mayCreate, "temporary": false
+                "canCreateIncognito": mayCreate
             ]))
             return
         }
@@ -201,11 +207,6 @@ final class EmbeddedBrowserSession {
             // The same driver still owns the tab. No drive-state change
             // announces that its view can now be sent back to Athena.
             NotificationCenter.default.post(name: .athenaSidebarAvailabilityChanged, object: nil)
-            if returning && ApplicationState.isTemporarySpace {
-                // The parent closes stdin only after receiving this response.
-                // Closing the listener here could race the terminal write.
-                returnedTemporarySpace = true
-            }
             client.sendResult(clientId: clientID, responseJson: result)
             return
         case .info: break

@@ -338,7 +338,6 @@ import Foundation
         for _ in 0..<50 where own.results[2] == nil { try? await Task.sleep(for: .milliseconds(10)) }
         precondition(own.results[2]?.contains(requested) == true)
         precondition(ApplicationState.promotions == 1)
-        ApplicationState.isTemporarySpace = true
         let parked = manager.slots.last!.visibleController!.focusingTab!
         registry.send(own, 3, "park", ["attachmentId": first])
         drives.driver = parked.guid
@@ -347,8 +346,6 @@ import Foundation
         precondition(drives.driver == parked.guid && drives.reclaimed == priorReclaims)
         drives.driver = nil
         precondition(ApplicationState.promotions == 2)
-        precondition(registry.returnedTemporarySpace)
-        ApplicationState.isTemporarySpace = false
         precondition(own.results[3]?.contains("parked") == true)
         registry.disconnect(own)
         precondition(manager.spaces.last?.spaceId == requested)

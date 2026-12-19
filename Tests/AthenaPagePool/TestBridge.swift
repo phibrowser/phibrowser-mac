@@ -31,7 +31,11 @@ class Child {
     init(_ id: String) { self.id = id }
 }
 func PhiConnectAthenaPool() -> Any? {
+    #if PHI_DOCUMENT_HOST
+    precondition(BrowserWindowControllersManager.shared.isVisible)
+    #else
     precondition(!BrowserWindowControllersManager.shared.isVisible)
+    #endif
     trace("connected")
     return Pool()
 }

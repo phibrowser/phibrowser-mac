@@ -41,7 +41,9 @@ final class AthenaPagePool: NSObject {
     private var requests = [String: Request]()
     private var channel: AnyObject?
     private var pages = [String: Page]()
+    #if !PHI_DOCUMENT_HOST
     private var stableWindow: Int64?
+    #endif
     private var deadline: TimeInterval = 0
 
     func start(parent: pid_t) {
@@ -67,6 +69,9 @@ final class AthenaPagePool: NSObject {
             requests.removeValue(forKey: key)?.reply(nil)
         }
         if channel == nil && now > deadline { finish(55) }
+        // The document helper starts after AppKit finishes launching. Only
+        // the legacy browser entry point waits for a stable browser window.
+        #if !PHI_DOCUMENT_HOST
         let windows = BrowserWindowControllersManager.shared.getAllWindows()
         guard windows.count <= 1 else { finish(39) }
         guard let controller = windows.first, controller.windowId != 0 else {
@@ -82,13 +87,18 @@ final class AthenaPagePool: NSObject {
                 stableWindow = id
                 return
             }
+        }
+        #endif
+        if channel == nil {
             guard let pool = PhiConnectAthenaPool() else { finish(56) }
             channel = pool as AnyObject
             for (key, page) in pages {
                 if case .pending(let doc) = page { attach(key, doc) }
             }
         } else {
+            #if !PHI_DOCUMENT_HOST
             guard stableWindow == id else { finish(37) }
+            #endif
             for (key, page) in pages {
                 if case .attached(let child) = page, !PhiPairedViewConnected(child) {
                     end(key, .failed)

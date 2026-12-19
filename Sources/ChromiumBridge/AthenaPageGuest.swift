@@ -24,7 +24,6 @@ enum AthenaPageGuest {
         if let session { _ = PhiDetachGuest(session) }
         session = nil
         #endif
-        if ApplicationState.launchRole == .temporarySpace { AgentCDPListener.shared.stopDisposableListener() }
         exit(status)
     }
 
@@ -36,8 +35,6 @@ enum AthenaPageGuest {
         switch ApplicationState.launchRole {
         case .document(multiPage: true):
             AthenaPagePool.shared.start(parent: parent)
-        case .temporarySpace:
-            startTemporarySpace(parent: parent)
         case .backgroundFixture:
             AgentCDPListener.shared.start()
             #if ATHENA_LIVE_QA
@@ -70,53 +67,6 @@ enum AthenaPageGuest {
         #endif
         default:
             finish(33)
-        }
-    }
-
-    /// This browser has its own empty data directory and one control
-    /// connection to the verified parent. The initial shell stays hidden.
-    /// Handing back keeps the guest alive until its last user window closes.
-    private static func startTemporarySpace(parent: pid_t) {
-        let deadline = ProcessInfo.processInfo.systemUptime + 20
-        var shell: Int?
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                guard getppid() == parent else { finish(0) }
-                let windows = BrowserWindowControllersManager.shared.getAllWindows()
-                if let shell {
-                    if AgentDirectChannelRegistry.returnedTemporarySpace && !windows.contains(where: { $0.windowId != shell }) { finish(0) }
-                    return
-                }
-                guard ProcessInfo.processInfo.systemUptime < deadline else { finish(60) }
-                guard let first = windows.first, first.windowId != 0,
-                      first.browserState.focusingTab != nil,
-                      ChromiumLauncher.sharedInstance().bridge != nil,
-                      SpaceManager.shared.acceptsStoreAction() else { return }
-                first.window?.orderOut(nil)
-                shell = first.windowId
-                AgentCDPListener.shared.start()
-            }
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let command = readLine()
-            DispatchQueue.main.async {
-                guard AgentDirectChannelRegistry.returnedTemporarySpace else { finish(0) }
-                // Athena keeps stdin open across handback while it owns the
-                // driver. Losing that pipe revokes the remaining agent access.
-                AgentCDPListener.shared.stop()
-                #if ATHENA_LIVE_QA
-                // A signed fixture can exercise closing the returned guest
-                // without ever targeting an installed browser or its tabs.
-                if command == "qa-close-returned-space" {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                        for controller in BrowserWindowControllersManager.shared.getAllWindows()
-                            where controller.browserState.isIncognito && controller.window?.isVisible == true {
-                            controller.window?.performClose(nil)
-                        }
-                    }
-                }
-                #endif
-            }
         }
     }
 

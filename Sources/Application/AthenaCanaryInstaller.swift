@@ -6,6 +6,25 @@
 #if ATHENA_CANARY_TRIAL
 import Foundation
 
+/// Sparkle may install when the browser quits even if there was no
+/// explicit request to relaunch. Downloads alone are not an install.
+enum PairedUpdateState: Equatable {
+    case idle, staged, draining, released
+    enum Event { case stage, terminate, refused, drained, cancelled }
+
+    func next(_ event: Event) -> Self {
+        switch (self, event) {
+        case (_, .cancelled): return .idle
+        case (.idle, .stage), (.draining, .refused): return .staged
+        case (.staged, .terminate): return .draining
+        case (.draining, .drained): return .released
+        default: return self
+        }
+    }
+
+    var permitsLaunch: Bool { self == .idle || self == .staged }
+}
+
 enum AthenaCanaryInstaller {
     static let identifier = "com.phibrowser.canary.athena"
     private static let appName = "Athena Canary.app"

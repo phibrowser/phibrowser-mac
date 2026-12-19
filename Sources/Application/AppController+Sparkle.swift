@@ -84,7 +84,10 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
-        #if !ATHENA_CANARY_TRIAL
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { pairedUpdate = pairedUpdate.next(.stage) }
+        AppLogInfo("Paired update: installer staged")
+        #else
         // Stop the watchdog BEFORE requesting termination so it does not
         // relaunch Sentinel during the Sparkle install (which would recreate
         // the "Sentinel survives the OTA" bug).
@@ -109,6 +112,9 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { cancelPairedUpdate() }
+        #endif
         updateState = .idle
         AppLogWarn("Sparkle: didAbortWithError: \(error.localizedDescription)")
     }
@@ -123,6 +129,9 @@ extension AppController: SPUUpdaterDelegate {
                 updateState = .downloaded(item.displayVersionString)
             }
         case .skip:
+            #if ATHENA_CANARY_TRIAL
+            MainActor.assumeIsolated { cancelPairedUpdate() }
+            #endif
             updateState = .updateAvailable(item.displayVersionString)
             NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
         case .install:
@@ -133,6 +142,10 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { pairedUpdate = pairedUpdate.next(.stage) }
+        AppLogInfo("Paired update: installer staged")
+        #endif
         updateState = .downloaded(item.displayVersionString)
         NotificationCenter.default.post(
             name: .sparkleDidDownloadUpdate,

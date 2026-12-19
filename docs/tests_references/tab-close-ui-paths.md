@@ -1,8 +1,8 @@
 # Native tab closing UI verification
 
 Verify these behaviors through Computer Use in the exact locally built app.
-Use a separate temporary Space and disposable pages. Pins can be shared across
-Spaces, so preserve existing pins and unpin any temporary fixtures afterward.
+Use a disposable test profile and disposable pages. Pins can be shared across
+profiles, so preserve existing pins and unpin any test fixtures afterward.
 
 ## Entry points
 

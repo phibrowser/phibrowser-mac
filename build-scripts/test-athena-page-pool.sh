@@ -30,6 +30,9 @@ swiftc -warnings-as-errors -typecheck -D CHECK_NATIVE_BRIDGE \
 swiftc -warnings-as-errors "${pool[@]}" -o "$work/guest"
 python3 "$fixture/test_guest.py" "$work/guest"
 
+swiftc -warnings-as-errors -D PHI_DOCUMENT_HOST "${pool[@]}" -o "$work/document-host"
+python3 "$fixture/test_guest.py" "$work/document-host" --document-host
+
 for mode in production qa; do
     flags=(-warnings-as-errors -parse-as-library)
     if [[ "$mode" == qa ]]; then flags+=(-D ATHENA_LIVE_QA); fi
@@ -37,7 +40,6 @@ for mode in production qa; do
         "$states/AthenaLaunchRole.swift" "$states/ApplicationState.swift" "$fixture/GuestRole.swift" -o "$work/role"
     "$work/role"
     "$work/role" --athena-page-guest --user-data-dir=/unused --athena-multi-page
-    "$work/role" --athena-temporary-space --user-data-dir=/unused
     "$work/role" --athena-background
     "$work/role" --athena-background --user-data-dir=/unused
     "$work/role" --athena-live-check --user-data-dir=/unused

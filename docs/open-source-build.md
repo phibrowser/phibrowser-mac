@@ -223,16 +223,14 @@ Since 2026-12-15 the document guest uses an accessory application and
 suppresses activation and local shell ordering. Chromium still creates a
 bootstrap window for the session, which must stay offscreen throughout
 startup, tab requests and reopen events. Only Athena presents and focuses
-the Remote Cocoa widgets. The regular browser and signed live fixture
-retain normal AppKit activation. A temporary Space stays hidden until
-explicit handback. The document guest skips main menu observers and the
-normal update and account startup.
+the Remote Cocoa widgets. The regular browser and signed live fixture retain normal AppKit
+activation. The document guest skips main menu observers and the normal
+update and account startup.
 
 For a signed pair, check the guest PID's activation policy and onscreen
 windows during startup and while entering text. The guest should have
-neither a Dock tile nor an onscreen window. Verify the daily browser
-still activates, a returned temporary Space appears and Chat accepts
-keyboard input with Athena in front.
+neither a Dock tile nor an onscreen window. Verify the daily browser still activates and Chat accepts keyboard
+input with Athena in front.
 
 Each UTF-8 JSON line on stdin carries a lowercase document UUID in `id`
 and an operation in `op`. Standard open, resize and close use up to 8192 bytes
@@ -314,3 +312,50 @@ can change independently of the companion.
 Run `bash build-scripts/test-athena-installer.sh` for isolated policy checks,
 or pass a signed trial browser with its companion ZIP for an installation
 and reuse test in a temporary directory.
+
+### Signed document helper (2026-12-19)
+
+A paired browser archive uses `build-scripts/build-page-guest.sh` with
+the staged app path and signing identity before signing its outer bundle.
+The helper is separate from the standalone open-source browser entry point.
+It requires the nested-host framework layout and bundle overrides from
+`phi-r158-athena-guest-helper`. The enclosing bundle owns Chromium resources,
+its helper binaries and their Mach rendezvous namespace. The page host's
+actual NSBundle keeps its own LaunchServices identity. Never put an escaping
+framework symlink in the nested bundle. Strict signature checks reject it.
+
+The document helper uses an accessory application and no startup window.
+It admits a signed same-channel Athena parent, an inherited port and a fresh
+private profile, then starts the document pool after AppKit launch. The
+helper has no browser controller or updater. Its direct launch without an
+inherited port must fail. Interactive tabs still belong to their original
+browser process. Test both entry points with `build-scripts/test-athena-page-pool.sh`.
+
+### Sidebar browser ownership (2026-12-20)
+
+Athena does not ship or launch a separate temporary browser. A sidebar page
+must belong to an existing Phi Space or a newly created Phi Incognito Space.
+The page guest is reserved for Athena's own Chat, Reader and settings pages.
+This keeps profile cookies, handback and browser lifecycle owned by the normal
+Phi process and avoids a second LaunchServices application identity.
+
+### Paired updates (2026-12-19)
+
+In the Athena Canary trial, Sparkle can commit a download when the browser
+quits, including a Dock quit. Track installation intent separately from
+the download status. AppKit's final termination callback is insufficient
+because Chromium can finish the process first. The application gates
+forwarding to Chromium, serializes with companion installation, requests
+normal termination of the verified companion and waits for its two nested
+hosts to exit. Refusal or timeout must not result in a forced termination.
+
+Only an Athena instance stopped by this sequence leaves a one-shot resume
+request. A visible browser startup consumes it after the usual launch and
+account checks. The existing opt-out is respected. In basic mode a previously
+running independent Athena can resume without enabling the browser integration.
+Local paired trials do not start an updater.
+
+For an isolated Sparkle exercise, use a dedicated VM and test-only feed.
+Verify both install on quit and interactive relaunch with a signed prior
+version. Check the new version and the order of process registrations.
+A successful download does not demonstrate either behavior.

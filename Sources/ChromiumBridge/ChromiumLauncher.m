@@ -20,7 +20,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
     if (!strcmp(argv[1], "--athena-live-check")) return YES;
     if (argc == 3 && !strcmp(argv[1], "--athena-background")) return YES;
 #endif
-    return !strcmp(argv[1], "--athena-page-guest") || !strcmp(argv[1], "--athena-temporary-space");
+    return !strcmp(argv[1], "--athena-page-guest");
 }
 
 @interface ChromiumLauncher ()
@@ -116,8 +116,7 @@ static BOOL isDisposablePage(int argc, const char **argv) {
             id<PhiChromiumBridgeProtocol> bridge = self.bridge;
             if (![bridge conformsToProtocol:@protocol(PhiChromiumBridgeProtocol)] ||
                 bridge.delegate != [PhiChromiumCoordinator shared]) return NO;
-            NSUInteger required = !strcmp(launchArgv[1], "--athena-page-guest")
-                ? PhiGuestInheritedChannel | PhiGuestDocumentPool : PhiGuestPairedSurface;
+            NSUInteger required = PhiGuestInheritedChannel | PhiGuestDocumentPool;
             self.chromiumHandle = PhiOpenLinkedGuestImage(
                 (__bridge const void *)object_getClass(bridge),
                 (__bridge const void *)PhiEmbeddedViewProvider(required));

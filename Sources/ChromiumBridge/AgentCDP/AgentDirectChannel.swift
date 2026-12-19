@@ -196,7 +196,7 @@ final class AgentDirectChannelRegistry {
     @MainActor private var selections: [String: [Selection]] = [:]
     @MainActor private var previews: [String: EmbeddedTabHost] = [:]
     @MainActor lazy var embeddedBrowser = EmbeddedBrowserSession(channel: self)
-    @MainActor static var returnedTemporarySpace: Bool { shared.embeddedBrowser.returnedTemporarySpace }
+    @MainActor var hasActiveAthenaPages: Bool { embeddedBrowser.hasActiveAthenaPages }
     @MainActor func hasPreview(target: String) -> Bool { previews[target] != nil }
     @MainActor func hasPreview(service: UUID) -> Bool {
         previews.values.contains { $0.request.attachmentId == service }

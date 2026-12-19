@@ -1639,6 +1639,20 @@ final class SpaceManager: ObservableObject {
         return true
     }
 
+    /// Reopen a regular Phi window whose tab is currently lent to Athena.
+    /// Closing that shell is a presentation change while the loan is live, so
+    /// the browser window remains registered and the borrowed WebContents
+    /// remains owned by Chromium. The Dock reopen is the explicit way to show
+    /// the shell again.
+    @MainActor
+    @discardableResult
+    func revealBorrowedSidebarWindowOnBrowserReopen() -> Bool {
+        for slot in slots where slot.hasAthenaLentTab && !slot.isTearingDown {
+            if slot.revealBorrowedWindowOnReopen() { return true }
+        }
+        return false
+    }
+
     func answerReopenDeferredDuringHiddenClose() {
         guard hasReopenDeferredDuringHiddenClose,
               !slots.contains(where: { $0.isShellHiddenForClose }) else { return }
@@ -10657,6 +10671,22 @@ final class SpaceWindowSlot: ObservableObject {
     // Chromium Show(), even after the process has other visible windows.
     private(set) var isAthenaSidebarHidden = false
 
+    var hasAthenaLentTab: Bool {
+        windowsBySpaceId.values.contains { controller in
+            controller.browserState.tabs.contains(where: { $0.isLentToAthena })
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    func revealBorrowedWindowOnReopen() -> Bool {
+        guard hasAthenaLentTab, let shell,
+              let controller = visibleController ?? windowsBySpaceId.values.first else { return false }
+        shell.show()
+        presentRequestedSession(controller)
+        return true
+    }
+
     func prepareShellForChromiumWindow(windowId: Int, frame: NSRect,
                                        waitsForShow: Bool) -> ShellWindowCoordinator {
         if visibleController == nil, waitsForShow {
@@ -11770,6 +11800,14 @@ final class SpaceWindowSlot: ObservableObject {
     /// drained (or kept if a `beforeunload` prompt vetoes it).
     func shellRequestedClose() -> Bool {
         if windowsBySpaceId.isEmpty { return true }
+        if hasAthenaLentTab {
+            // The tab's WebContents is still mounted in Athena. Keep its
+            // Chromium window and Space alive, and treat the shell close as a
+            // request to hide the Phi presentation only.
+            AppLogInfo("[SpaceWindowSlot] shell close deferred while a tab is lent to Athena")
+            shell?.hideAheadOfTeardown()
+            return false
+        }
         guard !isCascadingSlotClose else { return false }
         manager?.flushPendingSlotsSnapshotPersist()
         AppLogInfo("[SpaceWindowSlot] shell close requested; cascading \(windowsBySpaceId.count) session(s) via Chromium")

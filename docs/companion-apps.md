@@ -46,8 +46,10 @@ The app is Athena; it was called Folio until 2026-10-30 and signed with the
 `folio` identifiers until 2026-11-11. Both sets are admitted, so a build from
 before the rename keeps working.
 
-A build accepts the channels paired with its own bundle id; DEBUG builds accept
-all of them. The identity key is per app, not per channel:
+A browser accepts the channels paired with its own bundle ID. An ordinary
+Debug browser accepts all of them. Athena's page guest uses the same signed
+parent channel and has no separate browser or Space identity.
+The identity key is per app, not per channel:
 `phi:companion:com.phibrowser.folio`. Its display name, used wherever Phi
 names the driving peer, is "Athena". The responsibility lookup is resolved at
 runtime and fails closed when unavailable.
@@ -590,10 +592,9 @@ in use. Chromium receives `--no-startup-window` to suppress a second
 window even if a racing launch is forwarded to the singleton. The agent
 socket remains the normal profile's `CDPAgentSocket` pointer.
 
-Document, temporary Space and background launches use an accessory app
-that cannot activate itself. A temporary Space can only become visible
-through explicit handback. Reopening a background daily browser or handing
-a page back restores the regular activation policy. Since 2026-12-17, ordinary external web and file opens also promote
+Document and background launches use an accessory app that cannot
+activate itself. Reopening a background daily browser or handing a page back
+restores the regular activation policy. Since 2026-12-17, ordinary external web and file opens also promote
 a hidden daily browser after handling authentication callbacks. Disposable
 roles keep their own store and skip shared account restore pointers,
 import markers and default Space changes. Chromium f37025ac7cc2 excludes
@@ -602,6 +603,18 @@ Hidden daily browsers quit gracefully if the parent exits. Sparkle starts only a
 Each sidebar session keeps its own shell hidden even when the daily browser
 already has a foreground window. Only an explicit return releases that
 session's visibility restriction.
+If a person quits Phi while Athena still owns ordinary sidebar pages, Phi asks
+for confirmation before Chromium begins tearing down its windows. Choosing to
+keep Phi open preserves those live pages. Choosing to quit disconnects them;
+idle Athena does not relaunch Phi. A new link, a new sidebar tab or an
+explicit agent open can start a fresh hidden browser. Since 2026-12-20,
+Phi checks whether the requested activation policy is already in effect.
+AppKit can reject redundant requests at startup and on user reopen. A
+reopen restores a regular window and leaves private sidebar hosts alone.
+The warning excludes Page Guest
+documents because they have their own process and lifecycle. A paired update
+drains Athena first and skips the ordinary quit warning, so the companion and
+its Framework restart together.
 
 For isolated signed QA builds with `ATHENA_LIVE_QA`, the verified parent
 can append `--user-data-dir=/absolute/AthenaPage-…/profile` to the
@@ -641,24 +654,6 @@ A foreground link created by Chromium in the same window can also offer
 its own tab with its original opener ID. A child that never acquires a
 focused native view cannot be offered this way. Correlate offer, request,
 tab and window IDs in the browser logs without recording page content.
-
-### Driving an isolated temporary Space (2026-12-15)
-
-Temporary Spaces use their own disposable browser and agent socket.
-Only the signed parent may send `authorizeDriver` naming both supervised
-PIDs. Phi pins the service start time and checks the kernel's socket
-audit token, the live service to Runner to parent chain, exact signed
-executables and runtime launch environment before accepting that service
-on either CDP or the direct agent channel. An agent capability does not
-authorize a delegated helper in this browser. Daily browser admission
-keeps its existing consent policy.
-
-When Athena hands a driven temporary tab to Phi, it keeps the launch
-pipe open while the driver and watcher still need the connection.
-Closing stdin revokes both channels. On 2026-12-15 the browser also
-began refreshing the control pill and input shield after detachment.
-A continuing driver does not emit a new ownership transition, so the
-browser explicitly checks whether the tab can be sent back to Athena.
 
 ### Hiding a lent browser tab (2026-12-15)
 
@@ -758,8 +753,8 @@ After native startup verifies the parent, profile and any inherited port,
 `ApplicationState.launchRole` supplies a single `AthenaLaunchRole` to the
 app delegate, Chromium coordinator and agent listener. Keep admission in
 `main.m`. A background daily browser needs its normal account even when
-hidden. A document guest must remain hidden, and a temporary Space must
-wait for an explicit handback. Neither may change the daily Guest choice.
+hidden. A document guest must remain hidden. It must not change the daily Guest
+choice.
 
 The coordinator installs quit observation before dispatching
 `AthenaPageGuest` startup. `AthenaPageCommand` checks the pipe framing,
@@ -790,7 +785,7 @@ Agent drive registry remains authoritative for control and reclaim state.
   UI before invoking callbacks. A finished tab cannot attach again.
 * `EmbeddedTabHost` owns the native lease shared by the preview and sidebar
   flows. A borrowed page returns to its original owner even on disconnect.
-  The process role determines the lifetime of a returned temporary browser.
+  The process role determines the lifetime of a returned hosted browser.
 * `EmbeddedPresentation` observes Chromium menu and file-panel requests.
   Only the current hosted tab can resolve them. Changes to navigation,
   loading or drive ownership cancel pending UI. A queued file panel is

@@ -5,6 +5,7 @@
 
 #import "PhiApplication.h"
 #import "PhiLogging.h"
+#import "Phi-Swift.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 @interface PhiApplication ()
@@ -84,6 +85,10 @@
     if (self.hasModalPresentationBlockingTermination) {
         return;
     }
+    if ([AppController.shared respondsToSelector:@selector(confirmAthenaPagesBeforeQuit)] &&
+        ![AppController.shared confirmAthenaPagesBeforeQuit]) {
+        return;
+    }
     // Native image documents must finish writes and review edits before browser teardown begins.
     if ([self reviewScreenshotEditorsForTerminationWithCompletion:^(BOOL approved) {
         if (approved) {
@@ -96,6 +101,10 @@
 }
 
 - (void)continueTerminationAfterScreenshotReview {
+    [self requestChromiumTermination];
+}
+
+- (void)requestChromiumTermination {
     if ([[ChromiumLauncher sharedInstance].bridge respondsToSelector:@selector(tryToTerminateApplication:)]) {
         [[ChromiumLauncher sharedInstance].bridge tryToTerminateApplication:self];
     }
@@ -178,16 +187,24 @@
 
 @implementation PhiBackgroundApplication
 
+// AppKit can return NO when a policy is already in force, including
+// while handling a reopen. A false failure would abort startup or leave
+// the Dock showing a regular app that still refuses to activate.
+- (BOOL)ensureBrowserPolicy:(NSApplicationActivationPolicy)policy {
+    return self.activationPolicy == policy || [super setActivationPolicy:policy] ||
+        self.activationPolicy == policy;
+}
+
 // Chromium still needs an offscreen bootstrap NSWindow. Accessory permits
 // that window while keeping the guest out of the Dock and menu bar.
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
     if (!_promoted && policy != NSApplicationActivationPolicyAccessory) return NO;
-    return [super setActivationPolicy:policy];
+    return [self ensureBrowserPolicy:policy];
 }
 
 - (BOOL)promoteBrowser {
     if (_promoted) return YES;
-    _promoted = [super setActivationPolicy:NSApplicationActivationPolicyRegular];
+    _promoted = [self ensureBrowserPolicy:NSApplicationActivationPolicyRegular];
     return _promoted;
 }
 

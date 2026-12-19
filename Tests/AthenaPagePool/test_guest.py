@@ -10,6 +10,9 @@ import uuid
 
 
 GUEST = sys.argv.pop(1)
+DOCUMENT_HOST = "--document-host" in sys.argv
+if DOCUMENT_HOST:
+    sys.argv.remove("--document-host")
 URL = "chrome-untrusted://athena-chat/"
 READER = "chrome-untrusted://athena-reader/"
 PLAYER = "chrome-untrusted://athena-player/"
@@ -245,6 +248,7 @@ class PagePoolTests(unittest.TestCase):
         self.assertFalse(select.select([self.guest.stdout], [], [], 0.5)[0])
         self.assertEqual(self.finish(), [])
 
+    @unittest.skipIf(DOCUMENT_HOST, "The independent helper has no browser window")
     def test_quit_suspends_window_checks(self):
         self.lose_window(20)
         # Keep stdin open past multiple window polls during quit.
@@ -252,10 +256,12 @@ class PagePoolTests(unittest.TestCase):
             self.guest.wait(timeout=0.4)
         self.finish()
 
+    @unittest.skipIf(DOCUMENT_HOST, "The independent helper has no browser window")
     def test_unexpected_window_loss_is_fatal(self):
         self.lose_window(19)
         self.assertEqual(self.guest.wait(timeout=3), 37)
 
+    @unittest.skipIf(DOCUMENT_HOST, "The independent helper has no browser window")
     def test_cancelled_quit_restores_window_checks(self):
         self.lose_window(21)
         self.assertEqual(self.guest.wait(timeout=3), 37)

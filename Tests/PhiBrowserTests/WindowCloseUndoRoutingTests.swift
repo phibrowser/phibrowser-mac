@@ -263,6 +263,37 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertEqual(bridge.calls, [.closeWindow(7)])
     }
 
+    /// Deleting a Space marks each of its windows before it closes, so
+    /// Chromium keeps no session record of a window no Space can show again.
+    func testClosingTheWindowsOfADeletedSpaceMarksThemToRecordNothing() throws {
+        let bridge = try installBridge()
+        let slot = manager.slotForTabRestoredWindow(spaceId: LocalStore.defaultSpaceId, windowCloseId: nil)
+        slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        _ = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        let doomed = arrive(in: slot, spaceId: second)
+
+        manager.closeSpaceWindows(spaceId: second, recordsNothing: true)
+
+        XCTAssertEqual(markCalls(bridge), [.markRecordsNothing(doomed.windowId)])
+    }
+
+    /// A Space that stays (an agent task ended, a remote hide that may be
+    /// undone) keeps its windows' records.
+    func testClosingTheWindowsOfASpaceThatStaysMarksNothing() throws {
+        let bridge = try installBridge()
+        let slot = manager.slotForTabRestoredWindow(spaceId: LocalStore.defaultSpaceId, windowCloseId: nil)
+        slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        _ = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        _ = arrive(in: slot, spaceId: second)
+
+        manager.closeSpaceWindows(spaceId: second)
+
+        // The close ran (synchronously: the Space was not on screen), so the
+        // absence below is not just a close that has yet to happen.
+        XCTAssertNil(slot.windowController(for: second))
+        XCTAssertEqual(markCalls(bridge), [])
+    }
+
     /// The front member's Space was deleted: it is discarded, and the next
     /// member to arrive opens the Window on its own Space, presented, with
     /// no Space instance for the deleted one.
@@ -416,6 +447,13 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
             browserState: state, dormant: true)
         slot.registerWindow(session, for: spaceId)
         return session
+    }
+
+    private func markCalls(_ bridge: WindowCloseBridgeStub) -> [WindowCloseBridgeStub.Call] {
+        bridge.calls.filter {
+            if case .markRecordsNothing = $0 { return true }
+            return false
+        }
     }
 
     private func installBridge() throws -> WindowCloseBridgeStub {

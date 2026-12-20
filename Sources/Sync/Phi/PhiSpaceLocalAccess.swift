@@ -300,7 +300,7 @@ final class AccountPhiSpaceAccess: PhiSpaceLocalAccess {
     }
 
     func purge(spaceId: String) async throws {
-        SpaceManager.shared.closeSpaceWindows(spaceId: spaceId)
+        SpaceManager.shared.closeSpaceWindows(spaceId: spaceId, recordsNothing: true)
         try await account.localStorage.deleteSpaceCascadeThrowing(spaceId: spaceId, origin: .retentionPurge)
         SpaceManager.shared.clearThemeRecords(forSpaceId: spaceId)
     }

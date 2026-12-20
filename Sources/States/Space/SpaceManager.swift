@@ -4712,12 +4712,25 @@ final class SpaceManager: ObservableObject {
     static func closeDiscardedWindow(windowId: Int64, recordsNothing: Bool,
                                      bridge: PhiChromiumBridgeProtocol?) -> Bool {
         guard let bridge else { return false }
-        if recordsNothing,
-           bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:))) {
-            bridge.markWindowRecordsNothing(onClose: windowId)
+        if recordsNothing {
+            markWindowRecordsNothingOnClose(windowId: windowId, bridge: bridge)
         }
         bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
         return true
+    }
+
+    /// Marks a window whose Space is gone (deleted, or moved to another
+    /// profile) so that Chromium keeps no record of its close: nothing goes
+    /// on the recently-closed list, and the session file drops the window
+    /// instead of holding it as a closed window group. Without the mark the
+    /// next cold start would still load the window's profile for a window
+    /// no Space can show. Call before the window closes; a framework that
+    /// predates the mark records the close as before.
+    static func markWindowRecordsNothingOnClose(windowId: Int64, bridge: PhiChromiumBridgeProtocol?) {
+        guard let bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:)))
+        else { return }
+        bridge.markWindowRecordsNothing(onClose: windowId)
     }
 
     /// Before a window-driven close of a whole Window cascades, tells
@@ -6854,7 +6867,7 @@ final class SpaceManager: ObservableObject {
         let deletionStoreIdentifier = storeIdentifier
         let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
-        closeSpaceWindows(spaceId: spaceId) { [weak self] succeeded in
+        closeSpaceWindows(spaceId: spaceId, recordsNothing: true) { [weak self] succeeded in
             guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
             guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
                 self.pendingDeletionSpaceIds.remove(spaceId)
@@ -7058,6 +7071,7 @@ final class SpaceManager: ObservableObject {
             // the timeout abandoned the operation, the late close leaves the Space's windows alone.
             closeSpaceWindows(spaceId: spaceId, animated: false,
                               retreatTargetSpaceId: LocalStore.defaultSpaceId,
+                              recordsNothing: true,
                               proceed: { once.beginCommit() }) { [weak self] succeeded in
                 guard let self, self.storeIdentifier == deletionStoreIdentifier else {
                     once.resume(.refusedStoreMismatch)
@@ -7164,7 +7178,7 @@ final class SpaceManager: ObservableObject {
                 replacedSlots.append(slot)
             } else {
                 slot.evictWindow(for: spaceId)
-                slot.closeRetiredWindow(controller)
+                slot.closeRetiredWindow(controller, recordsNothing: true)
             }
         }
         return await waitForPairingReset(timeout: timeout) { [weak self] in
@@ -7225,7 +7239,12 @@ final class SpaceManager: ObservableObject {
     /// `proceed` (the pairing reset) is asked once every retreat has settled and before any window
     /// is evicted or closed; false leaves every window of the Space as it is and completes with
     /// false.
+    /// `recordsNothing` (the Space is being deleted) marks each window before
+    /// it closes, so Chromium keeps no record of it; see
+    /// `markWindowRecordsNothingOnClose`. A Space that stays, as after an agent
+    /// task or a remote hide that may be undone, closes its windows unmarked.
     func closeSpaceWindows(spaceId: String, animated: Bool = true, retreatTargetSpaceId: String? = nil,
+                           recordsNothing: Bool = false,
                            proceed: (() -> Bool)? = nil,
                            completion: ((Bool) -> Void)? = nil) {
         let closingSlots = slots
@@ -7257,7 +7276,7 @@ final class SpaceManager: ObservableObject {
             // Keep all windows alive until all retreats have settled.
             for slot in self.slots {
                 if let controller = slot.evictWindow(for: spaceId) {
-                    slot.closeRetiredWindow(controller)
+                    slot.closeRetiredWindow(controller, recordsNothing: recordsNothing)
                 }
             }
             completion?(true)
@@ -7531,7 +7550,9 @@ final class SpaceManager: ObservableObject {
                 // Evict before closing so the asynchronous teardown's late
                 // unregister can't run the visible-close side effects.
                 slot.evictWindow(for: spaceId)
-                controller.closeChromiumWindow()
+                // The window belongs to the old profile, which no longer
+                // hosts this Space: its tabs reopen on the new one.
+                slot.closeRetiredWindow(controller, recordsNothing: true)
             }
             if slot.activeSpaceId == spaceId {
                 // As `closeSpaceWindows`: close once the retreat's slide has
@@ -9869,6 +9890,13 @@ final class SpaceWindowSlot: ObservableObject {
     /// unsafe. See `respawnWindow(forSpaceId:)`.
     private var pendingCloseOnReplacementBySpaceId: [String: SpaceSessionWindowController] = [:]
 
+    /// Windows in `pendingCloseOnReplacementBySpaceId` queued by a respawn,
+    /// whose Space now lives on another profile: marked to record nothing
+    /// when they close, not while queued, so a tab the user closes in the old
+    /// window meanwhile still goes on the recently-closed list. A duplicate
+    /// queued by `registerWindow` is not in here: its Space stays.
+    private var respawnRetiredWindowIds: Set<Int> = []
+
     /// How long after a suppressed spurious key the fallout guard above stays
     /// armed. Observed fallout lands within ~100ms; the margin covers busy
     /// main-thread turns. Kept short so a coincidental legitimate external
@@ -10772,6 +10800,10 @@ final class SpaceWindowSlot: ObservableObject {
         if let replaced = pendingCloseOnReplacementBySpaceId.removeValue(forKey: spaceId),
            replaced !== controller {
             AppLogInfo("[SpaceWindowSlot] registerHostedSession(\(spaceId)): closing replaced window \(replaced.windowId)")
+            if respawnRetiredWindowIds.remove(replaced.windowId) != nil {
+                SpaceManager.markWindowRecordsNothingOnClose(
+                    windowId: Int64(replaced.windowId), bridge: ChromiumLauncher.sharedInstance().bridge)
+            }
             DispatchQueue.main.async {
                 replaced.closeChromiumWindow()
             }
@@ -14011,12 +14043,15 @@ final class SpaceWindowSlot: ObservableObject {
             // the queued tab replay runs on the next manual activation.
             AppLogInfo("[SpaceWindowSlot] respawnWindow(\(spaceId)): fallback — active=\(activeSpaceId ?? "nil"), window \(windowsBySpaceId[spaceId] == nil ? "absent" : "present")")
             if let leftover = evictWindow(for: spaceId) {
-                leftover.closeChromiumWindow()
+                closeRetiredWindow(leftover, recordsNothing: true)
             }
             return
         }
         AppLogInfo("[SpaceWindowSlot] respawnWindow(\(spaceId)): replacing window \(old.windowId) in place")
         evictWindow(for: spaceId, removeSlotIfEmpty: false)
+        // Every respawn re-binds the Space to another profile, so the old
+        // window's profile no longer hosts it: it is marked when it closes.
+        respawnRetiredWindowIds.insert(old.windowId)
         pendingCloseOnReplacementBySpaceId[spaceId] = old
         activate(spaceId: spaceId, animated: animated)
     }
@@ -14034,7 +14069,7 @@ final class SpaceWindowSlot: ObservableObject {
     func closePendingReplacement(for spaceId: String) {
         guard let old = pendingCloseOnReplacementBySpaceId.removeValue(forKey: spaceId) else { return }
         AppLogInfo("[SpaceWindowSlot] closePendingReplacement(\(spaceId)): closing window \(old.windowId); slot is on \(activeSpaceId ?? "nil")")
-        closeRetiredWindow(old)
+        closeRetiredWindow(old, recordsNothing: respawnRetiredWindowIds.remove(old.windowId) != nil)
     }
 
     /// First Space in STRIP order (`manager.spaces`) that has a live
@@ -14269,7 +14304,14 @@ final class SpaceWindowSlot: ObservableObject {
     /// hidden sibling, whose key event would then be adopted as an external
     /// switch and yank the user onto a Space they never chose (observed when
     /// a completed agent task's window closed while the user was watching it).
-    func closeRetiredWindow(_ controller: SpaceSessionWindowController) {
+    ///
+    /// `recordsNothing` is for a window whose Space is gone (deleted, or moved
+    /// to another profile); see `SpaceManager.markWindowRecordsNothingOnClose`.
+    func closeRetiredWindow(_ controller: SpaceSessionWindowController, recordsNothing: Bool = false) {
+        if recordsNothing {
+            SpaceManager.markWindowRecordsNothingOnClose(
+                windowId: Int64(controller.windowId), bridge: ChromiumLauncher.sharedInstance().bridge)
+        }
         controller.closeChromiumWindow()
     }
 

@@ -71,6 +71,17 @@
     return [super targetForAction:action to:target from:sender];
 }
 
+// Assistive technology other than VoiceOver, such as Hover Text and Hover
+// Typing, shows up by reading the app's role. Web pages build no accessibility
+// tree until Chromium hears about it.
+- (NSAccessibilityRole)accessibilityRole {
+    id<PhiChromiumBridgeProtocol> bridge = [ChromiumLauncher sharedInstance].bridge;
+    if ([bridge respondsToSelector:@selector(applicationAccessibilityRoleRequested)]) {
+        [bridge applicationAccessibilityRoleRequested];
+    }
+    return [super accessibilityRole];
+}
+
 - (BOOL)isHandlingSendEvent {
     return _handlingSendEvent;
 }

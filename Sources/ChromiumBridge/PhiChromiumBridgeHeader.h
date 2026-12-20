@@ -1725,6 +1725,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 // delegate; here NSApp's delegate is the Swift AppController, which forwards.
 - (void)commandDispatchFromMenu:(id)sender;
 - (BOOL)validateUserInterfaceItemFromMenu:(id<NSValidatedUserInterfaceItem>)item;
+
+/// Call whenever NSApp's accessibilityRole is read. Turns on basic web page
+/// accessibility until quit, which Hover Text, Hover Typing and other
+/// non-VoiceOver assistive technology need. Does nothing before Chromium has
+/// created the main menu or while VoiceOver is on. Main thread only.
+- (void)applicationAccessibilityRoleRequested;
 - (NSMenu*)applicationDockMenu:(NSApplication*)sender;
 - (BOOL)application:(NSApplication*)application
     willContinueUserActivityWithType:(NSString*)userActivityType;

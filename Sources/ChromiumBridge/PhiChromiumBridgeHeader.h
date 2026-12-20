@@ -2011,6 +2011,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Callers must guard with respondsToSelector: (version skew).
 - (void)markWindowRecordsNothingOnClose:(int64_t)windowId;
 
+/// Closes the windows of one Window together, or none of them. Every page is
+/// asked through beforeunload, in the order of `windowIds`, before the first
+/// window closes. `completion` runs once on the main thread, possibly before
+/// this returns: YES after every window was told to close, NO when this closed
+/// none, because the user stayed on a page or because a quit has taken over
+/// and closes the windows itself.
+- (void)closeWindowGroup:(NSArray<NSNumber *> *)windowIds
+              completion:(void (^)(BOOL closing))completion;
+
 /// Read-only probe for the window-group close cascade: reports where a
 /// window is in Browser's two-phase close (browser.h). The Mac client polls
 /// this at each veto-recovery deadline and treats a cascade as vetoed only

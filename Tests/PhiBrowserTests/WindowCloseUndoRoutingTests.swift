@@ -16,6 +16,7 @@ private final class WindowCloseBridgeStub: NSObject {
         case closeRecord(windowIds: [Int], front: Int, ghosts: [Int] = [])
         case clearCloseRecord(windowIds: [Int], ghosts: [Int] = [])
         case closeWindow(Int)
+        case closeGroup([Int])
         case dropGhost(Int)
         case markRecordsNothing(Int)
     }
@@ -58,6 +59,15 @@ private final class WindowCloseBridgeStub: NSObject {
     @objc(windowCloseStateForWindowId:)
     func windowCloseState(forWindowId windowId: Int64) -> PhiWindowCloseState {
         .notAttempting
+    }
+
+    /// Answers the group close in flight; unanswered, a page's prompt is up.
+    private(set) var answerGroupClose: ((Bool) -> Void)?
+
+    @objc(closeWindowGroup:completion:)
+    func closeWindowGroup(_ windowIds: [NSNumber], completion: @escaping (Bool) -> Void) {
+        calls.append(.closeGroup(windowIds.map(\.intValue)))
+        answerGroupClose = completion
     }
 
     @objc(executeCommand:windowId:)
@@ -293,14 +303,13 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
 
         XCTAssertFalse(slot.shellRequestedClose())
 
-        XCTAssertEqual(bridge.calls.first,
-                       .closeRecord(windowIds: [front.windowId, sibling.windowId].sorted(), front: front.windowId))
-        XCTAssertEqual(Set(bridge.calls.dropFirst()),
-                       [.closeWindow(front.windowId), .closeWindow(sibling.windowId)])
-        XCTAssertEqual(bridge.calls.count, 3)
+        XCTAssertEqual(bridge.calls, [
+            .closeRecord(windowIds: [front.windowId, sibling.windowId].sorted(), front: front.windowId),
+            .closeGroup([front.windowId, sibling.windowId]),
+        ])
     }
 
-    func testAVetoedCascadeTakesTheCloseRecordBack() async throws {
+    func testAVetoedCascadeTakesTheCloseRecordBackAndKeepsEverySpace() throws {
         let bridge = try installBridge()
         let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
         slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
@@ -309,10 +318,73 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         let ids = [front.windowId, sibling.windowId].sorted()
 
         XCTAssertFalse(slot.shellRequestedClose())
-        // No window closed: the veto recovery runs at its first deadline.
-        try await Task.sleep(for: .seconds(2.5))
+        try XCTUnwrap(bridge.answerGroupClose)(false)
 
         XCTAssertEqual(bridge.calls.last, .clearCloseRecord(windowIds: ids))
+        XCTAssertFalse(slot.isTearingDown)
+        XCTAssertEqual(Set(slot.windowsBySpaceId.keys), [LocalStore.defaultSpaceId, second])
+    }
+
+    /// ⇧⌘W resolves to Chromium's command, which would close one Space alone.
+    func testTheCloseWindowCommandClosesEverySpaceAsOneGroup() throws {
+        let bridge = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        let shell = slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let front = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        let sibling = arrive(in: slot, spaceId: second)
+        slot.presentRequestedSession(front, activate: false)
+
+        XCTAssertTrue(CommandDispatcher.dispatchCommand(
+            Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), window: shell.window))
+
+        XCTAssertEqual(bridge.calls.last, .closeGroup([front.windowId, sibling.windowId]))
+        XCTAssertFalse(bridge.calls.contains(.closeWindow(front.windowId)))
+    }
+
+    /// A quit closes the windows itself and answers the group close with false.
+    func testAQuitClosingThePresentedSpaceDoesNotPresentASibling() throws {
+        let bridge = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let front = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        arrive(in: slot, spaceId: second)
+        slot.presentRequestedSession(front, activate: false)
+        manager.markTerminating()
+
+        slot.unregisterWindow(front, for: LocalStore.defaultSpaceId)
+        try XCTUnwrap(bridge.answerGroupClose)(false)
+
+        XCTAssertTrue(slot.isTearingDown)
+        XCTAssertNil(slot.visibleController)
+        XCTAssertEqual(slot.activeSpaceId, LocalStore.defaultSpaceId)
+    }
+
+    /// Every page agreed, then one that took its handler late kept its window.
+    func testAWindowKeptAfterTheGroupAgreedEndsTheCascade() async throws {
+        let bridge = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let front = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+
+        XCTAssertFalse(slot.shellRequestedClose())
+        try XCTUnwrap(bridge.answerGroupClose)(true)
+        XCTAssertTrue(slot.isTearingDown)
+        try await Task.sleep(for: .seconds(2.5))
+
+        XCTAssertFalse(slot.isTearingDown)
+        XCTAssertEqual(bridge.calls.last, .clearCloseRecord(windowIds: [front.windowId]))
+    }
+
+    func testAnUnansweredPromptKeepsTheCascadeWaiting() async throws {
+        _ = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+
+        XCTAssertFalse(slot.shellRequestedClose())
+        try await Task.sleep(for: .seconds(2.5))
+
+        XCTAssertTrue(slot.isTearingDown)
     }
 
     // MARK: - Parked ghosts
@@ -328,8 +400,7 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertEqual(bridge.calls.first,
                        .closeRecord(windowIds: [front.windowId], front: front.windowId, ghosts: [Self.parkedWindowId]))
         XCTAssertEqual(slot.windowCloseGhostWindowIds, [Self.parkedWindowId])
-        // No window closed: the veto recovery runs at its first deadline.
-        try await Task.sleep(for: .seconds(2.5))
+        try XCTUnwrap(bridge.answerGroupClose)(false)
         XCTAssertEqual(bridge.calls.last,
                        .clearCloseRecord(windowIds: [front.windowId], ghosts: [Self.parkedWindowId]))
         XCTAssertTrue(slot.windowCloseGhostWindowIds.isEmpty)

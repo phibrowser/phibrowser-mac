@@ -9708,14 +9708,11 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    /// Set while a window-driven slot close is cascading its windows shut,
-    /// one per runloop turn, via `cascadeCloseRemainingWindows`. While set,
-    /// each window's `unregisterWindow` just drops it from the map instead of
-    /// re-running the hand-off/cascade logic, so the controlled sequence owns
-    /// the order and timing. Serializing is what makes the teardown reliable:
-    /// closing several windows of one native tab group in a single
-    /// synchronous loop let AppKit's tab-bar selection promotion drop a
-    /// programmatic `close()`, stranding a background Space with live tabs.
+    /// Set while a window-driven slot close is in flight, from the moment
+    /// `cascadeCloseRemainingWindows` asks the pages until the last window is
+    /// gone or the user stays on one. While set, each window's
+    /// `unregisterWindow` just drops it from the map instead of re-running the
+    /// hand-off/cascade logic.
     private var isCascadingSlotClose = false
 
     /// Hosted mode: the presented session that closed mid-cascade. Its tree
@@ -10704,23 +10701,6 @@ final class SpaceWindowSlot: ObservableObject {
         shellClose.log("early hide: no member waits on the user, remaining=\(windowsBySpaceId.count) unloading=\(unloading)")
     }
 
-    /// The members answer their beforeunload round trips on their own time,
-    /// with nothing reported back, so the close asks again at this interval.
-    /// Past the duration only an unanswered prompt is left, and each member
-    /// that unregisters asks once more.
-    private static let earlyHideCheckInterval: TimeInterval = 0.015
-    private static let earlyHideCheckDuration: TimeInterval = 3
-
-    private func scheduleEarlyHideCheck(for closeId: String, until deadline: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.earlyHideCheckInterval) { [weak self] in
-            guard let self, self.shellCloseTrace?.id == closeId,
-                  !self.hidShellAheadOfTeardown,
-                  ProcessInfo.processInfo.systemUptime < deadline else { return }
-            self.hideShellIfCloseIsCommitted()
-            self.scheduleEarlyHideCheck(for: closeId, until: deadline)
-        }
-    }
-
     /// Closes the shell for good. Called when the slot leaves the registry;
     /// without a shell only the observers and dormant sessions are dropped.
     func closeShellIfPresent(hidingFirstFor shellClose: ShellCloseTrace? = nil) {
@@ -11620,7 +11600,6 @@ final class SpaceWindowSlot: ObservableObject {
             AppLogInfo("[SpaceWindowSlot] window-driven close of \(spaceId); cascading \(windowsBySpaceId.count) sibling(s) via Chromium")
             isCascadingSlotClose = true
             cascadeCloseRemainingWindows()
-            scheduleCascadeVetoRecovery()
         }
         if windowsBySpaceId.isEmpty, !presentsDormantSession {
             closeReopenLoadingWindow()
@@ -11734,11 +11713,6 @@ final class SpaceWindowSlot: ObservableObject {
         hidShellAheadOfTeardown = false
         memberCountAtLastVetoPoll = nil
         cascadeCloseRemainingWindows()
-        hideShellIfCloseIsCommitted()
-        scheduleEarlyHideCheck(
-            for: trace.id,
-            until: ProcessInfo.processInfo.systemUptime + Self.earlyHideCheckDuration)
-        scheduleCascadeVetoRecovery()
         return false
     }
 
@@ -13591,11 +13565,8 @@ final class SpaceWindowSlot: ObservableObject {
     ///   `pendingTabDrivenCloseDeadlines`).
     /// - Otherwise (user closed the window itself, OR every other
     ///   Space is also empty): tear down every remaining Space via
-    ///   `cascadeCloseRemainingWindows`, which calls `NSWindow.close()` one
-    ///   window per runloop turn so the entire user-perceived window goes away
-    ///   as a unit. Serializing matters — closing all of one native tab
-    ///   group's windows in a single synchronous loop let AppKit drop a
-    ///   programmatic close and strand a background Space with live tabs. If
+    ///   `cascadeCloseRemainingWindows`, which closes them through Chromium so
+    ///   the entire user-perceived window goes away as a unit. If
     ///   this leaves SpaceManager with no slots at all, the slot is simply
     ///   dropped and the app keeps running with no windows (closing a window
     ///   never quits the app; only Cmd+Q / the Quit menu item terminate).
@@ -13608,11 +13579,6 @@ final class SpaceWindowSlot: ObservableObject {
     /// Background closes that should NOT cascade (deleteSpace / changeProfile /
     /// respawnWindow) evict the controller first, so they early-return on the
     /// identity guard below and never reach this branch.
-    ///
-    /// `NSWindow.close()` (not `performClose:`) is used for the cascade
-    /// because the user has already decided to close the window; a
-    /// sibling Space's delegate (e.g. an unload prompt) shouldn't be
-    /// allowed to veto.
     func unregisterWindow(_ controller: SpaceSessionWindowController, for spaceId: String) {
         // Identity check, not just a key lookup: `changeProfile` evicts a
         // window from the registry before closing it, and by the time the
@@ -13725,66 +13691,56 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     /// Drives a window-driven slot teardown: closes every window still
-    /// registered to this slot through Chromium (`chrome::ExecuteCommand` →
-    /// `BrowserWindow::Close`), the same path the user's own window close
-    /// takes.
+    /// registered to this slot through Chromium, all of them or none.
+    /// Chromium asks every Space's pages through `beforeunload` before it
+    /// closes the first window, so staying on one page keeps the whole Window.
     ///
     /// AppKit's `NSWindow.close()` dropped the teardown of hidden,
-    /// tab-grouped browser windows unpredictably — with several Spaces in a
-    /// slot, some survived with live tabs — because closing several windows of
-    /// one native tab group races AppKit's tab-bar selection promotion, even
-    /// when serialized one per runloop turn. Routing each close through
-    /// Chromium tears each Browser down deterministically and independently of
-    /// the AppKit tab group. Each teardown later re-enters `unregisterWindow`,
-    /// which (under `isCascadingSlotClose`) just drops that window from the
-    /// map; the last drop clears the flag and removes the slot.
-    ///
-    /// Trade-off vs. the old AppKit path: `IDC_CLOSE_WINDOW` honors
-    /// `beforeunload`, so a background Space with an unsaved-changes prompt can
-    /// surface a dialog — the same behavior the visible window already has.
+    /// tab-grouped browser windows unpredictably; Chromium tears each Browser
+    /// down deterministically. Each teardown later re-enters
+    /// `unregisterWindow`, which (under `isCascadingSlotClose`) just drops
+    /// that window from the map; the last drop clears the flag and removes
+    /// the slot.
     private func cascadeCloseRemainingWindows() {
-        let bridge = ChromiumLauncher.sharedInstance().bridge
-        // Snapshot: each close re-enters `unregisterWindow` (which mutates the
-        // map). Stale windowIds resolve to no browser and no-op in the bridge.
-        for controller in Array(windowsBySpaceId.values) {
-            bridge?.executeCommand(
-                Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue),
-                windowId: Int64(controller.windowId))
+        // The Space on screen is asked first.
+        let members = windowsBySpaceId.values.sorted {
+            ($0 === visibleController ? 0 : 1, $0.windowId) < ($1 === visibleController ? 0 : 1, $1.windowId)
+        }
+        ChromiumLauncher.sharedInstance().bridge?.closeWindowGroup(
+            members.map { NSNumber(value: $0.windowId) }
+        ) { [weak self] closing in
+            guard let self, self.isCascadingSlotClose, !self.windowsBySpaceId.isEmpty else { return }
+            if closing {
+                self.hideShellIfCloseIsCommitted()
+                self.scheduleCascadeVetoRecovery()
+            } else if self.manager?.isTerminating == true {
+                // The quit closes these windows itself, or a page calls it off.
+                self.scheduleCascadeVetoRecovery()
+            } else {
+                self.recoverFromVetoedCascade()
+            }
         }
     }
 
-    /// Poll interval for a window-driven cascade's veto check. Each
-    /// `IDC_CLOSE_WINDOW` roundtrip (Chromium close → browser teardown →
-    /// `windowWillClose` → `unregisterWindow`) is well under 100ms, so a
-    /// genuine cascade — even of several siblings — empties the slot far
-    /// inside one interval; the value matches the `tabDrivenCloseTTL` sizing
-    /// of that roundtrip. A deadline alone proves nothing about the windows
-    /// still standing, though: a `beforeunload` prompt stays up for as long
-    /// as the user cares to read it, so each deadline polls their close
-    /// state through the bridge instead of assuming a veto (see
-    /// `scheduleCascadeVetoRecovery`).
+    /// Poll interval for a cascade that is closing. A Chromium close
+    /// roundtrip (close → browser teardown → `windowWillClose` →
+    /// `unregisterWindow`) is well under 100ms, so a genuine cascade empties
+    /// the slot far inside one interval.
     private static let cascadeVetoRecoveryDelay: TimeInterval = 2.0
 
-    /// Recovers a slot whose window-driven teardown was vetoed. The cascade
-    /// issues `IDC_CLOSE_WINDOW` for every remaining Space window; each honors
-    /// `beforeunload`, so a background Space with an unsaved-changes prompt the
-    /// user cancels never re-enters `unregisterWindow`. That drop is the ONLY
-    /// thing that clears `isCascadingSlotClose`, so a veto leaves the flag stuck
-    /// for the slot's life: `handleWindowDidBecomeKey` early-returns (the
-    /// surviving window is never adopted as visible), `keySlot` goes stale, and
-    /// with `visibleController` nil the slot vanishes from
-    /// `currentSpaceWindowMap` — its Spaces become unroutable and drop out of
-    /// the "Open Link In Space" menu. If the cascade hasn't emptied the slot by
-    /// the deadline, poll every survivor's close state over the bridge: only
-    /// when all of them report `.notAttempting` (alive with the beforeunload
-    /// flag cleared — the user kept that window) is the cascade vetoed and a
-    /// survivor re-adopted. Any `.attemptingClose` (prompt up, or unwinding
-    /// after "leave") or `.gone` (mid-teardown; it drops from the map on its
-    /// own) re-arms the timer — with no cap, because the only unbounded state
-    /// is a prompt nobody has answered yet, and a recovery fired mid-gesture
-    /// is exactly the false veto this poll exists to prevent: it reports the
-    /// group close settled while siblings are still deciding, committing the
-    /// already-closed windows as plain closes.
+    /// Watches a cascade whose every page agreed to close until the slot is
+    /// empty. A page can still stop its own window from here: one that took a
+    /// `beforeunload` handler only after it was asked prompts again. That
+    /// window never re-enters `unregisterWindow`, and that drop is the only
+    /// other thing that clears `isCascadingSlotClose`, so the flag would stay
+    /// stuck for the slot's life and its Spaces become unroutable.
+    ///
+    /// Each deadline polls the close state of the windows still standing. The
+    /// cascade is vetoed only when all of them report `.notAttempting` (the
+    /// user kept them). Any `.attemptingClose` (a prompt is up) or `.gone`
+    /// (mid-teardown) re-arms the timer, with no cap: a recovery fired while
+    /// a prompt is unanswered would report the group close settled and commit
+    /// the already-closed windows as plain closes.
     private func scheduleCascadeVetoRecovery() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.cascadeVetoRecoveryDelay) { [weak self] in
             guard let self, self.isCascadingSlotClose,
@@ -13883,10 +13839,10 @@ final class SpaceWindowSlot: ObservableObject {
     /// cascade, without touching the persisted state that
     /// `handleWindowDidBecomeKey`'s cascade guard protects.
     ///
-    /// That guard drops mid-cascade key changes as teardown churn — but
-    /// `IDC_CLOSE_WINDOW` honors `beforeunload`, so a background Space's prompt
-    /// keeps its window on screen for as long as the user takes to answer, while
-    /// `activeSpaceId` stays frozen on the Space whose window already closed
+    /// That guard drops mid-cascade key changes as teardown churn — but the
+    /// cascade honors `beforeunload`, so a background Space's prompt keeps its
+    /// window on screen for as long as the user takes to answer, while
+    /// `activeSpaceId` stays frozen on the Space presented before
     /// (measured: 6.3s of wrong icon, since `recoverFromVetoedCascade` unfreezes
     /// it only after the answer).
     ///

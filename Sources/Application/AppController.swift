@@ -150,8 +150,8 @@ extension ApplicationState {
     }
 
     /// A normal Phi quit destroys the WebContents in Athena's hidden window.
-    /// Give the person a chance to keep Phi alive when that would disconnect
-    /// a page they are using in Athena. Paired updates drain Athena through
+    /// Give the person a chance to keep Phi alive before closing the tabs
+    /// they are using in Athena. Paired updates drain Athena through
     /// `holdForPairedUpdate` and skip this user-quit warning.
     @MainActor
     @objc(confirmAthenaPagesBeforeQuit)
@@ -163,21 +163,37 @@ extension ApplicationState {
         #endif
         let alert = NSAlert()
         alert.messageText = NSLocalizedString(
-            "athena.quit.pages.title",
-            value: "Athena is using Phi",
-            comment: "Quit warning when Athena has embedded Phi pages")
+            "common.quitConfirmation.title", value: "Are you sure you want to quit Phi?",
+            comment: "Quit confirmation title")
         alert.informativeText = NSLocalizedString(
             "athena.quit.pages.message",
-            value: "If you quit Phi, the pages currently open in Athena will disconnect.",
-            comment: "Quit warning when Athena has embedded Phi pages")
+            value: "Quitting Phi will also close all Phi tabs in Athena.",
+            comment: "Quit confirmation explaining what happens to Phi tabs in Athena")
         alert.addButton(withTitle: NSLocalizedString(
-            "athena.quit.pages.continue",
-            value: "Quit Phi",
-            comment: "Continue quitting Phi while Athena has embedded pages"))
+            "common.quitConfirmation.quitButton", value: "Quit", comment: "Quit"))
         alert.addButton(withTitle: NSLocalizedString(
-            "athena.quit.pages.cancel",
-            value: "Keep Phi Open",
-            comment: "Cancel quitting Phi while Athena has embedded pages"))
+            "common.quitConfirmation.cancelButton", value: "Cancel", comment: "Cancel"))
+        // A modal quit from AppKit can block the main queue which answers
+        // sidebar commands. Keep a slow decision from expiring those requests.
+        let channels = AgentDirectChannelRegistry.shared
+        channels.sidebarQuitPrompt(visible: true)
+        defer { channels.sidebarQuitPrompt(visible: false) }
+        #if ATHENA_LIVE_QA
+        // The signed, disposable browser has no UI. Its parent may request
+        // one refusal before checking the confirmed quit on the same tabs.
+        if ApplicationState.launchRole == .backgroundFixture {
+            let cancel = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("cancel-quit")
+            if FileManager.default.fileExists(atPath: cancel.path) {
+                try? FileManager.default.removeItem(at: cancel)
+                return false
+            }
+            // Outlast the five-second sidebar poll deadline on the main queue.
+            Thread.sleep(forTimeInterval: 6)
+            confirmedAthenaQuit = true
+            return true
+        }
+        #endif
         let confirmed = alert.runModal() == .alertFirstButtonReturn
         confirmedAthenaQuit = confirmed
         return confirmed
@@ -782,6 +798,8 @@ extension ApplicationState {
                 .prepareForPhiTermination()
         }
         MemoryUsageMonitor.shared.stop()
+        // Only this callback is past every veto, including beforeunload.
+        MainActor.assumeIsolated { AgentDirectChannelRegistry.shared.notifySidebarQuit() }
         AgentCDPListener.shared.stop()
         if let chromiumBridge {
             chromiumBridge.applicationWillTerminate(notification)

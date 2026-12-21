@@ -58105,7 +58105,7 @@
       }
     },
     "library.media.closePreview" : {
-      "comment" : "Library Media - Closes the screenshot preview and returns to the Media grid",
+      "comment" : "Library Media - Closes the media preview and returns to the Media grid",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -58136,6 +58136,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Could not copy the screenshot"
+          }
+        }
+      }
+    },
+    "library.media.copyFile" : {
+      "comment" : "Library Media - Copies a local file to the clipboard",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy"
           }
         }
       }
@@ -58201,61 +58213,61 @@
       }
     },
     "library.media.empty" : {
-      "comment" : "Library Media - Empty state title when no screenshots are kept",
+      "comment" : "Library Media - Empty state title when no media is available",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Screenshots"
+            "value" : "No Media"
           }
         }
       }
     },
     "library.media.emptyDetail" : {
-      "comment" : "Library Media - Empty state explanation of where screenshots come from",
+      "comment" : "Library Media - Explains how to choose sources for an empty grid",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Screenshots you take of a page are kept here, ready to edit again."
+            "value" : "Choose Media Sources to show Phi captures, system screenshots, images and videos."
           }
         }
       }
     },
     "library.media.loading" : {
-      "comment" : "Library Media - Shown while saved screenshots are read from disk",
+      "comment" : "Library Media - Shown while loading images and videos",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Screenshots…"
+            "value" : "Loading Media…"
           }
         }
       }
     },
     "library.media.next" : {
-      "comment" : "Library Media - Shows the older screenshot in the preview",
+      "comment" : "Library Media - Shows the older item in the preview",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Next Screenshot"
+            "value" : "Next Item"
           }
         }
       }
     },
     "library.media.noSearchResults" : {
-      "comment" : "Library Media - Shown when no screenshot's page title or URL matches the search",
+      "comment" : "Library Media - No items match the search",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Matching Screenshots"
+            "value" : "No Matching Media"
           }
         }
       }
@@ -58268,6 +58280,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This screenshot could not be opened."
+          }
+        }
+      }
+    },
+    "library.media.openFile" : {
+      "comment" : "Library Media - Opens a local file in its default app",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open"
           }
         }
       }
@@ -58285,25 +58309,37 @@
       }
     },
     "library.media.previous" : {
-      "comment" : "Library Media - Shows the newer screenshot in the preview",
+      "comment" : "Library Media - Shows the newer item in the preview",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Previous Screenshot"
+            "value" : "Previous Item"
+          }
+        }
+      }
+    },
+    "library.media.reveal" : {
+      "comment" : "Library Media - Reveals a local file in Finder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show in Finder"
           }
         }
       }
     },
     "library.media.search" : {
-      "comment" : "Library Media - Placeholder for searching screenshots by page title or URL",
+      "comment" : "Library Media - Search by file name, page title or URL",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Search Screenshots"
+            "value" : "Search Media"
           }
         }
       }
@@ -58316,6 +58352,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share"
+          }
+        }
+      }
+    },
+    "library.media.sources.desktop" : {
+      "comment" : "Library Media - Source for images and videos on the Desktop",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desktop"
+          }
+        }
+      }
+    },
+    "library.media.sources.documents" : {
+      "comment" : "Library Media - Source for images and videos in the Documents folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documents"
+          }
+        }
+      }
+    },
+    "library.media.sources.downloads" : {
+      "comment" : "Library Media - Source for images and videos in the Downloads folder",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloads"
+          }
+        }
+      }
+    },
+    "library.media.sources.phiCaptures" : {
+      "comment" : "Library Media - Source for editable screenshots taken in Phi",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi Captures"
+          }
+        }
+      }
+    },
+    "library.media.sources.screenshots" : {
+      "comment" : "Library Media - Source for macOS screenshots in all three folders",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Screenshots"
+          }
+        }
+      }
+    },
+    "library.media.sources.title" : {
+      "comment" : "Library Media - Menu for choosing which local media to show",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Media Sources"
+          }
+        }
+      }
+    },
+    "library.media.unavailable" : {
+      "comment" : "Library Media - %@ lists inaccessible folders",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t access %@. Check Files and Folders in System Settings."
           }
         }
       }

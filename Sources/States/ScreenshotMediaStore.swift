@@ -59,6 +59,7 @@ final class ScreenshotMediaStore {
     private(set) var items: [Item] = []
     private(set) var isLoaded = false
     let root: URL
+    let sources: LibraryMediaSources
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     /// The newest snapshot waiting per item, with the document it shows.
     @ObservationIgnored private var pendingPreviews: [UUID: (snapshot: ScreenshotSnapshot, document: ScreenshotMediaDocument)] = [:]
@@ -66,8 +67,9 @@ final class ScreenshotMediaStore {
 
     nonisolated static let previewMaxDimension = 800
 
-    init(root: URL) {
+    init(root: URL, sources: LibraryMediaSources? = nil) {
         self.root = root
+        self.sources = sources ?? LibraryMediaSources()
     }
 
     nonisolated func folderURL(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }

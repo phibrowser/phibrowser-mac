@@ -7,8 +7,7 @@ import XCTest
 
 final class SidebarLibraryButtonTests: XCTestCase {
     @MainActor
-    func testLibraryOpensFromTheButtonNextToProfile() {
-        continueAfterFailure = false
+    private func libraryApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += [
             "-uitest", "1", "-skip-onboarding", "-layoutMode", "balanced",
@@ -19,6 +18,40 @@ final class SidebarLibraryButtonTests: XCTestCase {
             "-oneTimePopoverShown.sidebarBottomBarArrange", "YES",
             "--user-data-dir=\(NSTemporaryDirectory())PhiLibraryUITest-\(UUID().uuidString)",
         ]
+        return app
+    }
+
+    @MainActor
+    func testMediaSourcesAreReachableNextToSearchWithNoSourcesSelected() {
+        continueAfterFailure = false
+        let app = libraryApp()
+        app.launchArguments += ["-library.media.sources", "()", "-AppleLanguages", "(en)"]
+        app.launch()
+        defer { app.terminate() }
+        let library = app.buttons["sidebar.libraryButton"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 120))
+        app.activate()
+        library.click()
+        let media = app.buttons["Media"].firstMatch
+        XCTAssertTrue(media.waitForExistence(timeout: 5))
+        media.click()
+        let sources = app.descendants(matching: .any).matching(identifier: "library.media.sources").firstMatch
+        XCTAssertTrue(sources.waitForExistence(timeout: 5))
+        let search = app.searchFields["Search Media"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(sources.frame.minX, search.frame.maxX)
+        XCTAssertEqual(sources.frame.midY, search.frame.midY, accuracy: 3)
+        sources.click()
+        for title in ["Phi Captures", "System Screenshots", "Downloads", "Desktop", "Documents"] {
+            XCTAssertTrue(app.menuItems[title].firstMatch.waitForExistence(timeout: 3), title)
+        }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    @MainActor
+    func testLibraryOpensFromTheButtonNextToProfile() {
+        continueAfterFailure = false
+        let app = libraryApp()
         app.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch

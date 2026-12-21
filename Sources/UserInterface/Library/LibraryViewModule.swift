@@ -69,7 +69,7 @@ final class LibraryViewModule: NSViewController {
 
         /// Moves the preview through Media in grid order; false when there is no preview.
         @discardableResult
-        func stepMediaPreview(by offset: Int, in items: [ScreenshotMediaStore.Item]) -> Bool {
+        func stepMediaPreview<Item: Identifiable>(by offset: Int, in items: [Item]) -> Bool where Item.ID == UUID {
             guard let mediaPreview else { return false }
             if let index = items.firstIndex(where: { $0.id == mediaPreview }), items.indices.contains(index + offset) {
                 self.mediaPreview = items[index + offset].id
@@ -130,9 +130,9 @@ final class LibraryViewModule: NSViewController {
             if event.keyCode == 53, modifiers.isEmpty, self.closeMediaPreview() {
                 return nil
             }
-            if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty,
+            if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty, self.navigationState.mediaPreview != nil,
                self.navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
-                                                     in: ScreenshotMediaStore.shared.items(matching: self.navigationState.mediaQuery)) {
+                                                     in: ScreenshotMediaStore.shared.libraryItems(matching: self.navigationState.mediaQuery)) {
                 return nil
             }
             guard self.navigationState.selection == .spaces, modifiers == .command,
@@ -142,7 +142,7 @@ final class LibraryViewModule: NSViewController {
         }
     }
 
-    /// Escape and dismissal close the screenshot preview before the Library itself.
+    /// Escape and dismissal close the media preview before the Library itself.
     @discardableResult
     func closeMediaPreview() -> Bool {
         guard navigationState.mediaPreview != nil else { return false }
@@ -335,7 +335,7 @@ private struct LibraryContentView: View {
     @ViewBuilder
     private var mediaPreview: some View {
         if selection == .media, let id = navigationState.mediaPreview {
-            let items = ScreenshotMediaStore.shared.items(matching: navigationState.mediaQuery)
+            let items = ScreenshotMediaStore.shared.libraryItems(matching: navigationState.mediaQuery)
             LibraryMediaPreview(store: .shared, items: items, id: id,
                                 topInset: presentation == .standalone ? Self.titlebarClearance : 0,
                                 close: {

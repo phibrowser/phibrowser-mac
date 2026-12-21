@@ -526,6 +526,11 @@ class WebContentContainerViewController: NSViewController {
     private(set) var transcriptDockView: AgentTranscriptDockView?
     private var transcriptDockEdge: AgentTranscriptDockEdge?
 
+    /// Library beside the page where there is no tab sidebar to cover.
+    /// Owned by `LibrarySidebarController`; see `attachLibraryDock`.
+    private(set) weak var libraryDockView: NSView?
+    static let libraryDockWidth: CGFloat = 300
+
     /// Window-level chrome for the extension side panel NSView adopted from
     /// Chromium: one per window, beside the per-tab content stack, so the
     /// panel survives tab switches without joining per-tab view churn.
@@ -868,6 +873,30 @@ class WebContentContainerViewController: NSViewController {
         updateLayoutForMode()
     }
 
+    /// Puts Library at the page area's leading edge, below the tab strip, and moves the page over.
+    func attachLibraryDock(_ dock: NSView) {
+        guard libraryDockView !== dock || dock.superview !== view else { return }
+        if let libraryDockView { removeLibraryDock(libraryDockView) }
+        dock.removeFromSuperview()
+        libraryDockView = dock
+        dock.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dock, positioned: .below, relativeTo: windowDragNotch)
+        remakeContentLayout()
+    }
+
+    func detachLibraryDock() {
+        guard let dock = libraryDockView else { return }
+        removeLibraryDock(dock)
+        libraryDockView = nil
+        remakeContentLayout()
+    }
+
+    /// The dock's width is a constraint on the view itself, which would follow it into the sidebar.
+    private func removeLibraryDock(_ dock: NSView) {
+        dock.snp.removeConstraints()
+        dock.removeFromSuperview()
+    }
+
     func detachTranscriptDock() {
         guard let dock = transcriptDockView else { return }
         dock.removeFromSuperview()
@@ -878,21 +907,27 @@ class WebContentContainerViewController: NSViewController {
     }
 
     /// Single owner of `contentContainer`'s outer constraints: below the tab
-    /// strip (once created), beside the extension side panel (when attached)
-    /// and beside/above the transcript dock (when attached). Every path that
-    /// changes any of those edges funnels here so no remake can drop
-    /// another's constraint. Right-edge order: [content | extension side
-    /// panel | right transcript dock].
+    /// strip (once created), beside the Library dock and the extension side
+    /// panel (when attached) and beside/above the transcript dock (when
+    /// attached). Every path that changes any of those edges funnels here so
+    /// no remake can drop another's constraint. Left-edge order: [Library
+    /// dock | content]. Right-edge order: [content | extension side panel |
+    /// right transcript dock].
     private func remakeContentLayout() {
         let panelView = extensionSidePanelView?.superview === view
             ? extensionSidePanelView : nil
+        let libraryDock = libraryDockView?.superview === view ? libraryDockView : nil
         contentContainer.snp.remakeConstraints { make in
             if let bar = tabStripBarController?.view, bar.superview === view {
                 make.top.equalTo(bar.snp.bottom)
             } else {
                 make.top.equalToSuperview()
             }
-            make.leading.equalToSuperview()
+            if let libraryDock {
+                make.leading.equalTo(libraryDock.snp.trailing)
+            } else {
+                make.leading.equalToSuperview()
+            }
             if let panelView {
                 // A docked panel separates the page card (4pt inset inside
                 // splitViewContainer, see updateLeftContainerStyle) exactly
@@ -925,6 +960,11 @@ class WebContentContainerViewController: NSViewController {
                 }
                 make.bottom.equalToSuperview()
             }
+        }
+        libraryDock?.snp.remakeConstraints { make in
+            make.leading.equalToSuperview()
+            make.top.bottom.equalTo(contentContainer)
+            make.width.equalTo(Self.libraryDockWidth)
         }
         if let dock = transcriptDockView, let edge = transcriptDockEdge {
             dock.updateLayout(contentLayout, leadingInset: pageAreaInsets.leading, trailingInset: pageAreaInsets.trailing)

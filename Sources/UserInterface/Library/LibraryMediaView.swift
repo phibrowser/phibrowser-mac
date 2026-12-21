@@ -31,6 +31,8 @@ struct LibraryMediaView: View {
     let store: ScreenshotMediaStore
     @Binding var query: String
     let isPreviewing: Bool
+    /// Beside the page in the Library sidebar: narrow margins and tiles.
+    let compact: Bool
     let open: (UUID) -> Void
     let openPage: (String) -> Void
     let preview: (UUID) -> Void
@@ -38,6 +40,7 @@ struct LibraryMediaView: View {
     @State private var pendingDeletion: UUID?
 
     private var sources: LibraryMediaSources { store.sources }
+    private var margin: CGFloat { compact ? 10 : 20 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,8 +50,8 @@ struct LibraryMediaView: View {
                 sourceMenu
             }
             .frame(maxWidth: 600)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, margin)
+            .padding(.vertical, compact ? 10 : 16)
             .disabled(isPreviewing)
 
             if sources.needsSetup {
@@ -63,7 +66,7 @@ struct LibraryMediaView: View {
                 Text(String(format: NSLocalizedString("library.media.unavailable", value: "Couldn’t access %@. Check Files and Folders in System Settings.", comment: "Library Media - %@ lists inaccessible folders"), names.formatted()))
                     .font(.callout)
                     .themedForeground(.textSecondary)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, margin)
                     .padding(.bottom, 12)
             }
             grid(store.libraryItems(matching: query))
@@ -133,8 +136,13 @@ struct LibraryMediaView: View {
                 sourceToggle(source)
             }
         } label: {
-            Label(NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show"),
-                  systemImage: "line.3.horizontal.decrease.circle")
+            let title = NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show")
+            if compact {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .accessibilityLabel(title)
+            } else {
+                Label(title, systemImage: "line.3.horizontal.decrease.circle")
+            }
         }
         .fixedSize()
         .controlSize(.large)
@@ -164,7 +172,8 @@ struct LibraryMediaView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 110 : 180, maximum: 260), spacing: compact ? 8 : 12)],
+                          spacing: compact ? 8 : 12) {
                     ForEach(items) { item in
                         Group {
                             switch item {
@@ -181,8 +190,8 @@ struct LibraryMediaView: View {
                         .onTapGesture { preview(item.id) }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                .padding(.horizontal, margin)
+                .padding(.bottom, margin)
             }
         }
     }

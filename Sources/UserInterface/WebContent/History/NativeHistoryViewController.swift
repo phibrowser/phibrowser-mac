@@ -22,13 +22,16 @@ final class NativeHistoryViewController: NSViewController {
     private let model: NativeHistoryModel
     private let restricted: Bool
     private let host: Host
+    private let compact: Bool
     private var changeObserver: NSObjectProtocol?
     private var archiveObserver: NSObjectProtocol?
     private var profileSubscription: AnyCancellable?
 
-    init(browserState: BrowserState, initialTab: NativeHistoryTab, host: Host) {
+    /// `compact` fits the page to a sidebar's width.
+    init(browserState: BrowserState, initialTab: NativeHistoryTab, host: Host, compact: Bool = false) {
         restricted = browserState.isIncognito
         self.host = host
+        self.compact = compact
         model = Self.makeModel(browserState)
         model.setTab(initialTab)
         super.init(nibName: nil, bundle: nil)
@@ -79,8 +82,12 @@ final class NativeHistoryViewController: NSViewController {
             view.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
         }
         let hostingView = NSHostingView(rootView: NativeHistoryView(
-            model: model, restricted: restricted,
+            model: model, restricted: restricted, compact: compact,
             presentDeleteConfirmation: { [weak self] request in self?.presentDeleteConfirmation(request) }))
+        if compact {
+            // The sidebar sets the width; the page must not push it wider.
+            hostingView.sizingOptions = []
+        }
         view.addSubview(hostingView)
         hostingView.snp.makeConstraints { make in
             make.edges.equalToSuperview()

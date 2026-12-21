@@ -60984,6 +60984,18 @@
         }
       }
     },
+    "library.navigation.backToTabs" : {
+      "comment" : "Library sidebar - Closes Library and shows the tabs it covers",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Tabs"
+          }
+        }
+      }
+    },
     "library.navigation.close" : {
       "comment" : "Library - Close button label",
       "extractionState" : "manual",
@@ -61040,6 +61052,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繼續瀏覽"
+          }
+        }
+      }
+    },
+    "library.navigation.closeLibrary" : {
+      "comment" : "Library sidebar - Closes Library beside the page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Library"
           }
         }
       }

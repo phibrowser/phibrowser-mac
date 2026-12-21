@@ -3663,8 +3663,7 @@ extension AppController {
         if item.action == #selector(toggleSidebar(_:))
             || item.action == #selector(toggleChatbar(_:)) {
             guard let currentWindow = NSApp.keyWindow ?? NSApp.mainWindow,
-                  let sessionController = currentWindow.windowController as? SpaceSessionWindowController,
-                  !sessionController.isLibraryOverlayVisible else {
+                  currentWindow.windowController is SpaceSessionWindowController else {
                 return false
             }
         }

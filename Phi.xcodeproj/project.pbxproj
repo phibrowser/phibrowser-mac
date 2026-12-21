@@ -779,7 +779,7 @@
 		E5D553F47E94B2C3D0D47B80 /* SharedDeviceItemPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5DCACBCF83341337201273 /* SharedDeviceItemPublisher.swift */; };
 		E6286B95132C8EB3B8FCBE48 /* PhiHybridClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686180214AA06E31EB555BEB /* PhiHybridClock.swift */; };
 		E6286B95132C8EB3B8FCBE49 /* PhiDefaultSpaceMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686180214AA06E31EB555BEC /* PhiDefaultSpaceMirror.swift */; };
-		EA9211000000000000000001 /* LibraryOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibraryOverlayController.swift */; };
+		EA9211000000000000000001 /* LibrarySidebarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibrarySidebarController.swift */; };
 		EA9211180000000000000001 /* LibrarySpacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000002 /* LibrarySpacesView.swift */; };
 		7A3D4E5F0000000000000003 /* LibraryMediaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3D4E5F0000000000000004 /* LibraryMediaView.swift */; };
 		EA9211180000000000000003 /* LibrarySpaceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211180000000000000004 /* LibrarySpaceCard.swift */; };
@@ -1728,7 +1728,7 @@
 		E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromiumHistoryProvider.swift; sourceTree = "<group>"; };
 		E6F87A73A956B5A8B0CD9F91 /* PhiProfileLocalAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhiProfileLocalAccess.swift; sourceTree = "<group>"; };
 		E7E68858944AD8A9C4621AB0 /* NativeHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHistoryView.swift; sourceTree = "<group>"; };
-		EA9211000000000000000002 /* LibraryOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryOverlayController.swift; sourceTree = "<group>"; };
+		EA9211000000000000000002 /* LibrarySidebarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySidebarController.swift; sourceTree = "<group>"; };
 		EA9211180000000000000002 /* LibrarySpacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpacesView.swift; sourceTree = "<group>"; };
 		7A3D4E5F0000000000000004 /* LibraryMediaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryMediaView.swift; sourceTree = "<group>"; };
 		EA9211180000000000000004 /* LibrarySpaceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySpaceCard.swift; sourceTree = "<group>"; };
@@ -1932,7 +1932,7 @@
 			children = (
 				3751E246305D18AE004D82C7 /* LibraryViewModule.swift */,
 				EA9211210000000000000002 /* LibraryWindowController.swift */,
-				EA9211000000000000000002 /* LibraryOverlayController.swift */,
+				EA9211000000000000000002 /* LibrarySidebarController.swift */,
 				7A3D4E5F0000000000000004 /* LibraryMediaView.swift */,
 				3751E6B5305D39B8004D82C7 /* Space */,
 			);
@@ -4629,7 +4629,7 @@
 				EA9211180000000000000003 /* LibrarySpaceCard.swift in Sources */,
 				EA9211180000000000000001 /* LibrarySpacesView.swift in Sources */,
 				7A3D4E5F0000000000000003 /* LibraryMediaView.swift in Sources */,
-				EA9211000000000000000001 /* LibraryOverlayController.swift in Sources */,
+				EA9211000000000000000001 /* LibrarySidebarController.swift in Sources */,
 				5B0000010000000000000003 /* ServiceBrokerClient.swift in Sources */,
 				AB7090710000000000000002 /* SiteMemoryService.swift in Sources */,
 				5B0000010000000000000004 /* ServiceBrokerHTTPConnection.swift in Sources */,

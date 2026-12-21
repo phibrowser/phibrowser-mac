@@ -47,6 +47,12 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         return item.viewController.view.frame.width
     }
 
+    /// Widens a hosted window's sidebar to at least `width` until set to nil, without storing it.
+    func setTemporaryMinimumSidebarWidth(_ width: CGFloat?) {
+        guard isHosted else { return }
+        shellSplit?.temporaryMinimumWidth = width
+    }
+
     var sidebarCollapsedPublisher: AnyPublisher<Bool, Never> {
         if isHosted, let shellSplit { return shellSplit.sidebarCollapsedPublisher }
         return sidebarGeometryChanges

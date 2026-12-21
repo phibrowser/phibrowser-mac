@@ -211,6 +211,22 @@ final class ShellSplitViewController: NSViewController {
         return splitView.geometry.effectiveWidth(inContainerOfWidth: containerWidth)
     }
 
+    /// A floor under the column's width that is not the user's: Library
+    /// widens the column it covers. It is never stored as the column's width.
+    var temporaryMinimumWidth: CGFloat? {
+        didSet {
+            guard oldValue != temporaryMinimumWidth, isViewLoaded else { return }
+            applyState()
+        }
+    }
+
+    /// `sidebarWidth` without `temporaryMinimumWidth`: the width to remember for the window.
+    var userSidebarWidth: CGFloat {
+        guard temporaryMinimumWidth != nil else { return sidebarWidth }
+        guard isViewLoaded, !transitions.isCollapsed else { return 0 }
+        return ShellSplitGeometry.effectiveWidth(preferred: preferredWidth, inContainerOfWidth: containerWidth)
+    }
+
     func toggleSidebar(_ collapsed: Bool? = nil) {
         setSidebarCollapsed(collapsed ?? !isSidebarCollapsed, animated: true)
     }
@@ -299,7 +315,7 @@ final class ShellSplitViewController: NSViewController {
         if let drag = dividerDrag {
             geometry.preferredWidth = drag.width
         } else if transitions.flight?.collapsing != true {
-            geometry.preferredWidth = preferredWidth
+            geometry.preferredWidth = max(preferredWidth, temporaryMinimumWidth ?? 0)
         }
         geometry.columnTakesPageSpace = transitions.columnTakesPageSpace
         splitView.geometry = geometry

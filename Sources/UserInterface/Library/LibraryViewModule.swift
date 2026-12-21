@@ -11,8 +11,13 @@ import SwiftUI
 /// Owns Library navigation and content independently of its window presentation.
 final class LibraryViewModule: NSViewController {
     enum Presentation {
-        case embedded, standalone
+        /// In the browser window beside the page: over the tab sidebar, or docked where there is none.
+        case sidebar
+        case standalone
     }
+
+    /// Tags the sidebar presentation's root so its search fields claim Find only while it has focus.
+    static let sidebarRootIdentifier = NSUserInterfaceItemIdentifier("library.sidebarRoot")
 
     enum Section: Int, CaseIterable {
         /// Mirage's Folio library page, hosted in the pane as the window's
@@ -66,6 +71,10 @@ final class LibraryViewModule: NSViewController {
         var sidebarCollapsed = false
         var mediaPreview: UUID?
         var mediaQuery = ""
+        /// Sidebar presentation: room left above the rail for the window controls.
+        var topInset: CGFloat = 0
+        /// Sidebar presentation: Library covers the tab sidebar, so closing it shows the tabs again.
+        var coversTabs = false
 
         /// Moves the preview through Media in grid order; false when there is no preview.
         @discardableResult
@@ -83,9 +92,16 @@ final class LibraryViewModule: NSViewController {
     private let presentation: Presentation
     private let downloadsManager = DownloadsManager(profileIds: [])
     private var keyMonitor: Any?
+    /// The Library yields to its browser: a page it opened, or a Folio link that became a tab.
     var onDismiss: (() -> Void)?
+    /// Sidebar presentation: the close button, and Escape while Library has focus.
+    var onClose: (() -> Void)?
+    /// Sidebar presentation: the page area in window coordinates, where the media preview and editor show.
+    var pageArea: (() -> NSRect?)?
+    /// Sidebar presentation: the panel showing the media preview, whose keys Library handles too.
+    weak var previewWindow: NSWindow?
 
-    init(browserState: BrowserState, presentation: Presentation = .embedded) {
+    init(browserState: BrowserState, presentation: Presentation) {
         self.browserState = browserState
         self.presentation = presentation
         super.init(nibName: nil, bundle: nil)
@@ -97,15 +113,17 @@ final class LibraryViewModule: NSViewController {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
-    override var acceptsFirstResponder: Bool { presentation == .standalone }
+    override var acceptsFirstResponder: Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        guard presentation == .standalone else {
-            super.mouseDown(with: event)
-            return
-        }
         // Unhandled blank-area clicks must end editing without closing Library.
         view.window?.makeFirstResponder(self)
+    }
+
+    /// Whether keyboard focus is inside Library rather than on the page beside it.
+    var ownsFocus: Bool {
+        guard let responder = viewIfLoaded?.window?.firstResponder else { return false }
+        return responder === self || (responder as? NSView)?.isDescendant(of: view) == true
     }
 
     override func loadView() {
@@ -117,29 +135,65 @@ final class LibraryViewModule: NSViewController {
         }, browserState: browserState, presentation: presentation,
                                          downloadsManager: downloadsManager,
                                          openMedia: { [weak self] id in self?.openMedia(id) },
-                                         openMediaPage: { [weak self] url in self?.openMediaPage(url) }) { [weak self] in
+                                         openMediaPage: { [weak self] url in self?.openMediaPage(url) },
+                                         close: { [weak self] in self?.onClose?() }) { [weak self] in
             self?.onDismiss?()
         }
         let host = ThemedHostingController(rootView: content, themeSource: browserState.themeContext)
         addChild(host)
+        if presentation == .sidebar {
+            // The sidebar's width is the column's or the dock's to set, never the content's.
+            host.sizingOptions = []
+            host.view.identifier = Self.sidebarRootIdentifier
+        }
         view = host.view
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = self.viewIfLoaded?.window, window.isVisible,
-                  event.window === window else { return event }
-            let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-            if event.keyCode == 53, modifiers.isEmpty, self.closeMediaPreview() {
+                  event.window === window || (event.window != nil && event.window === self.previewWindow) else { return event }
+            return self.handleKeyDown(event, in: window)
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.keyCode == 53, modifiers.isEmpty, closeMediaPreview() {
+            return nil
+        }
+        if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty, navigationState.mediaPreview != nil,
+           navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
+                                            in: ScreenshotMediaStore.shared.libraryItems(matching: navigationState.mediaQuery)) {
+            return nil
+        }
+        switch presentation {
+        case .sidebar:
+            // Beside a live page, Library takes Escape only while it has focus.
+            guard event.keyCode == 53, modifiers.isEmpty, event.window === window, ownsFocus else { return event }
+            if let handle = window.firstResponder as? LibrarySpaceDragHandle.Handle, handle.isDragging {
+                handle.cancelOperation(nil)
                 return nil
             }
-            if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty, self.navigationState.mediaPreview != nil,
-               self.navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
-                                                     in: ScreenshotMediaStore.shared.libraryItems(matching: self.navigationState.mediaQuery)) {
-                return nil
+            // Let inline editors consume Escape to cancel their draft first.
+            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+                return event
             }
-            guard self.navigationState.selection == .spaces, modifiers == .command,
+            onClose?()
+            return nil
+        case .standalone:
+            guard navigationState.selection == .spaces, modifiers == .command,
                   event.charactersIgnoringModifiers?.lowercased() == "f" else { return event }
             // Spaces has no search; keep Find from reaching the browser behind Library.
             return nil
         }
+    }
+
+    /// The media preview for the sidebar presentation, which shows it over the page instead of inside the sidebar.
+    func makeMediaPreviewController() -> NSViewController {
+        let layer = LibraryMediaPreviewLayer(navigationState: navigationState, topInset: 0,
+                                             edit: { [weak self] id in self?.openMedia(id) },
+                                             openPage: { [weak self] url in self?.openMediaPage(url) })
+        let host = ThemedHostingController(rootView: layer, themeSource: browserState.themeContext)
+        host.sizingOptions = []
+        return host
     }
 
     /// Escape and dismissal close the media preview before the Library itself.
@@ -155,9 +209,12 @@ final class LibraryViewModule: NSViewController {
         guard let window = view.window else { return }
         let insets: NSEdgeInsets
         switch presentation {
-        case .embedded:
-            let inset = LibraryOverlayController.cardInset + LibraryMediaPreview.panelInset
-            insets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        case .sidebar:
+            // The editor takes the preview's card over the page area.
+            guard let area = pageArea?(), let bounds = window.contentView?.bounds else { return }
+            let inset = LibraryMediaPreview.panelInset
+            insets = NSEdgeInsets(top: bounds.maxY - area.maxY + inset, left: area.minX - bounds.minX + inset,
+                                  bottom: area.minY - bounds.minY + inset, right: bounds.maxX - area.maxX + inset)
         case .standalone:
             let inset = LibraryMediaPreview.panelInset
             insets = NSEdgeInsets(top: LibraryContentView.titlebarClearance + inset, left: inset, bottom: inset, right: inset)
@@ -174,6 +231,20 @@ final class LibraryViewModule: NSViewController {
     }
 }
 
+extension NSView {
+    /// Beside a page, as in the Library sidebar, keyboard shortcuts belong to the page unless this view's Library has focus.
+    var ownsLibraryShortcuts: Bool {
+        var ancestor = superview
+        while let view = ancestor, view.identifier != LibraryViewModule.sidebarRootIdentifier {
+            ancestor = view.superview
+        }
+        guard let root = ancestor else { return true }
+        let responder = window?.firstResponder
+        let focused = (responder as? NSView) ?? (responder as? NSViewController)?.viewIfLoaded
+        return focused?.isDescendant(of: root) == true
+    }
+}
+
 private struct LibraryContentView: View {
     let navigationState: LibraryViewModule.NavigationState
     let openInNewWindow: () -> Void
@@ -182,6 +253,7 @@ private struct LibraryContentView: View {
     let downloadsManager: DownloadsManager
     let openMedia: (UUID) -> Void
     let openMediaPage: (String) -> Void
+    let close: () -> Void
     let dismiss: () -> Void
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
@@ -249,24 +321,18 @@ private struct LibraryContentView: View {
                     }
                 }
                 .background(color(.windowBackground.withAlphaComponent(1)))
-                .overlay { mediaPreview.ignoresSafeArea(.container, edges: .top) }
+                .overlay {
+                    LibraryMediaPreviewLayer(navigationState: navigationState, topInset: Self.titlebarClearance,
+                                             edit: openMedia, openPage: openMediaPage)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
             } else {
+                // The sidebar's own backdrop shows through, as it does behind the tabs.
                 HStack(spacing: 0) {
-                    navigation(compact: false)
-                        .frame(width: 136)
-                    Rectangle()
-                        .fill(color(.separator))
-                        .frame(width: 1)
+                    rail
                     content
                 }
-                .background(color(.windowBackground.withAlphaComponent(1)))
-                .overlay { mediaPreview }
-                .clipShape(.rect(cornerRadius: 14))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(color(.border), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
+                .padding(.top, navigationState.topInset)
             }
         }
         .themedForeground(.textPrimary)
@@ -296,11 +362,12 @@ private struct LibraryContentView: View {
     private var content: some View {
         VStack(spacing: 0) {
             if selection == .downloads {
-                AllDownloadsListView(downloadsManager: downloadsManager)
+                AllDownloadsListView(downloadsManager: downloadsManager, compact: presentation == .sidebar)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selection == .media {
                 LibraryMediaView(store: .shared, query: Bindable(navigationState).mediaQuery,
                                  isPreviewing: navigationState.mediaPreview != nil,
+                                 compact: presentation == .sidebar,
                                  open: openMedia, openPage: openMediaPage) { id in
                     withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                         navigationState.mediaPreview = id
@@ -309,13 +376,11 @@ private struct LibraryContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
             } else if selection == .history {
-                LibraryHistoryPane(browserState: browserState, dismiss: dismiss)
+                LibraryHistoryPane(browserState: browserState, compact: presentation == .sidebar, dismiss: dismiss)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
             } else if selection == .folio {
-                LibraryFolioPane(browserState: browserState,
-                                 staysOpen: presentation == .standalone,
-                                 dismiss: dismiss)
+                LibraryFolioPane(browserState: browserState, dismiss: dismiss)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // Keep the page below the window controls, as the Spaces cards are.
                     .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
@@ -327,27 +392,76 @@ private struct LibraryContentView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            color(.contentOverlayBackground)
+            if presentation == .standalone {
+                color(.contentOverlayBackground)
+            }
         }
         .clipped()
     }
 
-    @ViewBuilder
-    private var mediaPreview: some View {
-        if selection == .media, let id = navigationState.mediaPreview {
-            let items = ScreenshotMediaStore.shared.libraryItems(matching: navigationState.mediaQuery)
-            LibraryMediaPreview(store: .shared, items: items, id: id,
-                                topInset: presentation == .standalone ? Self.titlebarClearance : 0,
-                                close: {
-                                    withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12)) {
-                                        navigationState.mediaPreview = nil
-                                    }
-                                },
-                                step: { navigationState.stepMediaPreview(by: $0, in: items) },
-                                edit: openMedia,
-                                openPage: openMediaPage)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+    private static let railWidth: CGFloat = 52
+
+    /// The sidebar presentation's sections, with opening the Library window and closing below them.
+    private var rail: some View {
+        VStack(spacing: 6) {
+            ForEach(LibraryViewModule.Section.allCases.filter(isAvailable), id: \.self) { section in
+                railButton(symbol: section.symbol, title: section.title, isSelected: selection == section,
+                           isHovered: hoveredSection == section,
+                           bounces: selectionAnimationTriggers[section, default: 0]) {
+                    selectionAnimationTriggers[section, default: 0] += 1
+                    selection = section
+                }
+                .onHover { hovering in
+                    if hovering {
+                        hoveredSection = section
+                    } else if hoveredSection == section {
+                        hoveredSection = nil
+                    }
+                }
+                .scaleEffect(!reduceMotion && hoveredSection == section ? 1.04 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveredSection == section)
+                .accessibilityAddTraits(selection == section ? [.isSelected] : [])
+            }
+            Spacer(minLength: 12)
+            railButton(symbol: "arrow.up.forward.square",
+                       title: NSLocalizedString("library.navigation.openInNewWindow", value: "Open Library in New Window", comment: "Profile menu - Opens Library in a separate window"),
+                       isSelected: false, isHovered: false, bounces: 0, action: openInNewWindow)
+                .accessibilityIdentifier("library.openInNewWindow")
+            railButton(symbol: navigationState.coversTabs ? "chevron.backward" : "xmark",
+                       title: navigationState.coversTabs
+                           ? NSLocalizedString("library.navigation.backToTabs", value: "Back to Tabs", comment: "Library sidebar - Closes Library and shows the tabs it covers")
+                           : NSLocalizedString("library.navigation.closeLibrary", value: "Close Library", comment: "Library sidebar - Closes Library beside the page"),
+                       isSelected: false, isHovered: false, bounces: 0, action: close)
+                .accessibilityIdentifier("library.close")
         }
+        .padding(.vertical, 10)
+        .frame(width: Self.railWidth)
+        .frame(maxHeight: .infinity)
+        .onHover { if !$0 { hoveredSection = nil } }
+        .onDisappear { hoveredSection = nil }
+    }
+
+    private func railButton(symbol: String, title: String, isSelected: Bool, isHovered: Bool, bounces: Int,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(color(.themeColor))
+                .symbolEffect(.bounce, options: .speed(1.6), value: reduceMotion ? 0 : bounces)
+                .frame(width: 38, height: 38)
+                .background {
+                    RoundedRectangle(cornerRadius: 9)
+                        .fill(isSelected ? color(.themeColor).opacity(appearance.isDark ? 0.22 : 0.12) : Color.clear)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9)
+                                .fill(color(.hover).opacity(isHovered ? 1 : 0))
+                        }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private var floatingSidebar: some View {
@@ -458,21 +572,15 @@ private struct LibraryContentView: View {
     }
 
     private func sidebarButton(floating: Bool) -> some View {
-        let title = presentation == .embedded
-            ? NSLocalizedString("library.navigation.openInNewWindow", value: "Open Library in New Window", comment: "Profile menu - Opens Library in a separate window")
-            : floating
-                ? NSLocalizedString("library.navigation.showSidebar", value: "Show Sidebar", comment: "Library - Tooltip and accessibility label for expanding the navigation sidebar")
-                : NSLocalizedString("library.navigation.hideSidebar", value: "Hide Sidebar", comment: "Library - Tooltip and accessibility label for collapsing the navigation sidebar")
+        let title = floating
+            ? NSLocalizedString("library.navigation.showSidebar", value: "Show Sidebar", comment: "Library - Tooltip and accessibility label for expanding the navigation sidebar")
+            : NSLocalizedString("library.navigation.hideSidebar", value: "Hide Sidebar", comment: "Library - Tooltip and accessibility label for collapsing the navigation sidebar")
         return Button {
-            if presentation == .embedded {
-                openInNewWindow()
-            } else {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                    navigationState.sidebarCollapsed = !floating
-                }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                navigationState.sidebarCollapsed = !floating
             }
         } label: {
-            Image(systemName: presentation == .embedded ? "arrow.up.forward.square" : "sidebar.left")
+            Image(systemName: "sidebar.left")
                 .font(.system(size: 17))
                 .foregroundStyle(color(.themeColor))
                 .frame(width: 32, height: 32)
@@ -481,17 +589,44 @@ private struct LibraryContentView: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
-        .accessibilityIdentifier(presentation == .embedded ? "library.openInNewWindow" : floating ? "library.showSidebar" : "library.hideSidebar")
+        .accessibilityIdentifier(floating ? "library.showSidebar" : "library.hideSidebar")
+    }
+}
+
+/// The open Media item, over the content it was opened from: the standalone window's, or the page beside the sidebar.
+struct LibraryMediaPreviewLayer: View {
+    let navigationState: LibraryViewModule.NavigationState
+    let topInset: CGFloat
+    let edit: (UUID) -> Void
+    let openPage: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if navigationState.selection == .media, let id = navigationState.mediaPreview {
+            let items = ScreenshotMediaStore.shared.libraryItems(matching: navigationState.mediaQuery)
+            LibraryMediaPreview(store: .shared, items: items, id: id, topInset: topInset,
+                                close: {
+                                    withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12)) {
+                                        navigationState.mediaPreview = nil
+                                    }
+                                },
+                                step: { navigationState.stepMediaPreview(by: $0, in: items) },
+                                edit: edit,
+                                openPage: openPage)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+        }
     }
 }
 
 /// The native History page, opening pages in new tabs of the Library's browser window.
 private struct LibraryHistoryPane: NSViewControllerRepresentable {
     let browserState: BrowserState
+    let compact: Bool
     let dismiss: () -> Void
 
     func makeNSViewController(context: Context) -> NativeHistoryViewController {
-        NativeHistoryViewController(browserState: browserState, initialTab: .visits, host: .library(dismiss: dismiss))
+        NativeHistoryViewController(browserState: browserState, initialTab: .visits, host: .library(dismiss: dismiss),
+                                    compact: compact)
     }
 
     func updateNSViewController(_ controller: NativeHistoryViewController, context: Context) {}
@@ -500,20 +635,17 @@ private struct LibraryHistoryPane: NSViewControllerRepresentable {
 /// The Folio pane: Mirage's library page, a Chromium tab of the Library's
 /// window that the Library hosts off the strip (`BrowserState.libraryPaneTab`).
 /// The pane asks for the tab when it enters a window and closes it when it
-/// leaves one — a section switch, the overlay's dismissal or the standalone
-/// window closing — so the page lives exactly as long as it is on screen.
+/// leaves one — a section switch, Library closing beside the page or the
+/// standalone window closing — so the page lives exactly as long as it is on
+/// screen.
 private struct LibraryFolioPane: NSViewRepresentable {
     let browserState: BrowserState
-    /// Whether the Library stays on screen after yielding (the standalone
-    /// window does; the attached panel dismisses), so the pane asks for a
-    /// fresh library page in place of the one that left for the strip.
-    let staysOpen: Bool
     /// The Library yields to its browser window: a link followed inside the
     /// page adopted the tab into the strip, which now shows that page.
     let dismiss: () -> Void
 
     func makeNSView(context: Context) -> LibraryFolioPaneHostView {
-        LibraryFolioPaneHostView(browserState: browserState, staysOpen: staysOpen, dismiss: dismiss)
+        LibraryFolioPaneHostView(browserState: browserState, dismiss: dismiss)
     }
 
     func updateNSView(_ view: LibraryFolioPaneHostView, context: Context) {}
@@ -525,19 +657,17 @@ private struct LibraryFolioPane: NSViewRepresentable {
 
 /// Hosts the pane tab's native view edge to edge. A Chromium web view mounted
 /// outside the browser window's page container draws itself, in whichever
-/// window it is in — the attached Library panel or the standalone Library
-/// window — as Peek's and Reader's do.
+/// window it is in — the browser window beside the page or the standalone
+/// Library window — as Peek's and Reader's do.
 final class LibraryFolioPaneHostView: NSView {
     private weak var browserState: BrowserState?
-    private let staysOpen: Bool
     private let dismiss: () -> Void
     private var subscriptions = Set<AnyCancellable>()
     private weak var hostedTab: Tab?
     private weak var hostedWebView: NSView?
 
-    init(browserState: BrowserState, staysOpen: Bool, dismiss: @escaping () -> Void) {
+    init(browserState: BrowserState, dismiss: @escaping () -> Void) {
         self.browserState = browserState
-        self.staysOpen = staysOpen
         self.dismiss = dismiss
         super.init(frame: .zero)
         wantsLayer = true
@@ -552,7 +682,8 @@ final class LibraryFolioPaneHostView: NSView {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.dismiss()
-                if self.staysOpen, self.window != nil {
+                // Library stays on screen, so a fresh library page takes the place of the one that left for the strip.
+                if self.window != nil {
                     self.browserState?.requestLibraryPaneTab()
                 }
             }

@@ -14,6 +14,10 @@ grep -Fq 'CFBundleIconFile -string "AthenaHelper.icns"' "$root/build-scripts/bui
 grep -Fq 'NSCameraUsageDescription -string' "$root/build-scripts/build-page-guest.sh"
 grep -Fq 'NSMicrophoneUsageDescription -string' "$root/build-scripts/build-page-guest.sh"
 
+clang -fobjc-arc -Wall -Werror -framework Foundation -I"$bridge" \
+    "$fixture/TestGuestCrashpad.m" -o "$work/crashpad"
+"$work/crashpad" "$work"
+
 # Verify that only the matching bundle identity can consume the inherited port.
 clang -fobjc-arc -Wall -Werror -framework Cocoa -I"$bridge" "$fixture/TestBridgeABI.m" -o "$work/bridge"
 "$work/bridge"

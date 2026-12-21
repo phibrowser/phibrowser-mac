@@ -96,6 +96,7 @@ final class EmbeddedBrowserSession {
             return
         }
         if command.operation == .spaces {
+            client.isSidebarSession = true
             let choices = SidebarTab.catalog().filter { choice in
                 !pendingSidebarSpaces.contains { $0.key != client.id && $0.value.id == choice.space.spaceId }
             }

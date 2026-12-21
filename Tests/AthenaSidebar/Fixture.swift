@@ -291,6 +291,7 @@ final class AgentDirectConnection {
     func sendEvent(type: String, payloadJson: String) { events.append((type, payloadJson)) }
     let id = UUID().uuidString
     var usedPreview = false
+    var isSidebarSession = false
     var results: [Int: String] = [:]
     func sendError(clientId: Int, error: String) { results[clientId] = "error" }
     func sendResult(clientId: Int, responseJson: String) { results[clientId] = responseJson }

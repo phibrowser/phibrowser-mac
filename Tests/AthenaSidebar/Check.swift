@@ -21,7 +21,10 @@ import Foundation
             let fields = initial.merging(invalid) { $1 }
             precondition(SidebarCommand(type: SidebarCommand.prefix + "open", fields: fields) == nil)
         }
+        precondition(!registry.hasActiveAthenaPages)
         registry.send(personal, 0, "spaces", [:])
+        precondition(personal.isSidebarSession && !work.isSidebarSession)
+        precondition(!registry.hasActiveAthenaPages)
         precondition(personal.results[0]?.contains("two") == true)
         registry.send(personal, -1, "open", open(first, "Profile 2", "regular"))
         precondition(personal.results[-1] == "error")
@@ -32,6 +35,7 @@ import Foundation
         }
         precondition(personal.results[1]?.contains("attached") == true)
         precondition(work.results[1]?.contains("two") == true)
+        precondition(registry.hasActiveAthenaPages)
         let windows = BrowserWindowControllersManager.shared.windows
         precondition(windows.count == 2)
         precondition(windows.values.allSatisfy { ($0 as? SpaceSessionWindowController)?.mounts == 1 })

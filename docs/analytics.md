@@ -212,8 +212,8 @@ with metrics reporting off are reported anonymously, as for every native event.
 | Property | When | Values |
 | --- | --- | --- |
 | `outcome` | always | `would_import`, `needs_repair`, `would_not_mount`, `source_unreadable`, `failed`, `store_busy`, `timed_out`, `no_legacy_data`, `skipped`, `interrupted` |
-| `check_version` | always | `1`; raised when the check's logic or this event changes |
-| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.69`) |
+| `check_version` | always | `2` (`1` before the dispositions and the comparison); raised when the check's logic or this event changes |
+| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.70`) |
 | `store_size_bucket` | not `interrupted` | `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
 | `skip_reason` | `skipped` | `low_disk_space`, `store_too_large` |
 | `duration_seconds` | a run | Seconds, one decimal |
@@ -221,6 +221,10 @@ with metrics reporting off are reported anonymously, as for every native event.
 | `refusal_<class>`, `refusal_total` | `needs_repair` | Count per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`) |
 | `refusal_details` | `would_import`, `needs_repair`, `would_not_mount` | The core's refusal detail: one string `"<reason>:<record kind>:<count>"` (decimal codes of `MigrationRefusalReason` and `MigrationRecordKind` in the pinned core's `include/phi_host.proto`, unknown codes by their number), sorted by reason then record kind, at most 64; empty when the build passed |
 | `refusal_details_truncated` | with `refusal_details` | `true` only when entries beyond 64 were cut |
+| `dispositions` | the core answered the build step | What the import would change or leave out: one string `"<reason>:<record kind>:<action>:<count>"` (codes of `MigrationRefusalReason`, `MigrationRecordKind` and `MigrationDispositionAction`), sorted by the codes, at most 64; empty for a healthy store |
+| `dispositions_truncated` | with `dispositions` | `true` only when entries beyond 64 were cut |
+| `shown_differences` | `would_import`, when the core compared | How what the import shows differs from what the legacy client showed: one string `"<surface>:<kind>:<count>"` (codes of `MigrationShownSurface` and `MigrationShownDifferenceKind`); empty when both show the same |
+| `shown_difference_total` | with `shown_differences` | The sum of the counts |
 | `mount_refusal` | `would_not_mount` | `invalid_data`, `unsupported_state`, `other` |
 | `source_problem`, `source_error_type` | `source_unreadable` | `no_store`, `two_stores`, `unreadable_store`; the error's type name |
 | `failed_step`, `failure` | `failed`, `timed_out` | The step (`prepare` … `verify`) and a closed tag such as `verification_failed`, `invalid_export`, `empty_export` |

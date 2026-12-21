@@ -10,19 +10,26 @@ id=$(plutil -extract CFBundleIdentifier raw "$info")
 case "$id" in com.phibrowser.canary.Mac|com.phibrowser.Mac) ;; *) exit 1 ;; esac
 guest="$contents/Helpers/Phi Page Guest.app"
 bridge="$root/Sources/ChromiumBridge"
+icon="$root/Resources/AthenaHelper.icns"
+test -f "$icon"
 tmp=$(mktemp -d -t phi-page-guest)
 trap 'rm -r "$tmp"' EXIT
-mkdir -p "$guest/Contents/MacOS"
+mkdir -p "$guest/Contents/MacOS" "$guest/Contents/Resources"
 plist="$guest/Contents/Info.plist"
 plutil -create xml1 "$plist"
 plutil -insert CFBundleIdentifier -string "$id.page-guest" "$plist"
 plutil -insert CFBundleExecutable -string "Phi Page Guest" "$plist"
-plutil -insert CFBundleName -string "Phi Page Guest" "$plist"
+plutil -insert CFBundleName -string "Athena Helper" "$plist"
+plutil -insert CFBundleDisplayName -string "Athena Helper" "$plist"
+plutil -insert CFBundleIconFile -string "AthenaHelper.icns" "$plist"
+plutil -insert NSCameraUsageDescription -string "Athena uses the camera for a page you opened." "$plist"
+plutil -insert NSMicrophoneUsageDescription -string "Athena uses the microphone for a page you opened." "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert CrProductDirName -string "$id.page-guest" "$plist"
 for key in CFBundleVersion CFBundleShortVersionString; do
     plutil -insert "$key" -string "$(plutil -extract "$key" raw "$info")" "$plist"
 done
+cp "$icon" "$guest/Contents/Resources/AthenaHelper.icns"
 target="${NATIVE_ARCH_ACTUAL:-arm64}-apple-macosx${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 xcrun clang -target "$target" -Wall -Werror -fobjc-arc -I"$bridge" -I"$root/Sources/Application" \
     -c "$bridge/PageGuest/main.m" -o "$tmp/main.o"

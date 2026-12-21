@@ -42,9 +42,10 @@ extension TabDataModel {
 }
 
 // The device-local tab archives of the History page's Auto Archive (store format 15, Mac
-// 52a6f6e2). On the data core's integration branch the import counts these rows without carrying
-// them, and the account's legacy-format shell refuses their writes once the core has claimed the
-// account (docs/phi-data-core.md, "The merge of the Mac dev line at `d19373f7`").
+// 52a6f6e2). On the data core's integration branch they live in the account's legacy-format
+// shell, which keeps their writes once the core has claimed the account, and the host carries an
+// imported legacy store's rows into it after the activation (`DataCoreArchiveCarryOver`;
+// docs/phi-data-core.md, "The tab archives after an import").
 typealias TabArchiveModel = TabDataModelSchemaV15.TabArchiveModel
 typealias TabArchivePreferenceModel = TabDataModelSchemaV15.TabArchivePreferenceModel
 typealias TabArchiveActivityModel = TabDataModelSchemaV15.TabArchiveActivityModel

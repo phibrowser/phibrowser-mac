@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Foundation
+import SwiftData
 
 /// The safety guards of the data core's integration branch over the flows that
 /// copy, replace or remove the data folder (core open point 17; the
@@ -64,6 +65,17 @@ enum DataCoreDataGuards {
             .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
             .appendingPathComponent(DataCoreAdmission.claimFileName)
         return fileManager.fileExists(atPath: claim.path)
+    }
+
+    /// Whether a writer job of the account's legacy-format shell may save a
+    /// change of `model` once the core has claimed the account: only the rows
+    /// of the tab archive (archived tabs, the per-Profile Auto Archive
+    /// setting, the tabs' last-use times), which are device-local, never
+    /// synced and have no place in the core. The shell is the host's
+    /// device-local store for them (docs/phi-data-core.md, "The tab archives
+    /// after an import"); every other row of it stays refused.
+    static func shellKeepsWrites(of model: any PersistentModel) -> Bool {
+        model is TabArchiveModel || model is TabArchivePreferenceModel || model is TabArchiveActivityModel
     }
 
     /// C1 (clear data): how long the closes of the core's mounts may take

@@ -73,7 +73,7 @@ For a colleague who builds the branch to look at it. Every build of it is a pre-
 | The core | `sh scripts/download_phi_data_core.sh` ("Dependency"): it installs the pinned public release beside this checkout as `../phi-data-core`. Nothing else may be at that path |
 | The account | Sign in with a test account only, not with the account that holds everyday data; the setup says so itself. Canary and Nightly builds, and DEBUG builds with the staging sign-in, talk to the staging service |
 | The data on the Mac | Use a Mac, a macOS user or a virtual machine without everyday Phi data. The branch imports an account's legacy data at the bind ("The import of legacy data"), no long-used legacy store has been imported so far, and browser data cannot be backed up, imported or restored from Phi's Time Machine on this branch ("The data folder guards") |
-| The baseline | Changes of `dev` after `f7025995` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, Auto Archive once the core holds the account, a palette of three analogous colours, the data core import check) is listed in "The merge of the Mac dev line at `d19373f7`" and "The merge of the Mac dev line at `f7025995`" |
+| The baseline | Changes of `dev` after `f7025995` are not on this branch. Of `dev` up to there, what the branch does not carry (the shared device item for Athena, a palette of three analogous colours, the data core import check) is listed in "The merge of the Mac dev line at `d19373f7`" and "The merge of the Mac dev line at `f7025995`" |
 
 ## Rules for code on this branch
 
@@ -1277,9 +1277,11 @@ and acts on the journal's status, one step at a time: no attempt (or an abandone
 with a fresh migration UUID and the source digest; `Quiescing` → seal, export to files, submit
 the manifest; `Sealed` → submit the chunks that the status does not list as staged, then build;
 `Building` → build (resume) and verify; `Verified` → activate; `CoreActive` → activate again to
-finish the retention; `Retained` → write the claim `{"imported_migration":"<UUID>"}` and remove
-everything of the host's under `core/migration/` but the marker (this attempt's sealed copy and
-export, an earlier attempt's, the seal of the defaults; 2026-12-02). An abort that the core took
+finish the retention; `Retained` → move this attempt's sealed copy to
+`core/legacy-archive-source/` for the carry-over of the tab archives ("The tab archives after an
+import", 2026-12-15), write the claim `{"imported_migration":"<UUID>"}` and remove everything of
+the host's under `core/migration/` but the marker (this attempt's export, an earlier attempt's
+files, the seal of the defaults; 2026-12-02). An abort that the core took
 removes that attempt's sealed copy and export files at once (finding of the device run of
 2026-12-02: an aborted attempt's copy was left beside the next one). A kill at any point resumes
 from the status. The
@@ -1325,6 +1327,18 @@ conditions apply as above: no children, no link, no sync identity, no edit stamp
 cases share `DataCoreLegacyExport.tabsForExport`, which the development line's import
 check uses as well.
 
+**Import as shown (2026-12-16, core ABI 1.70).** The core no longer refuses a store whose
+content it can read: it imports a malformed store as the legacy client showed it, leaves out
+what the legacy client did not show, and drops damaged sync bookkeeping without dropping the
+rows (the core's `docs/import-as-shown.md`). The driver logs what was changed or left out
+(`dispositions`) and, after the verification, how the import's display differs from the legacy
+one (`shown differences`), as names of rules and counts, never content; neither stops an
+import. `needsRepair` and `waitsForSyncImport` stay for a store that the core still cannot take.
+A row's leftover that the paragraphs above call refused is now left out by the core when it
+reaches the export. The omnibox searches and shows an imported Pin's override title
+(`PinRecord.searchTitle`), as the legacy reader did; the Pin grid shows the title. The pin names
+an unreleased commit of the core (`source_only`) until its release.
+
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),
 which the build of `f86f58a6` could not open (`unreadableSource`, a safe failure: the legacy
@@ -1337,9 +1351,9 @@ legacy-format shell's container and the format number 15; not the History or arc
 their payload, the per-Profile auto-archive setting, tabs' last-use times; device-local, never
 synced) are out of the import's scope (`DataCoreLegacyExport.outOfScopeEntities`, the core's
 `MAC_OUT_OF_SCOPE`): the export counts their rows for the log and the marker and never reads their
-content. An import therefore leaves them only in the retained legacy store; their home is owner
-question 8 of the core's M6 plan, and until it is answered "old stores migrate without loss" is
-open for them.
+content. Since 2026-12-15 the host carries them into the account's legacy-format shell after the
+activation ("The tab archives after an import"); before that an import left them only in the
+retained legacy store.
 
 **Migration plan stages on a copy older than V14** (the Mac's own upgrade, run on the copy only):
 V1→V2 converts flags to the row type; V2→V3 backfills a default Profile and `profileId`; V6→V7
@@ -1410,7 +1424,8 @@ refuses an abort.
 moved the older root file into `localDB`, wrote the compatibility record and ran the schema
 migration in place, before the admission refused the account. The shell keeps the write guard:
 a writer job that changes rows is refused once the core owns the directory, as the account's own
-store was. The omnibox's learning files live beside `localDB` and are unaffected; nothing else of
+store was, unless every row it changes is one of the tab archive's (2026-12-15, "The tab archives
+after an import"). The omnibox's learning files live beside `localDB` and are unaffected; nothing else of
 `localDB` is user data. The removed limit "a code path that creates the legacy store before the
 first bind makes a new account look like one with legacy data" is gone with it.
 
@@ -1423,7 +1438,8 @@ after the import. The device-wide settings that `phi.sync.cursorAccount` does no
 2) and the guest's legacy store (question 7) are under "Settings that cannot be attributed, and
 the guest's legacy store" (2026-12-03). Not carried: the
 pre-upgrade backups in `localDB`, entries of `sync/` outside the list, defaults outside the
-closed lists, and the tab archives of format 15 (counted only). The deferred legacy guest import
+closed lists. The tab archives of format 15 are not part of the core's import; the host carries
+them after the activation ("The tab archives after an import"). The deferred legacy guest import
 (`LoginController.retryPendingGuestDirectoryCleanupIfNeeded`) does nothing on this branch
 (`DataCoreDataGuards.legacyGuestImportMayRun` is false while `Account.localStorage` is the shell,
 which it always is; the coordinator's ruling of 2026-12-02): a pending legacy guest-migration
@@ -1674,6 +1690,79 @@ check (core `77d6e868fa8d`, ABI 1.58), and the hostless suite whole (295 tests, 
 the unsigned Canary Debug build: `** BUILD SUCCEEDED **`, 20 `_phi_core_` symbols, never launched. Not run: the app-hosted tests, the
 pane and the sheet on screen, and the device part (the coordinator's, in the virtual machine). The
 revoked device's join is witnessed only with scripted answers of the core, not on the real path.
+
+### The tab archives after an import (2026-12-15)
+
+The tab archive of store format 15 (archived tabs, each Profile's Auto Archive setting with the
+time it was turned on, the tabs' last-use times; [Tab archive](architecture/tab-archive.md)) is
+device-local, never synced, and has no place in the core. By the owner's decision of 2026-12-03
+(the core's M6 question 8, option (b)) it lives in a device-local store that the Mac host owns:
+the account's legacy-format shell (`core/legacy-shell/`), which the History page and the
+idle-archive scheduler already read. Before this change the import only counted these rows, and the
+shell refused their writes once the core owned the account, so after the switch History > Archived
+was empty, Auto Archive was Off for every Profile and could not be turned on, and a Restore could
+not remove its entry.
+
+**The shell keeps the archive's writes.** `LocalStoreActor` still refuses a writer job of the shell
+that changes rows once the claim exists, except a job whose every inserted, changed and deleted row
+is a `TabArchiveModel`, `TabArchivePreferenceModel` or `TabArchiveActivityModel`
+(`DataCoreDataGuards.shellKeepsWrites`). The account's own legacy store (a `LocalStore` without a
+directory) keeps the full refusal. This narrows a documented guard: every other row of the shell
+still fails loudly.
+
+**The carry-over** (`DataCoreArchiveCarryOver`, the implementer's design), in this order:
+
+| Step | What happens | A crash or quit here |
+| --- | --- | --- |
+| 1. Activation | The driver's `Retained` step moves the sealed copy (the bytes that the export read, migrated to format 15 on the copy) to `core/legacy-archive-source/`, then writes the claim | Before the move: the next run of the driver finishes again. After the move, before the claim: the same, and the move is skipped. A failed move leaves the fallback of step 3 |
+| 2. Trigger | Once the claim names an import, `AccountDataCore.resumeArchiveCarryOver` runs off the main thread when `Account.localStorage` attaches the shell and at each mount (`install`), one run at a time per account, until the shell holds the completion mark. The mount and the import never wait for it | Nothing written; the next attach or mount runs again |
+| 3. Source | The kept copy, or, when it is gone (an import that an earlier build activated), a byte copy of the retained legacy store's file, sidecars and compatibility record, made in `legacy-archive-source.partial/` and renamed when complete. The legacy store is never opened, moved or migrated in place. A store older than format 15 is migrated on the copy and has no rows to carry; the format that the compatibility record names decides nothing, since it can lag behind the store | A partial copy is removed and made again; a copy that cannot be read is removed, so the next run copies the retained store afresh |
+| 4. Read | The copy is opened with the kept models and the migration plan; the three entities are read into values | Nothing written |
+| 5. Merge | One job of the shell's writer, one transaction: rows whose identity the shell lacks are inserted (an archive by ID, a setting by Profile, a last-use time by key), a last-use time the shell holds becomes the later of the two, and the completion mark is inserted with them. Then the History page and the scheduler are notified (`tabArchiveChanged`, `tabArchivePreferenceChanged`) and see the rows without a relaunch | The transaction is all or nothing: either nothing is there and the next run merges again, or everything is there with the mark |
+| 6. Cleanup | The copy is removed; the log line holds row counts only | The next run finds the mark and removes the copy |
+
+**The user wins.** A row that the shell already holds is the user's: an archive with the same ID
+and a Profile's setting are kept as they are, and a last-use time only moves later, never earlier.
+After the mark nothing is carried again, so an archive that the user restored or deleted after the
+switch never comes back, and a setting changed after the switch stays. The completion mark is an
+activity row of the shell (key `phi.legacy-tab-archive-carry-over.v1`, empty Profile ID, last use in
+the distant future): no tab's key equals it (a tab's key holds two unit separators), no Profile's
+deletion matches it, and the pruning of old activity never reaches it; it is written in the same
+transaction as the rows, which a file beside the store could not be.
+
+**No early archive.** The settings and the last-use times arrive in one transaction, so the
+scheduler never sees a carried setting without its clocks. A last-use time that the scheduler
+observed before the rows arrived stays in its memory and wins over the stored one, and the merge
+never moves a stored time earlier; a tab without a stored time starts its grace period, as before.
+The setting keeps its `enabledAt`, so a tab is due exactly when the legacy client would have
+archived it.
+
+**The guest.** The guest's legacy store is imported into the guest's store ("The guest's legacy
+store" below), and its archives go into the guest's shell by the same path.
+
+**Failures** are logged by step and error type, never with content, and tried again at the next
+attach or mount; nothing stops the mount. A store whose copy can never be read is copied and tried
+again at each bind.
+
+**Other entities.** `DataCoreLegacyExport.outOfScopeEntities` names only these three entities, so
+nothing else that the legacy client showed lives only there.
+
+Witnesses (hostless, `ArchiveCarryOverTests`, after a real import with the core): every field of
+two archives (one pending, one with a NUL and non-ASCII payload), two settings and three last-use
+times arrives; the sealed copy waits for the carry-over and is gone after it; the legacy files keep
+their digests; the log holds counts and no content; a stop after each step and a crash inside the
+merge's transaction end at the next run with every row once; a setting the user chose first is
+kept, a last-use time only moves later, and archives restored or deleted afterwards and a changed
+setting are not carried again, also after a crash between the merge and the cleanup; without the
+sealed copy the retained store is read by a byte copy and a torn partial copy is replaced; a
+format-14 store writes only the mark; the guest's archives reach the guest's shell; without an
+imported claim nothing is written; the shell keeps only the archive's rows
+(`shellKeepsWrites`). Mutation controls: with the mark never found, 4 of the 8 tests fail with 8 failed assertions (among
+them, archives that the user restored come back); with a carried setting replacing the user's and a
+last-use time moved earlier, the user-wins witness fails with 2 assertions. Both were restored.
+Ran: the call-site gate (708 files, 98 allowlisted hits, 0 violations), the hostless suite whole
+(368 tests, 0 failures), the import check's hostless suite (53 tests, 0 failures). Not run: the
+app-hosted tests, the client, a device.
 
 ### Settings that cannot be attributed, and the guest's legacy store (M6, 2026-12-03)
 
@@ -3142,7 +3231,7 @@ brought and what this branch does with it (choices of the implementer, not the o
 | Undo and Redo per window of tab, Pin, bookmark and Space gestures (`6d0f48c1`, `cc6bc6f5`, `4beb6472`, `280b18cf`; [Space Undo](space-undo.md)) | Kept, with every store write of the commands moved to the facades: a deleted bookmark or folder is made again with the facade's `createBookmark` or `createFolder`, a Pin with the Pin facade's `create`, a move with `move` or `moveToSpace`. The facade answers the new row's ID when the write is submitted, and the history maps the old ID to it, as dev's history does for a recreated tab. Dev's recording beside each gesture follows the branch's facade write, with the IDs that the write answered |
 | Undo of a deleted Space (`SpaceDeletionUndoCommand`) | Kept. The snapshot reads the Space's Pins (`pinStore.pins(at:)`, only at the Space scope) and bookmarks (`bookmarkStore.tree(of:)`) from the facades, and its theme from the core's theme state (`coreSpaceThemes`). Undo makes the Space through `createSpaceReadyForContent(afterSpaceId:)`, which waits until the core holds it, sets the theme through the core's theme commands, and then makes the Pins and bookmarks through the facades. The core makes the Space's bookmark root |
 | Replace the saved address of a bookmark or Pin with the open page's, optionally with its title (`68ff87a9`) | Kept. Dev checked the expected values and wrote them in one legacy transaction; here the check reads the facade's record on the main actor and the write is the facade's `edit`, awaited. A refused write makes the Undo entry invalid, as a failed check does on dev |
-| The native History page with Auto Archive and Archived Tabs (`52a6f6e2`; [Tab archive](architecture/tab-archive.md)) | The History page is kept as dev has it. The tab archive's three models are new rows of the legacy store (schema V15), device-local and not synced; the core has no place for them. The archive reads its Spaces from the core's read model. **Gap:** once the core has claimed the account the legacy-format shell refuses every write, so turning Auto Archive on for a Profile is not saved and it stays off; an archive write is refused before its tab closes, so the tab stays open; a deleted Profile's archive rows stay. Nothing is lost; the feature does not work for an account that the core holds. Where device-local data of the account lives once the core holds it is an owner decision |
+| The native History page with Auto Archive and Archived Tabs (`52a6f6e2`; [Tab archive](architecture/tab-archive.md)) | The History page is kept as dev has it. The tab archive's three models are new rows of the legacy store (schema V15), device-local and not synced; the core has no place for them. The archive reads its Spaces from the core's read model. Until 2026-12-15 the legacy-format shell refused every write once the core had claimed the account, so Auto Archive could not be turned on there. Since then the shell is the host's device-local store of these rows (the owner's decision of 2026-12-03, option (b)) and keeps their writes, and an import carries the legacy store's rows into it ("The tab archives after an import") |
 | Agent-only Profiles hidden from the user's lists (`80c25622`, `0ce782af`) | Kept. An agent-only Profile is made on the device (`createProfile(agentOnly:)`); a user's Profile still goes through `addProfile`. The device-only mark that the app gives the core ("Device-only Profiles") now follows `isAgentProfile`, which covers every agent Profile, instead of the fallback Profile alone (`isAgentFallbackProfile`, which dev removed) |
 | A palette of three analogous colours (`ThemePalette.Harmony.analogousThree`, `d8af0a95`) | The Mac reads and writes the full versioned palette alongside the compact harmony. It restores three analogous colours, opacity and preset tuning. At first mount, ABI 1.65 recovers the versioned palette for an imported Space still at its import revision. Spaces already edited keep their stored appearance |
 | The key layer's start-over requests, their journal and approval, the verification code before a Mac joins, the device naming from the phi key, the device epoch (about 40 commits) | The legacy code is not taken: the legacy key layer and sync engine are removed on this branch and the views that showed them are deleted. The behaviour is the branch's own through the core, built against the development line at `3d5863f2`, and `dev` changed none of it after that commit (its fourteen later commits are interface work): "The join by approval, the asking Mac" and "Starting sync over", which names what is not built (the app-wide "Was that you?" alert); the device names come from the core's key state (the pin of `9e8d36a`) |
@@ -3203,7 +3292,7 @@ the merge; how they are realised is the implementer's.
 | The hostless package `Tests/DataCoreImportCheck` | Runs here against the pinned release: it exercises the shared exporter. At the merge one file was added to the package on this branch, a link to `Sources/LocalStorage/BookmarkStore.swift`, because `SplitBookmarkExtraPane`, which dev declared in `TabDataModel.swift`, lived in the facade's file here. Since then both lines declare the type in `Sources/LocalStorage/TabDataModel/SplitBookmarkExtraPane.swift`, a file that names neither SwiftData nor the core, and the package links the same files on both |
 | Duplicate for bookmarks and folders (`af7e1d2c`) | Through the bookmark facade. A folder: the facade's new write `copy`, the core's `CloneBookmarks` of the folder listed whole (`BookmarkTree.cloneRows`) to its parent right after it, all or nothing; the facade plans the copies' IDs at submission like a creation, and Undo records the folder's. A split bookmark: the facade's `createBookmark` with the panes of the open split or the saved ones, as dev chooses them. A single bookmark: `BookmarkManager.addBookmark`, as on dev, which is the facade's. Dev's legacy writers `duplicateBookmarkFolder` and `performBackgroundWriteRollingBack` are not taken. Hostless witness: `BookmarkAdapterTests.testACopyOfAFolderRightAfterItNamesTheCopiesAtOnce` |
 | The undo hint after deleting a bookmark folder (`c55d63c5`) | Taken as dev has it: the hint runs in `BookmarkManager.bindStore` when a delivered tree drops the folder of the last Undo entry, and on this branch those deliveries are the facade's trees of the core |
-| Site previews for items in unopened Spaces (`c430c78d`), the Site previews settings (`255349e3`, `ff0e4122`), the settings in the launch snapshot (`2bf84835`), the theme observer fix (`79f70a48`), screenshot and Space switcher analytics (`98224717`), the middle-click close of a pinned or bookmark split (`9ac76ba3`), and the other interface work and strings | Taken as dev has it; none of it writes a moved family. The launch snapshot's `tab_auto_archive_enabled` mirrors the tab archive's preferences, which are rows of the legacy-format shell ("The merge of the Mac dev line at `d19373f7`", the History page), so for an account that the core holds it reports what those rows hold, where Auto Archive cannot be turned on, and nothing while they cannot be read |
+| Site previews for items in unopened Spaces (`c430c78d`), the Site previews settings (`255349e3`, `ff0e4122`), the settings in the launch snapshot (`2bf84835`), the theme observer fix (`79f70a48`), screenshot and Space switcher analytics (`98224717`), the middle-click close of a pinned or bookmark split (`9ac76ba3`), and the other interface work and strings | Taken as dev has it; none of it writes a moved family. The launch snapshot's `tab_auto_archive_enabled` mirrors the tab archive's preferences, which are rows of the legacy-format shell ("The merge of the Mac dev line at `d19373f7`", the History page), so for an account that the core holds it reports what those rows hold (the user's settings and, after an import, the carried ones), and nothing while they cannot be read |
 | `project.pbxproj`, `docs/analytics.md`, `docs/open-source-build.md`, `PackageCollection/README.md` | Merged by object and by row: the import check's files and group are in the target (excluded by the build setting), the exporter's and the migration driver's entries are kept once; the analytics row of `data_core_import_check_finished` and the open-source page's row say that this branch does not compile the check |
 
 Verified (logs of the implementer's scratchpad, never launched):

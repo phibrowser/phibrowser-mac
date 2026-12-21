@@ -15,21 +15,32 @@ actor LocalStoreActor {
     /// Says whether the rows of this store are no longer the app's to change
     /// (`refuseWrites`); nil for a store that nothing retired.
     private var isRetired: (@Sendable () -> Bool)?
+    /// The rows that a retired store still saves (`refuseWrites`).
+    private var keeps: (@Sendable (any PersistentModel) -> Bool)?
 
     /// From now on a writer job that changed rows is refused while `isRetired`
-    /// says so: the rows of an account whose store is the data core's are the
-    /// M6 import source, and nothing reads a row that is written there
-    /// (docs/phi-data-core.md, "The legacy store's writers").
-    func refuseWrites(while isRetired: @escaping @Sendable () -> Bool) {
+    /// says so, unless every changed row is one that `keeps` names: the rows
+    /// of an account whose store is the data core's are the M6 import source,
+    /// and nothing reads a row that is written there (docs/phi-data-core.md,
+    /// "The legacy store's writers"). The account's legacy-format shell keeps
+    /// the rows of the tab archive (`DataCoreDataGuards.shellKeepsWrites`).
+    func refuseWrites(while isRetired: @escaping @Sendable () -> Bool,
+                      keeping keeps: (@Sendable (any PersistentModel) -> Bool)? = nil) {
         self.isRetired = isRetired
+        self.keeps = keeps
     }
 
     /// Saves what a writer job changed, or throws `legacyStoreRetired` for a
     /// retired store; the callers roll back. A job that changed nothing, as
-    /// the jobs that only order the core's commands, passes.
+    /// the jobs that only order the core's commands, passes, and so does a
+    /// job that changed only rows that the store keeps.
     private func save() throws {
         if modelContext.hasChanges, isRetired?() == true {
-            throw LocalStoreWriteError.legacyStoreRetired
+            let changed = modelContext.insertedModelsArray + modelContext.changedModelsArray
+                + modelContext.deletedModelsArray
+            guard let keeps, !changed.isEmpty, changed.allSatisfy(keeps) else {
+                throw LocalStoreWriteError.legacyStoreRetired
+            }
         }
         try modelContext.save()
     }
@@ -228,12 +239,20 @@ class LocalStore {
             // core has claimed the account. The first job of the queue, so it is in force before
             // any write; a store at another place (a test's, a migration's) is not the account's.
             // The account's legacy-format shell (`Account.localStorage` since M6-6) refuses the
-            // same way, so a legacy write path fails loudly instead of writing where nobody reads.
-            if storeDirectoryURL == nil
-                || storeDirectoryURL?.standardizedFileURL
-                    == DataCoreAdmission.legacyShellDirectory(in: userDir).standardizedFileURL {
+            // same way, so a legacy write path fails loudly instead of writing where nobody reads,
+            // except for the rows of the tab archive, whose device-local store the shell is.
+            let isShell = storeDirectoryURL?.standardizedFileURL
+                == DataCoreAdmission.legacyShellDirectory(in: userDir).standardizedFileURL
+            if storeDirectoryURL == nil || isShell {
+                let isRetired: @Sendable () -> Bool = { DataCoreDataGuards.coreOwns(accountDirectory: userDir) }
+                let keeps: (@Sendable (any PersistentModel) -> Bool)?
+                if isShell {
+                    keeps = { model in DataCoreDataGuards.shellKeepsWrites(of: model) }
+                } else {
+                    keeps = nil
+                }
                 continuation.yield {
-                    await actor.refuseWrites { DataCoreDataGuards.coreOwns(accountDirectory: userDir) }
+                    await actor.refuseWrites(while: isRetired, keeping: keeps)
                 }
             }
         case .failure(let error):

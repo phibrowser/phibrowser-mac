@@ -127,7 +127,7 @@ struct DataCorePinForest: Equatable {
                   splitPaneIds: row.panes, layout: row.hasLayout && !row.layout.isEmpty ? row.layout : nil,
                   lastSeen: row.hasLastSeenMs ? Date(timeIntervalSince1970: Double(row.lastSeenMs) / 1000) : nil,
                   icon: DataCorePinIcons.icon(of: row), favicon: favicon, lineageId: nil,
-                  createdDate: row.created)
+                  createdDate: row.created, overrideTitle: row.hasOverrideTitle ? row.overrideTitle : nil)
     }
 }
 
@@ -423,9 +423,9 @@ final class DataCorePinSearchSource: @unchecked Sendable {
         PinList.units(of: rows).compactMap { unit in
             guard let first = unit.first else { return nil }
             guard unit.count >= 2 else {
-                return Candidate(id: first.id, title: first.title, url: first.url, panes: [], lastSeen: first.lastSeen)
+                return Candidate(id: first.id, title: first.searchTitle, url: first.url, panes: [], lastSeen: first.lastSeen)
             }
-            let panes = unit.map { (title: $0.title, url: $0.url) }
+            let panes = unit.map { (title: $0.searchTitle, url: $0.url) }
             return Candidate(id: first.id, title: panes.map(\.title).joined(separator: " | "), url: first.url,
                              panes: panes, lastSeen: unit.compactMap(\.lastSeen).max())
         }

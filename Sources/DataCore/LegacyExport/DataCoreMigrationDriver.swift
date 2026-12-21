@@ -253,6 +253,7 @@ final class DataCoreMigrationDriver {
             return submitChunks(client, attempt: attempt, status: status, digest: digest, source: source)
         case .building:
             if status.hasBuild, status.build.complete {
+                noteDispositions(attempt)
                 return verify(client, attempt: attempt, digest: digest, source: source)
             }
             return ask(client, .buildTarget(.with {
@@ -260,6 +261,7 @@ final class DataCoreMigrationDriver {
                 $0.exportDigest = attempt.exportDigest
             }))
         case .verified:
+            noteShownComparison(attempt)
             return ask(client, .activateTarget(.with {
                 $0.migration = attempt.migration
                 $0.verificationDigest = attempt.verificationDigest
@@ -327,7 +329,7 @@ final class DataCoreMigrationDriver {
                 marker.outOfScopeRows = stored.outOfScopeRows
                 writeMarker(marker)
                 let notCarried = stored.outOfScopeRows.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
-                note("[PhiDataCore] legacy import: rows not carried (no home in the core yet): \(notCarried.joined(separator: ", "))")
+                note("[PhiDataCore] legacy import: rows left to the host's carry-over after the activation: \(notCarried.joined(separator: ", "))")
                 let parts = try DataCoreLegacyExport.fileRecords(sealed)
                 let defaults = try DataCoreLegacyExport.defaultRecords(account: sealedAccountDefaults(),
                                                                        device: sealedDeviceDefaults(sealed))
@@ -389,16 +391,22 @@ final class DataCoreMigrationDriver {
 
     /// `Retained`: the account's claim names the import, and the host's
     /// sealed copy and export files go (the original legacy files stay).
+    /// Before the claim, the sealed copy of the legacy store moves to the
+    /// carry-over of the tab archives, which reads it once the claim names
+    /// the import and removes it when done (`DataCoreArchiveCarryOver`).
     private func finish(_ migration: Data) -> Step {
+        DataCoreArchiveCarryOver.keepSealedCopy(
+            attemptDirectory(migration).appendingPathComponent("sealed", isDirectory: true),
+            accountDirectory: accountDirectory, fileManager: fileManager)
         let claim = core.appendingPathComponent(DataCoreAdmission.claimFileName)
         do {
             try Data("{\"imported_migration\":\"\(hex(migration))\"}\n".utf8).write(to: claim, options: .atomic)
         } catch {
             return .done(.failed("claim: \(type(of: error))"))
         }
-        // Nothing of the host's but the marker stays: this attempt's sealed
-        // copy and export, an earlier attempt's that an abort left, and the
-        // seal of the account's defaults.
+        // Nothing of the host's but the marker stays here: this attempt's
+        // export, an earlier attempt's files that an abort left, and the seal
+        // of the account's defaults.
         for name in (try? fileManager.contentsOfDirectory(atPath: work.path)) ?? [] where name != "marker.json" {
             try? fileManager.removeItem(at: work.appendingPathComponent(name))
         }
@@ -622,6 +630,23 @@ final class DataCoreMigrationDriver {
         marker.sourceDigest = hex(digest)
         writeMarker(marker)
         return outcome
+    }
+
+    /// What the core changed or left out to import the store as the legacy
+    /// client showed it (ABI 1.70): rules, kinds and counts, never content.
+    private func noteDispositions(_ attempt: Phi_Host_V1_MigrationAttempt) {
+        guard !attempt.dispositions.isEmpty else { return }
+        let entries = attempt.dispositions.map { "\($0.reason):\($0.record):\($0.action):\($0.count)" }
+        note("[PhiDataCore] legacy import of account \(storageID): dispositions \(entries.joined(separator: " "))")
+    }
+
+    /// How what the import shows differs from what the legacy client showed
+    /// (ABI 1.70). It never stops the import.
+    private func noteShownComparison(_ attempt: Phi_Host_V1_MigrationAttempt) {
+        guard attempt.hasShownComparison, !attempt.shownComparison.differences.isEmpty else { return }
+        let entries = attempt.shownComparison.differences.map { "\($0.surface):\($0.kind):\($0.count)" }
+        note("[PhiDataCore] legacy import of account \(storageID): shown differences "
+            + entries.joined(separator: " "))
     }
 
     private func log(_ outcome: Outcome) -> Outcome {

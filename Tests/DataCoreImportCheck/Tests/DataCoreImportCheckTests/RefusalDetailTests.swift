@@ -58,4 +58,42 @@ final class RefusalDetailTests: XCTestCase {
         XCTAssertEqual(entries.last, "\(limit):7:1")
         XCTAssertTrue(truncated)
     }
+
+    // MARK: Dispositions and shown differences (core ABI 1.70)
+
+    private typealias Disposition = DataCoreImportCheckDriver.Disposition
+    private typealias Difference = DataCoreImportCheckDriver.ShownDifference
+
+    /// Reason, record kind, action, count: sorted by the first three, equal
+    /// triples added, unknown codes by their number, the cut flagged.
+    func testDispositionEntries() {
+        let (entries, truncated) = DataCoreImportCheck.dispositionEntries([
+            Disposition(reason: 80, record: 8, action: 2, count: 2),
+            Disposition(reason: 9, record: 8, action: 4, count: 1),
+            Disposition(reason: 9, record: 8, action: 1, count: 3),
+            Disposition(reason: 9, record: 8, action: 1, count: 4),
+            Disposition(reason: 4_321, record: 77, action: 9, count: 1),
+        ])
+        XCTAssertEqual(entries, ["9:8:1:7", "9:8:4:1", "80:8:2:2", "4321:77:9:1"])
+        XCTAssertFalse(truncated)
+        let limit = DataCoreImportCheck.maxDispositions
+        let over = (1...(limit + 1)).map { Disposition(reason: $0, record: 7, action: 2, count: 1) }
+        let (kept, cut) = DataCoreImportCheck.dispositionEntries(over)
+        XCTAssertEqual(kept.count, limit)
+        XCTAssertEqual(kept.last, "\(limit):7:2:1")
+        XCTAssertTrue(cut)
+    }
+
+    func testShownDifferencesAreReportedOnlyWhenAComparisonWasMade() {
+        var report = DataCoreImportCheckDriver.Report()
+        report.outcome = .wouldImport
+        report.dispositions = []
+        XCTAssertNil(DataCoreImportCheck.properties(report)["shown_differences"])
+        report.shownDifferences = []
+        XCTAssertEqual(DataCoreImportCheck.properties(report)["shown_differences"] as? [String], [])
+        XCTAssertEqual(DataCoreImportCheck.properties(report)["shown_difference_total"] as? Int, 0)
+        report.shownDifferences = [Difference(surface: 2, kind: 1, count: 3), Difference(surface: 1, kind: 4, count: 1)]
+        XCTAssertEqual(DataCoreImportCheck.properties(report)["shown_differences"] as? [String], ["1:4:1", "2:1:3"])
+        XCTAssertEqual(DataCoreImportCheck.properties(report)["shown_difference_total"] as? Int, 4)
+    }
 }

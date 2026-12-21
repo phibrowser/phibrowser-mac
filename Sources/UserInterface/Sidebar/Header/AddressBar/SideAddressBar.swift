@@ -369,10 +369,14 @@ class SideAddressBar: NSView {
                 NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                     .map { _ in PhiPreferences.AISettings.phiAIEnabled.loadValue() }
                     .prepend(PhiPreferences.AISettings.phiAIEnabled.loadValue())
-                    .removeDuplicates()
+                    .removeDuplicates(),
+                NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
+                    .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
+                    .map { _ in () }
+                    .prepend(())
             )
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] url, isPlaceholder, isPhiAIEnabled in
+            .sink { [weak self] url, isPlaceholder, isPhiAIEnabled, _ in
                 guard let self else { return }
                 let visible = !isPlaceholder && SiteMemoryMenuActions(
                     urlString: url ?? "", profileID: browserState.profileId,
@@ -380,6 +384,11 @@ class SideAddressBar: NSView {
                     isPhiAIEnabled: isPhiAIEnabled, service: nil
                 ) != nil
                 self.memoryMenuButton.isHidden = !visible
+                guard visible else { return }
+                let isCollecting = SiteMemoryMenuActions.current(
+                    browserState: browserState, urlString: url ?? "")?.isCollecting ?? true
+                self.memoryMenuButton.image = NSImage(
+                    named: SiteMemoryMenuActions.buttonImageName(isCollecting: isCollecting))
             }
             .store(in: &cancellables)
 

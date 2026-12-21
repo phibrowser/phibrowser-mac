@@ -10,21 +10,41 @@ import AppKit
 struct SiteMemoryMenuActions {
     enum Action {
         case toggleCollection
+        case toggleProfileCollection
         case removeMemories
     }
 
     let host: String
     let profileID: String
     let collectionEnabled: Bool?
+    let profileCollectionEnabled: Bool?
     private let service: SiteMemoryService?
 
     var canRemoveMemories: Bool { service != nil }
     var collectionState: NSControl.StateValue {
         collectionEnabled.map { $0 ? .on : .off } ?? .mixed
     }
+    /// The site switch keeps its own state but is inert while the profile is off.
+    var canToggleCollection: Bool {
+        collectionEnabled != nil && profileCollectionEnabled == true
+    }
+    /// Unknown state counts as not collecting.
+    var isCollecting: Bool {
+        collectionEnabled == true && profileCollectionEnabled == true
+    }
+    static func buttonImageName(isCollecting: Bool) -> String {
+        isCollecting ? "memory-manage-icon" : "memory-icon-off"
+    }
+    var profileCollectionDisabledState: NSControl.StateValue {
+        profileCollectionEnabled.map { $0 ? .off : .on } ?? .mixed
+    }
 
     static var collectionTitle: String {
         NSLocalizedString("browser.addressBarMenu.memory.collectionToggle", value: "Collect Site Memories", comment: "Website menus - Toggle memory collection for the current website in this browser profile")
+    }
+
+    static var profileCollectionTitle: String {
+        NSLocalizedString("browser.addressBarMenu.memory.profileCollectionToggle", value: "Disable Memories for Current Profile", comment: "Website menus - Toggle that turns memory collection off for every website in this browser profile")
     }
 
     static var removalTitle: String {
@@ -56,6 +76,7 @@ struct SiteMemoryMenuActions {
         self.profileID = profileID
         self.service = service
         collectionEnabled = try? service?.collectionEnabled(for: host, profileID: profileID)
+        profileCollectionEnabled = try? service?.settings.profileCollectionEnabled(profileID: profileID)
     }
 
     static func removalHost(for host: String, includeSubdomains: Bool) -> String {
@@ -85,6 +106,10 @@ struct SiteMemoryMenuActions {
                 case .toggleCollection:
                     guard let collectionEnabled else { return }
                     try service.setCollectionEnabled(!collectionEnabled, for: host, profileID: profileID)
+                case .toggleProfileCollection:
+                    guard let profileCollectionEnabled else { return }
+                    try ProfileMemoryCollection.setEnabled(
+                        !profileCollectionEnabled, profileID: profileID, service: service)
                 case .removeMemories:
                     let alert = makeRemovalConfirmation()
                     let response: NSApplication.ModalResponse
@@ -103,7 +128,7 @@ struct SiteMemoryMenuActions {
             } catch {
                 let title: String
                 switch action {
-                case .toggleCollection:
+                case .toggleCollection, .toggleProfileCollection:
                     title = NSLocalizedString("browser.addressBarMenu.memory.updateFailed", value: "Couldn’t Change Memory Collection", comment: "Website menus - Error title when saving the website memory collection setting fails")
                 case .removeMemories:
                     title = NSLocalizedString("browser.addressBarMenu.memory.removeFailed", value: "Couldn’t Delete Site Memories", comment: "Website menus - Error title when deleting the website memories fails")

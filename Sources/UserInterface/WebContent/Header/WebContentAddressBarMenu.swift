@@ -287,9 +287,13 @@ final class WebContentAddressBarMenuPresenter {
         }
 
         addItem(title: SiteMemoryMenuActions.collectionTitle, state: actions.collectionState,
-                isEnabled: actions.collectionEnabled != nil, action: .toggleCollection)
+                isEnabled: actions.canToggleCollection, action: .toggleCollection)
         addItem(title: SiteMemoryMenuActions.removalTitle, isEnabled: actions.canRemoveMemories,
                 action: .removeMemories)
+        menu.addItem(.separator())
+        addItem(title: SiteMemoryMenuActions.profileCollectionTitle,
+                state: actions.profileCollectionDisabledState,
+                isEnabled: actions.profileCollectionEnabled != nil, action: .toggleProfileCollection)
         return menu
     }
 

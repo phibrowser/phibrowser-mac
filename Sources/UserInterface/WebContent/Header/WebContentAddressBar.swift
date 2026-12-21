@@ -205,6 +205,7 @@ struct WebContentAddressBarView: View {
     @State private var memoryMenuAnchorView: NSView?
     @State private var isMemoryMenuShown = false
     @State private var isMemoryButtonHovering = false
+    @State private var isSiteMemoryCollecting = true
     @State private var showCopyConfirmation = false
     @StateObject private var lottieState = LottieAnimationViewState()
     @Environment(\.phiTheme) private var theme
@@ -470,7 +471,7 @@ struct WebContentAddressBarView: View {
                     isMenuShown = isPresented
                 }
             } label: {
-                Image("memory-manage-icon")
+                Image(SiteMemoryMenuActions.buttonImageName(isCollecting: isSiteMemoryCollecting))
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
@@ -486,7 +487,17 @@ struct WebContentAddressBarView: View {
             .opacity(isHoverActive || isMenuShown ? 1 : 0)
             .animation(.easeInOut(duration: 0.15), value: isHoverActive || isMenuShown)
             .accessibilityLabel(title)
+            .onAppear(perform: refreshSiteMemoryIcon)
+            .onChange(of: currentTab?.url) { refreshSiteMemoryIcon() }
+            .onReceive(NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
+                .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
+                .receive(on: DispatchQueue.main)) { _ in refreshSiteMemoryIcon() }
         }
+    }
+
+    private func refreshSiteMemoryIcon() {
+        isSiteMemoryCollecting = SiteMemoryMenuActions.current(
+            browserState: browserState, urlString: currentTab?.url ?? "")?.isCollecting ?? true
     }
 
     @ViewBuilder

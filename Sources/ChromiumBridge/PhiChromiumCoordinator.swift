@@ -2687,6 +2687,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             || ApplicationState.shared.isGuest
     }
 
+    func isMemoryCollectionEnabled(forProfileId profileId: String) -> Bool {
+        MainActor.assumeIsolated { ProfileMemoryCollection.isEnabled(profileID: profileId) }
+    }
+
     /// Returns the current Phi account identity from the same per-account
     /// profile cache used by the Mac account settings page. The ID-token
     /// identity covers the short window before the init prefetch completes.
@@ -3767,6 +3771,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             forName: .mainAccountChanged, object: nil, queue: .main
         ) { _ in
             Task { @MainActor in PhiChromiumCoordinator.shared.invalidateSyncKeyController() }
+        }
+        // Another account has its own memory switches: Lexington must not keep
+        // the previous account's answer until its next re-read.
+        NotificationCenter.default.addObserver(
+            forName: .mainAccountChanged, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ProfileMemoryCollection.notifyChanged(
+                    profileIDs: ProfileManager.shared.profiles.map(\.profileId))
+            }
         }
 
         NotificationCenter.default.addObserver(

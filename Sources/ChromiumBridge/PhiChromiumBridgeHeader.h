@@ -459,6 +459,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)canShowChromiumWindow;
 - (BOOL)canOpenExternalLinksInKiosk;
 - (BOOL)isPhiGuestMode;
+/// Phi Memory collection for the profile with this directory basename, for
+/// the signed-in account. NO whenever the setting cannot be read yet.
+- (BOOL)isMemoryCollectionEnabledForProfileId:(NSString *)profileId;
 - (void)showLoginUI;
 - (NSString *)getAuth0AccessTokenSyncly;
 
@@ -2404,6 +2407,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// @return YES if accepted for broadcast; NO if payload invalid or too large
 - (BOOL)broadcastMessageToExtensionsWithType:(NSString *)type
                                    payload:(NSString *)payload;
+
+/// Post a message from the native app to one extension in one loaded profile,
+/// over onAppMessage. Unlike the broadcast it reaches no other extension, no
+/// other profile and no CDP observer.
+/// @param profileId The profile directory basename
+/// @return YES if dispatched; NO if the profile is not loaded or the payload
+///         is invalid or too large
+- (BOOL)sendMessageToExtensionWithId:(NSString *)extensionId
+                           profileId:(NSString *)profileId
+                                type:(NSString *)type
+                             payload:(NSString *)payload;
 
 /// Send a response back to an extension's pending request
 /// @param requestId The request ID from the original extension message

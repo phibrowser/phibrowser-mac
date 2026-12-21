@@ -24632,6 +24632,18 @@
         }
       }
     },
+    "browser.addressBarMenu.memory.profileCollectionToggle" : {
+      "comment" : "Website menus - Toggle that turns memory collection off for every website in this browser profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Disable Memories for Current Profile"
+          }
+        }
+      }
+    },
     "browser.addressBarMenu.memory.removalConfirmation.cancelButton" : {
       "comment" : "Website memory deletion - Cancel removal button",
       "extractionState" : "extracted_with_value",
@@ -74081,6 +74093,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看與管理你的瀏覽器記憶"
+          }
+        }
+      }
+    },
+    "settings.ai.browserMemory.profileCollection.done" : {
+      "comment" : "Profile memory collection sheet - Button that closes the sheet",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "settings.ai.browserMemory.profileCollection.intro" : {
+      "comment" : "Profile memory collection sheet - Introductory sentence",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Choose which profiles add what you browse to memory. Turning a profile off keeps the memory already saved."
+          }
+        }
+      }
+    },
+    "settings.ai.browserMemory.profileCollection.title" : {
+      "comment" : "Profile memory collection sheet - Title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Profile Memory Collection"
+          }
+        }
+      }
+    },
+    "settings.ai.browserMemory.profileCollectionButtonTitle" : {
+      "comment" : "AI settings - Row title that opens the sheet for turning memory collection on or off per browser profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Manage profile memory collection"
           }
         }
       }

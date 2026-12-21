@@ -227,9 +227,7 @@ struct ProfilesSettingsView: View {
             SettingsDefaultBadge()
         }
         Spacer(minLength: 4)
-        Text(count == 0
-             ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
-             : Self.spaceCountLabel(count))
+        Text(Self.spaceUsageLabel(count))
             .font(.system(size: 11))
             .themedForeground(.textSecondary)
     }
@@ -344,6 +342,12 @@ struct ProfilesSettingsView: View {
     }
 
     // MARK: - Helpers
+
+    static func spaceUsageLabel(_ count: Int) -> String {
+        count == 0
+            ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
+            : spaceCountLabel(count)
+    }
 
     static func spaceCountLabel(_ count: Int, bundle: Bundle = .main) -> String {
         String.localizedStringWithFormat(

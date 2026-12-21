@@ -103,11 +103,6 @@ final class BitwardenService: ObservableObject, CredentialProvider {
                     apiURL: server?["apiUrl"] as? String))
             }
         }
-        client.restoreFailureHandler = {
-            persistenceGate.performIfEnabled {
-                BitwardenSessionStore.clear()
-            }
-        }
     }
 
     /// Stops all helper activity and makes the session Keychain deletion the
@@ -222,6 +217,12 @@ final class BitwardenService: ObservableObject, CredentialProvider {
     /// and whenever the setting changes), so idle/restart behavior tracks it
     /// without waiting for the next login.
     func applyTimeoutPolicy() async {
+        // Older helpers emit persist(null) when sent a policy without an account.
+        // Login and restore already carry the policy for a fresh connection.
+        switch await status() {
+        case .ready, .locked: break
+        default: return
+        }
         _ = try? await client.send(method: "setTimeout", params: [
             "timeout": BitwardenSessionTimeout.current.rawValue,
             "action": BitwardenTimeoutAction.current.rawValue,
@@ -358,6 +359,57 @@ enum BitwardenHelperErrorCode: String {
     case invalidNewDeviceOtp
 }
 
+/// Only protocol tags can authorize a retry or a change to the Keychain record.
+/// Runs synchronously on the helper's private launch queue, before its reader.
+enum BitwardenRestore {
+    enum Outcome: String {
+        case unlocked, locked, temporaryNetwork, temporarySync, verification, unknown
+    }
+
+    static func classify(_ frame: [String: Any]) -> Outcome {
+        if frame["ok"] as? Bool == true {
+            let result = frame["result"] as? [String: Any]
+            switch result?["status"] as? String {
+            case "unlocked": return .unlocked
+            case "locked": return .locked
+            default: return .unknown
+            }
+        }
+        guard frame["ok"] as? Bool == false,
+              let error = frame["error"] as? [String: Any],
+              let code = error["code"] as? String else { return .unknown }
+        switch code {
+        case "temporaryNetwork": return .temporaryNetwork
+        case "temporarySync": return .temporarySync
+        case "twoFactorRequired", "newDeviceVerificationRequired", "invalidNewDeviceOtp":
+            return .verification
+        default: return .unknown
+        }
+    }
+
+    static func run(
+        params: [String: Any],
+        request: ([String: Any]) throws -> Outcome,
+        persist: ([String: Any]) -> Void,
+        pause: () -> Void
+    ) throws -> Outcome {
+        var outcome = try request(params)
+        guard params["masterPassword"] != nil else { return outcome }
+        if outcome == .temporaryNetwork {
+            pause()
+            outcome = try request(params)
+        }
+        guard outcome == .verification else { return outcome }
+        var locked = params
+        locked.removeValue(forKey: "masterPassword")
+        locked.removeValue(forKey: "twoFactorToken")
+        let fallback = try request(locked)
+        guard fallback == .locked else { return .unknown }
+        persist(locked)
+        return .locked
+    }
+}
+
 /// Low-level transport to `PhiBitwardenHelper`. Spawns the helper with one end
 /// of a socketpair(2) as its stdin — there is no filesystem socket, so no other
 /// process can connect to or impersonate either side — and keeps that single
@@ -429,12 +481,9 @@ final class BitwardenHelperClient: @unchecked Sendable {
     var sessionRestoreProvider: (() -> [String: Any]?)?
 
     /// Receives a `persist` event's `session` payload (nil = forget) so the app
-    /// can write its Keychain. Invoked on the reader thread; set once at startup.
+    /// can write its Keychain. Invoked during startup restore or on the reader
+    /// thread, and configured once at construction.
     var persistEventHandler: (([String: Any]?) -> Void)?
-
-    /// Called when a startup `restore` is rejected (the stored session no longer
-    /// works) so the app can drop the now-stale Keychain record.
-    var restoreFailureHandler: (() -> Void)?
 
     /// Serializes spawn and request writes; `connection` is only touched here.
     private let queue = DispatchQueue(label: "com.phibrowser.bitwarden-helper", qos: .userInitiated)
@@ -631,8 +680,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: clientVersion,
             protocolVersion: protocolVersion,
             restoreParams: restoreParams,
-            persistHandler: persistEventHandler,
-            onRestoreFailure: restoreFailureHandler
+            persistHandler: persistEventHandler
         )
         connection = fresh
         return fresh
@@ -666,8 +714,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: String,
             protocolVersion: Int,
             restoreParams: [String: Any]?,
-            persistHandler: (([String: Any]?) -> Void)?,
-            onRestoreFailure: (() -> Void)?
+            persistHandler: (([String: Any]?) -> Void)?
         ) throws -> Connection {
             var fds: [Int32] = [0, 0]
             guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
@@ -723,7 +770,14 @@ final class BitwardenHelperClient: @unchecked Sendable {
             // Restore before the reader starts: synchronous request/response on
             // the raw fd, so the vault is up before any caller request is sent.
             if let restoreParams {
-                connection.performInlineRestore(params: restoreParams, onFailure: onRestoreFailure)
+                do {
+                    try connection.performInlineRestore(params: restoreParams)
+                } catch {
+                    // A late reply must never race a new session on this socket.
+                    AppLogWarn("[BitwardenHelperClient] restore transport failed")
+                    connection.teardown()
+                    throw ClientError.ioFailed
+                }
             }
             connection.startReader()
             return connection
@@ -852,37 +906,35 @@ final class BitwardenHelperClient: @unchecked Sendable {
             persistHandler?(frame["session"] as? [String: Any])
         }
 
-        /// Sends a `restore` and blocks (on the raw fd, before the reader starts)
-        /// until the helper acks it, so the vault is re-established before any
-        /// caller request. Bounded by a generous receive timeout — restore is a
-        /// full login + vault sync. A rejected restore means the stored session
-        /// is stale; `onFailure` lets the app drop it. A transport failure leaves
-        /// the record intact for the next spawn to retry.
-        private func performInlineRestore(params: [String: Any], onFailure: (() -> Void)?) {
+        private func performInlineRestore(params: [String: Any]) throws {
             setReceiveTimeout(seconds: 60)
             defer { setReceiveTimeout(seconds: 0) }
+            let outcome = try BitwardenRestore.run(
+                params: params,
+                request: requestRestore,
+                persist: { self.persistHandler?($0) },
+                pause: { Thread.sleep(forTimeInterval: 1) }
+            )
+            AppLogInfo("[BitwardenHelperClient] restore outcome: \(outcome.rawValue)")
+        }
+
+        private func requestRestore(params: [String: Any]) throws -> BitwardenRestore.Outcome {
             let requestID = UUID().uuidString
-            let request: [String: Any] = [
+            try writeFrame([
                 "protocol_version": protocolVersion,
                 "request_id": requestID,
                 "method": "restore",
                 "params": params,
-            ]
-            do {
-                try writeFrame(request)
-                while true {
-                    let frame = try readFrame()
-                    // A persist event could precede the reply; handle it and keep
-                    // reading for our response.
-                    guard frame["request_id"] as? String == requestID else {
-                        handleEventFrame(frame)
-                        continue
-                    }
-                    if let ok = frame["ok"] as? Bool, !ok { onFailure?() }
-                    return
+            ])
+            while true {
+                let frame = try readFrame()
+                guard frame["request_id"] as? String == requestID else {
+                    handleEventFrame(frame)
+                    continue
                 }
-            } catch {
-                AppLogWarn("[BitwardenHelperClient] session restore did not complete: \(error.localizedDescription)")
+                let outcome = BitwardenRestore.classify(frame)
+                AppLogInfo("[BitwardenHelperClient] restore reply: \(outcome.rawValue)")
+                return outcome
             }
         }
 

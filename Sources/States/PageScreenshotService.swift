@@ -405,7 +405,11 @@ final class PageScreenshotService {
         AppLogDebug("[Screenshot] image.received base64Bytes=\(base64.utf8.count) elapsed=\(ProcessInfo.processInfo.systemUptime - started)s")
         if cornerRadius > 0 {
             // `cornerRadius` is in points; dpr / zoom is the screen's backing scale.
-            if let rounded = roundingCorners(ofPNG: base64, radius: cornerRadius * dpr / zoom * scale) {
+            let radius = cornerRadius * dpr / zoom * scale
+            // A scrolled-out area capture can be tens of megapixels to decode and re-encode.
+            if let rounded = await Task.detached(priority: .userInitiated, operation: { [base64] in
+                roundingCorners(ofPNG: base64, radius: radius)
+            }).value {
                 base64 = rounded
             } else {
                 AppLogWarn("[Screenshot] image.round failed; keeping square corners")
@@ -429,7 +433,7 @@ final class PageScreenshotService {
         return base64
     }
 
-    static func roundingCorners(ofPNG base64: String, radius: Double) -> String? {
+    nonisolated static func roundingCorners(ofPNG base64: String, radius: Double) -> String? {
         guard let data = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),

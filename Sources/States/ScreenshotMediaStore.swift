@@ -77,6 +77,12 @@ final class ScreenshotMediaStore {
     nonisolated func documentURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("document.json") }
     nonisolated func flattenedURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("flattened.png") }
     nonisolated func previewURL(for id: UUID) -> URL { folderURL(for: id).appendingPathComponent("thumbnail.png") }
+    /// Where dragging or sharing writes the flattened copy that other apps receive.
+    nonisolated static func exportFolderURL(for id: UUID) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("MediaExport", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
 
     func item(for id: UUID) -> Item? { items.first { $0.id == id } }
 
@@ -165,7 +171,11 @@ final class ScreenshotMediaStore {
             AppLogError("[ScreenshotMedia] Failed to delete \(id): \(error)")
             return
         }
-        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: trash) }
+        let export = Self.exportFolderURL(for: id)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: trash)
+            try? FileManager.default.removeItem(at: export)
+        }
     }
 
     /// The original capture with the saved crop and annotations, decoded off the main thread.

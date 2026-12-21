@@ -285,6 +285,17 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
     }
 
+    func testDeleteRemovesSharedCopies() async throws {
+        let store = ScreenshotMediaStore(root: root)
+        let id = try XCTUnwrap(store.add(pngData: try png(image()), sourceURL: nil, title: "", captureKind: .area))
+        let export = ScreenshotMediaStore.exportFolderURL(for: id)
+        try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
+        try Data([1]).write(to: export.appendingPathComponent("Screenshot.png"))
+        store.delete(id: id)
+        await waitUntil { !FileManager.default.fileExists(atPath: export.path) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: export.path))
+    }
+
     func testAnnotationsWithMissingFieldsDecodeWithDefaults() throws {
         let json = #"{"kind":"rectangle","frame":[[1,2],[3,4]]}"#
         let annotation = try JSONDecoder().decode(ScreenshotAnnotation.self, from: Data(json.utf8))

@@ -228,9 +228,7 @@ struct LibraryMediaFile: Transferable {
     /// The share sheet asks for the file several times, blocking the main thread for up to
     /// two seconds each, so this stays off the main actor and writes each edit once.
     private func write() async throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MediaExport", isDirectory: true)
-            .appendingPathComponent(document.id.uuidString, isDirectory: true)
+        let folder = ScreenshotMediaStore.exportFolderURL(for: document.id)
         let url = folder.appendingPathComponent(PageScreenshotPresenter.suggestedFileName(title: document.title))
         if ScreenshotMediaStore.isFile(url, currentFor: document) { return url }
         guard let data = await store.flattenedPNG(of: document) else {
@@ -323,14 +321,18 @@ struct LibraryMediaPreview: View {
         .task(id: LoadKey(id: id, revision: store.item(for: id)?.previewRevision)) {
             let id = id
             guard case .capture = selected else { loaded = nil; return }
-            guard let png = await store.flattenedPNG(id: id), let image = NSImage(data: png) else {
+            // Decoded here, not lazily on the main thread when drawn: a long page is tens of
+            // megapixels, and each edit saved behind the editor reloads it.
+            guard let png = await store.flattenedPNG(id: id),
+                  let image = await Task.detached(priority: .userInitiated, operation: {
+                      ScreenshotImageExport.decode(data: png)
+                  }).value else {
                 if loaded?.id != id { failedID = id }
                 return
             }
             guard !Task.isCancelled else { return }
-            let rep = image.representations.first
-            let pixelSize = rep.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
-            loaded = Loaded(id: id, image: image, pixelSize: pixelSize)
+            let pixelSize = CGSize(width: image.width, height: image.height)
+            loaded = Loaded(id: id, image: NSImage(cgImage: image, size: pixelSize), pixelSize: pixelSize)
         }
         .tint(nil)
     }

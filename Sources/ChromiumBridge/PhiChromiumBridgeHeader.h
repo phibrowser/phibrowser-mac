@@ -2213,6 +2213,28 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
 
+/// Adaptive Dark Mode darkens pages that have no dark appearance of their own
+/// while they prefer dark, that is while Phi's appearance is dark. A site is a
+/// page's host. The app-level switch, off by default, covers sites without a
+/// choice of their own. Both live in Chromium local state, shared by every
+/// profile, and a change applies to open pages at once. Main thread only.
+- (BOOL)isAdaptiveDarkModeEnabled;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled;
+
+/// The site of `url`, or @"" for a page that is not http(s).
+- (NSString *)adaptiveDarkModeSiteForURL:(NSString *)url;
+
+/// The sites with a choice of their own, mapped to it (NSNumber BOOL).
+- (NSDictionary<NSString *, NSNumber *> *)adaptiveDarkModeSiteChoices;
+
+/// Whether Adaptive Dark Mode is on for `site`: its own choice, else the
+/// app-level switch.
+- (BOOL)isAdaptiveDarkModeEnabledForSite:(NSString *)site;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled forSite:(NSString *)site;
+
+/// Drops `site`'s own choice so the app-level switch covers it again.
+- (void)removeAdaptiveDarkModeSiteChoice:(NSString *)site;
+
 /// History retention: how many days of browsing history every profile keeps
 /// before Chromium deletes it, held in Chromium local state (absent means 90).
 /// 0 keeps history forever. setHistoryRetentionDays: applies to every loaded
@@ -3156,6 +3178,19 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// until the new document reports, and drops it if no report arrives within 3
 /// seconds.
 @property(nonatomic, strong, readonly, nullable) NSColor* pageColor;
+
+/// Whether the page shows only a light appearance: its root or body paints a
+/// light background, or, with no background of its own, it uses neither a dark
+/// color scheme nor light text. Meaningful while the page is asked to prefer
+/// dark. `completion` runs on the main thread with NO when the page is gone.
+- (void)checkPageLacksDarkAppearanceWithCompletion:
+    (void (^)(BOOL lacksDarkAppearance))completion;
+
+/// Whether Adaptive Dark Mode is darkening the page right now: NO for a page
+/// with a dark appearance of its own, or one that opts out. `completion` runs
+/// on the main thread with NO when the page is gone.
+- (void)checkPageIsDarkenedWithCompletion:
+    (void (^)(BOOL isDarkened))completion;
 
 /// DevTools page target id for this tab, or nil when the contents are gone.
 /// Lets the app open its own CDP session on the tab through the FD-injection

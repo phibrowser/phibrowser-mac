@@ -1309,6 +1309,14 @@ private final class KioskTestWebContentWrapper: NSObject, WebContentWrapper {
         super.init()
     }
 
+    func checkPageLacksDarkAppearance(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
+    func checkPageIsDarkened(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
     func requestAccessibilityTreeSnapshot(
         withMinimumPages minimumPages: Int,
         timeoutMs: Int,

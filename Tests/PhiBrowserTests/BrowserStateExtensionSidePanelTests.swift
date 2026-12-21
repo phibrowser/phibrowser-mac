@@ -681,6 +681,14 @@ private final class ExtensionSidePanelTestWebContentWrapper: NSObject, WebConten
     @objc dynamic var pageColor: NSColor?
     @objc dynamic var devToolsTargetId: String?
 
+    func checkPageLacksDarkAppearance(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
+    func checkPageIsDarkened(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
     func requestAccessibilityTreeSnapshot(
         withMinimumPages minimumPages: Int,
         timeoutMs: Int,

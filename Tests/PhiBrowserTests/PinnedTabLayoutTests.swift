@@ -91,6 +91,18 @@ final class PinnedTabLayoutTests: XCTestCase {
         }
     }
 
+    func testPinnedExtensionCardPreventsWindowDraggingOnAndBesideIcon() throws {
+        let item = PinnedExtensionItem()
+        let view = item.view
+        view.frame = NSRect(x: 0, y: 0, width: 54, height: 28)
+        view.layoutSubtreeIfNeeded()
+
+        for x in [2, view.bounds.midX, view.bounds.maxX - 2] {
+            let hit = try XCTUnwrap(view.hitTest(NSPoint(x: x, y: view.bounds.midY)))
+            XCTAssertFalse(hit.mouseDownCanMoveWindow, "Hit \(type(of: hit)) at x = \(x)")
+        }
+    }
+
     func testPinnedSplitShowsThePaneIconSavedOnItsRecord() {
         let item = PinnedSplitItem()
         item.view.frame = NSRect(x: 0, y: 0, width: 54, height: 45)

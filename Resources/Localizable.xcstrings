@@ -27,6 +27,17 @@
     "" : {
 
     },
+    "athena.quit.pages.message" : {
+      "comment" : "Quit confirmation explaining what happens to Phi tabs in Athena",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitting Phi will also close all Phi tabs in Athena."
+          }
+        }
+      }
+    },
     "・" : {
       "shouldTranslate" : false
     },

@@ -254,6 +254,30 @@ final class AgentDirectChannelRegistry {
         }
     }
 
+    @MainActor func sidebarQuitPrompt(visible: Bool) {
+        lock.lock()
+        let peers = Array(connections.values)
+        lock.unlock()
+        for peer in peers where peer.isSidebarSession && peer.supportsQuitPrompt {
+            peer.sendEvent(type: SidebarCommand.prefix + (visible ? "quitPrompt" : "quitPromptEnded"),
+                           payloadJson: "{}")
+        }
+    }
+
+    /// Chromium can retire the tab models before AppKit calls willTerminate.
+    /// The authenticated sidebar connections outlive those models.
+    @MainActor func notifySidebarQuit() {
+        lock.lock()
+        let peers = Array(connections.values)
+        lock.unlock()
+        let writes = DispatchGroup()
+        for peer in peers where peer.isSidebarSession {
+            peer.sendEvent(type: SidebarCommand.prefix + "quitting", payloadJson: "{}", group: writes)
+        }
+        // Do not race process exit or wait indefinitely for a stalled reader.
+        _ = writes.wait(timeout: .now() + .milliseconds(100))
+    }
+
     /// Closes every live channel. `sparingCompanions` leaves first-party
     /// companion apps' channels open (the agent master switch is not theirs).
     func closeAll(sparingCompanions: Bool = false) {
@@ -379,6 +403,8 @@ final class AgentDirectConnection {
     /// entry's allowlisted types here (see `dispatchMessage`).
     let companion: AgentCompanion?
     @MainActor var usedPreview = false
+    @MainActor var isSidebarSession = false
+    @MainActor private(set) var supportsQuitPrompt = false
     let handoffRole: HandoffRole
     let athenaDriver: AgentPeerIdentity.AthenaDriver?
 
@@ -589,8 +615,10 @@ final class AgentDirectConnection {
                 sendError(clientId: clientId, error: Self.typeNotAllowedError)
                 return
             }
+            let supportsPrompt = type == SidebarCommand.prefix + "spaces" && obj["supportsQuitPrompt"] as? Bool == true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                if supportsPrompt { self.supportsQuitPrompt = true }
                 AgentDirectChannelRegistry.shared.handoff(self, clientId: clientId, type: type, payload: payload)
             }
             return
@@ -648,14 +676,14 @@ final class AgentDirectConnection {
         sendJSON(obj)
     }
 
-    func sendEvent(type: String, payloadJson: String) {
+    func sendEvent(type: String, payloadJson: String, group: DispatchGroup? = nil) {
         let obj: [String: Any] = ["event": type, "payloadJson": payloadJson]
-        sendJSON(obj)
+        sendJSON(obj, group: group)
     }
 
-    private func sendJSON(_ obj: [String: Any]) {
+    private func sendJSON(_ obj: [String: Any], group: DispatchGroup? = nil) {
         guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
-        queue.async { [weak self] in
+        queue.async(group: group) { [weak self] in
             self?.writeFrame(opcode: 0x1, payload: [UInt8](data))
         }
     }

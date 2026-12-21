@@ -74,6 +74,8 @@ final class SyncedDeletionConfirmationTests: XCTestCase {
         let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
 
         let expected = [
+            "settings.spaces.deleteConfirmation.bookmarksAndUndoLimit": "Bookmarks belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
+            "settings.spaces.deleteConfirmation.bookmarksPinsAndUndoLimit": "Bookmarks and pinned tabs belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
             "settings.spaces.deleteConfirmation.syncedDevicesNote": "This Space will also be deleted from your other synced devices.",
             "settings.profiles.deleteConfirmation.syncedDevicesNote": "This profile will also be deleted from your other synced devices.",
             "profiles.delete.syncRecordFailed": "Could not save the sync deletion record. Please try again.",

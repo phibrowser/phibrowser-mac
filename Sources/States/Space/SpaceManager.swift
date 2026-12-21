@@ -6821,14 +6821,20 @@ final class SpaceManager: ObservableObject {
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
     }
 
-    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true) {
+    /// Reports whether the persisted Space was deleted, including refusals before the cascade.
+    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true,
+                     completion: ((Bool) -> Void)? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier),
-              !pendingDeletionSpaceIds.contains(spaceId) else { return }
+              !pendingDeletionSpaceIds.contains(spaceId) else {
+            completion?(false)
+            return
+        }
         // Incognito Spaces have no store rows to delete — "delete" for them
         // is closing the Space. No UI offers delete for them; this redirect
         // is a safety net for stray callers.
         if Self.isIncognitoSpaceId(spaceId) {
             MainActor.assumeIsolated { closeIncognitoSpace(spaceId: spaceId) }
+            completion?(false)
             return
         }
         // The last user Space can't be deleted — retreat targets, new-window
@@ -6840,6 +6846,7 @@ final class SpaceManager: ObservableObject {
         if remainingUserSpaces.isEmpty,
            userSpaces.contains(where: { $0.spaceId == spaceId }) {
             AppLogWarn("[SpaceManager] refusing to delete the last Space")
+            completion?(false)
             return
         }
         // An import currently writing into this Space must finish first, or its
@@ -6861,25 +6868,35 @@ final class SpaceManager: ObservableObject {
                     response: .alertFirstButtonReturn
                 )
             )
-            _ = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
+            MainActor.assumeIsolated {
+                if let window = NSApp.keyWindow {
+                    window.presentPhiAlert(configuration)
+                } else {
+                    _ = NSApp.runPhiAlert(configuration)
+                }
+            }
+            completion?(false)
             return
         }
         let deletionStoreIdentifier = storeIdentifier
         let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
         closeSpaceWindows(spaceId: spaceId, recordsNothing: true) { [weak self] succeeded in
-            guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
-            guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
-                self.pendingDeletionSpaceIds.remove(spaceId)
+            guard let self, self.storeIdentifier == deletionStoreIdentifier else {
+                completion?(false)
                 return
             }
-            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot)
+            guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
+                self.pendingDeletionSpaceIds.remove(spaceId)
+                completion?(false)
+                return
+            }
+            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot, completion: completion)
         }
     }
 
     /// Called only after every slot has finished presenting its replacement.
-    /// `completion` (the pairing reset's awaitable entry only) reports whether the cascade
-    /// committed; it is called exactly once on every path.
+    /// `completion` reports whether the cascade committed exactly once on every path.
     private func finishDeletingSpace(spaceId: String, undoSnapshot: SpaceSnapshot? = nil,
                                      completion: ((Bool) -> Void)? = nil) {
         discardClaimedSpaceContent(spaceId: spaceId)

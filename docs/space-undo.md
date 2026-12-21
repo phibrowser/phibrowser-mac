@@ -26,7 +26,7 @@ for example "Undo Close Tab (Work)".
 | Pin or unpin a live split (drag, menu); drag a split into bookmarks, or its open split bookmark back into the tab list | Puts the split back as one unit, with the bookmark it was bound to | Moves it again |
 | Move tabs, a split or a tab group to another Space (tab menu, split menu, multi-select menu, group menu) | Moves them back to their Space; the window follows. Across profiles the pages reopen by URL each way | Moves them again |
 | Move bookmarks to another Space (sidebar, multi-select, Bookmark Manager) | Puts each one back in its folder and place; the window follows when the move switched it | Moves them again |
-| Delete a Space | Creates a new Space with its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Its open tabs are not restored. The entry belongs to the Space the front window shows after the deletion | Deletes the new Space |
+| Delete a Space | Recreates the Space and switches the window to it. Restores its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Open tabs stay closed | Asks for confirmation before deleting the recreated Space. Cancel keeps the current Space and the Redo entry. After deletion commits, the next Undo belongs to the Space the window now shows |
 
 Not recorded:
 

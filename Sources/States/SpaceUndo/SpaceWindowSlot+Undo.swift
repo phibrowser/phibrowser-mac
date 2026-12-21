@@ -1,7 +1,7 @@
 // Copyright 2026 Phinomenon Inc.
 // Use of this source code is governed by an Apache license in the LICENSE file.
 
-import Foundation
+import AppKit
 
 @MainActor
 extension SpaceWindowSlot: SpaceUndoWindow {
@@ -20,6 +20,15 @@ extension SpaceWindowSlot: SpaceUndoWindow {
 
     func spaceExists(_ spaceId: String) -> Bool {
         SpaceManager.shared.spaces.contains { $0.spaceId == spaceId }
+    }
+
+    func confirmSpaceDeletion(_ space: Space) async -> Bool {
+        guard let window = visibleController?.window, window.isVisible, window.attachedSheet == nil else { return false }
+        return await withCheckedContinuation { continuation in
+            window.presentPhiAlert(SpaceDeletionConfirmation.configuration(space: space)) { response in
+                continuation.resume(returning: response == .alertFirstButtonReturn)
+            }
+        }
     }
 
     func show(spaceId: String) async -> Bool {

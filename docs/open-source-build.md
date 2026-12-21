@@ -331,6 +331,12 @@ helper has no browser controller or updater. Its direct launch without an
 inherited port must fail. Interactive tabs still belong to their original
 browser process. Test both entry points with `build-scripts/test-athena-page-pool.sh`.
 
+The nested app is displayed by macOS as `Athena Helper`, with the Athena icon
+and Athena camera and microphone usage descriptions. Web Notifications and
+Push are disabled in the document guest. Athena owns its macOS notification
+cards in the parent application, so the helper must not request a separate
+notification permission.
+
 ### Sidebar browser ownership (2026-12-20)
 
 Athena does not ship or launch a separate temporary browser. A sidebar page

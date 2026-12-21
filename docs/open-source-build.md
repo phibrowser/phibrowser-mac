@@ -331,6 +331,26 @@ helper has no browser controller or updater. Its direct launch without an
 inherited port must fail. Interactive tabs still belong to their original
 browser process. Test both entry points with `build-scripts/test-athena-page-pool.sh`.
 
+As of 2026-12-21, the signed Page Guest creates a fresh, owner-only
+`AthenaPage-Guest/Crashpad` beside its profile and sets
+`BREAKPAD_DUMP_LOCATION` in the guest process before entering Chromium.
+On macOS, r158 reads this override in `ChromeCrashReporterClient::Create`.
+Without it the guest shares the outer browser's crash database even with
+a separate `--user-data-dir`. If the directory already exists or setup
+fails, the guest refuses to launch. Athena removes this database with the
+temporary profile, including any pending dumps.
+
+For signed QA, check the guest handler's `--database` after Chat and Reader
+load. Use a build without crash uploads. Capture the minidump before profile
+cleanup and compare its process ID with the guest PID. Check that the ordinary
+browser and host databases received no guest dump.
+
+The nested app is displayed by macOS as `Athena Helper`, with the Athena icon
+and Athena camera and microphone usage descriptions. Web Notifications and
+Push are disabled in the document guest. Athena owns its macOS notification
+cards in the parent application, so the helper must not request a separate
+notification permission.
+
 ### Sidebar browser ownership (2026-12-20)
 
 Athena does not ship or launch a separate temporary browser. A sidebar page

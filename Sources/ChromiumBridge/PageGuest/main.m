@@ -4,7 +4,9 @@
 #import "AthenaHostAdmission.h"
 #import "ChromiumGuestImage.h"
 #import "PhiApplication.h"
+#import "GuestCrashpad.h"
 #import <sys/stat.h>
+#import <errno.h>
 
 extern void PhiStartDocumentPool(pid_t parent);
 
@@ -70,6 +72,7 @@ int main(int argc, const char *argv[]) {
         pid_t parent = getppid();
         NSString *profile = [NSString stringWithUTF8String:argv[2] + strlen("--user-data-dir=")];
         if (!matchesDocumentHost(YES) || !validProfile(profile)) return 47;
+        if (!PhiConfigureGuestCrashpad(NSFileManager.defaultManager.currentDirectoryPath)) return 47;
         if (!observeDocumentHost(parent, nil)) return 48;
         Class<GuestBrowserBridge> owner = (Class)NSClassFromString(@"PhiChromiumBridge");
         Class provider = PhiEmbeddedViewProvider(PhiGuestInheritedChannel | PhiGuestDocumentPool);
@@ -89,7 +92,7 @@ int main(int argc, const char *argv[]) {
             "--no-startup-window", "--no-first-run", "--no-default-browser-check",
             "--disable-features=PhiContentSurface", "--disable-extensions",
             "--phi-no-embed-extensions", "--disable-sync", "--disable-background-networking",
-            "--disable-backgrounding-occluded-windows", NULL
+            "--disable-backgrounding-occluded-windows", "--disable-notifications", NULL
         };
         return entry((int)(sizeof(arguments) / sizeof(arguments[0])) - 1, arguments);
     }

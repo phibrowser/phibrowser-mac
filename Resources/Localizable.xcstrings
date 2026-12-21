@@ -24152,6 +24152,210 @@
         }
       }
     },
+    "browser.adaptiveDarkMode.keep.keep" : {
+      "comment" : "Adaptive Tint toast - Button that keeps Adaptive Tint on",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Keep"
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.keep.message" : {
+      "comment" : "Adaptive Tint toast - Message below the keep question",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "You can change this later in Settings > General."
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.keep.title" : {
+      "comment" : "Adaptive Tint toast - Title shown after the user turns the feature on from the first-visit toast and the page turns dark",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Keep Adaptive Tint on?"
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.keep.turnOff" : {
+      "comment" : "Adaptive Tint toast - Button that turns Adaptive Tint off again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn Off"
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.offer.cancel" : {
+      "comment" : "Adaptive Tint first-visit toast - Button that declines Adaptive Tint; the toast does not show again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.offer.message" : {
+      "comment" : "Adaptive Tint first-visit toast - Message below the title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi can tint websites that have no dark appearance of their own to match."
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.offer.title" : {
+      "comment" : "Adaptive Tint first-visit toast - Title shown the first time a website without a dark appearance loads while Phi is dark",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn on Adaptive Tint?"
+          }
+        }
+      }
+    },
+    "browser.adaptiveDarkMode.offer.turnOn" : {
+      "comment" : "Adaptive Tint first-visit toast - Button that turns on Adaptive Tint and darkens the current page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn On"
+          }
+        }
+      }
+    },
+    "browser.addressBar.adaptiveDarkMode.announcement" : {
+      "comment" : "Address bar - Text shown in place of the URL for a few seconds after Phi first darkens a tab's page with Adaptive Tint",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Adapting Tint"
+          }
+        }
+      }
+    },
+    "browser.addressBar.adaptiveDarkMode.turnOff" : {
+      "comment" : "Address bar - Tooltip of the button shown while Phi darkens the current page; clicking it stops darkening this website",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn Off Adaptive Tint for This Website"
+          }
+        }
+      }
+    },
+    "browser.addressBar.adaptiveDarkMode.turnOn" : {
+      "comment" : "Address bar - Tooltip of the same button after dark mode was turned off for this website; clicking it darkens the website again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn On Adaptive Tint for This Website"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.off" : {
+      "comment" : "Address bar menu - Adaptive Tint submenu item that turns the feature off for every website, also shown as the state below the item's title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.offForSite" : {
+      "comment" : "Address bar menu - State below the Adaptive Tint item when the feature is on but turned off for the current website",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off for This Website"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.on" : {
+      "comment" : "Address bar menu - Adaptive Tint submenu item that turns the feature on for every website, also shown as the state below the item's title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "On"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.onForSite" : {
+      "comment" : "Address bar menu - State below the Adaptive Tint item when the feature is off but turned on for the current website",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "On for This Website"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.title" : {
+      "comment" : "Address bar menu - Item whose submenu sets Adaptive Tint, the feature that darkens websites without a dark appearance while Phi is dark",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Adaptive Tint"
+          }
+        }
+      }
+    },
+    "browser.addressBarMenu.adaptiveDarkMode.turnOffForSite" : {
+      "comment" : "Address bar menu - Adaptive Tint submenu checkmark item that keeps the current website out of dark mode while the feature is on",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn Off for This Website"
+          }
+        }
+      }
+    },
     "browser.addressBarMenu.clearCacheAction" : {
       "comment" : "Address bar menu - Settings submenu item to clear cache",
       "extractionState" : "extracted_with_value",
@@ -84237,6 +84441,150 @@
         }
       }
     },
+    "settings.general.adaptiveDarkMode.sites.configured" : {
+      "comment" : "Adaptive Tint sheet - Section header above websites with their own dark mode setting that are not open now",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Configured Websites"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.default" : {
+      "comment" : "Adaptive Tint sheet - Label before the On/Off menu that applies to every website without its own setting",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "When visiting other websites:"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.done" : {
+      "comment" : "Adaptive Tint sheet - Button that closes the sheet",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.intro" : {
+      "comment" : "Adaptive Tint sheet - Introductory sentence above the list of websites",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "When Phi is dark, tint the websites below to match. Websites that have their own dark appearance keep it."
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.off" : {
+      "comment" : "Adaptive Tint sheet - Menu option: do not apply a dark appearance",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.on" : {
+      "comment" : "Adaptive Tint sheet - Menu option: apply a dark appearance",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "On"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.open" : {
+      "comment" : "Adaptive Tint sheet - Section header above the websites open in tabs now",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Currently Open Websites"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.remove" : {
+      "comment" : "Adaptive Tint sheet - Button that removes the selected website's own setting so the setting for other websites applies to it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove"
+          }
+        }
+      }
+    },
+    "settings.general.adaptiveDarkMode.sites.title" : {
+      "comment" : "Adaptive Tint sheet - Title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Adaptive Tint"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.adaptiveDarkMode" : {
+      "comment" : "General settings - Row title for the feature that darkens websites without a dark appearance of their own while Phi is dark",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Adaptive Tint"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.adaptiveDarkMode.description" : {
+      "comment" : "General settings - Description below the Adaptive Tint row",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "When Phi is dark, tint websites that don't have a dark appearance of their own to match. Choose which websites, or change it for a site from the address bar menu."
+          }
+        }
+      }
+    },
+    "settings.general.appearance.adaptiveDarkMode.websites" : {
+      "comment" : "General settings - Button that opens the list of websites Adaptive Tint applies to",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Websites…"
+          }
+        }
+      }
+    },
     "settings.general.appearance.edgeToEdgeWebContent" : {
       "comment" : "General settings - Toggle removing outer page margins while keeping the normal Comfortable top layout; full screen also removes rounded corners",
       "localizations" : {
@@ -121855,7 +122203,7 @@
     },
     "sidebar.renameSpaceDialog.cancelButton" : {
       "comment" : "Cancel button",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -121915,7 +122263,7 @@
     },
     "sidebar.renameSpaceDialog.message" : {
       "comment" : "Body of the rename-Space dialog",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -121975,7 +122323,7 @@
     },
     "sidebar.renameSpaceDialog.renameButton" : {
       "comment" : "Rename button",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122035,7 +122383,7 @@
     },
     "sidebar.renameSpaceDialog.title" : {
       "comment" : "Title of the rename-Space dialog",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122395,7 +122743,7 @@
     },
     "sidebar.spacesContextMenu.changeIconAction" : {
       "comment" : "Opens the icon/emoji picker for a Space",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122455,7 +122803,7 @@
     },
     "sidebar.spacesContextMenu.deleteAction" : {
       "comment" : "Destructive menu item",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122515,7 +122863,7 @@
     },
     "sidebar.spacesContextMenu.renameAction" : {
       "comment" : "Spaces context menu - Rename Space action",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122575,7 +122923,7 @@
     },
     "sidebar.spacesContextMenu.themePickerLabel" : {
       "comment" : "Spaces context menu - Theme picker accessibility label",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122635,7 +122983,7 @@
     },
     "sidebar.spacesContextMenu.themeSubmenuTitle" : {
       "comment" : "Spaces context menu - Change Theme submenu title",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -122815,7 +123163,7 @@
     },
     "sidebar.spacesPicker.newSpaceAction" : {
       "comment" : "Spaces picker - create a new Space",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

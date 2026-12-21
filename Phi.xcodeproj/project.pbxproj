@@ -165,6 +165,7 @@
 		37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1B4F32EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift */; };
 		37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1B4F42EE6CE8A00DD4496 /* GeneralSettingViewController.swift */; };
 		37C1B4F92EE6CE8A00DD4496 /* GeneralSettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1B4F52EE6CE8A00DD4496 /* GeneralSettingView.swift */; };
+		AD4D0000000000000000A003 /* AdaptiveDarkModeSitesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4D0000000000000000A004 /* AdaptiveDarkModeSitesSheet.swift */; };
 		37C76E162F8FAD510042FE45 /* SharedTokenLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C76E152F8FAD510042FE45 /* SharedTokenLock.swift */; };
 		37C76E182F8FAD570042FE45 /* SharedHeartbeatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C76E172F8FAD570042FE45 /* SharedHeartbeatStore.swift */; };
 		37C76E1A2F8FAD730042FE45 /* SharedAuth0Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C76E192F8FAD730042FE45 /* SharedAuth0Config.swift */; };
@@ -382,6 +383,7 @@
 		5A7C0D5E2FF1000000000005 /* SpaceChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */; };
 		8E4FD9BF2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */; };
 		8E571D5030131FEF00E3FBE7 /* SessionRestorePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */; };
+		AD4D0000000000000000A001 /* AdaptiveDarkModePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4D0000000000000000A002 /* AdaptiveDarkModePreference.swift */; };
 		8E571D5230131FEF00E3FBE7 /* HistoryRetentionPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */; };
 		8E5A0C122FB0000100A1B2C3 /* SpaceRootCellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */; };
 		8E5D8B012FDFFAD30039CBE3 /* WebContentSnapshotter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5D8B002FDFFAD30039CBE3 /* WebContentSnapshotter.swift */; };
@@ -531,6 +533,7 @@
 		B0C4694E2E3B10E2007F0C7A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0C4694D2E3B10E2007F0C7A /* Assets.xcassets */; };
 		B0C6D75A71154ECFEBB97F3A /* PhiProfileDeletionIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 946674B49E44296EA26C663C /* PhiProfileDeletionIntents.swift */; };
 		B0F370B92E430CA5000B51F9 /* WebContentViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0F370B82E430CA5000B51F9 /* WebContentViewController.swift */; };
+		AD4D0000000000000000A005 /* AdaptiveDarkModePrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4D0000000000000000A006 /* AdaptiveDarkModePrompt.swift */; };
 		B0F370C92E43242F000B51F9 /* PhiSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0F370C82E43242F000B51F9 /* PhiSplitView.swift */; };
 		B0F370CB2E43261A000B51F9 /* EventBus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0F370CA2E43261A000B51F9 /* EventBus.swift */; };
 		B0F370D02E432CB8000B51F9 /* SpaceSessionWindowController+Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0F370CF2E432CB8000B51F9 /* SpaceSessionWindowController+Actions.swift */; };
@@ -1107,6 +1110,7 @@
 		37C1B4F32EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingHostingViewController.swift; sourceTree = "<group>"; };
 		37C1B4F42EE6CE8A00DD4496 /* GeneralSettingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingViewController.swift; sourceTree = "<group>"; };
 		37C1B4F52EE6CE8A00DD4496 /* GeneralSettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingView.swift; sourceTree = "<group>"; };
+		AD4D0000000000000000A004 /* AdaptiveDarkModeSitesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveDarkModeSitesSheet.swift; sourceTree = "<group>"; };
 		37C2A68A2F8E1585006E856E /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		37C2A68B2F8E1585006E856E /* tab-order-spec.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "tab-order-spec.md"; sourceTree = "<group>"; };
 		37C6AAD82F1F761D00C0A46E /* DraggingSession.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = DraggingSession.md; sourceTree = "<group>"; };
@@ -1326,6 +1330,7 @@
 		5A7C0D5E2FF1000000000006 /* SpaceChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceChipView.swift; sourceTree = "<group>"; };
 		8E4FD9BE2EF7D98C007D97A4 /* ZeroSafeAreaHostingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeroSafeAreaHostingView.swift; sourceTree = "<group>"; };
 		8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRestorePreference.swift; sourceTree = "<group>"; };
+		AD4D0000000000000000A002 /* AdaptiveDarkModePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveDarkModePreference.swift; sourceTree = "<group>"; };
 		8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryRetentionPreference.swift; sourceTree = "<group>"; };
 		8E5A0C112FB0000100A1B2C3 /* SpaceRootCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceRootCellView.swift; sourceTree = "<group>"; };
 		8E5D8B002FDFFAD30039CBE3 /* WebContentSnapshotter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebContentSnapshotter.swift; sourceTree = "<group>"; };
@@ -1487,6 +1492,7 @@
 		B0C469572E3B10E2007F0C7A /* PhiBrowserTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PhiBrowserTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0C469612E3B10E2007F0C7A /* PhiBrowserUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PhiBrowserUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0F370B82E430CA5000B51F9 /* WebContentViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebContentViewController.swift; sourceTree = "<group>"; };
+		AD4D0000000000000000A006 /* AdaptiveDarkModePrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveDarkModePrompt.swift; sourceTree = "<group>"; };
 		B0F370C82E43242F000B51F9 /* PhiSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiSplitView.swift; sourceTree = "<group>"; };
 		B0F370CA2E43261A000B51F9 /* EventBus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventBus.swift; sourceTree = "<group>"; };
 		B0F370CF2E432CB8000B51F9 /* SpaceSessionWindowController+Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceSessionWindowController+Actions.swift"; sourceTree = "<group>"; };
@@ -2206,6 +2212,7 @@
 				37C1B4F32EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift */,
 				37C1B4F42EE6CE8A00DD4496 /* GeneralSettingViewController.swift */,
 				37C1B4F52EE6CE8A00DD4496 /* GeneralSettingView.swift */,
+				AD4D0000000000000000A004 /* AdaptiveDarkModeSitesSheet.swift */,
 				37FC8DA92F39B2DE004675B8 /* LayoutModeSettingView.swift */,
 			);
 			path = General;
@@ -2796,6 +2803,7 @@
 				A99F8238F606FE6A51B5B631 /* ContentBlockingSettings.swift */,
 				7A6D910B35A521FCE6074911 /* MV2SupportSetting.swift */,
 				8E571D4F30131FEF00E3FBE7 /* SessionRestorePreference.swift */,
+				AD4D0000000000000000A002 /* AdaptiveDarkModePreference.swift */,
 				8E571D5130131FEF00E3FBE7 /* HistoryRetentionPreference.swift */,
 				E25901000000000000000001 /* TabSharingBridge.swift */,
 				ACDC00000000000000000C01 /* AgentCDP */,
@@ -3524,6 +3532,7 @@
 				F923139258EC4FF6A18F103D /* WindowDragNotchView.swift */,
 				377D210E2F51986900A68BE5 /* WebContentContainerViewController+FloatingSidebar.swift */,
 				B0F370B82E430CA5000B51F9 /* WebContentViewController.swift */,
+				AD4D0000000000000000A006 /* AdaptiveDarkModePrompt.swift */,
 				37E5B1A0301200AB00000001 /* ExtensionSidePanelView.swift */,
 				37C9E5A12F3EF7CD00353A03 /* AIChatSidebarStateStore.swift */,
 				5F1A5A11AC1D000000000004 /* SplitPaneHostView.swift */,
@@ -4036,6 +4045,7 @@
 				D1F600062FD6000000000006 /* DiffableOutlineView.swift in Sources */,
 				D1F600082FD6000000000008 /* SidebarDiffableSnapshotBuilder.swift in Sources */,
 				8E571D5030131FEF00E3FBE7 /* SessionRestorePreference.swift in Sources */,
+				AD4D0000000000000000A001 /* AdaptiveDarkModePreference.swift in Sources */,
 				8E571D5230131FEF00E3FBE7 /* HistoryRetentionPreference.swift in Sources */,
 				E25901000000000000000002 /* TabSharingBridge.swift in Sources */,
 				CCEB64CB2E98DD520036C763 /* InsetTableRowView.swift in Sources */,
@@ -4493,6 +4503,7 @@
 				43C532DAE84A4F0EAACC5F85 /* AdvancedSettingViewController.swift in Sources */,
 				49ECA05E0E0E374C6D2CA9C2 /* AdvancedSettingHostingViewController.swift in Sources */,
 				37C1B4F92EE6CE8A00DD4496 /* GeneralSettingView.swift in Sources */,
+				AD4D0000000000000000A003 /* AdaptiveDarkModeSitesSheet.swift in Sources */,
 				5ACF00000000000000000001 /* NavigationsSettingViewController.swift in Sources */,
 				5ACF00000000000000000002 /* NavigationsSettingHostingViewController.swift in Sources */,
 				5ACF00000000000000000003 /* NavigationsSettingsView.swift in Sources */,
@@ -4501,6 +4512,7 @@
 				37C1B0E72ED851CE00DD4496 /* ShortcutsViewModel.swift in Sources */,
 				3769C6ED2EFA6CBE00A94DE0 /* GaussianEffectView.swift in Sources */,
 				B0F370B92E430CA5000B51F9 /* WebContentViewController.swift in Sources */,
+				AD4D0000000000000000A005 /* AdaptiveDarkModePrompt.swift in Sources */,
 				AE5ACE000000000000000011 /* AgentSpaceManager.swift in Sources */,
 				AE5ACE000000000000000012 /* AgentSpaceRouter.swift in Sources */,
 				AE5ACE000000000000000014 /* AgentSpaceRouter+Management.swift in Sources */,

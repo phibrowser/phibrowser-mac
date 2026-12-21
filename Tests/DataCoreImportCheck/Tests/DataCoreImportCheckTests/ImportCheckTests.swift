@@ -275,7 +275,7 @@ final class ImportCheckTests: XCTestCase {
     private func exported(tabs: Int = 8, attempts: Int = 1, sealSource: String = "simulated_trusted",
                           proven: Bool = false) -> [String: Any] {
         [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "copy_attempts": attempts, "store_format": 15,
             "rows_profile": 1, "rows_space": 2, "rows_tab": tabs, "rows_data_settings": 1,
             "rows_default": proven ? 3 : 2,
@@ -285,11 +285,15 @@ final class ImportCheckTests: XCTestCase {
         ]
     }
 
-    /// The refusal detail that every run which reached the core's build
-    /// step reports: `"<reason>:<record kind>:<count>"` entries, empty when
-    /// the build passed.
-    private func details(_ entries: [String] = []) -> [String: Any] {
-        ["refusal_details": entries, "refusal_details_truncated": false]
+    /// What every run that the core verified reports beside its counts: no
+    /// refusal, what the import would change
+    /// (`"<reason>:<record kind>:<action>:<count>"`) and how what it shows
+    /// differs from what the legacy client showed
+    /// (`"<surface>:<kind>:<count>"`).
+    private func details(dispositions: [String] = [], shown: [String] = [], total: Int = 0) -> [String: Any] {
+        ["refusal_details": [String](), "refusal_details_truncated": false,
+         "dispositions": dispositions, "dispositions_truncated": false,
+         "shown_differences": shown, "shown_difference_total": total]
     }
 
     private func assertUntouched(_ device: Device, before: [String: String], defaultsBefore: [String: Any],
@@ -353,18 +357,18 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertEqual(workLeft(device), [])
     }
 
-    func testARefusedStoreIsReportedWithItsRefusalClassesAndCounts() throws {
+    /// A split pair at a row that does not exist: the core would import the
+    /// two Pins as the legacy grid drew them (each alone), and says so.
+    func testADamagedStoreWouldImportAndReportsWhatTheImportChanges() throws {
         let device = try device()
         try legacyStore(device, dangling: true)
         let before = tree(device.dataRoot)
         let defaultsBefore = domain(device)
         let events = Box(Captured())
-        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"))
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"))
         var expected = exported()
-        expected["outcome"] = "needs_repair"
-        expected.merge(details(["10:9:2"])) { $1 }
-        expected["refusal_dangling_reference"] = 2
-        expected["refusal_total"] = 2
+        expected["outcome"] = "would_import"
+        expected.merge(details(dispositions: ["108:9:2:2"])) { $1 }
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
     }
@@ -392,8 +396,9 @@ final class ImportCheckTests: XCTestCase {
     }
 
     /// A leftover root that holds something (a child, a sync identity, an
-    /// edit stamp) is exported and refused by the core, as before.
-    func testAnUnreachableRootThatHoldsSomethingIsStillRefused() throws {
+    /// edit stamp) is exported; no legacy list shows it, so the core leaves
+    /// it out and the store still imports and shows the same.
+    func testAnUnreachableRootThatHoldsSomethingIsLeftOutByTheCore() throws {
         for (moved, kept) in [(true, "child"), (false, "child"), (true, "syncId"), (false, "syncId"),
                               (true, "stamp"), (false, "stamp")] {
             let device = try device()
@@ -418,44 +423,42 @@ final class ImportCheckTests: XCTestCase {
             }
             let before = tree(device.dataRoot)
             let events = Box(Captured())
-            XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"),
+            XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"),
                            "moved \(moved), kept \(kept)")
             let properties = events.value.events[0].1
-            XCTAssertGreaterThanOrEqual(properties["refusal_unplaced"] as? Int ?? 0, 1, "moved \(moved), kept \(kept)")
+            XCTAssertFalse((properties["dispositions"] as? [String] ?? []).isEmpty, "moved \(moved), kept \(kept)")
+            XCTAssertEqual(properties["shown_differences"] as? [String], [], "moved \(moved), kept \(kept)")
             XCTAssertEqual(tree(device.dataRoot), before)
         }
     }
 
-    /// What a root of a deleted Profile costs when it is exported: one
-    /// refusal of each of three classes per root. (An index other than 0 is
-    /// not a root as the legacy client makes it, so the filter keeps it.)
-    func testARootOfADeletedProfileIsRefusedInThreeClasses() throws {
+    /// A root of a deleted Profile that is exported is left out by the core.
+    /// (An index other than 0 is not a root as the legacy client makes it, so
+    /// the filter keeps it.)
+    func testARootOfADeletedProfileIsLeftOutByTheCore() throws {
         let device = try device()
         try legacyStore(device)
         try addUnreachableRoots(device, moved: false) { root, _ in root.index = 7 }
         let events = Box(Captured())
-        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"))
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"))
         var expected = exported(tabs: 10)
-        expected["outcome"] = "needs_repair"
-        expected.merge(details(["8:8:2", "18:8:2", "80:8:2"])) { $1 }
-        expected["refusal_dangling_reference"] = 2
-        expected["refusal_wrong_kind"] = 2
-        expected["refusal_unplaced"] = 2
-        expected["refusal_total"] = 6
+        expected["outcome"] = "would_import"
+        expected.merge(details(dispositions: ["8:2:2:1", "8:8:1:2"])) { $1 }
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
     }
 
-    func testATargetThatWouldNotMountIsReportedWithTheMountRefusal() throws {
+    /// A bookmark that kept its sync identity in a store without any sync
+    /// state: the core drops the identity and keeps the bookmark.
+    func testAnIdentityWithoutSyncStateIsDroppedAndTheBookmarkKept() throws {
         let device = try device()
         try legacyStore(device, syncIdentity: true)
         let before = tree(device.dataRoot)
         let defaultsBefore = domain(device)
         let events = Box(Captured())
-        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_not_mount"))
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"))
         var expected = exported()
-        expected["outcome"] = "would_not_mount"
-        expected.merge(details()) { $1 }
-        expected["mount_refusal"] = "invalid_data"
+        expected["outcome"] = "would_import"
+        expected.merge(details(dispositions: ["93:7:3:1"])) { $1 }
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
     }
@@ -477,7 +480,7 @@ final class ImportCheckTests: XCTestCase {
         let errorType = try XCTUnwrap(properties.removeValue(forKey: "source_error_type") as? String)
         XCTAssertEqual(errorType, "swift_data_error")
         XCTAssertEqual(properties as NSDictionary, [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "source_unreadable", "source_problem": "unreadable_store", "store_format": 16,
             "copy_attempts": 1, "other_sync_entries": 0, "has_sync_state": false, "settings_proven": false,
             "device_seal_source": "simulated_trusted",
@@ -491,7 +494,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "no_legacy_data"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "no_legacy_data", "copy_attempts": 0,
         ] as NSDictionary)
         XCTAssertEqual(tree(device.dataRoot), before)
@@ -541,7 +544,7 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertEqual(perform(check(device, events: events, driver: configuration), device),
                        .reported(outcome: "store_busy"))
         XCTAssertEqual(try stable(events.value.events[0].1), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "store_busy", "copy_attempts": 3, "other_sync_entries": 0, "has_sync_state": false,
             "settings_proven": false, "device_seal_source": "simulated_trusted",
         ] as NSDictionary)
@@ -606,7 +609,7 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
         let after = try XCTUnwrap(DataCoreImportCheckDriver.sourceBytes(in: device.directory))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "a64c90f90df6",
+            "check_version": 2, "core_revision": "aa256d5fc003",
             "store_size_bucket": DataCoreImportCheck.sizeBucket(after),
             "outcome": "skipped", "skip_reason": "store_too_large",
         ] as NSDictionary)
@@ -637,7 +640,7 @@ final class ImportCheckTests: XCTestCase {
                           driver: configuration)
         XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "low_disk_space",
         ] as NSDictionary)
         assertUntouched(device, before: grown, defaultsBefore: defaultsBefore)
@@ -780,7 +783,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events, free: 4 * source + DataCoreImportCheck.reservedFreeBytes - 1)
         XCTAssertEqual(perform(check, device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "low_disk_space",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
@@ -801,7 +804,7 @@ final class ImportCheckTests: XCTestCase {
         let events = Box(Captured())
         XCTAssertEqual(perform(check(device, events: events, maxSourceBytes: 1), device), .reported(outcome: "skipped"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "store_size_bucket": "lt_1mb",
+            "check_version": 2, "core_revision": "aa256d5fc003", "store_size_bucket": "lt_1mb",
             "outcome": "skipped", "skip_reason": "store_too_large",
         ] as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
@@ -823,7 +826,7 @@ final class ImportCheckTests: XCTestCase {
         let check = check(device, events: events)
         XCTAssertEqual(perform(check, device), .reported(outcome: "interrupted"))
         XCTAssertEqual(try stable(events.value.events[0].1, ran: false), [
-            "check_version": 1, "core_revision": "a64c90f90df6", "outcome": "interrupted",
+            "check_version": 2, "core_revision": "aa256d5fc003", "outcome": "interrupted",
         ] as NSDictionary)
         XCTAssertEqual(perform(check, device), .silent("done"))
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
@@ -910,9 +913,9 @@ final class ImportCheckTests: XCTestCase {
     }
 
     /// A proven device setting that the core cannot read (a layout mode that
-    /// no build of this line writes) is a refusal of its own class; the same
-    /// value unproven would only be kept as evidence.
-    func testAProvenSettingThatTheCoreCannotReadIsRefusedAsUnsupportedValue() throws {
+    /// no build of this line writes) does not refuse the store: the import
+    /// takes the value that the legacy client used in its place.
+    func testAProvenSettingThatTheCoreCannotReadDoesNotRefuseTheStore() throws {
         let device = try device()
         try legacyStore(device)
         device.defaults.set(device.accountID, forKey: "phi.sync.cursorAccount")
@@ -920,12 +923,10 @@ final class ImportCheckTests: XCTestCase {
         let before = tree(device.dataRoot)
         let defaultsBefore = domain(device)
         let events = Box(Captured())
-        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "needs_repair"))
+        XCTAssertEqual(perform(check(device, events: events), device), .reported(outcome: "would_import"))
         var expected = exported(proven: true)
-        expected["outcome"] = "needs_repair"
-        expected.merge(details(["76:5:1"])) { $1 }
-        expected["refusal_unsupported_value"] = 1
-        expected["refusal_total"] = 1
+        expected["outcome"] = "would_import"
+        expected.merge(details(dispositions: ["76:5:2:1"])) { $1 }
         XCTAssertEqual(try stable(events.value.events[0].1), expected as NSDictionary)
         assertUntouched(device, before: before, defaultsBefore: defaultsBefore)
     }

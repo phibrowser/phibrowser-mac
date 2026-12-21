@@ -1,6 +1,6 @@
 # Data core import check
 
-Last updated: 2026-12-07
+Last updated: 2026-12-15
 
 The Phi data core (a Rust library with the Swift binding `PhiDataCore`) will
 replace the native legacy store. Before that switch, official builds of this
@@ -84,7 +84,8 @@ It never activates, mounts or writes a claim.
 
 The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
 bookmark roots that no legacy bookmark list can show. Exported, each would
-refuse the whole store (`needs_repair`). A row is left out when all of these
+refuse the whole store (`needs_repair`) with a core before ABI 1.70; a later core
+leaves it out itself. A row is left out when all of these
 hold:
 
 1. It is a root folder as `LocalStore.bookmarkRoot` makes it: no parent, index
@@ -105,7 +106,8 @@ hold:
 | A root of a Space that no longer exists | `bookmarkRoot(…createIfNeeded: true)` does not check that the Space exists (the import writers do); a bookmark list bound late to a Space whose deletion already ran (`createDefaultRootDir`) makes it | `unplaced` and `dangling_reference`, one of each per root |
 | The root of a Profile whose row was deleted and created again | The deletion keeps the root, its relationship emptied; `profile(with:…createIfNeeded: true)` creates the Profile's row again without linking it | `unplaced` and `wrong_kind`, one of each per root |
 
-What stays in the export and is judged by the core as before: every root that
+What stays in the export and is judged by the core (which, since ABI 1.70, leaves
+out what no legacy list shows): every root that
 holds a bookmark or folder, was synced or edited, or is named by a Profile or
 Space; an empty unlinked root that a Space's list does show (a duplicate root,
 or the root of a Space that has not linked it yet, which the list shows as its
@@ -212,6 +214,19 @@ count, never a record's content or identity. A code that a newer core adds is
 reported by its number. For example `"9:8:1"` is one folder whose Space is
 missing, and `"80:8:1"` one folder that no linked root reaches.
 
+Since core ABI 1.70 the core imports a malformed store as this client shows it
+instead of refusing it, and the run reports two more lists of numbers.
+`dispositions` says what the import would change or leave out, one string
+`"<reason>:<record kind>:<action>:<count>"` per entry: the action (codes of
+`MigrationDispositionAction`) is 1 left out because this client did not show
+it, 2 repaired, 3 sync bookkeeping dropped, 4 left out although shown, 5 a
+pending deletion given up. `shown_differences` is the core's own comparison of
+what this client shows, computed from the export by this client's selection
+rules, with what the built target shows, one string
+`"<surface>:<kind of difference>:<count>"`; it is empty when both show the
+same and absent when no comparison was made. An entry of action 4 or a
+difference is what to look at; neither stops an import.
+
 The export also carries the device defaults `PhiAgentOnlyProfileIds` and
 `PhiAgentFallbackProfileId` when the device holds them (as the exporter of the
 integration branch does), so that the core's import keeps the agents'
@@ -311,9 +326,9 @@ The release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core` and its release: core 0.6.0,
-`a64c90f9` (ABI 1.69, data schema 13), tag `v0.6.0`, asset
-`https://github.com/phibrowser/phi-data-core/releases/download/v0.6.0/PhiCore.xcframework.zip`
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.7.0,
+`aa256d5f` (ABI 1.70, data schema 13), tag `v0.7.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.7.0/PhiCore.xcframework.zip`
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a

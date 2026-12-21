@@ -326,9 +326,9 @@ The release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core` and its release: core 0.6.0,
-`a64c90f9` (ABI 1.69, data schema 13), tag `v0.6.0`, asset
-`https://github.com/phibrowser/phi-data-core/releases/download/v0.6.0/PhiCore.xcframework.zip`
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.7.0,
+`aa256d5f` (ABI 1.70, data schema 13), tag `v0.7.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.7.0/PhiCore.xcframework.zip`
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a

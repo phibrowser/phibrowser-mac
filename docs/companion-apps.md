@@ -605,8 +605,21 @@ already has a foreground window. Only an explicit return releases that
 session's visibility restriction.
 If a person quits Phi while Athena still owns ordinary sidebar pages, Phi asks
 for confirmation before Chromium begins tearing down its windows. Choosing to
-keep Phi open preserves those live pages. Choosing to quit disconnects them;
-idle Athena does not relaunch Phi. A new link, a new sidebar tab or an
+keep Phi open preserves those live pages. Since 2026-12-21,
+`applicationWillTerminate` sends `agentSpace.athena.browser.quitting` with
+an empty object on each authenticated sidebar socket that requested Spaces.
+That connection survives removal of its tab model. Waiting until termination
+keeps a cancelled quit or a refused beforeunload from closing tabs in Athena.
+The socket queues share a 100 ms write deadline before listener shutdown.
+Athena closes the corresponding tabs. A crash, lost connection or older
+peer without this event keeps the previous disconnected state instead.
+The warning can block command handling longer than a poll deadline.
+Since 2026-12-21 a `spaces` request with `supportsQuitPrompt: true` in
+its outer envelope opts into `quitPrompt` and `quitPromptEnded` events
+on that sidebar socket. They bracket the decision so Athena can suspend
+the timer without losing the final quit event. Older clients skip this
+exchange. The disposable signed check holds the decision for six seconds.
+Idle Athena does not relaunch Phi. A new link, a new sidebar tab or an
 explicit agent open can start a fresh hidden browser. Since 2026-12-20,
 Phi checks whether the requested activation policy is already in effect.
 AppKit can reject redundant requests at startup and on user reopen. A

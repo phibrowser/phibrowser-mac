@@ -2,11 +2,31 @@
 // Use of this source code is governed by an Apache license in the LICENSE file.
 
 import AppKit
+import AVKit
 import CoreTransferable
+import QuickLookThumbnailing
+import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Screenshots kept in Media, newest first. Clicking one previews it; Edit resumes its annotations.
+private extension LibraryMediaSource {
+    var title: String {
+        switch self {
+        case .phiCaptures:
+            NSLocalizedString("library.media.sources.phiCaptures", value: "Phi Captures", comment: "Library Media - Source for editable screenshots taken in Phi")
+        case .screenshots:
+            NSLocalizedString("library.media.sources.screenshots", value: "System Screenshots", comment: "Library Media - Source for macOS screenshots in all three folders")
+        case .downloads:
+            NSLocalizedString("library.media.sources.downloads", value: "Downloads", comment: "Library Media - Source for images and videos in the Downloads folder")
+        case .desktop:
+            NSLocalizedString("library.media.sources.desktop", value: "Desktop", comment: "Library Media - Source for images and videos on the Desktop")
+        case .documents:
+            NSLocalizedString("library.media.sources.documents", value: "Documents", comment: "Library Media - Source for images and videos in the Documents folder")
+        }
+    }
+}
+
+/// Phi captures and referenced local files share one searchable grid.
 struct LibraryMediaView: View {
     let store: ScreenshotMediaStore
     @Binding var query: String
@@ -17,38 +37,35 @@ struct LibraryMediaView: View {
 
     @State private var pendingDeletion: UUID?
 
+    private var sources: LibraryMediaSources { store.sources }
+
     var body: some View {
-        Group {
-            if store.items.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 36))
-                    Text(store.isLoaded
-                         ? NSLocalizedString("library.media.empty", value: "No Screenshots", comment: "Library Media - Empty state title when no screenshots are kept")
-                         : NSLocalizedString("library.media.loading", value: "Loading Screenshots…", comment: "Library Media - Shown while saved screenshots are read from disk"))
-                    if store.isLoaded {
-                        Text(NSLocalizedString("library.media.emptyDetail", value: "Screenshots you take of a page are kept here, ready to edit again.", comment: "Library Media - Empty state explanation of where screenshots come from"))
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .themedForeground(.textSecondary)
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(spacing: 0) {
-                    DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Screenshots", comment: "Library Media - Placeholder for searching screenshots by page title or URL"))
-                        .frame(maxWidth: 480)
-                        .frame(height: 32)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        // Find must not focus the field under the preview.
-                        .disabled(isPreviewing)
-                    grid(store.items(matching: query))
-                }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Media", comment: "Library Media - Search by file name, page title or URL"))
+                    .frame(height: 32)
+                sourceMenu
             }
+            .frame(maxWidth: 600)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .disabled(isPreviewing)
+
+            if !sources.unavailable.isEmpty {
+                let names = LibraryMediaSource.allCases.filter(sources.unavailable.contains).map(\.title)
+                Text(String(format: NSLocalizedString("library.media.unavailable", value: "Couldn’t access %@. Check Files and Folders in System Settings.", comment: "Library Media - %@ lists inaccessible folders"), names.formatted()))
+                    .font(.callout)
+                    .themedForeground(.textSecondary)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+            }
+            grid(store.libraryItems(matching: query))
         }
-        .onAppear { store.loadIfNeeded() }
+        .onAppear {
+            if sources.enabled.contains(.phiCaptures) { store.loadIfNeeded() }
+            sources.appear()
+        }
+        .onDisappear { sources.disappear() }
         // Media's buttons and menus stay system-styled, not in the Library's theme tint.
         .tint(nil)
         .confirmationDialog(
@@ -64,30 +81,86 @@ struct LibraryMediaView: View {
         }
     }
 
+    private var sourceMenu: some View {
+        Menu {
+            ForEach(LibraryMediaSource.allCases, id: \.self) { source in
+                if source == .downloads { Divider() }
+                Toggle(source.title, isOn: Binding(
+                    get: { sources.enabled.contains(source) },
+                    set: { value in
+                        sources.setEnabled(value, for: source)
+                        if value && source == .phiCaptures { store.loadIfNeeded() }
+                    }
+                ))
+            }
+        } label: {
+            Label(NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show"),
+                  systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .fixedSize()
+        .controlSize(.large)
+        .accessibilityIdentifier("library.media.sources")
+    }
+
     @ViewBuilder
-    private func grid(_ items: [ScreenshotMediaStore.Item]) -> some View {
+    private func grid(_ items: [LibraryMediaItem]) -> some View {
         if items.isEmpty {
+            let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             VStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: searching ? "magnifyingglass" : "photo.on.rectangle")
                     .font(.system(size: 36))
-                Text(NSLocalizedString("library.media.noSearchResults", value: "No Matching Screenshots", comment: "Library Media - Shown when no screenshot's page title or URL matches the search"))
+                if sources.isLoading || (sources.enabled.contains(.phiCaptures) && !store.isLoaded) {
+                    Text(NSLocalizedString("library.media.loading", value: "Loading Media…", comment: "Library Media - Shown while loading images and videos"))
+                } else if searching {
+                    Text(NSLocalizedString("library.media.noSearchResults", value: "No Matching Media", comment: "Library Media - No items match the search"))
+                } else {
+                    Text(NSLocalizedString("library.media.empty", value: "No Media", comment: "Library Media - Empty state title when no media is available"))
+                    Text(NSLocalizedString("library.media.emptyDetail", value: "Choose Media Sources to show Phi captures, system screenshots, images and videos.", comment: "Library Media - Explains how to choose sources for an empty grid"))
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                }
             }
             .themedForeground(.textSecondary)
+            .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
                     ForEach(items) { item in
-                        LibraryMediaCard(item: item, previewURL: store.previewURL(for: item.id))
-                            .onTapGesture { preview(item.id) }
-                            .draggable(LibraryMediaFile(document: item.document, store: store))
-                            .contextMenu { menu(for: item) }
+                        Group {
+                            switch item {
+                            case .capture(let capture):
+                                LibraryMediaCard(item: item, store: store)
+                                    .draggable(LibraryMediaFile(document: capture.document, store: store))
+                                    .contextMenu { menu(for: capture) }
+                            case .file(let file):
+                                LibraryMediaCard(item: item, store: store)
+                                    .draggable(file.url)
+                                    .contextMenu { fileMenu(file) }
+                            }
+                        }
+                        .onTapGesture { preview(item.id) }
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
             }
         }
+    }
+
+    @ViewBuilder
+    private func fileMenu(_ file: LocalMediaFile) -> some View {
+        Button(NSLocalizedString("library.media.openFile", value: "Open", comment: "Library Media - Opens a local file in its default app")) {
+            NSWorkspace.shared.open(file.url)
+        }
+        Button(NSLocalizedString("library.media.reveal", value: "Show in Finder", comment: "Library Media - Reveals a local file in Finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([file.url])
+        }
+        Button(NSLocalizedString("library.media.copyFile", value: "Copy", comment: "Library Media - Copies a local file to the clipboard")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([file.url as NSURL])
+        }
+        ShareLink(item: file.url)
     }
 
     @ViewBuilder
@@ -184,11 +257,11 @@ private struct LibraryMediaShareLink: View {
     }
 }
 
-/// A screenshot raised above the whole Library; the scrim or Escape returns to Media.
+/// A preview above the Library. The scrim or Escape returns to Media.
 struct LibraryMediaPreview: View {
     let store: ScreenshotMediaStore
     /// What previous and next move through: the grid as currently searched.
-    let items: [ScreenshotMediaStore.Item]
+    let items: [LibraryMediaItem]
     let id: UUID
     let topInset: CGFloat
     let close: () -> Void
@@ -230,25 +303,31 @@ struct LibraryMediaPreview: View {
         value.swiftUIColor(theme: theme, appearance: appearance)
     }
 
+    private var selected: LibraryMediaItem? { items.first { $0.id == id } }
+
     var body: some View {
         ZStack {
             Color.black.opacity(appearance.isDark ? 0.4 : 0.22)
                 .contentShape(.rect)
                 .onTapGesture(perform: close)
-            if let item = store.item(for: id) {
-                panel(item)
+            if let selected {
+                panel(selected)
                     .padding(.top, topInset)
                     .padding(Self.panelInset)
             }
         }
+        .onChange(of: selected == nil, initial: true) { _, missing in
+            if missing { close() }
+        }
         // The preview revision moves with every saved edit, so the preview follows the editor.
         .task(id: LoadKey(id: id, revision: store.item(for: id)?.previewRevision)) {
             let id = id
-            guard store.item(for: id) != nil else { return }
+            guard case .capture = selected else { loaded = nil; return }
             guard let png = await store.flattenedPNG(id: id), let image = NSImage(data: png) else {
                 if loaded?.id != id { failedID = id }
                 return
             }
+            guard !Task.isCancelled else { return }
             let rep = image.representations.first
             let pixelSize = rep.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
             loaded = Loaded(id: id, image: image, pixelSize: pixelSize)
@@ -256,20 +335,33 @@ struct LibraryMediaPreview: View {
         .tint(nil)
     }
 
-    private func panel(_ item: ScreenshotMediaStore.Item) -> some View {
+    private func panel(_ selection: LibraryMediaItem) -> some View {
         VStack(spacing: 0) {
-            if #available(macOS 26.0, *) {
-                // Long pages scroll under the glass.
-                stage(item)
-                    .safeAreaBar(edge: .top, spacing: 0) { glassToolbar(item) }
-            } else {
-                toolbar(item)
-                stage(item)
-            }
-            if let url = item.document.sourceURL, !url.isEmpty {
-                LibraryMediaSourceLink(url: url) { openPage(url) }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
+            switch selection {
+            case .capture(let item):
+                if #available(macOS 26.0, *) {
+                    stage(item)
+                        .safeAreaBar(edge: .top, spacing: 0) { glassToolbar(item) }
+                } else {
+                    toolbar(selection)
+                    stage(item)
+                }
+                if let url = item.document.sourceURL, !url.isEmpty {
+                    LibraryMediaSourceLink(url: url) { openPage(url) }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 16)
+                }
+            case .file(let file):
+                toolbar(selection)
+                Group {
+                    if file.isMovie {
+                        LocalMoviePreview(url: file.url)
+                    } else {
+                        LocalImagePreview(file: file)
+                    }
+                }
+                .id(file.version)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background {
@@ -287,18 +379,37 @@ struct LibraryMediaPreview: View {
         .shadow(color: .black.opacity(0.25), radius: 30, x: 0, y: 12)
     }
 
-    private func toolbar(_ item: ScreenshotMediaStore.Item) -> some View {
+    private func toolbar(_ selection: LibraryMediaItem) -> some View {
         HStack(spacing: 2) {
             closeButton
-            stepButtons(item)
-            heading(item)
-                .padding(.leading, 8)
-            Spacer(minLength: 16)
-            exportButtons(item)
-            editButton(item)
+            stepButtons
+            switch selection {
+            case .capture(let item):
+                heading(item)
+                    .padding(.leading, 8)
+                Spacer(minLength: 16)
+                exportButtons(item)
+                editButton(item)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .padding(.leading, 6)
+            case .file(let file):
+                Text(verbatim: file.url.lastPathComponent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.leading, 8)
+                Spacer(minLength: 16)
+                ShareLink(item: file.url).labelStyle(.iconOnly)
+                toolbarButton(NSLocalizedString("library.media.reveal", value: "Show in Finder", comment: "Library Media - Reveals a local file in Finder"), symbol: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([file.url])
+                }
+                Button(NSLocalizedString("library.media.openFile", value: "Open", comment: "Library Media - Opens a local file in its default app")) {
+                    NSWorkspace.shared.open(file.url)
+                }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .padding(.leading, 6)
+            }
         }
         .buttonStyle(.accessoryBar)
         .font(.system(size: 13, weight: .medium))
@@ -310,7 +421,7 @@ struct LibraryMediaPreview: View {
     private func glassToolbar(_ item: ScreenshotMediaStore.Item) -> some View {
         HStack(spacing: 8) {
             glassGroup { closeButton }
-            glassGroup { stepButtons(item) }
+            glassGroup { stepButtons }
             heading(item)
                 .padding(.leading, 4)
             Spacer(minLength: 16)
@@ -337,17 +448,17 @@ struct LibraryMediaPreview: View {
     }
 
     private var closeButton: some View {
-        toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the screenshot preview and returns to the Media grid"),
+        toolbarButton(NSLocalizedString("library.media.closePreview", value: "Close", comment: "Library Media - Closes the media preview and returns to the Media grid"),
                       symbol: "xmark", action: close)
     }
 
     @ViewBuilder
-    private func stepButtons(_ item: ScreenshotMediaStore.Item) -> some View {
-        let index = items.firstIndex { $0.id == item.id }
-        toolbarButton(NSLocalizedString("library.media.previous", value: "Previous Screenshot", comment: "Library Media - Shows the newer screenshot in the preview"),
+    private var stepButtons: some View {
+        let index = items.firstIndex { $0.id == id }
+        toolbarButton(NSLocalizedString("library.media.previous", value: "Previous Item", comment: "Library Media - Shows the newer item in the preview"),
                       symbol: "chevron.left") { step(-1) }
             .disabled(index.map { $0 == 0 } ?? true)
-        toolbarButton(NSLocalizedString("library.media.next", value: "Next Screenshot", comment: "Library Media - Shows the older screenshot in the preview"),
+        toolbarButton(NSLocalizedString("library.media.next", value: "Next Item", comment: "Library Media - Shows the older item in the preview"),
                       symbol: "chevron.right") { step(1) }
             .disabled(index.map { $0 == items.count - 1 } ?? true)
     }
@@ -525,15 +636,85 @@ private struct LibraryMediaSourceLink: View {
     }
 }
 
-/// A Media tile: the screenshot alone; its page and time appear in the preview.
+/// Give movies native, interactive playback controls in the Library panel.
+private struct LocalMoviePreview: View {
+    let url: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        PlayerView(player: player)
+            .task(id: url) {
+                player?.pause()
+                player = AVPlayer(url: url)
+                player?.play()
+            }
+            .onDisappear {
+                // Library can detach its hosting view without destroying it.
+                player?.pause()
+                player?.replaceCurrentItem(with: nil)
+                player = nil
+            }
+    }
+
+    // SwiftUI's VideoPlayer can abort during metadata initialization in the browser.
+    private struct PlayerView: NSViewRepresentable {
+        let player: AVPlayer?
+
+        func makeNSView(context: Context) -> AVPlayerView {
+            let view = AVPlayerView()
+            view.controlsStyle = .inline
+            view.updatesNowPlayingInfoCenter = false
+            return view
+        }
+
+        func updateNSView(_ view: AVPlayerView, context: Context) {
+            if view.player !== player { view.player = player }
+        }
+    }
+}
+
+private struct LocalImagePreview: NSViewRepresentable {
+    let file: LocalMediaFile
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        QLPreviewView(frame: .zero, style: .normal)
+    }
+
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        if view.previewItem?.previewItemURL != file.url {
+            view.previewItem = file.url as NSURL
+        }
+    }
+
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) {
+        view.close()
+    }
+}
+
+/// A tile loads only its thumbnail. The original is opened on explicit preview.
 private struct LibraryMediaCard: View {
-    let item: ScreenshotMediaStore.Item
-    let previewURL: URL
+    let item: LibraryMediaItem
+    let store: ScreenshotMediaStore
 
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
+    @Environment(\.displayScale) private var displayScale
     @State private var preview: NSImage?
     @State private var hovering = false
+
+    private var title: String {
+        switch item {
+        case .capture(let capture): Self.title(of: capture)
+        case .file(let file): file.url.lastPathComponent
+        }
+    }
+
+    private var revision: AnyHashable {
+        switch item {
+        case .capture(let capture): AnyHashable(capture.previewRevision)
+        case .file(let file): AnyHashable(file.version)
+        }
+    }
 
     var body: some View {
         RoundedRectangle(cornerRadius: 12)
@@ -546,22 +727,55 @@ private struct LibraryMediaCard: View {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFit()
-                        .clipShape(.rect(cornerRadius: item.document.captureKind == .fullPage ? 4 : 0))
+                        .clipShape(.rect(cornerRadius: cornerRadius))
                         .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
                         .padding(18)
+                } else if case .file(let file) = item {
+                    Image(systemName: file.version.isDownloaded ? "photo" : "icloud")
+                        .font(.title)
+                        .themedForeground(.textSecondary)
+                }
+            }
+            .overlay {
+                if case .file(let file) = item, file.isMovie {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.white, .black.opacity(0.45))
+                        .shadow(radius: 3)
                 }
             }
             .contentShape(.rect)
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
             .accessibilityElement()
-            .accessibilityLabel(Self.title(of: item))
+            .accessibilityLabel(title)
             .accessibilityAddTraits(.isButton)
-            .task(id: item.previewRevision) {
-                let url = previewURL
-                let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
-                if let data, let image = NSImage(data: data) { preview = image }
+            .task(id: revision) { await loadThumbnail() }
+    }
+
+    private var cornerRadius: CGFloat {
+        if case .capture(let item) = item, item.document.captureKind == .area { return 0 }
+        return 4
+    }
+
+    private func loadThumbnail() async {
+        switch item {
+        case .capture(let capture):
+            let url = store.previewURL(for: capture.id)
+            let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+            if !Task.isCancelled, let data { preview = NSImage(data: data) }
+        case .file(let file):
+            preview = nil
+            guard file.version.isDownloaded else { return }
+            let request = QLThumbnailGenerator.Request(fileAt: file.url, size: CGSize(width: 260, height: 208),
+                                                       scale: displayScale, representationTypes: .thumbnail)
+            let result = await withTaskCancellationHandler {
+                try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+            } onCancel: {
+                QLThumbnailGenerator.shared.cancel(request)
             }
+            if !Task.isCancelled { preview = result?.nsImage }
+        }
     }
 
     static func title(of item: ScreenshotMediaStore.Item) -> String {

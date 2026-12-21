@@ -275,6 +275,7 @@
 		5C1B0C110000000000000E17 /* ContentBlockingRuleSetSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1B0C100000000000000E16 /* ContentBlockingRuleSetSheet.swift */; };
 		5C1E0A7B3D9F4E21A6B8C0D1 /* SyncHelpLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1E0A7B3D9F4E21A6B8C0D2 /* SyncHelpLinks.swift */; };
 		5C4EE0000000000000000002 /* PageScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EE0000000000000000001 /* PageScreenshotService.swift */; };
+		7A3D4E5F0000000000000B01 /* LibraryMediaSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3D4E5F0000000000000B02 /* LibraryMediaSources.swift */; };
 		7A3D4E5F0000000000000001 /* ScreenshotMediaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */; };
 		5C4EE0000000000000000004 /* PageScreenshotPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EE0000000000000000003 /* PageScreenshotPresenter.swift */; };
 		5C4EF1000000000000000001 /* PageScreenshotGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */; };
@@ -1220,6 +1221,7 @@
 		5C1B0C100000000000000E16 /* ContentBlockingRuleSetSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentBlockingRuleSetSheet.swift; sourceTree = "<group>"; };
 		5C1E0A7B3D9F4E21A6B8C0D2 /* SyncHelpLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncHelpLinks.swift; path = UI/SyncHelpLinks.swift; sourceTree = "<group>"; };
 		5C4EE0000000000000000001 /* PageScreenshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotService.swift; sourceTree = "<group>"; };
+		7A3D4E5F0000000000000B02 /* LibraryMediaSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryMediaSources.swift; sourceTree = "<group>"; };
 		7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotMediaStore.swift; sourceTree = "<group>"; };
 		5C4EE0000000000000000003 /* PageScreenshotPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotPresenter.swift; sourceTree = "<group>"; };
 		5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScreenshotGeometry.swift; sourceTree = "<group>"; };
@@ -3502,6 +3504,7 @@
 				EAD000000000000000000013 /* BrowserState+Reader.swift */,
 				EAD000000000000000000031 /* ReaderExtensionBridge.swift */,
 				5C4EE0000000000000000001 /* PageScreenshotService.swift */,
+				7A3D4E5F0000000000000B02 /* LibraryMediaSources.swift */,
 				7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */,
 				5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */,
 				A10A10000000000000000001 /* SidecarAIOutputStateStore.swift */,
@@ -4462,6 +4465,7 @@
 				EAD000000000000000000014 /* BrowserState+Reader.swift in Sources */,
 				EAD000000000000000000032 /* ReaderExtensionBridge.swift in Sources */,
 				5C4EE0000000000000000002 /* PageScreenshotService.swift in Sources */,
+				7A3D4E5F0000000000000B01 /* LibraryMediaSources.swift in Sources */,
 				7A3D4E5F0000000000000001 /* ScreenshotMediaStore.swift in Sources */,
 				5C4EF100000000000000000E /* ScreenshotImageExport.swift in Sources */,
 				5C4EF100000000000000000D /* ScreenshotEditorWindowController.swift in Sources */,
@@ -4967,6 +4971,7 @@
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Websites may use your bluetooth for features on their site.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Websites may use your camera for features on their site.";
 				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Access to \"Desktop\" is required to make files accessible from Phi.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Phi shows images and videos from Documents in Library when you enable this source.";
 				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Access to \"Downloads\" is required for downloading files from the web and to make files accessible from Phi.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Phinomenon. All rights reserved.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Websites may use your location for features on their site.";
@@ -5119,6 +5124,7 @@
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Websites may use your bluetooth for features on their site.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Websites may use your camera for features on their site.";
 				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Access to \"Desktop\" is required to make files accessible from Phi.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Phi shows images and videos from Documents in Library when you enable this source.";
 				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Access to \"Downloads\" is required for downloading files from the web and to make files accessible from Phi.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Phinomenon. All rights reserved.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Websites may use your location for features on their site.";
@@ -5438,6 +5444,7 @@
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Websites may use your bluetooth for features on their site.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Websites may use your camera for features on their site.";
 				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Access to \"Desktop\" is required to make files accessible from Phi.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Phi shows images and videos from Documents in Library when you enable this source.";
 				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Access to \"Downloads\" is required for downloading files from the web and to make files accessible from Phi.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Phinomenon. All rights reserved.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Websites may use your location for features on their site.";
@@ -5495,6 +5502,7 @@
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Websites may use your bluetooth for features on their site.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Websites may use your camera for features on their site.";
 				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Access to \"Desktop\" is required to make files accessible from Phi.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Phi shows images and videos from Documents in Library when you enable this source.";
 				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Access to \"Downloads\" is required for downloading files from the web and to make files accessible from Phi.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Phinomenon. All rights reserved.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Websites may use your location for features on their site.";
@@ -5697,6 +5705,7 @@
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Websites may use your bluetooth for features on their site.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Websites may use your camera for features on their site.";
 				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Access to \"Desktop\" is required to make files accessible from Phi.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Phi shows images and videos from Documents in Library when you enable this source.";
 				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Access to \"Downloads\" is required for downloading files from the web and to make files accessible from Phi.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Phinomenon. All rights reserved.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Websites may use your location for features on their site.";

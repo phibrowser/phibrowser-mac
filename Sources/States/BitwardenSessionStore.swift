@@ -39,6 +39,11 @@ struct BitwardenPersistedSession: Codable, Equatable {
     var twoFactorToken: String?
     let identityURL: String?
     let apiURL: String?
+
+    func locked(removingTrust: Bool = false) -> Self {
+        Self(email: email, masterPassword: nil, twoFactorToken: removingTrust ? nil : twoFactorToken,
+             identityURL: identityURL, apiURL: apiURL)
+    }
 }
 
 /// App-owned Keychain custody for the Bitwarden session.
@@ -79,10 +84,35 @@ enum BitwardenSessionStore {
     private static let account = "vault-session"
     #endif
 
-    /// Stores (or replaces) the session. Best-effort: a Keychain failure is
-    /// logged and swallowed so it never fails an otherwise-successful login —
-    /// the cost is only a re-login after the next restart.
-    static func save(_ session: BitwardenPersistedSession) {
+    private enum Restriction: String {
+        case lock, accountOnly, forget
+    }
+
+    /// No credentials or account identifiers. Survives a failed Keychain write.
+    private static var pendingRestriction: Restriction? {
+        get {
+            UserDefaults.standard.string(forKey: restrictionKey).flatMap(Restriction.init(rawValue:))
+        }
+        set {
+            UserDefaults.standard.set(newValue?.rawValue, forKey: restrictionKey)
+        }
+    }
+
+    private static let restrictionKey = "bitwarden.pendingSessionRestriction"
+
+    /// A late persist event can carry a policy older than the current preference.
+    static func save(_ record: BitwardenPersistedSession) {
+        var session = record
+        if BitwardenSessionTimeout.current == .onBrowserRestart {
+            if BitwardenTimeoutAction.current == .logOut {
+                clear()
+                return
+            }
+            session = record.locked()
+        }
+        if session.masterPassword == nil {
+            pendingRestriction = session.twoFactorToken == nil ? .accountOnly : .lock
+        }
         guard let data = try? JSONEncoder().encode(session) else {
             AppLogError("[BitwardenSessionStore] encode failed")
             return
@@ -95,6 +125,7 @@ enum BitwardenSessionStore {
         base.merge(useDataProtection) { current, _ in current }
         let update = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if update == errSecSuccess {
+            pendingRestriction = nil
             AppLogInfo("[BitwardenSessionStore] updated")
             return
         }
@@ -109,10 +140,41 @@ enum BitwardenSessionStore {
         create[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let add = SecItemAdd(create as CFDictionary, nil)
         if add == errSecSuccess {
+            pendingRestriction = nil
             AppLogInfo("[BitwardenSessionStore] saved")
         } else {
             AppLogError("[BitwardenSessionStore] SecItemAdd failed: \(describe(add))")
         }
+    }
+
+    /// Keep recovery available on read errors as well as malformed records.
+    /// This query does not request the password data.
+    static func mayHaveSession() -> Bool {
+        var query = useDataProtection
+        query[kSecClass as String] = kSecClassGenericPassword
+        query[kSecAttrService as String] = service
+        query[kSecAttrAccount as String] = account
+        return SecItemCopyMatching(query as CFDictionary, nil) != errSecItemNotFound
+    }
+
+    /// Apply the policy before replay, including when no helper is running.
+    static func sessionForRestore() -> BitwardenPersistedSession? {
+        let restart = BitwardenSessionTimeout.current == .onBrowserRestart
+        let pending = pendingRestriction
+        if pending == .forget || (restart && BitwardenTimeoutAction.current == .logOut) {
+            clear()
+            return nil
+        }
+        if restart && pending == nil { pendingRestriction = .lock }
+        guard let session = load() else { return nil }
+        guard restart || pending != nil else { return session }
+        let locked = session.locked(removingTrust: pending == .accountOnly)
+        if session != locked {
+            save(locked)
+        } else {
+            pendingRestriction = nil
+        }
+        return locked
     }
 
     /// Loads the persisted session, or nil if absent/unreadable/corrupt.
@@ -146,6 +208,7 @@ enum BitwardenSessionStore {
     /// Removes the persisted session after logout or account cleanup.
     /// Idempotent — a missing item is not an error.
     static func clear() {
+        pendingRestriction = .forget
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -155,10 +218,18 @@ enum BitwardenSessionStore {
         let status = SecItemDelete(query as CFDictionary)
         if status != errSecSuccess && status != errSecItemNotFound {
             AppLogError("[BitwardenSessionStore] clear failed: \(describe(status))")
+        } else {
+            pendingRestriction = nil
         }
     }
 
-    /// Strict uninstall-only removal. Unlike the best-effort logout path above,
+    static func forget() throws {
+        pendingRestriction = .forget
+        try clearAndVerifyForUninstall()
+        pendingRestriction = nil
+    }
+
+    /// Strict removal for uninstall and explicit Forget. Unlike the best-effort logout path above,
     /// this verifies absence directly and distinguishes a missing item from an
     /// unreadable Keychain or another Security.framework failure.
     static func clearAndVerifyForUninstall() throws {

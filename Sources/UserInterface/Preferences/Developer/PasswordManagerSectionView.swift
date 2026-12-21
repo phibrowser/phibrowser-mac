@@ -26,6 +26,7 @@ struct PasswordManagerSectionView: View {
     private var bitwardenEnabled: Bool = PhiPreferences.PasswordManagerSettings.bitwardenEnabled.defaultValue
 
     @State private var loginSheetMode: BitwardenLoginSheet.Mode?
+    @State private var recovering = false
     @State private var showInstallExtensionPrompt = false
     @State private var showApprovalList = false
 
@@ -236,8 +237,24 @@ struct PasswordManagerSectionView: View {
             case .ready:
                 logOutButton
             case .notInstalled, .unavailable:
-                EmptyView()
+                if bitwarden.needsRecovery {
+                    Button(NSLocalizedString("settings.bitwarden.retry", value: "Retry", comment: "Retry saved login")) {
+                        recover(forget: false)
+                    }
+                    Button(NSLocalizedString("settings.bitwarden.forget", value: "Forget saved session", comment: "Remove local Bitwarden login"), role: .destructive) {
+                        recover(forget: true)
+                    }
+                }
             }
+        }
+        .disabled(recovering)
+    }
+
+    private func recover(forget: Bool) {
+        recovering = true
+        Task {
+            await bitwarden.recoverSession(forget: forget)
+            recovering = false
         }
     }
 

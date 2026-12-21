@@ -53,11 +53,22 @@ launch and sends `restore` before other requests. A temporary network error
 tagged by the helper gets one retry after one second. The helper handles a
 temporary initial sync failure on its authenticated client. An exhausted
 retry or unclassified error leaves the Keychain record available for a
-later launch. Older helpers may report an unclassified error.
+later launch. Older helpers may report an unclassified error. When there is
+a saved record but no helper account, status reports unavailable. **Retry**
+opens a fresh connection. **Forget saved session** retires the reader and
+verifies local deletion even if the helper cannot start.
 
 A verification challenge triggers a locked restore without the password or
-remember token. Only a confirmed locked reply replaces the stored record.
-The next status request checks whether the helper actually unlocked the vault.
+remember token. Only a confirmed locked reply replaces the record in this case.
+After the SDK separates known challenges, a structured identity
+`invalid_grant` is a refused password grant. The helper tags it
+`credentialsRejected`. Phi retires both secrets before attempting the locked
+restore so a broken socket cannot cause another replay. This does not identify
+which credential failed. HTTP status alone, sync failures and message text
+cannot trigger this downgrade. Unlock retains the account and server selection.
+A pending restriction in preferences contains no account data or secrets and
+prevents replay if a Keychain downgrade or deletion fails.
+
 Logs contain fixed outcome labels and Keychain diagnostics. Never log restore
 frames or server messages. Logout and uninstall have explicit cleanup paths.
 The uninstall process fences later writes before deleting and verifying the Keychain item.
@@ -73,9 +84,11 @@ The user-selectable timeout policies are one hour, four hours, on system lock,
 on browser restart and never. The default is **on browser restart**. The
 timeout action is either **lock** (default) or **sign out**. The app passes the
 current timeout and action to the helper at login and restore, and updates a
-running helper when settings change. The helper decides what session shape to
-persist for its timeout policy; native code must preserve both locked and
-unlocked restore shapes described above.
+running helper when settings change. The app enforces the restart policy on
+the saved record even without a helper account and before sending restore.
+Restart + Lock removes the password but may retain device trust. Restart +
+Sign out removes the record. The helper also enforces these restrictions
+when given a stale record.
 
 The helper cannot observe macOS screen-lock notifications, so the app applies
 the selected lock or sign-out action when that timeout is configured. Locking

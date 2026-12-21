@@ -62,6 +62,8 @@ final class BitwardenService: ObservableObject, CredentialProvider {
     /// by `refreshStatus()` and after every state-changing call.
     @Published private(set) var currentStatus: CredentialProviderStatus = .notInstalled
 
+    @Published private(set) var needsRecovery = false
+
     private let client = BitwardenHelperClient()
     private let sessionPersistenceGate = BitwardenSessionPersistenceGate()
 
@@ -85,7 +87,7 @@ final class BitwardenService: ObservableObject, CredentialProvider {
         let persistenceGate = sessionPersistenceGate
         client.sessionRestoreProvider = {
             persistenceGate.performIfEnabled {
-                BitwardenSessionStore.load().map(Self.restoreParams(for:))
+                BitwardenSessionStore.sessionForRestore().map(Self.restoreParams(for:))
             } ?? nil
         }
         client.persistEventHandler = { session in
@@ -158,18 +160,44 @@ final class BitwardenService: ObservableObject, CredentialProvider {
     // MARK: - CredentialProvider
 
     func status() async -> CredentialProviderStatus {
+        let observed: CredentialProviderStatus
         do {
-            let result = try await client.send(method: "status", params: [:])
-            let status = Self.parseStatus(result)
-            await MainActor.run { self.currentStatus = status }
-            return status
+            observed = Self.parseStatus(try await client.send(method: "status", params: [:]))
         } catch {
-            let status: CredentialProviderStatus =
-                (error as? BitwardenHelperClient.ClientError) == .helperUnavailable
-                ? .notInstalled
-                : .unavailable(reason: error.localizedDescription)
-            await MainActor.run { self.currentStatus = status }
-            return status
+            observed = (error as? BitwardenHelperClient.ClientError) == .helperUnavailable
+                ? .notInstalled : .unavailable(reason: error.localizedDescription)
+        }
+        let recover: Bool
+        switch observed {
+        case .ready, .locked: recover = false
+        default:
+            recover = sessionPersistenceGate.performIfEnabled {
+                BitwardenSessionStore.mayHaveSession()
+            } ?? false
+        }
+        let status: CredentialProviderStatus = recover ? .unavailable(reason: NSLocalizedString(
+            "settings.bitwarden.restoreFailed", value: "Couldn’t restore the saved session",
+            comment: "Bitwarden recovery")) : observed
+        await MainActor.run {
+            self.needsRecovery = recover
+            self.currentStatus = status
+        }
+        return status
+    }
+
+    func recoverSession(forget: Bool) async {
+        do {
+            try await client.resetForRecovery { [sessionPersistenceGate] in
+                if forget {
+                    try sessionPersistenceGate.performExclusive { try BitwardenSessionStore.forget() }
+                }
+            }
+            _ = await status()
+        } catch {
+            await MainActor.run {
+                self.needsRecovery = true
+                self.currentStatus = .unavailable(reason: error.localizedDescription)
+            }
         }
     }
 
@@ -217,6 +245,10 @@ final class BitwardenService: ObservableObject, CredentialProvider {
     /// and whenever the setting changes), so idle/restart behavior tracks it
     /// without waiting for the next login.
     func applyTimeoutPolicy() async {
+        // Apply restrictions even if the helper has no account or cannot start.
+        if BitwardenSessionTimeout.current == .onBrowserRestart {
+            _ = sessionPersistenceGate.performIfEnabled { BitwardenSessionStore.sessionForRestore() }
+        }
         // Older helpers emit persist(null) when sent a policy without an account.
         // Login and restore already carry the policy for a fresh connection.
         switch await status() {
@@ -363,7 +395,7 @@ enum BitwardenHelperErrorCode: String {
 /// Runs synchronously on the helper's private launch queue, before its reader.
 enum BitwardenRestore {
     enum Outcome: String {
-        case unlocked, locked, temporaryNetwork, temporarySync, verification, unknown
+        case unlocked, locked, temporaryNetwork, temporarySync, verification, rejected, unknown
     }
 
     static func classify(_ frame: [String: Any]) -> Outcome {
@@ -379,6 +411,7 @@ enum BitwardenRestore {
               let error = frame["error"] as? [String: Any],
               let code = error["code"] as? String else { return .unknown }
         switch code {
+        case "credentialsRejected": return .rejected
         case "temporaryNetwork": return .temporaryNetwork
         case "temporarySync": return .temporarySync
         case "twoFactorRequired", "newDeviceVerificationRequired", "invalidNewDeviceOtp":
@@ -399,13 +432,15 @@ enum BitwardenRestore {
             pause()
             outcome = try request(params)
         }
-        guard outcome == .verification else { return outcome }
+        guard outcome == .verification || outcome == .rejected else { return outcome }
         var locked = params
         locked.removeValue(forKey: "masterPassword")
         locked.removeValue(forKey: "twoFactorToken")
+        // Retire a refused grant even if the fallback socket fails.
+        if outcome == .rejected { persist(locked) }
         let fallback = try request(locked)
         guard fallback == .locked else { return .unknown }
-        persist(locked)
+        if outcome == .verification { persist(locked) }
         return .locked
     }
 }
@@ -510,6 +545,21 @@ final class BitwardenHelperClient: @unchecked Sendable {
                 connection = nil
             }
             return try await attempt(method: method, params: params, timeout: timeout)
+        }
+    }
+
+    /// Tear down the old reader before deleting, without launching or authenticating.
+    func resetForRecovery(_ operation: @escaping () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [self] in
+                guard !isShutDown else {
+                    continuation.resume(throwing: ClientError.shuttingDown)
+                    return
+                }
+                connection?.teardown()
+                connection = nil
+                continuation.resume(with: Result { try operation() })
+            }
         }
     }
 
@@ -900,10 +950,18 @@ final class BitwardenHelperClient: @unchecked Sendable {
 
         /// Dispatches an unsolicited event frame. The only event today is
         /// `persist`, whose `session` payload the app writes to its Keychain (a
-        /// null/absent session means "forget").
+        /// null session means "forget").
         private func handleEventFrame(_ frame: [String: Any]) {
             guard frame["event"] as? String == "persist" else { return }
-            persistHandler?(frame["session"] as? [String: Any])
+            // Serialize with markDead so a retired reader cannot undo Forget.
+            lock.lock()
+            defer { lock.unlock() }
+            guard !dead else { return }
+            if frame["session"] is NSNull {
+                persistHandler?(nil)
+            } else if let record = frame["session"] as? [String: Any], record["email"] is String {
+                persistHandler?(record)
+            }
         }
 
         private func performInlineRestore(params: [String: Any]) throws {
@@ -919,6 +977,11 @@ final class BitwardenHelperClient: @unchecked Sendable {
         }
 
         private func requestRestore(params: [String: Any]) throws -> BitwardenRestore.Outcome {
+            // Settings may have tightened during handshake or the network retry delay.
+            if BitwardenSessionTimeout.current == .onBrowserRestart,
+               BitwardenTimeoutAction.current == .logOut || params["masterPassword"] != nil {
+                return .unknown
+            }
             let requestID = UUID().uuidString
             try writeFrame([
                 "protocol_version": protocolVersion,

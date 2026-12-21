@@ -33,13 +33,15 @@ Install the core before the first client build, and again after the pin moves:
 sh scripts/download_phi_data_core.sh
 ```
 
-Since 2026-12-14 the pin names the core's public release `v0.6.0` (public revision
-`a64c90f`, ABI 1.69). It brings a third answer to the device key effects for a secret
+Since 2026-12-20 the pin names the core's public release `v0.7.0` (public revision
+`aa256d5`, ABI 1.70): an import shows what the legacy client showed and says what it
+dropped or changed (see "Import as shown" below). The release before it, `v0.6.0`
+(`a64c90f`, ABI 1.69), brought a third answer to the device key effects for a secret
 store that cannot be read now (`deviceKeyUnavailable`, ABI 1.67; see "Effects the app
 answers"), a call that derives a device key's public key (ABI 1.68, not used here), and
 an import that drops a deleted URL rule of a missing Space when nothing of it is owed to
 the account, where it refused the store before, with a refusal detail in its report that
-this line does not read (ABI 1.69). The releases before it were
+this line does not read (ABI 1.69). The releases before that were
 `v0.5.0` (`823f8e2`, ABI 1.66), whose `SetSpaceTheme` can keep a Space's palette
 (`keep_palette`, which the launch's pin of the global theme sends), `v0.4.0`
 (`b8de1a0`, ABI 1.65), which holds the Space palette fix, and `v0.3.0` (`580d488`,
@@ -1336,8 +1338,8 @@ one (`shown differences`), as names of rules and counts, never content; neither 
 import. `needsRepair` and `waitsForSyncImport` stay for a store that the core still cannot take.
 A row's leftover that the paragraphs above call refused is now left out by the core when it
 reaches the export. The omnibox searches and shows an imported Pin's override title
-(`PinRecord.searchTitle`), as the legacy reader did; the Pin grid shows the title. The pin names
-an unreleased commit of the core (`source_only`) until its release.
+(`PinRecord.searchTitle`), as the legacy reader did; the Pin grid shows the title. The pin named
+an unreleased commit of the core (`source_only`) until the release `v0.7.0`.
 
 **Store format 15 (2026-12-02).** The released legacy Canary (build 1038) writes store format 15
 (development line, Mac `52a6f6e2`, "native History page with Auto Archive and Archived Tabs"),

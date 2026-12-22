@@ -346,10 +346,27 @@ cleanup and compare its process ID with the guest PID. Check that the ordinary
 browser and host databases received no guest dump.
 
 The nested app is displayed by macOS as `Athena Helper`, with the Athena icon
-and Athena camera and microphone usage descriptions. Web Notifications and
-Push are disabled in the document guest. Athena owns its macOS notification
-cards in the parent application, so the helper must not request a separate
+and Athena camera and microphone usage descriptions. Athena owns its
+macOS notifications. The document guest must never ask for separate
 notification permission.
+
+On 2026-12-22, Canary 1129 still prompted on macOS 27.3 with
+`--disable-notifications`. That switch disables the Web Notifications and
+Push APIs. Chromium 158 also starts its native notification service when
+it creates the macOS dispatcher, even before a page sends a notification.
+Disable `NativeNotifications` and `SystemNotifications` in the document
+guest's existing feature list. Keep the browser and Athena's own notification
+settings unchanged.
+
+To check a signed pair, quit Athena and reset notifications for the guest
+in System Settings. The name can be Phi Page Guest or Athena Helper. Merely
+turning off notifications can hide the first request. Open Athena again,
+verify a new `com.phibrowser.canary.Mac.page-guest` process, and check
+`usernoted` for that identifier during this launch. A permission request
+fails the check even when Focus hides the banner. Use an unmodified 1129
+guest as a positive control, reset its permission again before the candidate,
+and run the signed Chat and Reader smoke check documented in Athena's
+`mac/docs/phi-pages.md`.
 
 ### Sidebar browser ownership (2026-12-20)
 

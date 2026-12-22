@@ -226,6 +226,23 @@ whether Athena came up, and a failure shows no alert unless Settings is open;
 Sidecar sees Athena by connecting and offers the request again after a
 minute. A browser from before this message does not answer it at all.
 
+On 2026-12-22 the trial added `sidecar.chatAttention`, because with the
+sidebar closed nothing in the browser said that an Athena conversation had
+a result or a request waiting. Only the built-in Sidecar sends it, from its
+worker, with the login generation `session` and `count`: how many of the
+account's conversations hold rows not read or cards waiting for an answer.
+Athena's service owns that number and its rule (a plain reply counts
+nothing); the browser only shows it. Phi checks the sender, that the session
+is the current authenticated one and that the mode is Athena, keeps the
+count in `ChatAttentionStore` and answers `{}`, or `{"error":"unavailable"}`
+and keeps what it had. The Chat button, in the sidebar footer and in the
+header, shows a red mark in its top trailing corner while the count is above
+zero, drawn inside the button's own frame so no neighbor moves; it shows no
+number. The count is cleared on sign-in, account switch and sign-out and on
+leaving Athena mode, and is never stored: after a browser restart it is zero
+until Sidecar reads it again, which it does when its worker starts. A
+browser from before this message does not answer it at all.
+
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
 Athena (the companion runs and Sidecar shows its chat page, full mode). The

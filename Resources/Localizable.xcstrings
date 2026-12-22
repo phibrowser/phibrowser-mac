@@ -123337,6 +123337,18 @@
         }
       }
     },
+    "sidebar.chatButton.newActivity" : {
+      "comment" : "Sidebar bottom chat button - Accessibility value read while a conversation has unread results or a request waiting for an answer",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New activity"
+          }
+        }
+      }
+    },
     "sidebar.chatButton.title" : {
       "comment" : "Sidebar bottom chat button title",
       "extractionState" : "extracted_with_value",

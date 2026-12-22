@@ -154,6 +154,7 @@ class SideAddressBar: NSView {
     
     private var cancellables = Set<AnyCancellable>()
     private var textSizeCancellable: AnyCancellable?
+    private var placeholderThemeObservation: AnyObject?
     // The last (unfiltered) pinned set handed to updateExtensionIcons, so a
     // dynamic-icon or visibility change can rebuild and re-apply the visibility
     // filter without re-deriving the display gating.
@@ -162,6 +163,7 @@ class SideAddressBar: NSView {
     var showBackgroundWhenInactive: Bool = true {
         didSet {
             updateBackgroundAppearance()
+            updatePlaceholder()
         }
     }
 
@@ -256,6 +258,7 @@ class SideAddressBar: NSView {
         // stack. Resolve descendant frames before computing the text mask.
         containerView.layoutSubtreeIfNeeded()
         updateTextFadeMask()
+        if textField.stringValue.isEmpty { updatePlaceholder() }
     }
 
     private func updateTextFadeMask(animationDuration: TimeInterval = 0) {
@@ -315,7 +318,14 @@ class SideAddressBar: NSView {
     private func setupObservers() {
         cancellables.forEach { $0.cancel() }
         cancellables.removeAll()
-        guard let browserState = sessionBrowserState else { return }
+        placeholderThemeObservation = nil
+        guard let browserState = sessionBrowserState else {
+            updatePlaceholder()
+            return
+        }
+        placeholderThemeObservation = browserState.themeContext.subscribe { [weak self] theme, appearance in
+            self?.updatePlaceholder(theme: theme, appearance: appearance)
+        }
         extensionMenuHostingView.rootView = ExtensionPopoverButton(
             extensionManager: browserState.extensionManager,
             browserState: browserState
@@ -782,15 +792,39 @@ class SideAddressBar: NSView {
     }
     
     private func applyTextSize() {
-        let font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
-        textField.font = font
-        textField.placeholderAttributedString = NSAttributedString(
+        textField.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        updatePlaceholder()
+    }
+
+    private func updatePlaceholder(theme: Theme? = nil, appearance: Appearance? = nil) {
+        guard let textField, let font = textField.font else { return }
+        let context = sessionBrowserState?.themeContext
+        let theme = theme ?? context?.currentTheme ?? .default
+        let appearance = appearance ?? context?.currentAppearance ?? effectiveAppearance.phiAppearance
+        // Match the palette's vertical coordinates, including the upper accent.
+        let reference = window?.contentView
+        let point = reference.map { convert(NSPoint(x: bounds.midX, y: bounds.midY), to: $0) }
+        let y: CGFloat
+        if let reference, let point, reference.bounds.height > 0 {
+            let fraction = (point.y - reference.bounds.minY) / reference.bounds.height
+            y = reference.isFlipped ? 1 - fraction : fraction
+        } else {
+            y = 1
+        }
+        let surface = ThemedColor.addressBarNavigationSurface(theme: theme, appearance: appearance,
+                                                              verticalPosition: y)
+        let color = ThemedColor.addressBarPlaceholderColor(on: surface, appearance: appearance,
+            showBackground: showBackgroundWhenInactive)
+        let placeholder = NSAttributedString(
             string: NSLocalizedString("sidebar.addressBar.placeholder", value: "Search or Enter URL", comment: "Sidebar address bar - Placeholder text prompting user to enter URL or search query"),
             attributes: [
-                .foregroundColor: NSColor.placeholderTextColor,
+                .foregroundColor: color,
                 .font: font
             ]
         )
+        if textField.placeholderAttributedString != placeholder {
+            textField.placeholderAttributedString = placeholder
+        }
     }
 
     private func setupRightStackView() {

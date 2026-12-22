@@ -90,7 +90,10 @@ int main(int argc, const char *argv[]) {
         const char *arguments[] = {
             argv[0], "--athena-page-guest", argv[2], "--athena-multi-page",
             "--no-startup-window", "--no-first-run", "--no-default-browser-check",
-            "--disable-features=PhiContentSurface", "--disable-extensions",
+            // The macOS notification bridge asks for permission at startup,
+            // independently of the Web Notifications and Push APIs.
+            "--disable-features=PhiContentSurface,NativeNotifications,SystemNotifications",
+            "--disable-extensions",
             "--phi-no-embed-extensions", "--disable-sync", "--disable-background-networking",
             "--disable-backgrounding-occluded-windows", "--disable-notifications", NULL
         };

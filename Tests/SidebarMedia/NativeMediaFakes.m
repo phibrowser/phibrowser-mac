@@ -85,6 +85,7 @@
   if (_delaysMuteState) return YES;
   NSMutableDictionary *value = [_snapshotValue mutableCopy];
   value[@"muted"] = @(muted);
+  value[@"tabMuted"] = @(muted);
   _snapshotValue = value;
   return YES;
 }

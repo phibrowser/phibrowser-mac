@@ -3098,7 +3098,7 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// Sets the element volume and publishes the applied value asynchronously.
 /// Finite values clamp to [0, 1]; unsupported/stale requests return NO.
 - (BOOL)setVolume:(double)volume expectedToken:(NSString*)expectedToken;
-/// Mutes the session's single player without changing tab mute or element volume.
+/// Sets tab mute; the session and element volume are kept.
 /// Unsupported and stale requests return NO.
 - (BOOL)setMuted:(BOOL)muted expectedToken:(NSString*)expectedToken;
 @end
@@ -3133,7 +3133,6 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
     NSDictionary<NSString*, id>* securityInfo;
 @property(nonatomic, assign, readonly) BOOL isCurrentlyAudible;
 @property(nonatomic, assign, readonly) BOOL isAudioMuted;
-@property(nonatomic, assign, readonly) BOOL isMediaSessionMuted;
 @property(nonatomic, assign, readonly) BOOL isCapturingAudio;
 @property(nonatomic, assign, readonly) BOOL isCapturingVideo;
 @property(nonatomic, assign, readonly) BOOL isCapturingWindow;

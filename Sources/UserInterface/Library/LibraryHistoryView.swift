@@ -168,11 +168,10 @@ final class LibraryHistoryModel {
     }
 }
 
-/// Library's History: search, and a list by day of visited pages or archived tabs. The full History page stays in its own tab.
+/// History in the Library sidebar: search, and a list by day of visited pages or archived tabs. The overlay and the
+/// Library window have room for the full History page.
 struct LibraryHistoryView: View {
     let browserState: BrowserState
-    /// Beside the page in the Library sidebar: narrow margins.
-    let compact: Bool
     let dismiss: () -> Void
 
     private struct LoadKey: Equatable {
@@ -192,7 +191,6 @@ struct LibraryHistoryView: View {
     @State private var hasNewRecords = false
     @State private var pendingDeletion: LibraryHistoryModel.Row?
     @State private var pendingRestore: PendingRestore?
-    @Environment(\.librarySearchRowInset) private var searchRowInset
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
 
@@ -202,9 +200,8 @@ struct LibraryHistoryView: View {
         let spaces: [ArchiveSpace]
     }
 
-    init(browserState: BrowserState, compact: Bool, dismiss: @escaping () -> Void) {
+    init(browserState: BrowserState, dismiss: @escaping () -> Void) {
         self.browserState = browserState
-        self.compact = compact
         self.dismiss = dismiss
         _key = State(initialValue: LoadKey(profileID: browserState.profileId))
         _model = State(initialValue: LibraryHistoryModel(provider: ChromiumHistoryProvider(),
@@ -215,15 +212,13 @@ struct LibraryHistoryView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 DownloadsSearchField(text: $key.keyword, placeholder: NSLocalizedString("history.search.placeholder", value: "Search History", comment: "History - Placeholder of the search field"),
-                                     isSubtle: compact)
+                                     isSubtle: true)
                     .frame(height: 32)
                 if key.tab == .archives { sourceFilter }
             }
-            .padding([.horizontal, .top], compact ? 10 : 16)
-            .padding(.leading, searchRowInset)
+            .padding([.horizontal, .top], 10)
             tabPicker
-                .padding(.horizontal, compact ? 10 : 16)
-                .padding(.vertical, 10)
+                .padding(10)
             if !model.hasLoaded || model.tab != key.tab {
                 Color.clear
             } else if let error = model.error {
@@ -244,8 +239,6 @@ struct LibraryHistoryView: View {
                 list
             }
         }
-        .frame(maxWidth: 800)
-        .padding(.horizontal, compact ? 0 : 80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: key) {
             // Typing and bursts of visits settle first.
@@ -304,7 +297,7 @@ struct LibraryHistoryView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(maxWidth: compact ? .infinity : 240)
+        .frame(maxWidth: .infinity)
     }
 
     private var sourceFilter: some View {
@@ -373,7 +366,7 @@ struct LibraryHistoryView: View {
                         .task(id: model.next) { await model.loadMore() }
                 }
             }
-            .padding(.horizontal, compact ? 4 : 20)
+            .padding(.horizontal, 4)
             .padding(.bottom, 16)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY > -1 } action: { isAtTop = $0 }
         }

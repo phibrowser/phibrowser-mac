@@ -38,7 +38,6 @@ struct LibraryMediaView: View {
     let preview: (UUID) -> Void
 
     @State private var pendingDeletion: UUID?
-    @Environment(\.librarySearchRowInset) private var searchRowInset
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
 
@@ -55,7 +54,6 @@ struct LibraryMediaView: View {
             }
             .frame(maxWidth: 600)
             .padding(.horizontal, margin)
-            .padding(.leading, searchRowInset)
             .padding(.vertical, compact ? 10 : 16)
             .disabled(isPreviewing)
 

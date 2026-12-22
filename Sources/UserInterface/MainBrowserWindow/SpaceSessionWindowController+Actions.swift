@@ -44,6 +44,9 @@ extension SpaceSessionWindowController {
             omniBoxContainerViewController?.hideOmniBox()
             return true
         }
+        if closeLibraryForCloseTab() {
+            return true
+        }
         // In multi-select mode Cmd+W closes the whole selection instead of
         // letting Chromium close only the active tab.
         if browserState.multiSelection.isActive {

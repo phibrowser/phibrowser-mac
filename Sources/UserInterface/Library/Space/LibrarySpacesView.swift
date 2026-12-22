@@ -37,7 +37,8 @@ struct LibrarySpacesView: View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 22) {
+                    // Lazy: each card holds a native pin grid and bookmark outline.
+                    LazyHStack(spacing: 22) {
                         ForEach(orderedSpaces) { space in
                             if let store = AccountController.shared.localDataAccount?.localStorage,
                                store.identifier == space.storeIdentifier {

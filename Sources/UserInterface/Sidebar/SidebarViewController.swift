@@ -648,31 +648,18 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
 
     private var isContentFullscreen = false
 
-    /// The Library shown in the sidebar's place, on the sidebar's backdrop.
-    private(set) weak var libraryCover: NSView?
+    /// Library covers the content, which stops tracking the pointer and taking dropped files.
+    private(set) var isContentCovered = false
 
-    /// Shows `cover` instead of the sidebar's content; nil shows the content again.
-    func setLibraryCover(_ cover: NSView?) {
+    func setContentCovered(_ covered: Bool) {
         loadViewIfNeeded()
-        guard cover !== libraryCover else { return }
-        if let libraryCover, libraryCover.superview === view {
-            libraryCover.removeFromSuperview()
-        }
-        libraryCover = cover
-        if let cover {
-            cover.removeFromSuperview()
-            cover.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(cover, positioned: .below, relativeTo: pageEdgeShadowView)
-            cover.snp.makeConstraints { make in
-                make.edges.equalToSuperview()
-            }
-        }
-        (view as? SidebarFileDropView)?.opensDroppedFiles = cover == nil
+        isContentCovered = covered
+        (view as? SidebarFileDropView)?.opensDroppedFiles = !covered
         updateContentHidden()
     }
 
     private func updateContentHidden() {
-        let hidden = isContentFullscreen || libraryCover != nil
+        let hidden = isContentFullscreen || isContentCovered
         guard mainStackView.isHidden != hidden else { return }
         mainStackView.isHidden = hidden
         // The window's tooltips belong to the presented Space.

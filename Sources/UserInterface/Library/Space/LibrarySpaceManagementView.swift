@@ -86,6 +86,8 @@ final class LibrarySpaceManagementController: NSViewController,
     private var pinHeight: NSLayoutConstraint!
     private var bookmarkTopSpacing: NSLayoutConstraint!
     private var isDraggingItems = false
+    /// Keeps the drag's source while its card is scrolled out of the lazy row of Spaces.
+    private static var draggingSource: LibrarySpaceManagementController?
     private var subscriptions = Set<AnyCancellable>()
     private var displayedPins: [LibrarySpaceContents.Item] = []
     private var snapshot: DiffableOutlineSnapshot<AnyHashable>?
@@ -380,18 +382,22 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        Self.draggingSource = self
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didBegin, object: session.draggingPasteboard)
     }
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+        Self.draggingSource = nil
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didEnd, object: nil)
     }
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        Self.draggingSource = self
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didBegin, object: session.draggingPasteboard)
     }
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        Self.draggingSource = nil
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didEnd, object: nil)
     }
     func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: NSDraggingInfo,

@@ -199,7 +199,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.nativeSplit(in: $0) }.first
     }
 
-    func testLibraryCoverReplacesSidebarContentAndItsFileDrops() throws {
+    func testCoveredSidebarHidesItsContentAndTakesNoFiles() throws {
         let state = try makeState()
         let sidebar = SidebarViewController(presented: PresentedSession(fixed: state),
                                             mediaController: SidebarMediaController(browserState: state))
@@ -212,17 +212,11 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let content = try XCTUnwrap(sidebar.view.subviews.first { $0 is NSStackView })
         XCTAssertFalse(content.isHidden)
 
-        let cover = NSView()
-        sidebar.setLibraryCover(cover)
-        sidebar.view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(sidebar.libraryCover === cover)
-        XCTAssertTrue(cover.superview === sidebar.view)
-        XCTAssertEqual(cover.frame, sidebar.view.bounds)
+        sidebar.setContentCovered(true)
         XCTAssertTrue(content.isHidden, "Covered rows must stop tracking the mouse")
         XCTAssertFalse(dropView.opensDroppedFiles, "A file dragged out of Library must not open as a tab here")
 
-        sidebar.setLibraryCover(nil)
-        XCTAssertNil(cover.superview)
+        sidebar.setContentCovered(false)
         XCTAssertFalse(content.isHidden)
         XCTAssertTrue(dropView.opensDroppedFiles)
     }
@@ -271,6 +265,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let beside = try searchFrame()
         XCTAssertEqual(window.frame.height - beside.midY, 20, accuracy: 1)
         XCTAssertGreaterThanOrEqual(beside.minX, 76)
+        XCTAssertEqual(beside.minX, plain.minX, accuracy: 1, "The rail alone clears the window controls")
         XCTAssertEqual(beside.maxX, plain.maxX, accuracy: 1)
 
         module.navigationState.windowControls = .trailing
@@ -291,23 +286,147 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let page = try XCTUnwrap(container.view.subviews.first { $0 is SplitTabDropContainer })
         let fullWidth = page.frame.width
 
-        let dock = NSView()
-        container.attachLibraryDock(dock)
+        let pane = LibraryPaneView(content: NSView(), themeSource: state.themeContext)
+        container.showLibrary(pane, width: 360, animated: false)
         container.view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(container.libraryDockView === dock)
-        XCTAssertEqual(dock.frame.minX, 0)
-        XCTAssertEqual(dock.frame.width, WebContentContainerViewController.libraryDockWidth)
-        XCTAssertEqual(page.frame.minX, dock.frame.maxX, accuracy: 0.5)
-        XCTAssertEqual(page.frame.width, fullWidth - dock.frame.width, accuracy: 0.5)
-        XCTAssertEqual(dock.frame.minY, page.frame.minY, accuracy: 0.5)
-        XCTAssertEqual(dock.frame.maxY, page.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(pane.frame.minX, 0)
+        XCTAssertEqual(pane.frame.width, 360)
+        XCTAssertEqual(page.frame.minX, pane.frame.maxX, accuracy: 0.5)
+        XCTAssertEqual(page.frame.width, fullWidth - 360, accuracy: 0.5)
+        XCTAssertEqual(pane.frame.minY, page.frame.minY, accuracy: 0.5)
+        XCTAssertEqual(pane.frame.maxY, page.frame.maxY, accuracy: 0.5)
 
-        container.detachLibraryDock()
+        container.setLibraryWidth(640, animated: false)
         container.view.layoutSubtreeIfNeeded()
-        XCTAssertNil(dock.superview)
-        XCTAssertTrue(dock.constraints.isEmpty, "The dock's width must not follow Library into the sidebar")
-        XCTAssertNil(container.libraryDockView)
+        XCTAssertEqual(pane.frame.width, 640)
+        XCTAssertEqual(page.frame.minX, 640, accuracy: 0.5)
+
+        window.orderFront(nil)
+        container.hideLibrary(animated: true)
+        container.view.layoutSubtreeIfNeeded()
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        XCTAssertTrue(pane.superview === container.view, "Library shows until it has slid out")
+        XCTAssertNotNil(page.layer?.mask)
         XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
+        RunLoop.main.run(until: Date().addingTimeInterval(LibrarySlide.duration + 0.4))
+        XCTAssertNil(pane.superview)
+        XCTAssertNil(page.layer?.mask)
+        XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
+    }
+
+    func testEscapeClosesLibraryUnlessTextOrThePageHasIt() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        var closed = 0
+        module.onClose = { closed += 1 }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        module.view.frame = NSRect(x: 0, y: 0, width: 360, height: 700)
+        let page = FocusableView(frame: NSRect(x: 360, y: 0, width: 240, height: 700))
+        content.addSubview(module.view)
+        content.addSubview(page)
+        window.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        func pressEscape() throws {
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        }
+        func searchField(in view: NSView) -> NSSearchField? {
+            if let field = view as? NSSearchField { return field }
+            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        }
+
+        XCTAssertTrue(window.makeFirstResponder(page))
+        try pressEscape()
+        XCTAssertEqual(closed, 0, "The page keeps its own Escape")
+
+        module.takeFocus()
+        try pressEscape()
+        XCTAssertEqual(closed, 1)
+
+        let search = try XCTUnwrap(searchField(in: module.view))
+        XCTAssertTrue(window.makeFirstResponder(search))
+        try pressEscape()
+        XCTAssertEqual(closed, 2, "An empty search has no use for Escape")
+
+        XCTAssertTrue(window.makeFirstResponder(search))
+        search.currentEditor()?.string = "report"
+        try pressEscape()
+        XCTAssertEqual(closed, 2, "The search clears its text first")
+        module.view.removeFromSuperview()
+    }
+
+    func testCloseTabTabSwitchAndLayoutChangeLeaveLibrary() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer { PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode) }
+        let state = try makeState()
+        state.tabs = (1...4).map { Tab(guid: $0, url: "https://e\($0).example", isActive: $0 == 1, index: $0 - 1) }
+        state.splits = [SplitGroup(id: "split", tabIds: [1, 2], layout: .vertical,
+                                   fractions: SplitGroup.equalFractions(paneCount: 2))]
+        state.updateNormalTabs()
+        state.focusingTab = state.tabs[0]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = SpaceSessionWindowController(
+            window: window, windowId: state.windowId, profileId: state.profileId, spaceId: state.spaceId,
+            account: try XCTUnwrap(store).account, browserState: state, dormant: true)
+        defer {
+            controller.discardDormant()
+            window.close()
+        }
+        let source = NSView()
+        try XCTUnwrap(window.contentView).addSubview(source)
+        var isVisible: Bool { controller.isLibraryVisible }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        func open(line: UInt = #line) {
+            controller.showLibrary(from: source, section: .history)
+            settle()
+            XCTAssertTrue(isVisible, line: line)
+        }
+        let closeTab = NSMenuItem(title: "Close Tab", action: nil, keyEquivalent: "")
+        closeTab.tag = CommandWrapper.IDC_CLOSE_TAB.rawValue
+
+        open()
+        XCTAssertTrue(CommandDispatcher.dispatchCommand(closeTab, window: window), "Close Tab goes to Library")
+        XCTAssertFalse(isVisible)
+        XCTAssertEqual(state.tabs.count, 4)
+        XCTAssertFalse(CommandDispatcher.dispatchCommand(closeTab, window: window), "Then to the tab again")
+
+        open()
+        state.focusingTab = state.tabs[1]
+        settle()
+        XCTAssertTrue(isVisible, "Another pane of the same split is no tab switch")
+        state.focusingTab = state.tabs[2]
+        settle()
+        XCTAssertFalse(isVisible)
+
+        open()
+        controller.showLibrary(from: source)
+        settle()
+        XCTAssertFalse(isVisible, "The Library button also closes it")
+
+        open()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
+        settle()
+        XCTAssertFalse(isVisible)
+        open()
+        XCTAssertTrue(controller.isLibraryOverlayVisible, "Without a sidebar Library is over the window")
+        XCTAssertTrue(CommandDispatcher.dispatchCommand(closeTab, window: window))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertFalse(isVisible)
+        open()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        settle()
+        XCTAssertFalse(isVisible)
+
+        open()
+        XCTAssertFalse(controller.isLibraryOverlayVisible)
     }
 
     private func makeState() throws -> BrowserState {
@@ -318,6 +437,11 @@ final class LibrarySidebarControllerTests: XCTestCase {
         self.store = store
         return BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
     }
+}
+
+private final class FocusableView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {}
 }
 
 /// Mirrors `-[NativeWidgetMacNSWindow archiver:willEncodeObject:]`.

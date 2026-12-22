@@ -8,15 +8,15 @@ import Combine
 import Observation
 import SwiftUI
 
-/// Shows Library beside the page, which stays live: over the tab sidebar
-/// where there is one, as Arc does, and docked at the page area's leading
-/// edge where there is none (Comfortable, or a collapsed sidebar).
+/// Shows Library beside the page, which stays live, in the vertical layouts:
+/// over the tab sidebar, as Arc does, or docked at the page area's leading
+/// edge in a standalone window whose sidebar is collapsed.
 @MainActor
 final class LibrarySidebarController {
     enum Placement: Equatable {
-        /// Over the tab sidebar, at the sidebar's width.
+        /// In the sidebar's place, at Library's own width.
         case coveringTabs
-        /// At the page area's leading edge, moving the page over.
+        /// At the page area's leading edge.
         case docked
     }
 
@@ -25,15 +25,14 @@ final class LibrarySidebarController {
         override var canBecomeMain: Bool { false }
     }
 
-    /// Library's narrowest width, docked or over the tab sidebar.
-    static let width = WebContentContainerViewController.libraryDockWidth
-
     private weak var session: SpaceSessionWindowController?
     let module: LibraryViewModule
+    private let pane: LibraryPaneView
+    /// Where Library is; nil once it starts to leave.
     private(set) var placement: Placement?
     var isVisible: Bool { placement != nil }
-    private weak var coveredSidebar: SidebarViewController?
-    private weak var dockHost: WebContentContainerViewController?
+    /// Still holds the pane while it slides out.
+    private weak var host: LibraryHost?
     private var layoutSubscriptions = Set<AnyCancellable>()
     private var previewPanel: PreviewPanel?
     private var previewObserver: NSObjectProtocol?
@@ -42,37 +41,29 @@ final class LibrarySidebarController {
     init(session: SpaceSessionWindowController) {
         self.session = session
         module = LibraryViewModule(browserState: session.browserState, presentation: .sidebar)
+        pane = LibraryPaneView(content: module.view, themeSource: session.browserState.themeContext)
         module.onClose = { [weak self] in self?.dismiss() }
         observeMediaPreview()
-    }
-
-    /// The Library button and menu item: open Library, or close it when it is already open.
-    func toggle() {
-        if isVisible {
-            dismiss()
-        } else {
-            show()
-        }
+        observeSelection()
     }
 
     func show(section: LibraryViewModule.Section? = nil) {
         guard let session, session.window != nil else { return }
         if let section { module.navigationState.selection = section }
-        let wasVisible = isVisible
-        relocate()
-        guard isVisible else { return }
-        guard !wasVisible else { return }
+        guard !isVisible else { return }
+        place()
         AppLogInfo("📚 [LibrarySidebar] show placement=\(String(describing: placement)) section=\(module.navigationState.selection.analyticsName)")
         observeLayout()
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            fadeIn()
-        }
         // Escape and Find go to Library until the page is clicked.
         module.takeFocus()
     }
 
-    func dismiss(restoresFocus: Bool = true) {
-        guard isVisible else { return }
+    /// Not animated, it also ends a slide out that is still on its way.
+    func dismiss(restoresFocus: Bool = true, animated: Bool = true) {
+        guard isVisible else {
+            if !animated { host?.hideLibrary(animated: false) }
+            return
+        }
         AppLogInfo("📚 [LibrarySidebar] dismiss placement=\(String(describing: placement))")
         let ownedFocus = module.ownsFocus
         if ownedFocus {
@@ -82,119 +73,97 @@ final class LibrarySidebarController {
         layoutSubscriptions.removeAll()
         module.navigationState.mediaPreview = nil
         hidePreviewPanel()
-        uninstall()
+        placement = nil
+        host?.hideLibrary(animated: animated)
+        session?.refreshTrafficLightVisibility()
         if restoresFocus, ownedFocus {
             session?.mainSplitViewController.webContentContainerViewController.focusWebContent()
         }
     }
 
-    // MARK: Placement
-
-    private func preferredPlacement() -> (Placement, SidebarViewController?) {
-        guard let session else { return (.docked, nil) }
-        let split = session.mainSplitViewController
-        if !session.browserState.layoutMode.isTraditional, !split.isSidebarCollapsed,
-           let sidebar = split.sidebarViewController, sidebar.isViewLoaded,
-           sidebar.view.window === session.window, sidebar.view.bounds.width > 0 {
-            return (.coveringTabs, sidebar)
-        }
-        return (.docked, nil)
+    /// ⌘W with Library open closes what Library shows instead of the tab.
+    func handleCloseTab() -> Bool {
+        guard isVisible else { return false }
+        if !module.closeMediaPreview() { dismiss() }
+        return true
     }
 
-    /// Moves Library to where the window's layout now calls for it.
-    private func relocate() {
+    // MARK: Placement
+
+    private var width: CGFloat { module.navigationState.selection.sidebarWidth }
+
+    /// Puts Library where the window's layout calls for it.
+    private func place() {
         guard let session else { return }
-        let (target, sidebar) = preferredPlacement()
-        if target == placement, target == .docked || sidebar === coveredSidebar { return }
-        let focused = module.ownsFocus
-        uninstall()
-        let navigation = module.navigationState
-        switch target {
-        case .coveringTabs:
-            guard let sidebar else { return }
-            navigation.coversTabs = true
-            // Library needs more room than a narrow sidebar has; the column goes back when it closes.
-            session.mainSplitViewController.setTemporaryMinimumSidebarWidth(Self.width)
-            sidebar.setLibraryCover(module.view)
-            coveredSidebar = sidebar
-        case .docked:
-            let container = session.mainSplitViewController.webContentContainerViewController
-            navigation.coversTabs = false
-            container.attachLibraryDock(module.view)
-            dockHost = container
-        }
-        placement = target
+        let split = session.mainSplitViewController
+        let covers = session.isHosted || !split.isSidebarCollapsed
+        let newHost: LibraryHost = covers ? split : split.webContentContainerViewController
+        if let host, host !== newHost { host.hideLibrary(animated: false) }
+        host = newHost
+        placement = covers ? .coveringTabs : .docked
+        module.navigationState.coversTabs = !split.isSidebarCollapsed
         updateWindowControls()
-        if focused { module.takeFocus() }
+        newHost.showLibrary(pane, width: width, animated: true)
+        session.refreshTrafficLightVisibility()
         updatePreviewPanel()
     }
 
-    /// The window controls are over Library only when it covers the tab sidebar: they hide with a collapsed
-    /// sidebar and in full screen, and Comfortable has them in the tab strip.
+    /// The window controls are over Library when it takes the sidebar's place. Full screen hides them,
+    /// and with the sidebar on the right they are on its far side.
     private func updateWindowControls() {
         guard let state = session?.browserState else { return }
         let navigation = module.navigationState
-        let overlaps = placement == .coveringTabs && !state.isInFullScreenMode
-        let edge: HorizontalEdge? = overlaps ? (SidebarPosition.isOnRight ? .trailing : .leading) : nil
+        let covers = placement == .coveringTabs
+        let edge: HorizontalEdge? = covers && !state.isInFullScreenMode ? (SidebarPosition.isOnRight ? .trailing : .leading) : nil
         // The row's center is 26 points below the top of its section.
         let offset = SpaceSessionWindowController.chromeRowCenter(for: state.layoutMode) - 26
         if navigation.windowControls != edge { navigation.windowControls = edge }
         if navigation.searchRowOffset != offset { navigation.searchRowOffset = offset }
+        pane.updatePageEdgeShadow(WebContentLayout(browserState: state), visible: covers)
     }
 
-    private func uninstall() {
-        if let coveredSidebar, coveredSidebar.libraryCover === module.viewIfLoaded {
-            coveredSidebar.setLibraryCover(nil)
-            session?.mainSplitViewController.setTemporaryMinimumSidebarWidth(nil)
+    private func observeSelection() {
+        withObservationTracking {
+            _ = module.navigationState.selection
+        } onChange: { [weak self] in
+            // Called before the change lands.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.isVisible { self.host?.setLibraryWidth(self.width, animated: true) }
+                self.observeSelection()
+            }
         }
-        coveredSidebar = nil
-        if let dockHost, dockHost.libraryDockView === module.viewIfLoaded {
-            dockHost.detachLibraryDock()
-        }
-        dockHost = nil
-        placement = nil
     }
 
     private func observeLayout() {
         layoutSubscriptions.removeAll()
         guard let session else { return }
-        // Asynchronous, so the layout has settled when Library moves.
-        session.browserState.$layoutMode
+        let state = session.browserState
+        // A new layout mode, or showing or hiding the sidebar, leaves Library. Asynchronous, so the layout has settled.
+        state.$layoutMode.map { _ in }
+            .merge(with: session.mainSplitViewController.sidebarCollapsedPublisher.dropFirst().map { _ in })
             .dropFirst()
-            .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.relocate() }
-            .store(in: &layoutSubscriptions)
-        session.mainSplitViewController.sidebarCollapsedPublisher
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.relocate() }
+            .sink { [weak self] in self?.dismiss() }
             .store(in: &layoutSubscriptions)
         // Full screen, and the settings for the sidebar's side and the page's edges.
-        session.browserState.$isInFullScreenMode.map { _ in }
+        state.$isInFullScreenMode.map { _ in }
             .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.updateWindowControls() }
             .store(in: &layoutSubscriptions)
-        // The preview covers the page, so a page opened from it or by a shortcut takes its place.
-        session.browserState.$focusingTab
+        // Going to another tab leaves Library; moving between a split's panes does not.
+        state.$focusingTab
             .map { $0?.guid }
             .removeDuplicates()
+            .scan((nil, nil)) { ($0.1, $1) }
             .dropFirst()
-            .sink { [weak self] _ in self?.module.closeMediaPreview() }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak state] (previous: Int?, current: Int?) in
+                if let previous, let current, state?.splitGroup(forTabId: previous)?.contains(tabId: current) == true { return }
+                self?.dismiss()
+            }
             .store(in: &layoutSubscriptions)
-    }
-
-    private func fadeIn() {
-        module.view.wantsLayer = true
-        guard let layer = module.view.layer else { return }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        fade.duration = 0.14
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(fade, forKey: "library.fadeIn")
     }
 
     // MARK: Media preview

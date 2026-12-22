@@ -13,7 +13,6 @@ struct AllDownloadsListView: View {
     @ObservedObject private var profileManager = ProfileManager.shared
     @State private var selectedProfileId: String?
     @State private var searchText = ""
-    @Environment(\.librarySearchRowInset) private var searchRowInset
 
     var body: some View {
         let groups = downloadGroups
@@ -28,7 +27,6 @@ struct AllDownloadsListView: View {
                 }
             }
             .padding(compact ? 10 : 16)
-            .padding(.leading, searchRowInset)
 
             if !downloadsManager.failedProfileIds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

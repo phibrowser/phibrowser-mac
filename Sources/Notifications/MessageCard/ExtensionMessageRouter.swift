@@ -245,6 +245,17 @@ final class ExtensionMessageRouter {
             }
         }
 
+        // The new tab page's search box got Cmd-Z with nothing of its own to undo.
+        register(type: "sidecar.performUndo") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  let request = try? JSONDecoder().decode([String: Bool].self, from: Data(context.payload.utf8)),
+                  let redo = request["redo"] else { return "{}" }
+            MainActor.assumeIsolated {
+                _ = SpaceUndoCenter.shared.performInKeyWindow(redo: redo, newTabPageDeferred: true)
+            }
+            return "{}"
+        }
+
         register(type: "sidecar.chat.profiles") { context in
             MainActor.assumeIsolated {
                 guard context.senderId == SidecarAIOutputStateStore.extensionId,

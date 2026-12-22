@@ -336,25 +336,37 @@ final class SpaceUndoCenter {
 
 extension SpaceUndoCenter {
     /// The key browser window, or nil when Undo belongs to a text editor or
-    /// the window has no history to act on.
-    static func keyWindow() -> SpaceUndoWindow? {
+    /// the window has no history to act on. An omnibox with no typing left to
+    /// undo or redo gives the key up. `newTabPageDeferred`: the new tab
+    /// page has the keyboard and reported that its search box has nothing left
+    /// to undo or redo.
+    static func keyWindow(redo: Bool, newTabPageDeferred: Bool = false) -> SpaceUndoWindow? {
         guard ApplicationState.shared.canUseBrowser,
               !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
-              let window = NSApp.keyWindow,
-              !(window.firstResponder is NSTextView),
-              (window.firstResponder as? NSView)?.inputContext == nil else { return nil }
+              let window = NSApp.keyWindow else { return nil }
+        if let editor = window.firstResponder as? NSTextView {
+            guard OmniBoxTextField.hasNothingToReplay(in: editor, redo: redo) else { return nil }
+        } else if !newTabPageDeferred, (window.firstResponder as? NSView)?.inputContext != nil {
+            return nil
+        }
         guard let session = BrowserWindowControllersManager.shared.findControllerWith(window: window),
               let slot = session.slot else { return nil }
         let state = session.browserState
         guard !state.isKioskWindow, !AgentSpaceManager.shared.isAgentOwned(state.spaceId) else { return nil }
+        if newTabPageDeferred, !isNewTabPage(state.focusingTab, holding: window.firstResponder) { return nil }
         return slot
+    }
+
+    static func isNewTabPage(_ tab: Tab?, holding responder: NSResponder?) -> Bool {
+        guard let tab, tab.isNTP, let page = tab.webContentView, let view = responder as? NSView else { return false }
+        return view.isDescendant(of: page)
     }
 
     /// Runs the key window's Undo or Redo. Returns false when the key window
     /// has no entry for it, so the caller can pass it on.
     @discardableResult
-    func performInKeyWindow(redo: Bool) -> Bool {
-        guard let window = Self.keyWindow() else { return false }
+    func performInKeyWindow(redo: Bool, newTabPageDeferred: Bool = false) -> Bool {
+        guard let window = Self.keyWindow(redo: redo, newTabPageDeferred: newTabPageDeferred) else { return false }
         // A busy history still owns the key, so a repeat does not reach the page.
         let shownState = window.shownSpaceId.flatMap(window.browserState(forSpace:))
         if isApplying || shownState?.isRestoringClosedTabs == true { return true }

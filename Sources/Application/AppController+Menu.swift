@@ -1396,7 +1396,7 @@ extension AppController {
     /// The window's Undo history first, then the responder chain's own Undo (text fields, editors).
     @MainActor
     private func validateSpaceUndoItem(_ item: NSValidatedUserInterfaceItem, redo: Bool) -> Bool {
-        if let window = SpaceUndoCenter.keyWindow(),
+        if let window = SpaceUndoCenter.keyWindow(redo: redo),
            let title = SpaceUndoCenter.shared.menuTitle(redo: redo, in: window) {
             (item as? NSMenuItem)?.title = title
             return window.shownSpaceId.flatMap(window.browserState(forSpace:))?.isRestoringClosedTabs != true

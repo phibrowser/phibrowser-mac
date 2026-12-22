@@ -103,12 +103,24 @@ is gone, the page reopens from its URL.
 ⌘Z and ⇧⌘Z reach the page first, so a web app that handles them keeps them.
 A key the page leaves alone comes back to the Edit menu items, which route it
 to `SpaceUndoCenter.performInKeyWindow`. A focused text editor keeps its own
-undo. When the Space has nothing to undo, the key falls through to the
+undo, even when it has nothing to undo. The omnibox, also used by the native
+new tab page, is the exception: once its typing is undone, the key goes to the
+window's history. When the Space has nothing to undo, the key falls through to the
 responder chain's `undo:` / `redo:`. Library edits run inside
 `SpaceUndoCenter.withoutRecording`.
 
+The new tab page's search box is an editor that consumes ⌘Z even with nothing
+to undo, so the key never comes back. Sidecar then sends `sidecar.performUndo`
+with `{ "redo": Bool }`, and Phi runs the window's history if the new tab page
+still has the keyboard. Other inputs on that page keep their own undo.
+
 ## Known gaps
 
+- ⌘Z in any other web text input does nothing when the input has nothing to
+  undo: Phi cannot tell whether the page has text to undo. This includes
+  Chromium's own new tab page, shown while Phi AI is off.
+- Clicking Edit > Undo while the new tab page's search box has the keyboard only
+  undoes its text; only the shortcut reaches the window's history.
 - A Peek is not reopened with its opener.
 - Reopen Closed Tab (⇧⌘T) followed by ⌘Z can bring the same page back twice.
 - Undo removes the Recently Closed entry from memory only. If Chromium already

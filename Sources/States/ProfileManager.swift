@@ -288,6 +288,44 @@ final class ProfileManager: ObservableObject {
         }
     }
 
+    /// Changes whether an existing profile belongs to agents, preserving its
+    /// browser data. Repeating a successful conversion is safe.
+    @MainActor
+    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool) -> String? {
+        guard refresh(), let profile = profile(for: profileId) else { return "unknown_profile" }
+        let wasAgentOnly = PhiPreferences.AgentSpaces.isAgentProfile(
+            profileId: profileId, displayName: profile.displayName)
+        guard wasAgentOnly != agentOnly else { return nil }
+        guard profileId != LocalStore.defaultProfileId else { return "default_profile" }
+        guard !SpaceManager.shared.isProfileInUse(profileId),
+              !PhiSpaceSyncState.shared.blocksProfileDeletion(localProfileId: profileId),
+              !AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId }) else {
+            return "profile_in_use"
+        }
+        if agentOnly {
+            // Agent profiles are excluded from sync. Keep an existing (or currently
+            // being established) account identity intact rather than orphaning it.
+            if let controller = PhiChromiumCoordinator.shared.syncKeyController,
+               !controller.canMarkProfileAsAgent(profileId: profileId) {
+                return "profile_synced_or_syncing"
+            }
+            PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
+        } else {
+            // User profiles need a unique name, including when reclaiming the
+            // dedicated profile whose reserved name identifies it as agent-only.
+            guard !displayNameExists(profile.displayName, excluding: profileId) else {
+                return "invalid_or_duplicate_name"
+            }
+            PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId)
+        }
+        // Republish so subscribers re-evaluate the user's profiles even though
+        // the underlying Chromium profile identities are unchanged.
+        let currentProfiles = profiles
+        profiles = currentProfiles
+        NotificationCenter.default.post(name: Self.listDidChange, object: self)
+        return nil
+    }
+
     // Note: mirroring the OOBE iCloud Passwords choice onto newly created
     // profiles is handled Chromium-side (PhiICloudPasswordsExternalLoader),
     // which reads `autoInstallICloudPasswords` through the bridge delegate.

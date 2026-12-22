@@ -181,7 +181,7 @@ before first use:
   `createSpace`, `updateSpace`, `deleteSpace`, `openSpaceTab`,
   `activateSpace`, `userFocus`, `enterContext({kind:'user'})`; profiles
   `createProfile` (`{agentOnly}`), `deleteProfile` (agent-only profiles),
-  `renameProfile`; URL rules `listUrlRules`, `addUrlRule`, `updateUrlRule`,
+  `renameProfile`, `markProfileAsAgent`, `markProfileAsUser`; URL rules `listUrlRules`, `addUrlRule`, `updateUrlRule`,
   `deleteUrlRule`; pinned tabs `listPinnedTabs`, `addPinnedTab`,
   `updatePinnedTab`, `removePinnedTab`; bookmarks `listBookmarks`,
   `addBookmark`, `addBookmarkFolder`, `updateBookmark`, `moveBookmark`,

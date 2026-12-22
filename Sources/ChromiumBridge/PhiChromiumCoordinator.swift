@@ -560,6 +560,7 @@ import SwiftUI
         // subscribe time — the startup path's own silent unlock covers that;
         // this only reacts to a *later* load/create.
         profilesCancellable = ProfileManager.shared.$profiles
+            .map { ProfileManager.userAssignableProfiles(in: $0) }
             .removeDuplicates { $0.map(\.profileId) == $1.map(\.profileId) }
             .dropFirst()
             .sink { [weak self] profiles in

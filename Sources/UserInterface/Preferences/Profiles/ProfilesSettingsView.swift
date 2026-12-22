@@ -23,6 +23,8 @@ struct ProfilesSettingsView: View {
     /// Whether the list shows the agent profiles section. Off each time the
     /// pane opens: agent profiles are hidden unless the user asks.
     @State private var showsAgentProfiles = false
+    @State private var conversionFailed = false
+    @State private var conversionFailureMessage = ""
     /// The profile whose name is being edited in place, and the field's text.
     @State private var renamingProfileId: String?
     @State private var renameDraft = ""
@@ -264,7 +266,19 @@ struct ProfilesSettingsView: View {
     private var detailPanel: some View {
         if let profileId = selectedProfileId {
             ScrollView {
-                ProfileDetailSettingsView(profileId: profileId)
+                VStack(alignment: .leading, spacing: 16) {
+                    ProfileDetailSettingsView(profileId: profileId)
+                    if let profile = selectedProfile,
+                       profileId != LocalStore.defaultProfileId {
+                        profileConversionCard(profile)
+                    }
+                }
+                .alert(NSLocalizedString("settings.profiles.agentConversion.failedTitle", value: "Couldn't change profile type", comment: "Profiles settings - profile conversion failure title"),
+                       isPresented: $conversionFailed) {
+                    Button(NSLocalizedString("settings.profiles.agentConversion.dismissButton", value: "OK", comment: "Profiles settings - dismisses the profile conversion error"), role: .cancel) {}
+                } message: {
+                    Text(conversionFailureMessage)
+                }
             }
         } else {
             Text(NSLocalizedString("settings.profiles.details.emptyPlaceholder", value: "Select a profile to view its settings.",
@@ -272,6 +286,37 @@ struct ProfilesSettingsView: View {
                 .font(.system(size: 13))
                 .themedForeground(.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func profileConversionCard(_ profile: PhiBrowserProfile) -> some View {
+        let agentOnly = isAgentProfile(profile)
+        let description = agentOnly
+            ? NSLocalizedString("settings.profiles.userConversion.description", value: "Show this profile in your profile lists and make it available for your Spaces.", comment: "Profiles settings - explanation of converting an agent profile to a user profile")
+            : NSLocalizedString("settings.profiles.agentConversion.description", value: "Hide this profile from your profile lists and use it for agent browsing.", comment: "Profiles settings - explanation of converting a profile to agent-only")
+        let title = agentOnly
+            ? NSLocalizedString("settings.profiles.userConversion.button", value: "Mark as User Profile", comment: "Profiles settings - converts the selected agent profile to a user profile")
+            : NSLocalizedString("settings.profiles.agentConversion.button", value: "Mark as Agent Profile", comment: "Profiles settings - converts the selected profile to agent-only")
+        return SettingsDetailCard {
+            SettingsDetailRow(description) {
+                Button(title) {
+                    if let error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: !agentOnly) {
+                        switch error {
+                        case "invalid_or_duplicate_name":
+                            conversionFailureMessage = NSLocalizedString("settings.profiles.userConversion.nameRequired", value: "Rename this profile to a unique, non-reserved name first.", comment: "Profiles settings - a converted user profile needs an available, non-reserved name")
+                        case "profile_in_use":
+                            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.inUse", value: "This profile is in use. Close agent windows and remove any Spaces using it before changing its type.", comment: "Profiles settings - conversion refused while a Space or agent window uses the profile")
+                        case "profile_synced_or_syncing":
+                            conversionFailureMessage = NSLocalizedString("settings.profiles.agentConversion.failedMessage", value: "Only unused, local profiles that are not synced or currently being synced can be marked as agent profiles.", comment: "Profiles settings - requirements for converting a profile to agent-only")
+                        default:
+                            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.unavailable", value: "The profile is unavailable. Please try again.", comment: "Profiles settings - profile conversion could not find an eligible profile")
+                        }
+                        conversionFailed = true
+                    } else if !agentOnly {
+                        showsAgentProfiles = true
+                    }
+                }
+            }
         }
     }
 

@@ -6871,6 +6871,27 @@ export async function createProfile(displayName, { agentOnly = false } = {}) {
   return { profileId: created.profileId, agentOnly: created.agentOnly === true }
 }
 
+/** Marks an existing unused, local profile as agent-only, preserving its data.
+ *  Only call when the user explicitly asks to convert that profile. */
+export async function markProfileAsAgent(profileId) {
+  const marked = await phiSend('agentSpace.profiles.markAgent', { profileId })
+  if (marked.agentOnly !== true) {
+    throw new Error('markProfileAsAgent: update Phi Browser to convert existing profiles.')
+  }
+  return { profileId: marked.profileId, agentOnly: true }
+}
+
+/** Marks an unused agent-only profile as a user profile, preserving its data.
+ *  Only call on the user's explicit request. Rename reserved or duplicate
+ *  names first so the profile can appear in the user's profile pickers. */
+export async function markProfileAsUser(profileId) {
+  const marked = await phiSend('agentSpace.profiles.markUser', { profileId })
+  if (marked.agentOnly !== false) {
+    throw new Error('markProfileAsUser: update Phi Browser to convert existing profiles.')
+  }
+  return { profileId: marked.profileId, agentOnly: false }
+}
+
 /** Deletes an AGENT-ONLY profile (`agentOnly: true` in listProfiles()) and
  *  all its data — cleanup for profiles you created with {agentOnly: true}.
  *  A user profile is refused (`profile_not_agent_only`); a profile an agent

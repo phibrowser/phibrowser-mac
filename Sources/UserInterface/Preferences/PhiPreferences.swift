@@ -632,11 +632,11 @@ extension PhiPreferences {
         }
 
         /// Profiles that belong to agents rather than the user, by profileId:
-        /// the dedicated agent profile and every profile an agent created with
-        /// `agentSpace.profiles.create { agentOnly: true }`. They are hidden from
+        /// the dedicated agent profile and profiles created or marked as
+        /// agent-only. They are hidden from
         /// every user-facing profile list and never synced
         /// (`ProfileManager.userAssignableProfiles`). Keyed by profileId, so a
-        /// rename keeps the mark; the profile's deletion drops it.
+        /// rename keeps the mark; conversion to a user profile or deletion drops it.
         static var agentOnlyProfileIds: Set<String> {
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
             if let dedicated = agentFallbackProfileId { ids.insert(dedicated) }
@@ -651,7 +651,7 @@ extension PhiPreferences {
             UserDefaults.standard.set(Array(ids).sorted(), forKey: agentOnlyProfileIdsKey)
         }
 
-        /// Drops the agent-only mark once `profileId` no longer exists.
+        /// Drops the agent-only mark on conversion to a user profile or deletion.
         static func forgetAgentOnlyProfile(_ profileId: String) {
             if agentFallbackProfileId == profileId { agentFallbackProfileId = nil }
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])

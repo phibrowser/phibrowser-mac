@@ -100000,6 +100000,126 @@
         }
       }
     },
+    "settings.profiles.agentConversion.description" : {
+      "comment" : "Profiles settings - explanation of converting a profile to agent-only",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide this profile from your profile lists and use it for agent browsing."
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.button" : {
+      "comment" : "Profiles settings - converts the selected profile to agent-only",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mark as Agent Profile"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.dismissButton" : {
+      "comment" : "Profiles settings - dismisses the profile conversion error",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.failedTitle" : {
+      "comment" : "Profiles settings - profile conversion failure title",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn't change profile type"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.failedMessage" : {
+      "comment" : "Profiles settings - requirements for converting a profile to agent-only",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only unused, local profiles that are not synced or currently being synced can be marked as agent profiles."
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.description" : {
+      "comment" : "Profiles settings - explanation of converting an agent profile to a user profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show this profile in your profile lists and make it available for your Spaces."
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.button" : {
+      "comment" : "Profiles settings - converts the selected agent profile to a user profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mark as User Profile"
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.nameRequired" : {
+      "comment" : "Profiles settings - a converted user profile needs an available, non-reserved name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename this profile to a unique, non-reserved name first."
+          }
+        }
+      }
+    },
+    "settings.profiles.conversion.inUse" : {
+      "comment" : "Profiles settings - conversion refused while a Space or agent window uses the profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile is in use. Close agent windows and remove any Spaces using it before changing its type."
+          }
+        }
+      }
+    },
+    "settings.profiles.conversion.unavailable" : {
+      "comment" : "Profiles settings - profile conversion could not find an eligible profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The profile is unavailable. Please try again."
+          }
+        }
+      }
+    },
     "settings.profiles.agentSectionHint" : {
       "comment" : "Profiles settings - explanation under the Agent Profiles section header",
       "extractionState" : "extracted_with_value",

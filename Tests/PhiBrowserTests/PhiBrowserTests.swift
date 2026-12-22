@@ -1780,6 +1780,37 @@ final class PhiBrowserTests: XCTestCase {
         XCTAssertEqual(PureThemeBrightnessScale.darkWindowBackgroundBrightness(forSlider: 100), 0.20, accuracy: 0.0001)
     }
 
+    func testAddressBarPlaceholderInkFollowsSurfaceInsteadOfAppearance() {
+        let purple = NSColor(srgbRed: 0.67, green: 0.64, blue: 0.95, alpha: 1)
+        let gray = NSColor(srgbRed: 0.54, green: 0.54, blue: 0.54, alpha: 1)
+        for appearance: Appearance in [.light, .dark] {
+            for surface in [purple, NSColor.white] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    appearance: appearance, showBackground: true)
+                XCTAssertLessThan(ink.usingColorSpace(.sRGB)!.redComponent, 0.5)
+                XCTAssertEqual(ink.alphaComponent, 0.50, accuracy: 0.001)
+            }
+            for surface in [gray, NSColor(hex: 0x292929)] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    appearance: appearance, showBackground: true)
+                XCTAssertGreaterThan(ink.usingColorSpace(.sRGB)!.redComponent, 0.5)
+                XCTAssertEqual(ink.alphaComponent, 0.70, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testAddressBarPlaceholderNeverUsesPrimaryStrengthInk() {
+        for value in stride(from: CGFloat(0), through: 1, by: 0.01) {
+            let surface = NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
+            for direction: NSColor in [.black, .white] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    ordinaryFill: direction.withAlphaComponent(0.04))
+                XCTAssertLessThanOrEqual(ink.alphaComponent, 0.70)
+                XCTAssertGreaterThanOrEqual(ink.alphaComponent, 0.50)
+            }
+        }
+    }
+
     func testPureTabSubSelectionUsesContrastOverlayAcrossBrightnessRange() {
         for sliderValue in [0.0, 50.0, 100.0] {
             let theme = ThemeColorAdjustment.applyingPureBrightness(

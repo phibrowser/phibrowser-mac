@@ -73,6 +73,22 @@ extension View {
             )
         })
         .opacity(draggedItem == item ? 0 : 1)
+        .background {
+            // The spacer's blank area still moves the window; only its grip opts out.
+            if item != .spacer { WindowDragExclusion() }
+        }
+    }
+}
+
+/// Keeps a press on the content from moving the window. The window server
+/// moves the window by its background on its own, so handling the mouse-down
+/// cannot stop it, and before macOS 27 SwiftUI controls count as background.
+private struct WindowDragExclusion: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ExclusionView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ExclusionView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
     }
 }
 
@@ -92,6 +108,7 @@ struct SidebarBottomBarSpacerHandle: View {
             .frame(width: 2, height: 12)
             .opacity(isHovering ? 0.45 : isArranging ? 0.2 : 0)
             .frame(width: Self.grabWidth, height: SidebarBottomBarState.singleRowHeight)
+            .background(WindowDragExclusion())
             .contentShape(Rectangle())
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.15)) {

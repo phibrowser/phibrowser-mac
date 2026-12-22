@@ -39,6 +39,29 @@ final class SidebarLibraryInteractionTests: XCTestCase {
         }
     }
 
+    func testOnlyButtonsAndTheSpacerGripKeepTheWindowStill() throws {
+        try withLibraryButton { window, state, center in
+            let host = try XCTUnwrap(window.contentView)
+            func descendants(of view: NSView) -> [NSView] {
+                view.subviews.flatMap { [$0] + descendants(of: $0) }
+            }
+            let exclusions = descendants(of: host)
+                .filter { !$0.mouseDownCanMoveWindow }
+                .map { $0.convert($0.bounds, to: host) }
+            for (item, frame) in state.itemFrames where item != .spacer {
+                XCTAssertTrue(exclusions.contains { $0.insetBy(dx: -0.5, dy: -0.5).contains(frame) }, "\(item)")
+            }
+            let spacer = try XCTUnwrap(state.itemFrames[.spacer])
+            XCTAssertGreaterThan(spacer.width, 40)
+            XCTAssertTrue(exclusions.contains { $0.contains(CGPoint(x: spacer.midX, y: spacer.midY)) })
+            XCTAssertFalse(exclusions.contains { $0.contains(CGPoint(x: spacer.minX + 10, y: spacer.midY)) })
+
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try mouseEvent(type, at: center, in: window))
+            }
+        }
+    }
+
     private func withLibraryButton(_ click: (NSWindow, SidebarBottomBarState, CGPoint) throws -> Void) throws {
         let suite = "SidebarLibraryTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

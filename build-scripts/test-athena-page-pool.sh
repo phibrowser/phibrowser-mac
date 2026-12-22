@@ -8,6 +8,12 @@ bridge="$root/Sources/ChromiumBridge"
 states="$root/Sources/States"
 
 grep -Fq '"--disable-notifications"' "$bridge/PageGuest/main.m"
+for feature in NativeNotifications SystemNotifications; do
+    grep -Eq '"--disable-features=([^",]+,)*'"$feature"'(,|")' "$bridge/PageGuest/main.m" || {
+        echo "Missing disabled Page Guest feature: $feature" >&2
+        exit 1
+    }
+done
 test -s "$root/Resources/AthenaHelper.icns"
 grep -Fq 'CFBundleName -string "Athena Helper"' "$root/build-scripts/build-page-guest.sh"
 grep -Fq 'CFBundleIconFile -string "AthenaHelper.icns"' "$root/build-scripts/build-page-guest.sh"

@@ -109,9 +109,11 @@ final class TabAreaContextMenuHelper: NSObject {
         ).configured { $0.keyEquivalentModifierMask = .command; $0.target = agentLocked ? nil : self }
     }
 
+    static let newFolderTitle = NSLocalizedString("common.tabAreaContextMenu.newBookmarkFolderAction", value: "New Folder", comment: "Tab area context menu - Create a new bookmark folder")
+
     private func makeNewFolderItem() -> NSMenuItem {
         NSMenuItem(
-            title: NSLocalizedString("common.tabAreaContextMenu.newBookmarkFolderAction", value: "New Folder", comment: "Tab area context menu - Create a new bookmark folder"),
+            title: Self.newFolderTitle,
             action: #selector(newFolder),
             keyEquivalent: ""
         ).configured { $0.target = self }
@@ -176,9 +178,13 @@ final class TabAreaContextMenuHelper: NSObject {
                 state.bookmarkManager.addFolder(title: folderName)
             }
         } else {
-            let untitledName = NSLocalizedString("common.bookmarkFolder.defaultName", value: "Untitled", comment: "Default name for new bookmark folder in root")
-            state.bookmarkManager.addFolderWithEditing(title: untitledName, to: nil)
+            Self.newSidebarFolder(in: state)
         }
+    }
+
+    @MainActor static func newSidebarFolder(in state: BrowserState) {
+        let untitledName = NSLocalizedString("common.bookmarkFolder.defaultName", value: "Untitled", comment: "Default name for new bookmark folder in root")
+        state.bookmarkManager.addFolderWithEditing(title: untitledName, to: nil)
     }
 
     @objc private func bookmarkAllTabs() {

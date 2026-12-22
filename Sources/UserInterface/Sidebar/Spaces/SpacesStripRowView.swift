@@ -70,7 +70,7 @@ final class SpacesStripRowView: NSView {
 
     private var pips: [SpacesStripPipView] = []
     /// Every Space in strip order, rearranged live while a pip is dragged.
-    private var orderedIds: [String] = []
+    private var order = SpacesStripOrder()
     private var activeSpaceId: String?
     private var heldSelection: (source: String, target: String)?
     private var swipe: (source: String, target: String, progress: CGFloat)?
@@ -143,13 +143,13 @@ final class SpacesStripRowView: NSView {
         reorderView.onActivate = { [weak self] in self?.activate($0) }
         reorderView.onDragBegan = { [weak self] in self?.slot.stripReorderDraggingId = $0 }
         reorderView.onDragEnded = { [weak self] in self?.reorderDragEnded(spaceId: $0, didDrop: $1) }
-        reorderView.dragImage = { [weak self] in self?.dragImage(for: $0) }
+        reorderView.dragIcon = { [weak self] id in self?.pips.first { $0.spaceId == id }?.icon }
         reorderView.isSlotVisible = { [weak self] x in
             guard let self else { return false }
             let viewportX = self.geometry.contentX + x
             return viewportX >= 0 && viewportX <= self.geometry.width
         }
-        registerForDraggedTypes([.string])
+        registerForDraggedTypes([SpacesStripReorderView.pasteboardType])
         bindModel()
     }
 
@@ -221,7 +221,7 @@ final class SpacesStripRowView: NSView {
         isRowHovered = slot.isStripRowHovered
         swipe = nil
         // A row that joins a drag begun elsewhere previews from the store.
-        orderedIds = manager.spaces.map(\.spaceId)
+        order = SpacesStripOrder(manager.spaces)
         updateColors()
         reload()
         applyDragDim(animated: false)
@@ -308,19 +308,6 @@ final class SpacesStripRowView: NSView {
         slot.presentedSpaces.first { $0.spaceId == spaceId }
     }
 
-    /// Presented Spaces in `orderedIds` order, with any the snapshot doesn't
-    /// know yet appended. Agent Spaces hosted by other windows are not
-    /// presented here.
-    private func displayedSpaces() -> [Space] {
-        let presented = slot.presentedSpaces
-        guard !orderedIds.isEmpty else { return presented }
-        let byId = Dictionary(presented.map { ($0.spaceId, $0) }, uniquingKeysWith: { first, _ in first })
-        var result = orderedIds.compactMap { byId[$0] }
-        let known = Set(orderedIds)
-        result.append(contentsOf: presented.filter { !known.contains($0.spaceId) })
-        return result
-    }
-
     private func reload() {
         guard isShown else {
             needsReload = true
@@ -335,8 +322,8 @@ final class SpacesStripRowView: NSView {
             draggingId = nil
         }
         // An in-flight drag keeps its own arrangement; its drop commits it.
-        if draggingId == nil { orderedIds = manager.spaces.map(\.spaceId) }
-        let spaces = displayedSpaces()
+        if draggingId == nil { order = SpacesStripOrder(manager.spaces) }
+        let spaces = order.displaying(slot.presentedSpaces)
         let structureChanged = syncPips(to: spaces)
         let ids = spaces.map(\.spaceId)
         if let hovered = hoveredSpaceId, !ids.contains(hovered) { setHoveredSpace(nil) }
@@ -433,8 +420,8 @@ final class SpacesStripRowView: NSView {
         if creating {
             // The create form's row is read-only.
             if draggingId != nil { slot.stripReorderDraggingId = nil }
-            orderedIds = manager.spaces.map(\.spaceId)
-            _ = syncPips(to: displayedSpaces())
+            order = SpacesStripOrder(manager.spaces)
+            _ = syncPips(to: order.displaying(slot.presentedSpaces))
         }
         reanchor()
         let motion = resolved(.creationShift)
@@ -836,22 +823,16 @@ final class SpacesStripRowView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let spaceId = spaceId(at: event),
-              let task = AgentSpaceManager.shared.tasksBySpaceId[spaceId] else { return super.menu(for: event) }
-        let menu = NSMenu()
-        let item = NSMenuItem(
-            title: NSLocalizedString("sidebar.agentContextMenu.showTranscriptAction", value: "Show Transcript",
-                comment: "Agent pip context menu - open the agent console for this task"),
-            action: #selector(showAgentTranscript(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = task.taskId
-        menu.addItem(item)
-        return menu
-    }
-
-    @objc private func showAgentTranscript(_ sender: NSMenuItem) {
-        guard let taskId = sender.representedObject as? String else { return }
-        AgentTranscriptPanelController.shared.show(focusTaskId: taskId)
+        guard isShown, draggingId == nil, let window, let id = spaceId(at: event),
+              let space = liveSpace(id) else { return super.menu(for: event) }
+        setHoveredSpace(nil)
+        tooltipController.dismissImmediately()
+        return AppController.shared?.makeSpacePipMenu(
+            for: space, in: slot, manager: manager,
+            triggerScreenPoint: window.convertPoint(toScreen: event.locationInWindow)
+        ) { [weak self] in
+            self?.presentIconPicker(for: id)
+        }
     }
 
     private func activate(_ spaceId: String) {
@@ -966,12 +947,11 @@ final class SpacesStripRowView: NSView {
 
     // MARK: - Icon picker
 
-    /// Answers the menus' "Change Icon…" for the active Space. The request
-    /// reaches every Space's row in the window; only the one on screen opens.
-    private func presentIconPicker() {
+    /// Menu-bar requests follow the selection. A pip menu anchors to its own icon.
+    private func presentIconPicker(for pipId: String? = nil) {
         guard isShown, !showsPagination else { return }
         if let owner = resolveOwnerController(), let visible = slot.visibleController, visible !== owner { return }
-        guard let spaceId = slot.activeSpaceId, let space = liveSpace(spaceId) else { return }
+        guard let spaceId = pipId ?? slot.activeSpaceId, let space = liveSpace(spaceId) else { return }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 262, height: IconPicker.preferredHeight)
@@ -988,12 +968,15 @@ final class SpacesStripRowView: NSView {
         // The request arrives while the menu is still tracking.
         RunLoop.main.perform(inModes: [.default]) { [weak self, weak popover] in
             guard let self, let popover, self.iconPopover === popover,
-                  self.isShown, self.slot.activeSpaceId == spaceId,
+                  self.isShown, pipId != nil || self.slot.activeSpaceId == spaceId,
+                  self.manager.acceptsStoreAction(from: space.storeIdentifier),
                   let window = self.window,
                   let index = self.index(of: spaceId) else { return }
-            // Wheel scrolling may have moved the active pip out of view.
-            self.reanchor()
-            self.applyLayout(nil)
+            // Only a menu-bar request may need to reveal the active pip.
+            if pipId == nil {
+                self.reanchor()
+                self.applyLayout(nil)
+            }
             let rect = self.viewport.convert(self.pips[index].frame, from: self.content)
                 .intersection(self.viewport.bounds)
             guard !rect.isNull, !rect.isEmpty else { return }
@@ -1017,10 +1000,10 @@ final class SpacesStripRowView: NSView {
         } else {
             // A drag that ended elsewhere: the preview goes back to the
             // model, which a committed drop has already updated.
-            let ids = manager.spaces.map(\.spaceId)
-            if ids != orderedIds {
-                orderedIds = ids
-                if syncPips(to: displayedSpaces()) { applyLayout(resolved(.reorder)) }
+            let current = SpacesStripOrder(manager.spaces)
+            if current.ids != order.ids {
+                order = current
+                if syncPips(to: order.displaying(slot.presentedSpaces)) { applyLayout(resolved(.reorder)) }
             }
         }
         applyDragDim(animated: spaceId == nil && isOnScreen)
@@ -1044,17 +1027,6 @@ final class SpacesStripRowView: NSView {
         CATransaction.commit()
     }
 
-    private func dragImage(for spaceId: String) -> NSImage? {
-        guard let icon = pips.first(where: { $0.spaceId == spaceId })?.icon else { return nil }
-        // The drag frame is a whole slot; center the icon in it unscaled.
-        let size = NSSize(width: Layout.itemWidth, height: bounds.height)
-        return NSImage(size: size, flipped: false) { rect in
-            icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2,
-                                 width: icon.size.width, height: icon.size.height))
-            return true
-        }
-    }
-
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         reorderDragMoved(sender)
     }
@@ -1068,11 +1040,8 @@ final class SpacesStripRowView: NSView {
     private func reorderDragMoved(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let dragging = draggingId, !isCreating else { return [] }
         let point = convert(sender.draggingLocation, from: nil)
-        if let index = pipIndex(at: point), pips[index].spaceId != dragging,
-           let from = orderedIds.firstIndex(of: dragging),
-           let to = orderedIds.firstIndex(of: pips[index].spaceId) {
-            orderedIds.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-            if syncPips(to: displayedSpaces()) { applyLayout(resolved(.reorder)) }
+        if let index = pipIndex(at: point), order.move(dragging, over: pips[index].spaceId) {
+            if syncPips(to: order.displaying(slot.presentedSpaces)) { applyLayout(resolved(.reorder)) }
         }
         return .move
     }
@@ -1082,15 +1051,10 @@ final class SpacesStripRowView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let dragging = draggingId else { return false }
         if !slot.isCreatingSpace {
-            manager.reorder(spaceIds: orderedIds, expectedStoreIdentifier: storeIdentifier)
+            manager.reorder(spaceIds: order.ids, expectedStoreIdentifier: storeIdentifier)
         }
         if let pip = pips.first(where: { $0.spaceId == dragging }) {
-            let destination = convert(pip.frame, from: content)
-            sender.animatesToDestination = true
-            sender.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self],
-                                          searchOptions: [:]) { item, _, _ in
-                item.draggingFrame = destination
-            }
+            SpacesStripReorderView.animateDrop(sender, into: convert(pip.frame, from: content), in: self)
         }
         return true
     }
@@ -1101,8 +1065,8 @@ final class SpacesStripRowView: NSView {
     /// is put back.
     private func reorderDragEnded(spaceId: String, didDrop: Bool) {
         if !didDrop {
-            orderedIds = manager.spaces.map(\.spaceId)
-            if syncPips(to: displayedSpaces()) { applyLayout(resolved(.reorder)) }
+            order = SpacesStripOrder(manager.spaces)
+            if syncPips(to: order.displaying(slot.presentedSpaces)) { applyLayout(resolved(.reorder)) }
         }
         guard slot.stripReorderDraggingId == spaceId else { return }
         slot.stripReorderDraggingId = nil

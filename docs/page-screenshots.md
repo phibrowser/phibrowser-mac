@@ -116,6 +116,10 @@ The Media Sources menu controls visibility across Library windows. Only Phi
 Captures is enabled by default. Hiding that source preserves existing documents
 and does not change how page captures are saved.
 
+Until sources have been chosen once, Media shows checkboxes for Downloads,
+Desktop and Documents below the search field, all off. Done closes them for
+good; a choice made without Done also keeps them away after a relaunch.
+
 Downloads, Desktop and Documents each include images and videos directly in
 that folder. System Screenshots includes images marked by macOS with
 `com.apple.metadata:kMDItemIsScreenCapture` in all three folders, even when

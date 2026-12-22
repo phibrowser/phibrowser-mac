@@ -49,6 +49,8 @@ final class LibraryMediaSources {
     private let folders: [Source: URL]
     private let refreshEvents: AnyPublisher<Notification, Never>
     private(set) var enabled: Set<Source>
+    /// Offers the folder sources in Media until the user has chosen sources once.
+    private(set) var needsSetup: Bool
     private(set) var files: [LocalMediaFile] = []
     private(set) var unavailable: Set<Source> = []
     private(set) var isLoading = false
@@ -67,13 +69,23 @@ final class LibraryMediaSources {
         self.refreshEvents = refreshEvents
         enabled = defaults.stringArray(forKey: Self.defaultsKey)
             .map { Set($0.compactMap(Source.init(rawValue:))) } ?? [.phiCaptures]
+        needsSetup = defaults.object(forKey: Self.defaultsKey) == nil
     }
 
     func setEnabled(_ value: Bool, for source: Source) {
         guard value != enabled.contains(source) else { return }
         if value { enabled.insert(source) } else { enabled.remove(source) }
-        defaults.set(enabled.map(\.rawValue).sorted(), forKey: Self.defaultsKey)
+        save()
         if source != .phiCaptures { updateWatches() }
+    }
+
+    func finishSetup() {
+        needsSetup = false
+        save()
+    }
+
+    private func save() {
+        defaults.set(enabled.map(\.rawValue).sorted(), forKey: Self.defaultsKey)
     }
 
     func appear() {

@@ -51,6 +51,13 @@ struct LibraryMediaView: View {
             .padding(.vertical, 16)
             .disabled(isPreviewing)
 
+            if sources.needsSetup {
+                sourceSetup
+                    .frame(maxWidth: 600)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .disabled(isPreviewing)
+            }
             if !sources.unavailable.isEmpty {
                 let names = LibraryMediaSource.allCases.filter(sources.unavailable.contains).map(\.title)
                 Text(String(format: NSLocalizedString("library.media.unavailable", value: "Couldn’t access %@. Check Files and Folders in System Settings.", comment: "Library Media - %@ lists inaccessible folders"), names.formatted()))
@@ -81,17 +88,49 @@ struct LibraryMediaView: View {
         }
     }
 
+    private func sourceToggle(_ source: LibraryMediaSource) -> some View {
+        Toggle(source.title, isOn: Binding(
+            get: { sources.enabled.contains(source) },
+            set: { value in
+                sources.setEnabled(value, for: source)
+                if value && source == .phiCaptures { store.loadIfNeeded() }
+            }
+        ))
+    }
+
+    private var sourceSetup: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(NSLocalizedString("library.media.sources.setupDescription", value: "Web page screenshots you take in Phi appear here.", comment: "Library Media - First line of the first-use prompt, above the choice of folders to show as well"))
+                Text(NSLocalizedString("library.media.sources.setupTitle", value: "Also show images and videos from:", comment: "Library Media - First-use prompt above checkboxes for the Downloads, Desktop and Documents folders"))
+                    .themedForeground(.textSecondary)
+                HStack(spacing: 16) {
+                    ForEach([LibraryMediaSource.downloads, .desktop, .documents], id: \.self) { source in
+                        sourceToggle(source)
+                            .accessibilityIdentifier("library.media.setup.\(source.rawValue)")
+                    }
+                }
+                .toggleStyle(.checkbox)
+            }
+            Spacer(minLength: 0)
+            Button(NSLocalizedString("library.media.sources.setupDone", value: "Done", comment: "Library Media - Closes the first-use prompt for choosing folders")) {
+                sources.finishSetup()
+            }
+            .accessibilityIdentifier("library.media.setup.done")
+        }
+        .font(.system(size: 13))
+        .padding(12)
+        .background {
+            RoundedRectangle(cornerRadius: 10)
+                .themedFill(.textPrimary.withAlphaComponent(0.05))
+        }
+    }
+
     private var sourceMenu: some View {
         Menu {
             ForEach(LibraryMediaSource.allCases, id: \.self) { source in
                 if source == .downloads { Divider() }
-                Toggle(source.title, isOn: Binding(
-                    get: { sources.enabled.contains(source) },
-                    set: { value in
-                        sources.setEnabled(value, for: source)
-                        if value && source == .phiCaptures { store.loadIfNeeded() }
-                    }
-                ))
+                sourceToggle(source)
             }
         } label: {
             Label(NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show"),

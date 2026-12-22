@@ -60624,6 +60624,42 @@
         }
       }
     },
+    "library.media.sources.setupDescription" : {
+      "comment" : "Library Media - First line of the first-use prompt, above the choice of folders to show as well",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web page screenshots you take in Phi appear here."
+          }
+        }
+      }
+    },
+    "library.media.sources.setupDone" : {
+      "comment" : "Library Media - Closes the first-use prompt for choosing folders",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "library.media.sources.setupTitle" : {
+      "comment" : "Library Media - First-use prompt above checkboxes for the Downloads, Desktop and Documents folders",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also show images and videos from:"
+          }
+        }
+      }
+    },
     "library.media.sources.title" : {
       "comment" : "Library Media - Menu for choosing which local media to show",
       "extractionState" : "manual",

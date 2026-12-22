@@ -170,6 +170,24 @@ final class LibraryMediaSourcesTests: XCTestCase {
         XCTAssertTrue(sources.monitoredFolders.isEmpty)
     }
 
+    func testSetupStartsWithFoldersOffAndStaysClosedOnceSourcesAreChosen() {
+        XCTAssertTrue(sources.needsSetup)
+        XCTAssertEqual(sources.enabled, [.phiCaptures])
+        sources.setEnabled(true, for: .desktop)
+        XCTAssertTrue(sources.needsSetup)
+        let relaunched = LibraryMediaSources(defaults: defaults, folders: folders)
+        XCTAssertFalse(relaunched.needsSetup)
+        XCTAssertEqual(relaunched.enabled, [.phiCaptures, .desktop])
+    }
+
+    func testFinishingSetupWithoutChoosingKeepsFoldersOff() {
+        sources.finishSetup()
+        XCTAssertFalse(sources.needsSetup)
+        let relaunched = LibraryMediaSources(defaults: defaults, folders: folders)
+        XCTAssertFalse(relaunched.needsSetup)
+        XCTAssertEqual(relaunched.enabled, [.phiCaptures])
+    }
+
     func testPanesShareOneRefreshSubscriptionOnlyWhileFoldersAreNeeded() async throws {
         let notifications = PassthroughSubject<Notification, Never>()
         var subscriptions = 0

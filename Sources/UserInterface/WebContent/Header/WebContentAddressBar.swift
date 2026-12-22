@@ -411,10 +411,9 @@ struct WebContentAddressBarView: View {
 
     private var displayTextColor: Color {
         if viewModel.isInPlaceholderMode {
-            let surface = backgroundColor.map { NSColor($0) }
-                ?? theme.extensionSurfaceBackground(for: appearance)
-            return Color(nsColor: ThemedColor.addressBarPlaceholderColor(on: surface,
-                appearance: appearance, showBackground: true))
+            // Match SideAddressBar's placeholder text — system standard placeholder
+            // color is weaker than textSecondary and signals "fill me in" affordance.
+            return Color(NSColor.placeholderTextColor)
         }
         return viewModel.displayText.isEmpty
             ? ThemedColor.textSecondary.swiftUIColor(theme: theme, appearance: appearance)

@@ -473,7 +473,7 @@ class SidebarTabListViewController: NSViewController {
             guard let bookmark = self.bookmarkForRow(row), !bookmark.isFolder,
                   !bookmark.isEditing,
                   !self.shouldStartBookmarkRename(for: bookmark, event: event) else { return false }
-            self.handleOutlineClick(row: row, modifierFlags: event.modifierFlags)
+            self.handleOutlineClick(row: row, modifierFlags: event.modifierFlags, mouseDownEvent: event)
             return true
         }
         
@@ -1023,13 +1023,20 @@ class SidebarTabListViewController: NSViewController {
 
     @objc private func outlineViewClicked(_ sender: NSOutlineView) {
         guard !outlineView.handledMouseDownAction else { return }
-        let modifierFlags = (sender as? SideBarOutlineView)?.consumeMouseDownModifierFlags()
+        let mouseDownEvent = (sender as? SideBarOutlineView)?.consumeMouseDownEvent()
+        let modifierFlags = mouseDownEvent?.modifierFlags
             ?? NSApp.currentEvent?.modifierFlags
             ?? []
-        handleOutlineClick(row: sender.clickedRow, modifierFlags: modifierFlags)
+        handleOutlineClick(row: sender.clickedRow, modifierFlags: modifierFlags, mouseDownEvent: mouseDownEvent)
     }
 
-    private func handleOutlineClick(row clickedRow: Int, modifierFlags: NSEvent.ModifierFlags) {
+    /// Takes the mouse-down explicitly: `NSApp.currentEvent` can be a pressure or
+    /// gesture event instead, and reading `clickCount` from one throws.
+    private func handleOutlineClick(
+        row clickedRow: Int,
+        modifierFlags: NSEvent.ModifierFlags,
+        mouseDownEvent: NSEvent?
+    ) {
         guard clickedRow != -1 else {
             handleSidebarBlankAreaClick()
             return
@@ -1056,7 +1063,7 @@ class SidebarTabListViewController: NSViewController {
         if !isCommandClick,
            !isShiftClick,
            let bookmark = bookmarkForRow(clickedRow), !bookmark.isFolder {
-            if shouldStartBookmarkRename(for: bookmark, event: NSApp.currentEvent) {
+            if shouldStartBookmarkRename(for: bookmark, event: mouseDownEvent) {
                 requestBookmarkRename(bookmark)
                 return
             }
@@ -1064,7 +1071,7 @@ class SidebarTabListViewController: NSViewController {
                 cancelPendingBookmarkRenameClick()
                 return
             }
-            rememberBookmarkRenameClick(for: bookmark, event: NSApp.currentEvent)
+            rememberBookmarkRenameClick(for: bookmark, event: mouseDownEvent)
         } else {
             cancelPendingBookmarkRenameClick()
         }

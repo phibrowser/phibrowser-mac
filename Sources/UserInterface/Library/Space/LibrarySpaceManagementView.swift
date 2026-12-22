@@ -910,7 +910,7 @@ final class LibrarySpaceManagementController: NSViewController,
         }
     }
     @objc private func toggleClickedFolder() {
-        let modifiers = outline.consumeMouseDownModifierFlags() ?? NSApp.currentEvent?.modifierFlags ?? []
+        let modifiers = outline.consumeMouseDownEvent()?.modifierFlags ?? NSApp.currentEvent?.modifierFlags ?? []
         guard modifiers.intersection([.command, .shift, .option, .control]).isEmpty,
               outline.editedRow == -1,
               outline.clickedRow >= 0,

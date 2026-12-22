@@ -6,6 +6,7 @@
 import AppKit
 import Combine
 import Observation
+import SwiftUI
 
 /// Shows Library beside the page, which stays live: over the tab sidebar
 /// where there is one, as Arc does, and docked at the page area's leading
@@ -26,8 +27,6 @@ final class LibrarySidebarController {
 
     /// Library's narrowest width, docked or over the tab sidebar.
     static let width = WebContentContainerViewController.libraryDockWidth
-    /// Room above the rail for the window controls when Library sits at the window's leading edge.
-    static let windowControlsClearance: CGFloat = 40
 
     private weak var session: SpaceSessionWindowController?
     let module: LibraryViewModule
@@ -37,14 +36,13 @@ final class LibrarySidebarController {
     private weak var dockHost: WebContentContainerViewController?
     private var layoutSubscriptions = Set<AnyCancellable>()
     private var previewPanel: PreviewPanel?
-    private var previewObservers: [NSObjectProtocol] = []
+    private var previewObserver: NSObjectProtocol?
     private var themeSubscription: AnyCancellable?
 
     init(session: SpaceSessionWindowController) {
         self.session = session
         module = LibraryViewModule(browserState: session.browserState, presentation: .sidebar)
         module.onClose = { [weak self] in self?.dismiss() }
-        module.pageArea = { [weak self] in self?.pageAreaInWindow() }
         observeMediaPreview()
     }
 
@@ -58,7 +56,7 @@ final class LibrarySidebarController {
     }
 
     func show(section: LibraryViewModule.Section? = nil) {
-        guard let session, let window = session.window else { return }
+        guard let session, session.window != nil else { return }
         if let section { module.navigationState.selection = section }
         let wasVisible = isVisible
         relocate()
@@ -70,7 +68,7 @@ final class LibrarySidebarController {
             fadeIn()
         }
         // Escape and Find go to Library until the page is clicked.
-        window.makeFirstResponder(module)
+        module.takeFocus()
     }
 
     func dismiss(restoresFocus: Bool = true) {
@@ -115,7 +113,6 @@ final class LibrarySidebarController {
         case .coveringTabs:
             guard let sidebar else { return }
             navigation.coversTabs = true
-            navigation.topInset = SidebarPosition.isOnRight ? 8 : Self.windowControlsClearance
             // Library needs more room than a narrow sidebar has; the column goes back when it closes.
             session.mainSplitViewController.setTemporaryMinimumSidebarWidth(Self.width)
             sidebar.setLibraryCover(module.view)
@@ -123,14 +120,26 @@ final class LibrarySidebarController {
         case .docked:
             let container = session.mainSplitViewController.webContentContainerViewController
             navigation.coversTabs = false
-            // Below the tab strip in Comfortable; at the window's top edge beside a collapsed sidebar.
-            navigation.topInset = session.browserState.layoutMode.isTraditional ? 0 : Self.windowControlsClearance
             container.attachLibraryDock(module.view)
             dockHost = container
         }
         placement = target
-        if focused { module.view.window?.makeFirstResponder(module) }
+        updateWindowControls()
+        if focused { module.takeFocus() }
         updatePreviewPanel()
+    }
+
+    /// The window controls are over Library only when it covers the tab sidebar: they hide with a collapsed
+    /// sidebar and in full screen, and Comfortable has them in the tab strip.
+    private func updateWindowControls() {
+        guard let state = session?.browserState else { return }
+        let navigation = module.navigationState
+        let overlaps = placement == .coveringTabs && !state.isInFullScreenMode
+        let edge: HorizontalEdge? = overlaps ? (SidebarPosition.isOnRight ? .trailing : .leading) : nil
+        // The row's center is 26 points below the top of its section.
+        let offset = SpaceSessionWindowController.chromeRowCenter(for: state.layoutMode) - 26
+        if navigation.windowControls != edge { navigation.windowControls = edge }
+        if navigation.searchRowOffset != offset { navigation.searchRowOffset = offset }
     }
 
     private func uninstall() {
@@ -162,6 +171,19 @@ final class LibrarySidebarController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.relocate() }
             .store(in: &layoutSubscriptions)
+        // Full screen, and the settings for the sidebar's side and the page's edges.
+        session.browserState.$isInFullScreenMode.map { _ in }
+            .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.updateWindowControls() }
+            .store(in: &layoutSubscriptions)
+        // The preview covers the page, so a page opened from it or by a shortcut takes its place.
+        session.browserState.$focusingTab
+            .map { $0?.guid }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.module.closeMediaPreview() }
+            .store(in: &layoutSubscriptions)
     }
 
     private func fadeIn() {
@@ -175,20 +197,9 @@ final class LibrarySidebarController {
         layer.add(fade, forKey: "library.fadeIn")
     }
 
-    /// The window's area beside Library, where the media preview and editor show.
-    private func pageAreaInWindow() -> NSRect? {
-        guard isVisible, let window = module.view.window, let content = window.contentView else { return nil }
-        let bounds = content.convert(content.bounds, to: nil)
-        let library = module.view.convert(module.view.bounds, to: nil)
-        if library.midX < bounds.midX {
-            return NSRect(x: library.maxX, y: bounds.minY, width: max(0, bounds.maxX - library.maxX), height: bounds.height)
-        }
-        return NSRect(x: bounds.minX, y: bounds.minY, width: max(0, library.minX - bounds.minX), height: bounds.height)
-    }
-
     // MARK: Media preview
 
-    /// The sidebar is too narrow for the preview, so it shows over the page until closed.
+    /// The sidebar is too narrow for the preview, so it covers the whole window until closed.
     private func observeMediaPreview() {
         let navigation = module.navigationState
         withObservationTracking {
@@ -222,20 +233,15 @@ final class LibrarySidebarController {
         }
         panel.orderFront(nil)
         module.previewWindow = panel
-        guard previewObservers.isEmpty else { return }
-        module.view.postsFrameChangedNotifications = true
-        let relayout: (Notification) -> Void = { [weak self] _ in self?.layoutPreviewPanel() }
-        previewObservers = [
-            NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
-                                                   queue: .main, using: relayout),
-            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: module.view,
-                                                   queue: .main, using: relayout),
-        ]
+        guard previewObserver == nil else { return }
+        previewObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
+                                                                 queue: .main) { [weak self] _ in self?.layoutPreviewPanel() }
+        announcePreviewVisibility(true, in: window)
     }
 
     private func hidePreviewPanel() {
-        previewObservers.forEach(NotificationCenter.default.removeObserver)
-        previewObservers = []
+        previewObserver.map(NotificationCenter.default.removeObserver)
+        previewObserver = nil
         module.previewWindow = nil
         guard let previewPanel, previewPanel.isVisible || previewPanel.parent != nil else { return }
         let parent = previewPanel.parent
@@ -243,6 +249,12 @@ final class LibrarySidebarController {
         parent?.removeChildWindow(previewPanel)
         previewPanel.orderOut(nil)
         if wasKey { parent?.makeKey() }
+        if let parent { announcePreviewVisibility(false, in: parent) }
+    }
+
+    private func announcePreviewVisibility(_ visible: Bool, in window: NSWindow) {
+        NotificationCenter.default.post(name: .phiInWindowOverlayVisibilityChanged, object: window,
+                                        userInfo: ["surface": "library", "visible": visible])
     }
 
     private func makePreviewPanel() -> PreviewPanel {
@@ -272,7 +284,7 @@ final class LibrarySidebarController {
     }
 
     private func layoutPreviewPanel() {
-        guard let previewPanel, let window = module.view.window, let area = pageAreaInWindow() else { return }
+        guard let previewPanel, let window = module.view.window, let content = window.contentView else { return }
         // Clipped to rounded corners like the window's own; fullscreen windows have square ones.
         let rounded = window.styleMask.contains(.titled) && !window.styleMask.contains(.fullScreen)
         let style: NSWindow.StyleMask = rounded ? [.titled, .fullSizeContentView] : [.borderless, .fullSizeContentView]
@@ -280,6 +292,6 @@ final class LibrarySidebarController {
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             previewPanel.standardWindowButton(button)?.isHidden = true
         }
-        previewPanel.setFrame(window.convertToScreen(area), display: true)
+        previewPanel.setFrame(window.convertToScreen(content.convert(content.bounds, to: nil)), display: true)
     }
 }

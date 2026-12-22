@@ -227,6 +227,57 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertTrue(dropView.opensDroppedFiles)
     }
 
+    /// Chromium archives the browser window's first responder and skips only windows and views; anything else raises.
+    func testWindowStateCanBeArchivedWhileLibraryHasFocus() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.addSubview(module.view)
+        module.takeFocus()
+        XCTAssertTrue(module.ownsFocus)
+        let skipsViews = ViewSkippingArchiverDelegate()
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        archiver.delegate = skipsViews
+        window.encodeRestorableState(with: archiver)
+        XCTAssertTrue(skipsViews.skipped.contains { $0 === module.view })
+        module.view.removeFromSuperview()
+    }
+
+    func testSidebarSearchSharesTheWindowControlsRow() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 700),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        module.view.frame = content.bounds
+        content.addSubview(module.view)
+        func searchFrame() throws -> NSRect {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            func searchField(in view: NSView) -> NSSearchField? {
+                if let field = view as? NSSearchField { return field }
+                return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+            }
+            let search = try XCTUnwrap(searchField(in: module.view))
+            return search.convert(search.bounds, to: nil)
+        }
+        let plain = try searchFrame()
+        XCTAssertEqual(window.frame.height - plain.midY, 26, accuracy: 1, "The title bar must not push Library down")
+
+        module.navigationState.windowControls = .leading
+        module.navigationState.searchRowOffset = -6
+        let beside = try searchFrame()
+        XCTAssertEqual(window.frame.height - beside.midY, 20, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(beside.minX, 76)
+        XCTAssertEqual(beside.maxX, plain.maxX, accuracy: 1)
+
+        module.navigationState.windowControls = .trailing
+        XCTAssertEqual(window.frame.height - (try searchFrame()).midY, 66, accuracy: 1)
+        module.view.removeFromSuperview()
+    }
+
     func testLibraryDockMovesThePageOverWithoutCoveringIt() throws {
         let state = try makeState()
         let container = WebContentContainerViewController(state: state)
@@ -235,6 +286,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentViewController = container
+        window.setContentSize(NSSize(width: 1200, height: 800))
         container.view.layoutSubtreeIfNeeded()
         let page = try XCTUnwrap(container.view.subviews.first { $0 is SplitTabDropContainer })
         let fullWidth = page.frame.width
@@ -265,5 +317,16 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
         self.store = store
         return BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+    }
+}
+
+/// Mirrors `-[NativeWidgetMacNSWindow archiver:willEncodeObject:]`.
+private final class ViewSkippingArchiverDelegate: NSObject, NSKeyedArchiverDelegate {
+    private(set) var skipped: [NSObject] = []
+
+    func archiver(_ archiver: NSKeyedArchiver, willEncode object: Any) -> Any? {
+        guard let responder = object as? NSObject, responder is NSWindow || responder is NSView else { return object }
+        skipped.append(responder)
+        return nil
     }
 }

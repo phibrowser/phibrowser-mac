@@ -13,6 +13,7 @@ struct AllDownloadsListView: View {
     @ObservedObject private var profileManager = ProfileManager.shared
     @State private var selectedProfileId: String?
     @State private var searchText = ""
+    @Environment(\.librarySearchRowInset) private var searchRowInset
 
     var body: some View {
         let groups = downloadGroups
@@ -27,6 +28,7 @@ struct AllDownloadsListView: View {
                 }
             }
             .padding(compact ? 10 : 16)
+            .padding(.leading, searchRowInset)
 
             if !downloadsManager.failedProfileIds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -106,7 +108,7 @@ struct AllDownloadsListView: View {
     }
 
     private var searchBar: some View {
-        DownloadsSearchField(text: $searchText)
+        DownloadsSearchField(text: $searchText, isSubtle: compact)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
     }
@@ -198,12 +200,30 @@ struct AllDownloadsListView: View {
     }
 }
 
+/// A light gray fill instead of the bezel. The cell stays bezeled, because the text overlaps the search icon otherwise.
+private final class SubtleSearchField: NSSearchField {
+    private final class Cell: NSSearchFieldCell {
+        override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            NSBezierPath(roundedRect: cellFrame, xRadius: cellFrame.height / 2, yRadius: cellFrame.height / 2).fill()
+            drawInterior(withFrame: cellFrame, in: controlView)
+        }
+    }
+
+    override class var cellClass: AnyClass? {
+        get { Cell.self }
+        set {}
+    }
+}
+
 struct DownloadsSearchField: NSViewRepresentable {
     @Binding var text: String
     var placeholder = NSLocalizedString("downloads.all.search", value: "Search Downloads", comment: "All downloads window - Placeholder for searching by file name or source URL")
+    /// In the Library sidebar, whose backdrop shows through the field.
+    var isSubtle = false
 
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = isSubtle ? SubtleSearchField() : NSSearchField()
         field.controlSize = .large
         field.placeholderString = placeholder
         field.setAccessibilityLabel(field.placeholderString)

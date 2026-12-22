@@ -38,6 +38,9 @@ struct LibraryMediaView: View {
     let preview: (UUID) -> Void
 
     @State private var pendingDeletion: UUID?
+    @Environment(\.librarySearchRowInset) private var searchRowInset
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
 
     private var sources: LibraryMediaSources { store.sources }
     private var margin: CGFloat { compact ? 10 : 20 }
@@ -45,12 +48,14 @@ struct LibraryMediaView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Media", comment: "Library Media - Search by file name, page title or URL"))
+                DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Media", comment: "Library Media - Search by file name, page title or URL"),
+                                     isSubtle: compact)
                     .frame(height: 32)
                 sourceMenu
             }
             .frame(maxWidth: 600)
             .padding(.horizontal, margin)
+            .padding(.leading, searchRowInset)
             .padding(.vertical, compact ? 10 : 16)
             .disabled(isPreviewing)
 
@@ -145,7 +150,9 @@ struct LibraryMediaView: View {
             }
         }
         .fixedSize()
-        .controlSize(.large)
+        .controlSize(compact ? .regular : .large)
+        // Matches the profile filter in the Downloads section.
+        .tint(compact ? ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance) : nil)
         .accessibilityIdentifier("library.media.sources")
     }
 
@@ -271,6 +278,10 @@ struct LibraryMediaFile: Transferable {
         FileRepresentation(exportedContentType: .png) { file in
             SentTransferredFile(try await file.write())
         }
+        // Web pages take dragged files only by URL, not as the file promise above.
+        DataRepresentation(exportedContentType: .fileURL) { file in
+            try await file.write().dataRepresentation
+        }
     }
 
     /// The share sheet asks for the file several times, blocking the main thread for up to
@@ -310,6 +321,7 @@ struct LibraryMediaPreview: View {
     let items: [LibraryMediaItem]
     let id: UUID
     let topInset: CGFloat
+    let inset: CGFloat
     let close: () -> Void
     let step: (Int) -> Void
     let edit: (UUID) -> Void
@@ -343,6 +355,8 @@ struct LibraryMediaPreview: View {
     static let scrollingWidth: CGFloat = 900
     /// The editor takes the panel's place, so it shares the panel's geometry.
     static let panelInset: CGFloat = 16
+    /// Over a whole browser window: clear of the window controls.
+    static let windowInset: CGFloat = 36
     static let cornerRadius: CGFloat = 14
 
     private func color(_ value: ThemedColor) -> Color {
@@ -359,7 +373,7 @@ struct LibraryMediaPreview: View {
             if let selected {
                 panel(selected)
                     .padding(.top, topInset)
-                    .padding(Self.panelInset)
+                    .padding(inset)
             }
         }
         .onChange(of: selected == nil, initial: true) { _, missing in

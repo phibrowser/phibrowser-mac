@@ -47,10 +47,28 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         return item.viewController.view.frame.width
     }
 
-    /// Widens a hosted window's sidebar to at least `width` until set to nil, without storing it.
+    /// Standalone: the sidebar's own width while `setTemporaryMinimumSidebarWidth` widens it.
+    private var widthBeforeWidening: CGFloat?
+
+    /// Widens the sidebar to at least `width` until set to nil, without storing it.
     func setTemporaryMinimumSidebarWidth(_ width: CGFloat?) {
-        guard isHosted else { return }
-        shellSplit?.temporaryMinimumWidth = width
+        if isHosted {
+            shellSplit?.temporaryMinimumWidth = width
+            return
+        }
+        guard let item = sideBarSplitViewItem else { return }
+        if let width {
+            if widthBeforeWidening == nil { widthBeforeWidening = sidebarWidth }
+            item.minimumThickness = width
+        } else if let previous = widthBeforeWidening {
+            item.minimumThickness = Self.leftItemMinWidth
+            if item.isCollapsed {
+                pendingDockWidth = previous
+            } else {
+                setSidebarGeometry(width: previous, collapsed: false)
+            }
+            widthBeforeWidening = nil
+        }
     }
 
     var sidebarCollapsedPublisher: AnyPublisher<Bool, Never> {
@@ -516,7 +534,7 @@ extension MainSplitViewController {
         guard sideBarSplitViewItem != nil else { return }
         let width = sidebarWidth
         sidebarGeometryChanges.send(())
-        guard width != Self.leftItemMinWidth else {
+        guard width != Self.leftItemMinWidth, widthBeforeWidening == nil else {
             return
         }
         AccountController.shared.localDataAccount?.userDefaults.setLastKnownSidebarWidth(width, for: SidebarPosition.effective)

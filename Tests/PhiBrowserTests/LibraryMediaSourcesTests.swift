@@ -72,7 +72,7 @@ final class LibraryMediaSourcesTests: XCTestCase {
         try await waitFor { self.sources.files.count == 1 }
         let movie = try XCTUnwrap(sources.files.first)
         func preview(topInset: CGFloat) -> LibraryMediaPreview {
-            LibraryMediaPreview(store: store, items: [.file(movie)], id: movie.id, topInset: topInset,
+            LibraryMediaPreview(store: store, items: [.file(movie)], id: movie.id, topInset: topInset, inset: 16,
                                 close: {}, step: { _ in }, edit: { _ in }, openPage: { _ in })
         }
         let host = NSHostingView(rootView: preview(topInset: 0))

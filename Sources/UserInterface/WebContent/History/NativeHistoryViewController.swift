@@ -9,44 +9,27 @@ import Combine
 import SnapKit
 import SwiftUI
 
-/// Hosts the native History page inside a `chrome://history` tab or the Library. It reads the window's
-/// Profile from Chromium; Debug builds launched with `--native-history-mock` use in-memory fixtures instead.
+/// Hosts the native History page inside a `chrome://history` tab. It reads the window's Profile from
+/// Chromium; Debug builds launched with `--native-history-mock` use in-memory fixtures instead.
 final class NativeHistoryViewController: NSViewController {
-    enum Host {
-        /// `hostTab` returns the tab showing this page.
-        case tab(hostTab: () -> Tab?)
-        /// The Library has no page of its own: a page opens in a new tab, then `dismiss` yields to the browser.
-        case library(dismiss: () -> Void)
-    }
-
     private let model: NativeHistoryModel
     private let restricted: Bool
-    private let host: Host
-    private let compact: Bool
     private var changeObserver: NSObjectProtocol?
     private var archiveObserver: NSObjectProtocol?
     private var profileSubscription: AnyCancellable?
 
-    /// `compact` fits the page to a sidebar's width.
-    init(browserState: BrowserState, initialTab: NativeHistoryTab, host: Host, compact: Bool = false) {
+    /// `hostTab` returns the tab showing this page.
+    init(browserState: BrowserState, initialTab: NativeHistoryTab, hostTab: @escaping () -> Tab?) {
         restricted = browserState.isIncognito
-        self.host = host
-        self.compact = compact
         model = Self.makeModel(browserState)
         model.setTab(initialTab)
         super.init(nibName: nil, bundle: nil)
         guard !model.isDemo else { return }
         model.navigateCurrentTab = { [weak browserState] url in
-            switch host {
-            case .tab(let hostTab):
-                if let wrapper = hostTab()?.webContentWrapper {
-                    wrapper.navigate(toURL: url)
-                } else {
-                    browserState?.createTab(url)
-                }
-            case .library(let dismiss):
+            if let wrapper = hostTab()?.webContentWrapper {
+                wrapper.navigate(toURL: url)
+            } else {
                 browserState?.createTab(url)
-                dismiss()
             }
         }
         profileSubscription = browserState.$profileId.dropFirst().removeDuplicates().sink { [weak self] profileID in
@@ -73,21 +56,15 @@ final class NativeHistoryViewController: NSViewController {
         if let archiveObserver { NotificationCenter.default.removeObserver(archiveObserver) }
     }
 
+    /// The page card is a hole over Chromium's content surface, so an opaque background keeps a closed tab's
+    /// last frame from showing through until Chromium repaints.
     override func loadView() {
         view = NSView()
         view.wantsLayer = true
-        if case .tab = host {
-            // The page card is a hole over Chromium's content surface, so an opaque background keeps a closed
-            // tab's last frame from showing through until Chromium repaints.
-            view.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
-        }
+        view.phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
         let hostingView = NSHostingView(rootView: NativeHistoryView(
-            model: model, restricted: restricted, compact: compact,
+            model: model, restricted: restricted,
             presentDeleteConfirmation: { [weak self] request in self?.presentDeleteConfirmation(request) }))
-        if compact {
-            // The sidebar sets the width; the page must not push it wider.
-            hostingView.sizingOptions = []
-        }
         view.addSubview(hostingView)
         hostingView.snp.makeConstraints { make in
             make.edges.equalToSuperview()

@@ -103,8 +103,6 @@ struct HistoryListView: NSViewRepresentable {
     let faviconLoader: HistoryFaviconLoader?
     let focusPending: Bool
     let showsContext: Bool
-    /// Off in a sidebar, whose backdrop a pinned header could not paint over the rows under it.
-    var pinsDayHeaders = true
     let open: (_ visits: [HistoryVisit]?, _ archives: [ArchivedHistoryTab]?) -> Void
 
     func makeCoordinator() -> HistoryListController { HistoryListController() }
@@ -176,7 +174,7 @@ final class HistoryListController: NSObject, NSTableViewDataSource, NSTableViewD
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .regular
         table.allowsMultipleSelection = true
-        table.floatsGroupRows = parent?.pinsDayHeaders ?? true
+        table.floatsGroupRows = true
         table.intercellSpacing = .zero
         table.focusRingType = .none
         table.allowsEmptySelection = true
@@ -408,7 +406,7 @@ final class HistoryListController: NSObject, NSTableViewDataSource, NSTableViewD
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         if case .day = rows[row] {
             return tableView.makeView(withIdentifier: HistoryDayRowView.identifier, owner: nil) as? HistoryDayRowView
-                ?? HistoryDayRowView(coversRows: parent?.pinsDayHeaders ?? true)
+                ?? HistoryDayRowView()
         }
         return nil
     }
@@ -765,12 +763,12 @@ private final class HistoryMenuAction: NSObject {
 final class HistoryDayRowView: NSTableRowView {
     static let identifier = NSUserInterfaceItemIdentifier("historyDayRow")
 
-    init(coversRows: Bool) {
-        super.init(frame: .zero)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         identifier = Self.identifier
         wantsLayer = true
         #if !HISTORY_MOCK_HARNESS
-        if coversRows { phiLayer?.setBackgroundColor(.extensionSurfaceBackground) }
+        phiLayer?.setBackgroundColor(.extensionSurfaceBackground)
         #endif
     }
 

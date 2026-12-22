@@ -1951,8 +1951,7 @@ class WebContentViewController: NSViewController {
         case .bookmarkManager:
             created = BookmarkManagerViewController(browserState: state)
         case .history(let initialTab):
-            created = NativeHistoryViewController(browserState: state, initialTab: initialTab,
-                                                  host: .tab(hostTab: { [weak self] in self?.associatedTab }))
+            created = NativeHistoryViewController(browserState: state, initialTab: initialTab) { [weak self] in self?.associatedTab }
         }
         nativePageController = created
         nativePageControllerPage = page

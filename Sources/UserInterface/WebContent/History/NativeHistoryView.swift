@@ -6,8 +6,6 @@ import SwiftUI
 struct NativeHistoryView: View {
     @Bindable var model: NativeHistoryModel
     var restricted = false
-    /// A sidebar's width: search and one menu instead of the page's header row and date strip.
-    var compact = false
     /// Presents the delete confirmation; nil (the hostless demo) falls back to a SwiftUI alert.
     var presentDeleteConfirmation: ((HistoryDeleteConfirmation) -> Void)?
     @State private var showReceipts = false
@@ -29,10 +27,7 @@ struct NativeHistoryView: View {
         static let searchWidth: CGFloat = 280
         static let bottomBarHeight: CGFloat = 40
         static let recentDayCount = 7
-        static let compactInset: CGFloat = 10
     }
-
-    private var horizontalInset: CGFloat { compact ? Metrics.compactInset : Metrics.horizontalInset }
 
     private var reloadKey: String {
         "\(model.profileID)|\(model.tab)|\(model.filter)|\(model.usesGroups)|\(model.scenario)"
@@ -41,7 +36,7 @@ struct NativeHistoryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if compact { compactHeader } else { header }
+            header
             if restricted {
                 ContentUnavailableView(NSLocalizedString("history.unavailable.title", value: "History Unavailable", comment: "History - Title when the page is opened from a private window"), systemImage: "eye.slash",
                     description: Text(NSLocalizedString("history.unavailable.message", value: "Open History from a regular window. Private browsing doesn't keep history.", comment: "History - Explains why History isn't shown in a private window")))
@@ -162,53 +157,6 @@ struct NativeHistoryView: View {
         .padding(.top, Metrics.topInset)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var compactHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                HistorySearchField(text: $model.filter.keyword, host: $model.filter.host, focus: searchFocus,
-                                   placeholder: NSLocalizedString("history.search.placeholder", value: "Search History", comment: "History - Placeholder of the search field")) {
-                    Task { await model.reload() }
-                }
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .accessibilityIdentifier("nativeHistory.search")
-                compactMenu
-            }
-            if !restricted && model.enabled { activeFilters }
-        }
-        .padding(Metrics.compactInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The page header's tabs, options and Clear History, in one menu.
-    private var compactMenu: some View {
-        Menu {
-            Picker(selection: Binding(get: { model.tab }, set: { model.setTab($0) })) {
-                Text(NSLocalizedString("history.tab.visits", value: "Visits", comment: "History - Tab listing visited pages")).tag(NativeHistoryTab.visits)
-                Text(NSLocalizedString("history.tab.archives", value: "Archived", comment: "History - Tab listing archived tabs")).tag(NativeHistoryTab.archives)
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-            Divider()
-            if model.tab == .archives {
-                archiveFilterPickers
-            } else {
-                Toggle(NSLocalizedString("history.options.groupVisits", value: "Group Repeated Visits", comment: "History - Options menu toggle grouping visits to the same page"), isOn: $model.grouped).disabled(model.selecting)
-                Divider()
-                Button(NSLocalizedString("history.clearHistory.openButton", value: "Clear History…", comment: "History - Button next to the search field that opens Clear History")) {
-                    showClearHistory = true
-                }
-            }
-            if model.isDemo { demoMenuItems }
-        } label: {
-            Image(systemName: optionsActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        }
-        .menuIndicator(.hidden).fixedSize()
-        .disabled(model.busy || model.opening || restricted)
-        .help(NSLocalizedString("history.options.help.visits", value: "View options", comment: "History - Tooltip of the options button on the Visits tab"))
-        .accessibilityLabel(NSLocalizedString("history.options.label", value: "Options", comment: "History - Accessibility label of the options button"))
     }
 
     private var scopeTabs: some View {
@@ -422,7 +370,6 @@ struct NativeHistoryView: View {
             faviconLoader: model.faviconLoader,
             focusPending: model.pendingListFocus,
             showsContext: model.contextAnchor != nil,
-            pinsDayHeaders: !compact,
             open: { visits, archives in beginOpen(visits: visits, archives: archives) }
         )
     }
@@ -451,7 +398,7 @@ struct NativeHistoryView: View {
             VStack(spacing: 0) {
                 Divider()
                 HStack(spacing: 8) { bottomBarContent }
-                    .padding(.horizontal, horizontalInset)
+                    .padding(.horizontal, Metrics.horizontalInset)
                     .frame(height: Metrics.bottomBarHeight)
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -510,7 +457,7 @@ struct NativeHistoryView: View {
             }
         }
         .padding(.bottom, showsBottomBar ? Metrics.bottomBarHeight + 16 : 16)
-        .padding(.horizontal, horizontalInset)
+        .padding(.horizontal, 24)
         .animation(.snappy(duration: 0.2), value: model.message)
     }
 
@@ -772,7 +719,7 @@ struct HistoryContextView: View {
     /// The anchor is selected when the popover opens and stays semibold after the selection moves.
     private func row(_ visit: HistoryVisit, anchor: Bool) -> some View {
         HStack(spacing: 8) {
-            HistoryFaviconImage(loader: model.faviconLoader, visit: visit)
+            HistoryFaviconImage(loader: model.faviconLoader, profileID: visit.profileID, url: visit.url)
             Text(verbatim: visit.displayTitle).font(.system(size: 12, weight: anchor ? .semibold : .regular)).lineLimit(1)
             Spacer(minLength: 6)
             Text(verbatim: visit.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened,
@@ -808,9 +755,10 @@ private struct DelayedProgressView: View {
 }
 
 /// Favicon from the page's Profile, with a globe until it loads.
-private struct HistoryFaviconImage: View {
+struct HistoryFaviconImage: View {
     let loader: HistoryFaviconLoader?
-    let visit: HistoryVisit
+    let profileID: String
+    let url: String
     @State private var image: NSImage?
     @State private var cancel: (() -> Void)?
 
@@ -824,7 +772,7 @@ private struct HistoryFaviconImage: View {
         }
         .frame(width: 16, height: 16)
         .accessibilityHidden(true)
-        .onAppear { cancel = loader?(visit.profileID, visit.url) { image = $0 } }
+        .onAppear { cancel = loader?(profileID, url) { image = $0 } }
         .onDisappear { cancel?(); cancel = nil }
     }
 }
@@ -1326,8 +1274,7 @@ private struct HistoryKeyboardHandler: NSViewRepresentable {
             removeMonitors()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window, self.window?.attachedSheet == nil,
-                      self.ownsLibraryShortcuts else { return event }
+                guard let self, event.window === self.window, self.window?.attachedSheet == nil else { return event }
                 let editing = self.window?.firstResponder is NSTextView
                 if editing, let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
                 let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])

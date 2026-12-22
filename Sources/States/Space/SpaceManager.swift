@@ -11793,6 +11793,9 @@ final class SpaceWindowSlot: ObservableObject {
             }
             return
         }
+        if !isFullScreen {
+            restoredFullScreenOwesKey = false
+        }
         if isFullScreen, !self.isFullScreen {
             windowedFrameBeforeFullscreen = shell?.window.frame
         }
@@ -11851,9 +11854,18 @@ final class SpaceWindowSlot: ObservableObject {
         reconcileFullScreenWithWindowState()
         fullscreenRequestSession?.completeShellFullscreenTransition()
         fullscreenRequestSession = nil
+        if restoredFullScreenOwesKey {
+            restoredFullScreenOwesKey = false
+            // One turn later, so an exit held for this settle goes first and
+            // the state is read once AppKit is done with the transition.
+            DispatchQueue.main.async { [weak self] in
+                self?.takeKeyForRestoredFullScreen()
+            }
+        }
     }
 
     func shellFullScreenDidFail() {
+        restoredFullScreenOwesKey = false
         fullscreenTargetDisplayId = nil
         deferredShellFullscreen = nil
         shellFullScreenDidSettle()
@@ -11883,10 +11895,11 @@ final class SpaceWindowSlot: ObservableObject {
     private var windowedFrameBeforeFullscreen: NSRect?
     /// Stand in for AppKit in tests, which cannot put the shell's style mask
     /// in fullscreen outside a real transition: `toggleShellFullScreen` (a
-    /// presented session's request, an owner's release) calls the closure
-    /// instead of the shell window, and `shellIsOrWillBeFullScreen` reads
-    /// the flag in place of the mask. The settle's replay of a deferred enter
-    /// and a display move still toggle the window directly.
+    /// presented session's request, an owner's release, a restored slot's
+    /// re-entry) calls the closure instead of the shell window, and
+    /// `shellIsOrWillBeFullScreen` reads the flag in place of the mask. The
+    /// settle's replay of a deferred enter and a display move still toggle
+    /// the window directly.
     var toggleShellFullScreenForTesting: (() -> Void)?
     var shellIsFullScreenForTesting: Bool?
 
@@ -13334,9 +13347,60 @@ final class SpaceWindowSlot: ObservableObject {
         // the fullscreen transition begins; re-check the state at fire time.
         DispatchQueue.main.async { [weak self, weak activeWindow] in
             defer { self?.fullScreenReentryInFlight = false }
-            guard let activeWindow,
+            guard let self, let activeWindow,
                   !activeWindow.styleMask.contains(.fullScreen) else { return }
-            activeWindow.toggleFullScreen(nil)
+            self.restoredFullScreenOwesKey = true
+            self.toggleShellFullScreen()
+        }
+    }
+
+    /// The re-entry issued by `applyPendingRestoreFullScreen` has yet to
+    /// settle. AppKit brings the shell's fullscreen Space on screen without
+    /// making the shell key, while Chromium activates the last active window
+    /// when its replay ends, so key can stay on a shell in a Space the user no
+    /// longer sees: shortcuts and menu commands then act on that one.
+    private var restoredFullScreenOwesKey = false
+
+    /// Where key and the shell are once a restored fullscreen has settled.
+    struct RestoredFullScreenKeyState {
+        var isAppActive: Bool
+        var hasModalWindow: Bool
+        /// The shell is in the Space its display shows.
+        var isOnActiveSpace: Bool
+        /// The shell or one of its child windows is key.
+        var groupOwnsKey: Bool
+        /// Nil when the app has no key window.
+        var keyWindowIsOnActiveSpace: Bool?
+
+        /// Only a shell the user is looking at takes key, and only from a
+        /// window they are not: one still in view (Settings, a shell on
+        /// another display) keeps it.
+        var takesKey: Bool {
+            isAppActive && !hasModalWindow && isOnActiveSpace && !groupOwnsKey
+                && keyWindowIsOnActiveSpace != true
+        }
+    }
+
+    /// Stand in for the window server in tests, which cannot put a shell in a
+    /// fullscreen Space of its own.
+    var restoredFullScreenKeyStateForTesting: RestoredFullScreenKeyState?
+    var takeKeyForRestoredFullScreenForTesting: (() -> Void)?
+
+    private func takeKeyForRestoredFullScreen() {
+        guard let shell, shellFullScreenTransitionTarget == nil,
+              fullscreenTargetDisplayId == nil, shellIsOrWillBeFullScreen else { return }
+        let state = restoredFullScreenKeyStateForTesting ?? RestoredFullScreenKeyState(
+            isAppActive: NSApp.isActive,
+            hasModalWindow: NSApp.modalWindow != nil,
+            isOnActiveSpace: shell.window.isOnActiveSpace,
+            groupOwnsKey: shell.window.groupOwnsKey,
+            keyWindowIsOnActiveSpace: NSApp.keyWindow?.isOnActiveSpace)
+        AppLogInfo("[SpaceWindowSlot] restored fullscreen settled: takesKey=\(state.takesKey) \(state)")
+        guard state.takesKey else { return }
+        if let takeKeyForRestoredFullScreenForTesting {
+            takeKeyForRestoredFullScreenForTesting()
+        } else {
+            shell.window.makeKeyAndOrderFront(nil)
         }
     }
 

@@ -228,10 +228,58 @@
       "comment" : "Privacy - Documents Folder Usage Description",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi zeigt Bilder und Videos aus dem Ordner „Dokumente“ in der Bibliothek an, wenn du diese Quelle aktivierst."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Phi shows images and videos from Documents in Library when you enable this source."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi muestra en la Biblioteca las imágenes y los videos de Documentos cuando activas esta fuente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi affiche les images et les vidéos du dossier Documents dans la Bibliothèque lorsque vous activez cette source."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このソースを有効にすると、Phiは「書類」フォルダ内の画像とビデオをライブラリに表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 소스를 켜면 Phi가 문서 폴더의 이미지와 비디오를 라이브러리에 표시해요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi toont afbeeldingen en video’s uit Documenten in de bibliotheek wanneer je deze bron inschakelt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用此来源后，Phi 会在资料库中显示「文稿」文件夹中的图像和视频。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當你啟用此來源時，Phi 會在收藏庫中顯示「文件」檔案夾中的圖片和影片。"
           }
         }
       }

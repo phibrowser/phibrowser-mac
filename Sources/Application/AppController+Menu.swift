@@ -2270,7 +2270,8 @@ extension AppController {
     /// actions and profile checkmark to that Space throughout menu tracking.
     @MainActor
     func makeSpacePipMenu(for space: Space, in slot: SpaceWindowSlot, manager: SpaceManager,
-                          triggerScreenPoint: NSPoint, changeIcon: @escaping () -> Void) -> NSMenu? {
+                          triggerScreenPoint: NSPoint, delegate: NSMenuDelegate,
+                          changeIcon: @escaping () -> Void) -> NSMenu? {
         guard !slot.isCreatingSpace, let store = space.storeIdentifier,
               manager.acceptsStoreAction(from: store) else { return nil }
         let id = space.spaceId
@@ -2278,9 +2279,11 @@ extension AppController {
         let agent = AgentSpaceManager.shared
         let locked = agent.isAgentOwned(id)
         let menu = NSMenu()
+        menu.identifier = NSUserInterfaceItemIdentifier(id)
+        menu.delegate = delegate
         menu.autoenablesItems = false
 
-        func editableSpace() -> Space? {
+        func editableSpace(in slot: SpaceWindowSlot) -> Space? {
             guard !slot.isCreatingSpace, manager.acceptsStoreAction(from: store),
                   !agent.isAgentOwned(id) else { return nil }
             return slot.presentedSpaces.first { $0.spaceId == id && $0.storeIdentifier == store }
@@ -2291,8 +2294,27 @@ extension AppController {
             item.target = self
             item.isEnabled = enabled && !locked
             item.representedObject = {
-                guard enabled, let target = editableSpace() else { return }
+                guard enabled, let target = editableSpace(in: slot) else { return }
                 action(target)
+            }
+        }
+
+        // Theme previews and inline folder naming need the target Space on screen.
+        func addPresentedAction(_ title: String, enabled: Bool = true,
+                                action: @escaping (SpaceSessionWindowController) -> Void) {
+            addAction(title, enabled: enabled) { [slot] _ in
+                let perform = { [weak slot] in
+                    // Reversing a slide also settles the interrupted switch.
+                    guard let slot, slot.activeSpaceId == id, let controller = slot.visibleController,
+                          controller.browserState.spaceId == id, controller.browserState.localStore.identifier == store,
+                          editableSpace(in: slot) != nil else { return }
+                    action(controller)
+                }
+                if slot.activeSpaceId == id {
+                    perform()
+                } else {
+                    slot.activate(spaceId: id, userInitiated: true, onSwapSettled: perform)
+                }
             }
         }
 
@@ -2307,34 +2329,23 @@ extension AppController {
         }
         addAction(SpaceMenuTitle.rename, enabled: !incognito) { self.renameSpace($0) }
         addAction(SpaceMenuTitle.changeIcon) { _ in changeIcon() }
-        addAction(SpaceMenuTitle.editTheme) { space in
-            guard let controller = slot.visibleController, let window = controller.window else { return }
+        addPresentedAction(SpaceMenuTitle.editTheme) { controller in
+            guard let window = controller.window else { return }
             SpaceThemeEditorPanelPresenter.shared.present(
-                spaceId: space.spaceId, from: window, placement: .nearTrigger(triggerScreenPoint),
+                spaceId: id, from: window, placement: .nearTrigger(triggerScreenPoint),
                 themeSource: controller.browserState.themeContext)
         }
         let profile = menu.addItem(withTitle: SpaceMenuTitle.changeProfile, action: nil, keyEquivalent: "")
         profile.submenu = makeSpacesProfileSubmenu(for: space) { profileId in
-            guard let target = editableSpace(), !target.isAnyAgentSpace, !agent.isAgentSpace(id) else { return }
+            guard let target = editableSpace(in: slot), !target.isAnyAgentSpace, !agent.isAgentSpace(id) else { return }
             self.confirmSpaceProfileChange(target, to: profileId)
         }
         profile.isEnabled = !locked && !incognito && id != LocalStore.defaultSpaceId
             && !space.isAnyAgentSpace && !agent.isAgentSpace(id)
 
         menu.addItem(.separator())
-        addAction(TabAreaContextMenuHelper.newFolderTitle, enabled: !incognito) { [slot] _ in
-            // Inline naming needs the destination sidebar to be on screen.
-            let create = { [weak slot] in
-                guard let slot, slot.activeSpaceId == id, let state = slot.visibleController?.browserState,
-                      state.spaceId == id, state.localStore.identifier == store,
-                      manager.acceptsStoreAction(from: store), !agent.isAgentOwned(id) else { return }
-                TabAreaContextMenuHelper.newSidebarFolder(in: state)
-            }
-            if slot.activeSpaceId == id {
-                create()
-            } else {
-                slot.activate(spaceId: id, userInitiated: true, onSwapSettled: create)
-            }
+        addPresentedAction(TabAreaContextMenuHelper.newFolderTitle, enabled: !incognito) { controller in
+            TabAreaContextMenuHelper.newSidebarFolder(in: controller.browserState)
         }
         menu.addItem(.separator())
         addAction(SpaceMenuTitle.delete, enabled: manager.canDeleteSpace(spaceId: id)) {

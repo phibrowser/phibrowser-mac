@@ -54,7 +54,7 @@ final class SidebarSpacesStripFooter: NSView {
 
 /// Resolve hover and clicks against the fixed Space centers because
 /// neighboring item views can overlap in a compact row.
-final class SidebarSpaceSwitcherView: NSView {
+final class SidebarSpaceSwitcherView: NSView, NSMenuDelegate {
     private typealias Layout = SidebarSpacePagination
 
     private static let transitionDuration: TimeInterval = 0.15
@@ -79,6 +79,7 @@ final class SidebarSpaceSwitcherView: NSView {
     private var items: [SidebarSpaceSwitcherItemView] = []
     private var activeSpaceId: String?
     private var hoveredSpaceId: String?
+    private var isTrackingPipMenu = false
     private var reorder: Reorder?
     /// Shared through the slot so the docked and floating switchers keep the
     /// active Space at the same place.
@@ -139,6 +140,7 @@ final class SidebarSpaceSwitcherView: NSView {
 
     override func viewDidHide() {
         super.viewDidHide()
+        isTrackingPipMenu = false
         setHoveredSpace(nil, animated: false)
         iconPopover?.performClose(nil)
         iconPopover = nil
@@ -434,7 +436,11 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func spaceId(at event: NSEvent) -> String? {
-        let point = viewport.convert(event.locationInWindow, from: nil)
+        spaceId(atWindowPoint: event.locationInWindow)
+    }
+
+    private func spaceId(atWindowPoint location: NSPoint) -> String? {
+        let point = viewport.convert(location, from: nil)
         guard viewport.bounds.contains(point) else { return nil }
         guard let index = pagination.index(at: point.x, scrollOffset: scrollOffset) else { return nil }
         return items[index].spaceId
@@ -463,14 +469,28 @@ final class SidebarSpaceSwitcherView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard isShown, reorder == nil, let window, let id = spaceId(at: event),
               let space = liveSpace(id) else { return super.menu(for: event) }
-        setHoveredSpace(nil, animated: false)
-        tooltipController.dismissImmediately()
         return AppController.shared?.makeSpacePipMenu(
             for: space, in: slot, manager: manager,
-            triggerScreenPoint: window.convertPoint(toScreen: event.locationInWindow)
+            triggerScreenPoint: window.convertPoint(toScreen: event.locationInWindow), delegate: self
         ) { [weak self] in
             self?.presentIconPicker(for: id)
         }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // Keep the clicked icon expanded without showing its hover card.
+        isTrackingPipMenu = true
+        if let hoveredSpaceId { hoverEnded(hoveredSpaceId) }
+        tooltipController.dismissImmediately()
+        hoveredSpaceId = menu.identifier?.rawValue
+        applyLayout(animated: false)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard isTrackingPipMenu else { return }
+        isTrackingPipMenu = false
+        let id = window.flatMap { spaceId(atWindowPoint: $0.mouseLocationOutsideOfEventStream) }
+        setHoveredSpace(id, animated: true)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -488,7 +508,7 @@ final class SidebarSpaceSwitcherView: NSView {
     }
 
     private func setHoveredSpace(_ spaceId: String?, animated: Bool) {
-        guard hoveredSpaceId != spaceId, reorder == nil || spaceId == nil else { return }
+        guard !isTrackingPipMenu, hoveredSpaceId != spaceId, reorder == nil || spaceId == nil else { return }
         if let old = hoveredSpaceId { hoverEnded(old) }
         hoveredSpaceId = spaceId
         if let spaceId { hoverBegan(spaceId) }

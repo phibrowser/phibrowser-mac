@@ -545,6 +545,14 @@ final class SpaceSwipeTransitionTests: XCTestCase {
                                          eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
+    private func movePointer(over item: NSView, in row: NSView) throws {
+        let window = try XCTUnwrap(row.window)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: centerInWindow(item),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 0, pressure: 0))
+        row.mouseMoved(with: event)
+    }
+
     private func assertPipMenu(_ menu: NSMenu) throws {
         func title(_ key: String, _ fallback: String) -> String {
             Bundle.main.localizedString(forKey: key, value: fallback, table: nil)
@@ -562,6 +570,54 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         profiles.update()
         XCTAssertEqual(profiles.items.map(\.title), ProfileManager.shared.userAssignableProfiles.map(\.displayName))
         XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
+    }
+
+    func testHeaderPipMenuKeepsHoverOnClickedSpaceUntilClose() throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let first = try XCTUnwrap(strip.pips.first { $0.spaceId == "first" })
+        let second = try XCTUnwrap(strip.pips.first { $0.spaceId == "second" })
+        try movePointer(over: second, in: strip.row)
+        XCTAssertTrue(second.showsHoverWash)
+        let event = try rightClick(in: strip.window, at: centerInWindow(second))
+        let menu = try XCTUnwrap(strip.row.menu(for: event))
+        XCTAssertTrue(second.showsHoverWash)
+        menu.delegate?.menuWillOpen?(menu)
+        try movePointer(over: first, in: strip.row)
+        XCTAssertTrue(second.showsHoverWash)
+        XCTAssertEqual(strip.selectedPipIds(), ["first"])
+        menu.delegate?.menuDidClose?(menu)
+        XCTAssertFalse(second.showsHoverWash, "The real pointer is outside the offscreen row")
+    }
+
+    func testBottomPipMenuKeepsIconHoverAndDotExpansionUntilClose() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        addOverflowSpaces()
+        for width: CGFloat in [220, 100] {
+            let (window, row, viewport) = try await makeBottomStrip(slot: slot, width: width)
+            defer { window.close() }
+            let first = viewport.subviews[0]
+            let second = viewport.subviews[1]
+            let frames = viewport.subviews.map(\.frame)
+            func opacities() -> [[Float]] {
+                viewport.subviews.map { $0.layer?.sublayers?.map(\.opacity) ?? [] }
+            }
+            let resting = opacities()
+            try movePointer(over: second, in: row)
+            let hovered = opacities()
+            XCTAssertNotEqual(resting, hovered)
+            try movePointer(over: first, in: row)
+            let event = try rightClick(in: window, at: centerInWindow(second))
+            let menu = try XCTUnwrap(row.menu(for: event))
+            menu.delegate?.menuWillOpen?(menu)
+            try movePointer(over: first, in: row)
+            XCTAssertEqual(opacities(), hovered)
+            XCTAssertEqual(viewport.subviews.map(\.frame), frames)
+            XCTAssertEqual(slot.activeSpaceId, "first")
+            menu.delegate?.menuDidClose?(menu)
+            XCTAssertEqual(opacities(), resting)
+        }
     }
 
     func testHeaderPipMenuTargetsTheClickedSpaceWithoutSwitching() async throws {
@@ -595,6 +651,63 @@ final class SpaceSwipeTransitionTests: XCTestCase {
         XCTAssertNil(strip.row.menu(for: event))
         menu.performActionForItem(at: 1)
         XCTAssertFalse(strip.row.snapshot.hasIconPicker, "An old menu cannot edit the read-only strip")
+    }
+
+    func testPipThemeEditorOpensAfterSwitchAndReopensInPlaceForActiveSpace() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let target = try XCTUnwrap(slot.windowController(for: "second"))
+        let strip = try makeStandaloneStrip(slot: slot)
+        defer { strip.window.close() }
+        let second = try XCTUnwrap(strip.pips.first { $0.spaceId == "second" })
+        let (window, row, viewport) = try await makeBottomStrip(slot: slot, width: 220)
+        defer { window.close() }
+
+        func editTheme(in source: NSView, item: NSView, expectsSwitch: Bool) async throws {
+            let event = try rightClick(in: XCTUnwrap(source.window), at: centerInWindow(item))
+            let menu = try XCTUnwrap(source.menu(for: event))
+            let shown = expectation(description: "The theme editor opens on the presented Space")
+            var editor: NSWindow?
+            NotificationCenter.default.publisher(for: .spaceThemeEditorDidShow)
+                .compactMap { $0.object as? NSWindow }
+                .prefix(1).sink { panel in
+                    editor = panel
+                    XCTAssertTrue(panel.parent === target.window)
+                    XCTAssertTrue(slot.visibleController === target)
+                    XCTAssertFalse(slot.isSwitchAnimationInFlight)
+                    shown.fulfill()
+                }.store(in: &subscriptions)
+
+            menu.performActionForItem(at: 2)
+            XCTAssertEqual(slot.activeSpaceId, "second")
+            XCTAssertEqual(slot.isSwitchAnimationInFlight, expectsSwitch)
+            await fulfillment(of: [shown], timeout: 5)
+            let panel = try XCTUnwrap(editor)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+            NSApp.sendEvent(escape)
+            XCTAssertFalse(panel.isVisible)
+        }
+
+        try await editTheme(in: strip.row, item: second, expectsSwitch: true)
+        try await editTheme(in: row, item: viewport.subviews[1], expectsSwitch: false)
+    }
+
+    func testReversingPipThemeSwitchDoesNotOpenEditorOnPreviousSpace() async throws {
+        let slot = try makeSlot(showing: "first", target: "second")
+        let (window, row, viewport) = try await makeBottomStrip(slot: slot, width: 220)
+        defer { window.close() }
+        let event = try rightClick(in: window, at: centerInWindow(viewport.subviews[1]))
+        let menu = try XCTUnwrap(row.menu(for: event))
+        NotificationCenter.default.publisher(for: .spaceThemeEditorDidShow)
+            .sink { _ in XCTFail("An interrupted switch must not present the editor") }
+            .store(in: &subscriptions)
+        menu.performActionForItem(at: 2)
+        XCTAssertTrue(slot.isSwitchAnimationInFlight)
+        slot.activate(spaceId: "first", userInitiated: true)
+        try await waitForSettle(slot)
+        await drain()
+        XCTAssertEqual(slot.visibleController?.spaceId, "first")
     }
 
     func testScrolledBottomPipMenuCreatesFolderInClickedSpaceAfterSwitch() async throws {
@@ -812,12 +925,16 @@ final class SpaceSwipeTransitionTests: XCTestCase {
             try XCTUnwrap(row.snapshot.chipFrame)
         }
 
-        /// The pips accessibility reports as selected.
-        func selectedPipIds() -> [String] {
+        var pips: [SpacesStripPipView] {
             func pips(in view: NSView) -> [SpacesStripPipView] {
                 view.subviews.flatMap { ($0 as? SpacesStripPipView).map { [$0] } ?? pips(in: $0) }
             }
-            return pips(in: row).filter { $0.isAccessibilitySelected() }.map(\.spaceId)
+            return pips(in: row)
+        }
+
+        /// The pips accessibility reports as selected.
+        func selectedPipIds() -> [String] {
+            pips.filter { $0.isAccessibilitySelected() }.map(\.spaceId)
         }
     }
 

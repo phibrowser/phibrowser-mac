@@ -19,7 +19,7 @@ import SwiftUI
 /// Every resident Space keeps its own row in the shell window, hidden. A row
 /// follows its models only while shown, and catches up without animation when
 /// it is shown again, so the entering row is at rest when a switch reveals it.
-final class SpacesStripRowView: NSView {
+final class SpacesStripRowView: NSView, NSMenuDelegate {
     static let height: CGFloat = 32
 
     private typealias Layout = SpacesStripRowLayout
@@ -83,6 +83,7 @@ final class SpacesStripRowView: NSView {
                                            hasOverflow: false, wholePips: 0..<0)
     private var isChipShown = false
     private var hoveredSpaceId: String?
+    private var isTrackingPipMenu = false
     private var pressedSpaceId: String?
     private var pendingTooltipWork: DispatchWorkItem?
     private var iconPopover: NSPopover?
@@ -230,6 +231,7 @@ final class SpacesStripRowView: NSView {
     }
 
     private func clearTransientState() {
+        isTrackingPipMenu = false
         setHoveredSpace(nil)
         pressedSpaceId = nil
         tooltipController.dismissImmediately()
@@ -825,14 +827,27 @@ final class SpacesStripRowView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard isShown, draggingId == nil, let window, let id = spaceId(at: event),
               let space = liveSpace(id) else { return super.menu(for: event) }
-        setHoveredSpace(nil)
-        tooltipController.dismissImmediately()
         return AppController.shared?.makeSpacePipMenu(
             for: space, in: slot, manager: manager,
-            triggerScreenPoint: window.convertPoint(toScreen: event.locationInWindow)
+            triggerScreenPoint: window.convertPoint(toScreen: event.locationInWindow), delegate: self
         ) { [weak self] in
             self?.presentIconPicker(for: id)
         }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // Keep the pip highlighted without letting its hover card cover the menu.
+        isTrackingPipMenu = true
+        if let hoveredSpaceId { hoverEnded(hoveredSpaceId) }
+        tooltipController.dismissImmediately()
+        hoveredSpaceId = menu.identifier?.rawValue
+        updateHoverWash()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard isTrackingPipMenu else { return }
+        isTrackingPipMenu = false
+        refreshHoverAtPointer()
     }
 
     private func activate(_ spaceId: String) {
@@ -858,13 +873,16 @@ final class SpacesStripRowView: NSView {
         guard next != startIndex else { return }
         startIndex = next
         applyLayout(resolved(.wheel))
-        if let window {
-            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            setHoveredSpace(bounds.contains(point) ? pipIndex(at: point).map { pips[$0].spaceId } : nil)
-        }
+        refreshHoverAtPointer()
     }
 
     // MARK: - Hover
+
+    private func refreshHoverAtPointer() {
+        guard isShown, let window else { return setHoveredSpace(nil) }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHoveredSpace(bounds.contains(point) ? pipIndex(at: point).map { pips[$0].spaceId } : nil)
+    }
 
     /// The add button's reveal lives on the slot so it survives a switch.
     /// An exit is trusted only from the row on screen, and only once the
@@ -882,7 +900,7 @@ final class SpacesStripRowView: NSView {
     }
 
     private func setHoveredSpace(_ spaceId: String?) {
-        guard hoveredSpaceId != spaceId else { return }
+        guard !isTrackingPipMenu, hoveredSpaceId != spaceId else { return }
         if let old = hoveredSpaceId { hoverEnded(old) }
         hoveredSpaceId = spaceId
         if let spaceId { hoverBegan(spaceId) }

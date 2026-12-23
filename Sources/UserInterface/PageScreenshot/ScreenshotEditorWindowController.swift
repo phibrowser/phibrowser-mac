@@ -438,7 +438,7 @@ extension NSApplication {
     }
 }
 
-/// The app's menu uses commandDispatch:, so route editing commands locally through this native window.
+/// Keep editing commands in the key panel while the browser remains the main window.
 @MainActor
 final class ScreenshotEditorWindow: NSPanel {
     weak var editor: ScreenshotEditorWindowController?
@@ -490,12 +490,29 @@ final class ScreenshotEditorWindow: NSPanel {
         case .cut: if let text = firstResponder as? NSTextView { text.cut(sender) } else { canvasResponder?.cut(sender) }
         case .copy: if let text = firstResponder as? NSTextView { text.copy(sender) } else { canvasResponder?.copy(sender) }
         case .paste: if let text = firstResponder as? NSTextView { text.paste(sender) } else { canvasResponder?.paste(sender) }
-        case .selectAll: if let text = firstResponder as? NSTextView { text.selectAll(sender) } else { editor?.model.selectAll() }
+        case .selectAll: selectAll(sender)
         }
     }
     @objc func commandDispatchUsingKeyModifiers(_ sender: Any?) { commandDispatch(sender) }
 
+    // Edit > Select All sends selectAll: directly through the responder chain.
+    override func selectAll(_ sender: Any?) {
+        if let text = firstResponder as? NSTextView {
+            text.selectAll(sender)
+            return
+        }
+        editor?.model.selectAll()
+        canvasResponder?.synchronize()
+    }
+
+    private var canSelectAll: Bool {
+        if firstResponder is NSTextView { return true }
+        guard let model = editor?.model else { return false }
+        return model.tool != .crop && !model.annotations.isEmpty
+    }
+
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(selectAll(_:)) { return canSelectAll }
         guard item.action == #selector(commandDispatch(_:)) || item.action == #selector(commandDispatchUsingKeyModifiers(_:)) else {
             return super.validateUserInterfaceItem(item)
         }
@@ -506,7 +523,7 @@ final class ScreenshotEditorWindow: NSPanel {
         case .close: return true
         case .cut, .copy: return firstResponder is NSTextView || editor?.model.hasSelection == true
         case .paste: return firstResponder is NSTextView || canvasResponder?.hasPasteableAnnotation == true
-        case .selectAll: return firstResponder is NSTextView || editor?.model.annotations.isEmpty == false
+        case .selectAll: return canSelectAll
         }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -520,9 +537,21 @@ final class ScreenshotEditorWindow: NSPanel {
             }
         }
         // IMEs can retain local-script characters in charactersIgnoringModifiers.
-        // Use the shared layout-aware identity while preserving text undo ownership.
-        if let shortcut = ShortcutsKey.eventKeys(for: event)?.canonical,
-           shortcut.characters == "z",
+        let shortcut = ShortcutsKey.eventKeys(for: event)?.canonical
+        if shortcut == ShortcutsKey(characters: "a", modifiers: .command) {
+            if canSelectAll { selectAll(nil) }
+            return true
+        }
+        if shortcut == ShortcutsKey(characters: "d", modifiers: .command) {
+            // Keep the browser's bookmark shortcut out of the editor even without a selection.
+            if let model = editor?.model, model.hasSelection, !model.isEditingText,
+               !(firstResponder is NSTextView) {
+                model.duplicateSelection()
+                canvasResponder?.synchronize()
+            }
+            return true
+        }
+        if let shortcut, shortcut.characters == "z",
            shortcut.modifiers == [.command] || shortcut.modifiers == [.command, .shift] {
             replayUndo(redo: shortcut.modifiers.contains(.shift))
             return true
